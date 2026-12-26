@@ -346,7 +346,7 @@ class TestSketchTrimSplit(unittest.TestCase):
     # Review r2 (case rv2_arcs_joint_concentric): two arcs a user drew meeting at a common centre look like
     # Split's pieces, so Trim ties nothing when it cuts their joint away (as upstream): the second arc keeps
     # its radius. (Split, then Trim at the joint, of an arc is the same debt: ops#656.)
-    def testTrimAtArcJointTiesNothing(self):
+    def testTrimAtArcJointKeepsCircle(self):
         sk = self.sk
         C = Part.Circle(V(0, 0, 0), V(0, 0, 1), 10)
         sk.addGeometry(Part.ArcOfCircle(C, math.radians(20), math.radians(90)))  # 0
@@ -366,7 +366,8 @@ class TestSketchTrimSplit(unittest.TestCase):
         self.doc.recompute()
         self._healthy()
         self.assertAlmostEqual(sk.Geometry[0].Radius, 12.0, delta=TOL)
-        self.assertAlmostEqual(sk.Geometry[1].Radius, 10.0, delta=0.05)  # free, not tied (12 if tied)
+        # rule G (ops#1455): the neighbour's end stays on the cut arc's circle, as through the joint
+        self.assertAlmostEqual(sk.Geometry[1].Radius, 12.0, delta=TOL)
 
     # The same for a line: the pieces stay collinear.
     def testSplitThenTrimAtJointKeepsLine(self):
@@ -392,9 +393,9 @@ class TestSketchTrimSplit(unittest.TestCase):
             self.assertAlmostEqual(g.StartPoint.y, 0.5, delta=TOL, msg="a piece left the line")
             self.assertAlmostEqual(g.EndPoint.y, 0.5, delta=TOL, msg="a piece left the line")
 
-    # Review r1 (case rv_polyline_joint_free): a user's polyline vertex is not a Split joint. Trimming it
-    # away ties nothing: the trimmed line doesn't follow its neighbour.
-    def testTrimPolylineVertexTiesNothing(self):
+    # A polyline vertex that is trimmed away stays on the trimmed line (rule G, ops#1455; Onshape's row T7):
+    # the line still points at it, as it did through the joint.
+    def testTrimPolylineVertexStaysOnTheLine(self):
         sk = self.sk
         _line(sk, (-20, 1), (0, 1))  # 0
         _line(sk, (0, 1), (20, 1))  # 1
@@ -415,7 +416,10 @@ class TestSketchTrimSplit(unittest.TestCase):
         self.doc.recompute()
         self._healthy()
         g = sk.Geometry[0]
-        self.assertAlmostEqual(g.EndPoint.y, 1.0, delta=TOL, msg="the trimmed line followed its neighbour")
+        # from (-20, 1) towards the neighbour's start at y = 4
+        s = sk.Geometry[1].StartPoint
+        self.assertAlmostEqual(s.y, 4.0, delta=TOL)
+        self.assertAlmostEqual(g.EndPoint.y, 1.0 + 3.0 * 15.0 / (s.x + 20.0), delta=TOL)
 
     # Skeptic find 8: a line trimmed where it crosses a circle at the circle's parameter-0 point gets a
     # point-on-object there, not a coincidence with a "start" the circle doesn't have.

@@ -26,6 +26,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <set>
 
 #include <App/FeaturePython.h>
 #include <App/IndexedName.h>
@@ -196,6 +197,20 @@ public:
      construction lines \retval int - GeoId of added element
      */
     int addGeometry(std::unique_ptr<Part::Geometry> newgeo, bool construction = false);
+
+    /// FreeCAD-CH (ops#1455): marks the constraint that holds a point Trim left where it cut an end away
+    static void markTrimPointTie(Constraint& tie);
+    /// Marks the constraint Trim makes between a new end and the curve that cut it
+    static void markTrimCutTie(Constraint& tie);
+    static bool isTrimCutTie(const Constraint& tie);
+    /// Takes either mark off: for a constraint that moves to another point
+    static void clearTrimMark(Constraint& tie);
+    /// The points Trim left on these curves alone: they are deleted with them
+    std::vector<int> getTrimPointsOf(const std::vector<int>& geoIds) const;
+    /// The permanent ids of the points Trim left that carry something besides their place on the curve
+    std::set<long> getUsedTrimPointIds() const;
+    /// Which of those points (ids from before a deletion) carry nothing any more
+    std::vector<int> getLooseTrimPoints(const std::set<long>& usedBefore) const;
 
     /*!
      \brief Add multiple geometry elements to a sketch

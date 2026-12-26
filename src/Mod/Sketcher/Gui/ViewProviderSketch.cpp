@@ -5624,6 +5624,9 @@ bool ViewProviderSketch::onDelete(const std::vector<std::string>& subList)
 
         const auto& constraints = getSketchObject()->Constraints.getValues();
 
+        // FreeCAD-CH (ops#1455): the points Trim left that this deletion may leave with nothing on them
+        const std::set<long> usedTrimPoints = getSketchObject()->getUsedTrimPointIds();
+
         std::set<int> delInternalGeometries, delExternalGeometries, delCoincidents, delConstraints;
         // go through the selected subelements
         for (std::vector<std::string>::const_iterator it = SubNames.begin(); it != SubNames.end();
@@ -5779,6 +5782,14 @@ bool ViewProviderSketch::onDelete(const std::vector<std::string>& subList)
             catch (const Base::Exception& e) {
                 Base::Console().developerError("ViewProviderSketch", "%s\n", e.what());
             }
+        }
+
+        // FreeCAD-CH (ops#1455): a point Trim left goes with the last constraint on it
+        try {
+            SketcherGui::deleteLooseTrimPoints(getSketchObject(), usedTrimPoints);
+        }
+        catch (const Base::Exception& e) {
+            Base::Console().developerError("ViewProviderSketch", "%s\n", e.what());
         }
 
         // FreeCAD-CH (ops#634): a constraint's helper (a model pick's link) goes with its last

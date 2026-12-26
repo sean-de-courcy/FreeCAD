@@ -74,7 +74,7 @@ def _nearest(sk, x, y):
     return best
 
 
-class TestSketchEditSweep(unittest.TestCase):
+class _EditSweepCase(unittest.TestCase):
     def setUp(self):
         self.doc = App.newDocument("SketchEditSweep")
 
@@ -194,6 +194,8 @@ class TestSketchEditSweep(unittest.TestCase):
                     edits.append((r1, r2, h))
         return edits
 
+
+class TestSketchEditSweep(_EditSweepCase):
     def testTwoCirclesFromBase(self):
         sk = self._twoCircles()
         edits = self._twoCirclesEdits()
@@ -554,3 +556,279 @@ class TestSketchEditSweep(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSketchTrimBranch(_EditSweepCase):
+    """After a trim, an edit keeps every end on the crossing it was cut at (ops#1455 part 4b,
+    notes/sketcher-trim-branch-tests-plan-1455.md)."""
+
+    def _line(self, x1, y1, x2, y2):
+        return Part.LineSegment(V(x1, y1, 0), V(x2, y2, 0))
+
+    # B1: the closed profile, the line taken through the circles' centres and back
+    def _signed(self):
+        sk = self._twoCircles()
+        self.assertEqual(sum(1 for c in sk.Constraints if c.Type == "Coincident"), 4)  # 3 joints, 1 centre
+        ln = [i for i, g in enumerate(sk.Geometry) if isinstance(g, Part.LineSegment)][0]
+        sk.delConstraint(self._tc[2])
+        h = sk.addConstraint(Sketcher.Constraint("DistanceY", -1, 1, ln, 1, 5.0))
+        rads = [i for i, c in enumerate(sk.Constraints) if c.Type == "Radius"]
+        self._tc = (rads[0], rads[1], h)
+        self.doc.recompute()
+        return sk
+
+    def testHeightThroughZero(self):
+        sk = self._signed()
+        hs = [float(h) for h in list(range(5, -6, -1)) + list(range(-4, 6))]
+        self._sweep(sk, [(10.0, 10.0, h) for h in hs], self._twoCirclesApply, self._twoCirclesCheck, None, True)
+
+    def testDistanceNearZero(self):
+        sk = self._twoCircles()
+        hs = [5 - 0.5 * i for i in range(10)] + [0.5 + 0.5 * i for i in range(10)]
+        self._sweep(sk, [(10.0, 10.0, h) for h in hs], self._twoCirclesApply, self._twoCirclesCheck, None, True)
+
+    def testDistanceZeroRefused(self):
+        sk = self._twoCircles()
+        before = [g.toShape().exportBrepToString() for g in sk.Geometry]
+        with self.assertRaises(ValueError):
+            sk.setDatum(self._tc[2], _q(0.0))
+        self.assertEqual([g.toShape().exportBrepToString() for g in sk.Geometry], before)
+
+    # B2: ends that are Points on whole circles
+    def _wholeCircles(self):
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        C = Sketcher.Constraint
+        c1 = sk.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 10))
+        c2 = sk.addGeometry(Part.Circle(V(15, 0, 0), V(0, 0, 1), 10))
+        ln = sk.addGeometry(self._line(-20, 5, 35, 5))
+        sk.addConstraint(
+            [
+                C("Coincident", c1, 3, -1, 1),
+                C("PointOnObject", c2, 3, -1),
+                C("DistanceX", -1, 1, c2, 3, 15.0),
+                C("Radius", c1, 10.0),
+                C("Radius", c2, 10.0),
+                C("Horizontal", ln),
+                C("Distance", -1, 1, ln, 5.0),
+            ]
+        )
+        self.doc.recompute()
+        self._trim(sk, [(-15, 5), (30, 5)])
+        on = {(c.First, c.FirstPos, c.Second) for c in sk.Constraints if c.Type == "PointOnObject"}
+        self.assertTrue({(ln, 1, c1), (ln, 2, c2)} <= on)
+        sk.delConstraint([i for i, c in enumerate(sk.Constraints) if c.Type == "Distance"][0])
+        h = sk.addConstraint(C("DistanceY", -1, 1, ln, 1, 5.0))
+        rads = [i for i, c in enumerate(sk.Constraints) if c.Type == "Radius"]
+        self._tc = (rads[0], rads[1], h)
+        self.doc.recompute()
+        return sk
+
+    @staticmethod
+    def _wholeCheck(sk, edit):
+        r1, r2, h = edit
+        g = [g for g in sk.Geometry if isinstance(g, Part.LineSegment)][0]
+        start = V(-math.sqrt(r1 * r1 - h * h), h, 0)
+        end = V(15 + math.sqrt(r2 * r2 - h * h), h, 0)
+        return max((g.StartPoint - start).Length, (g.EndPoint - end).Length)
+
+    def testWholeCirclesKeepTheirCrossings(self):
+        sk = self._wholeCircles()
+        base = (10.0, 10.0, 5.0)
+        edits = [(10.0, 10.0, float(h)) for h in (4, 3, 2, 1, -1, -3, 6, 7, 8, 9, 9.5)]
+        edits += [(6.0, 10.0, 5.0), (6.5, 10.0, 5.0), (8.0, 10.0, 5.0), (14.0, 10.0, 5.0)]
+        self._sweep(sk, edits, self._twoCirclesApply, self._wholeCheck, base, False, closed=None)
+
+    # B4: after four of the seven trims, some arc ends are still Points on objects
+    def testHalfTrimmedProfile(self):
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        C = Sketcher.Constraint
+        c1 = sk.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 10))
+        c2 = sk.addGeometry(Part.Circle(V(15, 0, 0), V(0, 0, 1), 10))
+        ln = sk.addGeometry(self._line(-20, 5, 35, 5))
+        sk.addConstraint(
+            [
+                C("Coincident", c1, 3, -1, 1),
+                C("PointOnObject", c2, 3, -1),
+                C("DistanceX", -1, 1, c2, 3, 15.0),
+                C("Radius", c1, 10.0),
+                C("Radius", c2, 10.0),
+                C("Horizontal", ln),
+                C("Distance", -1, 1, ln, 5.0),
+            ]
+        )
+        self.doc.recompute()
+        self._trim(sk, [(-15, 5), (30, 5), (0, 10), (8.2, 5.75)])
+
+        def sides():
+            out = []
+            for g in sk.Geometry:
+                if isinstance(g, Part.Circle):
+                    continue
+                for p in (g.StartPoint, g.EndPoint):
+                    cx = 0.0 if not hasattr(g, "Center") else g.Center.x
+                    out.append((p.x > cx, p.y > 0))
+            return out
+
+        want = sides()
+        index = {"h": [i for i, c in enumerate(sk.Constraints) if c.Type == "Distance"][0]}
+        index["r"] = [i for i, c in enumerate(sk.Constraints) if c.Type == "Radius"][0]
+        for name, values in (("h", (4, 3, 2, 3, 4, 5)), ("r", (9.5, 9, 8.5, 8, 9, 10))):
+            for value in values:
+                sk.setDatum(index[name], _q(value))
+                self.doc.recompute()
+                self.assertEqual(sk.solve(), 0, "{} = {}".format(name, value))
+                self.assertEqual(sides(), want, "{} = {}".format(name, value))
+
+    # C3: an arc cut where a line crosses it, and tangent there to a third line that then moves
+    def testArcFollowsTheThirdLine(self):
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        C = Sketcher.Constraint
+        m = sk.addGeometry(self._line(0, 0, 25, 0))
+        ln = sk.addGeometry(self._line(10, 8, 10, 0))
+        arc = sk.addGeometry(Part.ArcOfCircle(Part.Circle(V(10, 10, 0), V(0, 0, 1), 10), math.pi, 1.5 * math.pi))
+        sk.addConstraint(
+            [
+                C("Horizontal", m),
+                C("DistanceX", -1, 1, m, 1, 0.0),
+                C("DistanceX", -1, 1, m, 2, 25.0),
+                C("Vertical", ln),
+                C("Distance", ln, 8.0),
+                C("Coincident", ln, 2, arc, 2),
+                C("PointOnObject", ln, 2, m),
+                C("Radius", arc, 10.0),
+                C("DistanceX", -1, 1, arc, 1, 0.0),
+                C("DistanceY", -1, 1, arc, 1, 10.0),
+                C("Tangent", arc, m),
+            ]
+        )
+        h = sk.addConstraint(C("DistanceY", -1, 1, m, 1, 0.0))
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        for i in range(1, 7):
+            y = 0.5 * i
+            sk.setDatum(h, _q(y))
+            self.doc.recompute()
+            self.assertEqual(sk.solve(), 0)
+            x = math.sqrt(100 - y * y)
+            g = sk.Geometry[arc]
+            self.assertLess((g.Center - V(x, y + 10, 0)).Length, TOL)
+            self.assertLess((g.EndPoint - V(x, y, 0)).Length, TOL)
+            self.assertLess((sk.Geometry[ln].EndPoint - V(x, y, 0)).Length, TOL)
+
+    # B2b: an external circle that moves a little takes the line's end with it, on the same crossing
+    def testExternalCircleMovesNear(self):
+        src = self.doc.addObject("Part::Feature", "Circle")
+        src.Shape = Part.Circle(V(0, 0, 0), V(0, 0, 1), 10).toShape()
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        sk.addExternal(src.Name, "Edge1")
+        C = Sketcher.Constraint
+        sk.addGeometry(self._line(-20, 5, 35, 5))
+        sk.addConstraint([C("Horizontal", 0), C("DistanceX", -1, 1, 0, 2, 35.0)])
+        sk.addConstraint(C("DistanceY", -1, 1, 0, 2, 5.0))
+        self.doc.recompute()
+        self._trim(sk, [(-15, 5)])
+        for dx in (-2.0, 0.0, 2.0, 0.0):
+            src.Placement = App.Placement(V(dx, 0, 0), App.Rotation())
+            self.doc.recompute()
+            self.assertEqual(sk.solve(), 0)
+            g = sk.Geometry[0]
+            self.assertLess((g.StartPoint - V(dx - math.sqrt(75), 5, 0)).Length, TOL)
+            self.assertLess((g.EndPoint - V(35, 5, 0)).Length, TOL)
+
+    # C1, C2: an arc from P (0, 10) to T (10, 0), tangent at T to M, where L crosses it. P, M and L are external.
+    def _third(self, order="ML", l_end=(10, 5), sweep=90):
+        lines = {
+            "P": (V(-5, 10, 0), V(0, 10, 0)),
+            "M": (V(0, 0, 0), V(25, 0, 0)),
+            "L": (V(10, -5, 0), V(10, l_end[1], 0)) if l_end[1] else (V(10, 8, 0), V(10, 0, 0)),
+        }
+        self._src = {}
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        ids = {}
+        for k, name in enumerate("P" + order):
+            f = self.doc.addObject("Part::Feature", name)
+            f.Shape = Part.LineSegment(*lines[name]).toShape()
+            self._src[name] = f
+            self.doc.recompute()
+            sk.addExternal(f.Name, "Edge1")
+            ids[name] = -3 - k
+        circle = Part.Circle(V(10, 10, 0), V(0, 0, 1), 10)
+        sk.addGeometry(Part.ArcOfCircle(circle, math.pi, math.pi + math.radians(sweep)))
+        r = sk.addConstraint(Sketcher.Constraint("Radius", 0, 10.0))
+        sk.renameConstraint(r, "r")
+        sk.addConstraint(Sketcher.Constraint("Coincident", 0, 1, ids["P"], 2))
+        return sk, ids
+
+    def _arcAt(self, sk, centre, end, at=None):
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertEqual(list(sk.RedundantConstraints), [])
+        self.assertEqual(sk.DoF, 0)
+        at = at or App.Placement()
+        g = sk.Geometry[0]
+        for got, want in ((g.Center, centre), (g.StartPoint, (0, 10)), (g.EndPoint, end)):
+            self.assertLess((got - at.multVec(V(want[0], want[1], 0))).Length, 2e-6)
+
+    def _rigid(self, sk, turns=TestSketchEditSweep.TURNS):
+        for move in TestSketchEditSweep.MOVES + turns:
+            for at in (move, App.Placement()):
+                for f in self._src.values():
+                    f.Placement = at
+                self._arcAt(sk, (10, 10), (10, 0), at)
+
+    def testTrimAtATangentLine(self):
+        for order in ("ML", "LM"):
+            with self.subTest(order=order):
+                sk, ids = self._third(order, sweep=180)
+                sk.addConstraint(Sketcher.Constraint("Tangent", 0, ids["M"]))
+                self.doc.recompute()
+                sk.trim(0, V(10 + 10 * math.sqrt(0.5), 10 - 10 * math.sqrt(0.5), 0))
+                self._arcAt(sk, (10, 10), (10, 0))
+                cons = [(c.Type, c.First, c.FirstPos, c.Second, c.SecondPos) for c in sk.Constraints]
+                on_l = ("PointOnObject", 0, 2, ids["L"], 0) in cons
+                on_m = ("Tangent", 0, 2, ids["M"], 0) in cons
+                self.assertTrue(on_l != on_m, cons)
+
+    # cut by L: the end on L, the edges tangent
+    def testArcCutByTheCrossingLine(self):
+        sk, ids = self._third()
+        C = Sketcher.Constraint
+        sk.addConstraint([C("PointOnObject", 0, 2, ids["L"]), C("Tangent", 0, ids["M"])])
+        self._arcAt(sk, (10, 10), (10, 0))
+        self._rigid(sk)
+        self._src["L"].Placement = App.Placement(V(2, 0, 0), App.Rotation())
+        self._arcAt(sk, (10, 10), (12, 10 - math.sqrt(96)))
+        self._src["L"].Placement = App.Placement()
+        self._arcAt(sk, (10, 10), (10, 0))
+        sk.setDatum("r", _q(8))
+        x = math.sqrt(60)
+        self._arcAt(sk, (x, 8), (10, 8 - math.sqrt(64 - (10 - x) ** 2)))
+
+    # cut by M: the end tangent to M
+    def testArcCutByTheTangentLine(self):
+        sk, ids = self._third()
+        sk.addConstraint(Sketcher.Constraint("Tangent", 0, 2, ids["M"]))
+        self._arcAt(sk, (10, 10), (10, 0))
+        self._rigid(sk, TestSketchEditSweep.TURNS[:2])
+        sk.setDatum("r", _q(8))
+        self._arcAt(sk, (math.sqrt(60), 8), (math.sqrt(60), 0))
+
+    # Not Trim's: after one turn of 89 degrees (75 is right) the solve puts the arc on the other side of P, where
+    # it is tangent to M too, with no message (ops#1455).
+    @unittest.expectedFailure
+    def testArcCutByTheTangentLineWideTurn(self):
+        sk, ids = self._third()
+        sk.addConstraint(Sketcher.Constraint("Tangent", 0, 2, ids["M"]))
+        self._arcAt(sk, (10, 10), (10, 0))
+        self._rigid(sk, TestSketchEditSweep.TURNS[2:])
+
+    # L ends on M: the arc's end is held at a point of M, and the edges are tangent there (1a's case). No radius:
+    # the two points and the tangency place the arc.
+    def testArcEndHeldOnTheTangentLine(self):
+        sk, ids = self._third(l_end=(10, 0))
+        C = Sketcher.Constraint
+        sk.delConstraint(0)
+        sk.addConstraint([C("Coincident", 0, 2, ids["L"], 2), C("Tangent", 0, ids["M"])])
+        self._arcAt(sk, (10, 10), (10, 0))
+        self._rigid(sk)

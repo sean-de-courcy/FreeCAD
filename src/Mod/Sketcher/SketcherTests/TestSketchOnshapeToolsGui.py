@@ -22,6 +22,7 @@ Designed geometry, closed-form expectations:
 """
 
 import math
+import os
 
 import FreeCAD
 import Part
@@ -1058,6 +1059,125 @@ class TestSketchTrimCrossingGui(SketchSplitTestCase):
         circles = [g for g in self.sketch.Geometry if isinstance(g, Part.Circle)]
         self.assertEqual(len(circles), 1, "Expected the circle whole")
         self.assertEqual(self.modals["seen"], [])
+
+
+class TestSketchTrimOrphanGui(SketchSplitTestCase):
+    """ops#1455, rule G: a dimensioned end trimmed away by a click stays as a construction point with
+    its dimension; one undo brings the end back, and deleting the dimension takes the point along."""
+
+    def build(self):
+        self.sketch.addGeometry(Part.LineSegment(V(0, 5, 0), V(10, 5, 0)), False)
+        self.sketch.addGeometry(Part.LineSegment(V(6, 0, 0), V(6, 10, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Block", 1))
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", 0))
+        self.sketch.addConstraint(Sketcher.Constraint("DistanceY", -1, 1, 0, 1, 5.0))
+        i = self.sketch.addConstraint(Sketcher.Constraint("DistanceX", -1, 1, 0, 2, 10.0))
+        self.sketch.renameConstraint(i, "x")
+
+    def points(self):
+        return [
+            (g.X, g.Y, self.sketch.getConstruction(i))
+            for i, g in enumerate(self.sketch.Geometry)
+            if isinstance(g, Part.Point)
+        ]
+
+    def index(self):
+        found = [i for i, c in enumerate(self.sketch.Constraints) if c.Name == "x"]
+        return found[0] if found else None
+
+    def trim_the_end(self):
+        self.modals = self.answer_modals()
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_Trimming")
+        self.flush_gui(200)
+        self.trace((9.0, 5), (8.6, 5), (8.2, 5))
+        self.require_preselection()
+        self.click_at(8.2, 5.0)
+        self.flush_gui(200)
+        self.assertTrue(
+            self.has_line(V(0, 5, 0), V(6, 5, 0)), f"Expected the end's piece gone: {self.sketch.Geometry}"
+        )
+
+    def test_the_end_stays_as_a_point_and_one_undo_brings_it_back(self):
+        self.trim_the_end()
+        points = self.points()
+        self.assertEqual(len(points), 1)
+        self.assertLess(math.hypot(points[0][0] - 10, points[0][1] - 5), 1e-6)
+        self.assertTrue(points[0][2], "Expected a construction point")
+        self.assertIsNotNone(self.index(), "Expected the dimension kept")
+        picture = os.environ.get("FC_TEST_TRIM_PICTURE")
+        if picture:
+            self.view.saveImage(picture, 900, 700, "Current")
+        self.sketch.Document.undo()
+        self.flush_gui(200)
+        self.assertTrue(self.has_line(V(0, 5, 0), V(10, 5, 0)), f"{self.sketch.Geometry}")
+        self.assertEqual(self.points(), [])
+        self.assertIsNotNone(self.index())
+        self.assertEqual(self.modals["seen"], [])
+
+    def test_deleting_the_dimension_deletes_the_point(self):
+        self.trim_the_end()
+        # Esc ends the tool, whose gate takes no constraint
+        self.key_click(self.view.graphicsView().viewport(), QtCore.Qt.Key_Escape)
+        self.flush_gui(200)
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit(), "Esc left the sketch")
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(self.sketch, f"Constraint{self.index() + 1}")
+        FreeCADGui.runCommand("Std_Delete")
+        self.flush_gui(200)
+        self.assertIsNone(self.index())
+        self.assertEqual(self.points(), [])
+        self.assertTrue(self.has_line(V(0, 5, 0), V(6, 5, 0)), f"{self.sketch.Geometry}")
+
+    def test_deleting_the_constraints_in_the_panel_deletes_the_point(self):
+        """The panel's Delete of all the constraints it lists; the sketch is solved without the point."""
+        from PySide6 import QtWidgets
+
+        self.trim_the_end()
+        panel = FreeCADGui.getMainWindow().findChild(QtWidgets.QListWidget, "listWidgetConstraints")
+        self.assertIsNotNone(panel)
+        self.assertTrue(QtCore.QMetaObject.invokeMethod(panel, "deleteFilterItems", QtCore.Qt.DirectConnection))
+        self.flush_gui(200)
+        self.assertEqual(self.sketch.ConstraintCount, 0)
+        self.assertEqual(self.points(), [])
+        self.assertEqual(self.sketch.DoF, 8)  # two free lines
+
+    def notified(self, text):
+        """The entries of the notification area that hold `text`: a user warning goes only there. The area
+        fills its list when its menu opens, some time after the warning."""
+        from PySide6 import QtWidgets
+
+        area = FreeCADGui.getMainWindow().statusBar().findChild(QtWidgets.QPushButton, "notificationArea")
+        for _ in range(20):
+            area.menu().popup(QtCore.QPoint(0, 0))
+            self.flush_gui(100)
+            trees = area.menu().findChildren(QtWidgets.QTreeWidget)
+            items = [t.topLevelItem(i) for t in trees for i in range(t.topLevelItemCount())]
+            found = [item.text(2) for item in items if text in item.text(2)]
+            area.menu().close()  # empties the list
+            if found:
+                return found
+        return []
+
+    def test_a_constraint_lost_at_a_splines_end_is_reported(self):
+        """A B-spline leaves no point: a tangency of two other curves at its removed end goes, and Trim says so."""
+        spline = Part.BSplineCurve()
+        spline.interpolate([V(0, 0, 0), V(10, 3, 0), V(20, 2, 0), V(30, 0, 0)])
+        sketch = self.doc.addObject("Sketcher::SketchObject", "Spline")
+        sketch.addGeometry(spline)
+        sketch.addGeometry(Part.LineSegment(V(25, -10, 0), V(25, 10, 0)))
+        for y in (5, -5):
+            circle = Part.Circle(V(30, y, 0), V(0, 0, 1), 5)
+            sketch.addGeometry(Part.ArcOfCircle(circle, -math.pi / 3, math.pi / 3))
+        sketch.addConstraint([Sketcher.Constraint("Block", 1), Sketcher.Constraint("Block", 2)])
+        i = sketch.addConstraint(Sketcher.Constraint("TangentViaPoint", 2, 3, 0, 2))
+        sketch.renameConstraint(i, "viaEnd")
+        self.doc.recompute()
+        sketch.trim(0, V(28, 0.6, 0))
+        self.flush_gui(200)
+        self.assertAlmostEqual(sketch.Geometry[0].EndPoint.x, 25.0, delta=1e-6)
+        self.assertNotIn("viaEnd", [c.Name for c in sketch.Constraints])
+        self.assertEqual(len(self.notified("(viaEnd)")), 1)
 
 
 class TestSketchTrimPointsGui(SketchSplitTestCase):

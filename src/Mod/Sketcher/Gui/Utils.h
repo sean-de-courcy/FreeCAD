@@ -24,6 +24,8 @@
 
 #pragma once
 
+#include <set>
+
 #include <Base/Exception.h>
 #include <Base/Tools.h>
 #include <Base/Tools2D.h>
@@ -100,6 +102,10 @@ void tryAutoRecomputeIfNotSolve(Sketcher::SketchObject* obj);
 
 // Recomputes and closes a transaction, then resets the transaction id
 void closeAndRecompute(int& tid, bool abort, Sketcher::SketchObject* Obj);
+
+/// FreeCAD-CH (ops#1455): after a deletion, deletes the points Trim left that it took the last constraint
+/// from. usedBefore: SketchObject::getUsedTrimPointIds() from before the deletion.
+void deleteLooseTrimPoints(const Sketcher::SketchObject* obj, const std::set<long>& usedBefore);
 
 /// Release any currently-active handler for the document.
 /// Returns true if a handler was released, and false if not

@@ -52,6 +52,7 @@ from SketcherTests.TestSketchOnshapeToolsGui import (  # FreeCAD-CH, ops#640 (C-
     TestSketchSplitCirclePicksGui,  # FreeCAD-CH, sketcher 3 (hand-check 6)
     TestSketchSplitIntersectionGui,  # FreeCAD-CH, sketcher 3 (hand-check 6)
     TestSketchTrimCrossingGui,  # FreeCAD-CH, sketcher 4 (Onshape SK19-SK22, SK24)
+    TestSketchTrimOrphanGui,  # FreeCAD-CH, ops#1455 rule G
     TestSketchTrimPointsGui,  # FreeCAD-CH, sketcher 4 (Onshape SK23-SK25)
     TestSketchExtendGui,  # FreeCAD-CH, sketch tools 2 (Onshape GA3-25)
     TestSketchTrimDragGui,  # FreeCAD-CH, sketch tools 2 (Onshape GA3-25)
