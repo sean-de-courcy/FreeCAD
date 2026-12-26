@@ -97,28 +97,79 @@ class TestSketchSaddleStart(unittest.TestCase):
         self.assertEqual(sk.solve(), 0)
         return src, sk
 
+    def _externalPair(self, *lines):
+        """An external line (0,0)-(10,0) and joined lines, the first on its start, lengths held."""
+        src = self.doc.addObject("Part::Feature", "Src")
+        src.Shape = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toShape()
+        sk = self.doc.addObject("Sketcher::SketchObject", "Ext")
+        self.doc.recompute()
+        sk.addExternal(src.Name, "Edge1")
+        for geo, (start, stop) in enumerate(lines):
+            sk.addGeometry(Part.LineSegment(V(*start, 0), V(*stop, 0)))
+            joint = (-3, 1) if geo == 0 else (geo - 1, 2)
+            length = math.dist(start, stop)
+            sk.addConstraint([C("Coincident", geo, 1, *joint), C("Distance", geo, length)])
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        return src, sk
+
     def _turn(self, src, deg):
         src.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), deg))
         self.doc.recompute()
 
-    # T3: an external line turned 90 or 270 degrees: the line held to it follows the source's turn
+    def _solvedAround(self, sk, *drawn):
+        """The sketch is left as drawn, with the conflict named and the recompute's warning."""
+        self.doc.recompute()
+        self.assertTrue(sk.isValid())
+        self.assertIn("Warning", sk.State)
+        self.assertEqual(sk.solve(), -3)
+        self.assertNotEqual(list(sk.ConflictingConstraints), [])
+        for geo, (start, stop) in enumerate(drawn):
+            self.assertAt(_ends(sk, geo)[0], *start)
+            self.assertAt(_ends(sk, geo)[1], *stop)
+
+    # T3: an external line turned 90 or 270 degrees: solved around with a warning, as in 2.4.0,
+    # never turned silently (Onshape's side depends on which way its edge runs)
     def testT3ExternalTurn(self):
         cases = (
-            ("Parallel", 90, (0, 10)),
-            ("Parallel", 270, (0, -10)),
-            ("Perpendicular", 90, (-10, 0)),
-            ("Perpendicular", 270, (10, 0)),
+            ("Parallel", 90, (10, 0)),
+            ("Parallel", 270, (10, 0)),
+            ("Perpendicular", 90, (0, 10)),
+            ("Perpendicular", 270, (0, 10)),
         )
-        for kind, deg, want in cases:
+        for kind, deg, drawn in cases:
             with self.subTest(kind=kind, turn=deg):
                 src, sk = self._external(kind)
                 self._turn(src, deg)
-                self._accepted(sk)
-                start, stop = _ends(sk, 0)
-                self.assertAt(start, 0, 0)
-                self.assertAt(stop, *want)
+                self._solvedAround(sk, ((0, 0), drawn))
                 self.doc.removeObject(sk.Name)
                 self.doc.removeObject(src.Name)
+
+    # T3b: the same for a constraint just added to an external line, in both orders, and for a
+    # sketch pair whose turn would settle the external pair too
+    def testT3bExternalJustAdded(self):
+        for kind, drawn in (("Parallel", (0, 10)), ("Perpendicular", (10, 0))):
+            for order in ((0, -3), (-3, 0)):
+                with self.subTest(kind=kind, order=order):
+                    src, sk = self._externalPair(((0, 0), drawn))
+                    sk.addConstraint(C(kind, *order))
+                    self._solvedAround(sk, ((0, 0), drawn))
+                    self.doc.removeObject(sk.Name)
+                    self.doc.removeObject(src.Name)
+        up, along = ((0, 0), (0, 10)), ((0, 10), (8, 10))
+        src, sk = self._externalPair(up, along)
+        sk.addConstraint([C("Parallel", 0, -3), C("Parallel", 1, 0)])
+        self._solvedAround(sk, up, along)
+
+    # T3c: beside a constraint on an external line that is met, a sketch pair still turns
+    def testT3cSketchPairBesideAMetExternal(self):
+        src, sk = self._externalPair(((0, 0), (10, 0)), ((10, 0), (10, 8)))
+        sk.addConstraint(C("Parallel", 0, -3))
+        self.assertEqual(sk.solve(), 0)
+        sk.addConstraint(C("Parallel", 1, 0))
+        self._accepted(sk)
+        self.assertAt(_ends(sk, 0)[1], 10, 0)
+        self.assertAt(_ends(sk, 1)[1], 18, 0)
 
     # T4: the neighbours off the band solve as before (the solve the change never reaches)
     def testT4Neighbours(self):
@@ -130,7 +181,7 @@ class TestSketchSaddleStart(unittest.TestCase):
                 self._accepted(sk)
                 self.assertAt(_ends(sk, 1)[1], 18, 0, 1e-9)
                 self.doc.removeObject(sk.Name)
-        # recorded: just past 90 the line reverses (today's), exactly 90 follows the turn (T3)
+        # recorded: just past 90 the line reverses (today's), exactly 90 is solved around (T3)
         for deg, sign in ((89.999, 1), (90.001, -1)):
             with self.subTest(turn=deg):
                 src, sk = self._external()
@@ -214,7 +265,7 @@ class TestSketchSaddleStart(unittest.TestCase):
         self.assertAt(stop, 10, 0)
 
     # T9: a source re-made (a Part Line recomputed from its parameters, a new shape each time)
-    # turned 90: the stash is by geometry id
+    # turned 90: solved around with a warning, as T3
     def testT9RemadeSource(self):
         src = self.doc.addObject("Part::Line", "Src")
         src.X1, src.Y1, src.Z1, src.X2, src.Y2, src.Z2 = 0, 0, 0, 10, 0, 0
@@ -227,8 +278,7 @@ class TestSketchSaddleStart(unittest.TestCase):
         self.assertEqual(sk.solve(), 0)
         src.X2, src.Y2 = 0, 10
         self.doc.recompute()
-        self._accepted(sk)
-        self.assertAt(_ends(sk, 0)[1], 0, 10)
+        self._solvedAround(sk, ((0, 0), (10, 0)))
 
     # T10: undo and redo of the add; save, reopen and recompute keep the geometry
     def testT10UndoRedoSaveReopen(self):

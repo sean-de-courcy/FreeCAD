@@ -302,6 +302,14 @@ RESULT_CHANGES = [
         "constraint, and an edited dimension moves the geometry instead of being left out "
         "(fork PR 801)",
     },
+    {
+        "release": 19,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a sketch whose repeated constraint (a Coincident that repeats a circle) left a "
+        "corner a hair off is no longer solved around with a warning: it keeps every "
+        "constraint, and an edited dimension moves the geometry (fork PR 807)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

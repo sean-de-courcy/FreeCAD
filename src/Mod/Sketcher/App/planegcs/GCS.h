@@ -146,6 +146,9 @@ private:
     bool isInit;        // if plists, clists, reductionmaps are up to date
 
     bool emptyDiagnoseMatrix;  // false only if there is at least one driving constraint.
+    // FreeCAD-CH (ops#1455, B2): diagnose with the one-equation contest as the first trial; set by
+    // SketchObject::solve only for its retry after a solution misses the 1e-7 bar, never reset by clear()
+    bool redundancyByEquation = false;
 
     int solve_BFGS(SubSystem* subsys, bool isFine = true, bool isRedundantsolving = false);
     int solve_LM(SubSystem* subsys, bool isRedundantsolving = false);
@@ -712,6 +715,11 @@ public:
     bool hasPartiallyRedundant() const
     {
         return !(hasDiagnosis && partiallyRedundantTags.empty());
+    }
+
+    void setRedundancyByEquation(bool byEquation)
+    {
+        redundancyByEquation = byEquation;
     }
 
     void invalidatedDiagnosis();
