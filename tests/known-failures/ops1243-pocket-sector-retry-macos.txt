@@ -1,14 +1,12 @@
-# TestPocketSectorRetry (ops#1168, ops#1193) pins OCC's misreads at given seams; macOS's OCC differs there.
-# Never run on macOS before integration 94fadb3b99's push run 46667244794 (merged while Actions were off);
-# fork PR 607's run 46669365578 fails the same four. Windows passes all. Remove this file when ops#1243
-# settles each test on macOS (one of them, the 0.016 volume, may be a silent wrong).
+# TestPocketSectorRetry (ops#1168, ops#1193) pins the retry's kept rung at given seams. On macOS, OCCT's
+# intersection curve of the tool's wall with a bore elbow tangent to it stops short of the branch point
+# (3.6e-4 on R 5), and every exact rung removes nothing at model T's seams 5, 50, 110 and model T x15's
+# seam 275: the feature fails loudly ("left material inside the tool"). Windows keeps the first rung.
+# Right -> loud on macOS, accepted for now (c875, ops#673 comment 7325528141). Remove this file when
+# ops#1256 (a fuzzy rung with a check that proves no film is kept) keeps those rungs on macOS.
 
 issue: ops#1243
 
-reason: macOS's OCC refuses a rung Windows keeps ("left material inside the tool")
+reason: on macOS every exact rung removes nothing at these seams; the feature fails loudly
 cli  PartDesignTests.TestPocket.TestPocketSectorRetry.testARightRungIsKeptWhereTheClassifierMisreadsAPoint  macos
 cli  PartDesignTests.TestPocket.TestPocketSectorRetry.testAnUnforcedMisreadAtFifteenTimesTheSize           macos
-reason: macOS's OCC builds the moved model at seam 45 valid where the test expects the dropped cut's refusal
-cli  PartDesignTests.TestPocket.TestPocketSectorRetry.testAnUnforcedDroppedCutFailsLoudly                  macos
-reason: on macOS the dropped cut's result is 0.016 off the plain Pocket's volume (tolerance 8e-4)
-cli  PartDesignTests.TestPocket.TestPocketSectorRetry.testDroppedCutIsCutInSectors                         macos
