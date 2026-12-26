@@ -1067,30 +1067,47 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 solvedSketch.setRedundancyByEquation(true);
                 const int retryDoF = solvedSketch.setUpSketch(
                     getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
+                const auto diagnosed = [&]() {
+                    return !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts();
+                };
+                // every driving constraint in the solve, not only the redundant ones (NaN fails)
+                const auto everyConstraintHolds = [&]() {
+                    const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
+                    const std::vector<Constraint*>& constraints = Constraints.getValues();
+                    for (std::size_t i = 0; i < constraints.size(); ++i) {
+                        const auto found = errors.find(static_cast<int>(i) + 1);
+                        if (constraints[i]->isDriving && constraints[i]->isActive
+                            && found != errors.end() && !(std::abs(found->second) < 1e-7)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
                 bool accepted = false;
-                if (!solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts()
-                    && retryDoF >= 0) {
+                if (diagnosed() && retryDoF >= 0) {
                     runSolve();
-                    if (lastSolverStatus == 0) {
-                        const std::map<int, double> errors =
-                            solvedSketch.calculateConstraintErrors();
-                        const std::vector<Constraint*>& constraints = Constraints.getValues();
-                        accepted = true;
-                        for (std::size_t i = 0; i < constraints.size() && accepted; ++i) {
-                            if (!constraints[i]->isDriving || !constraints[i]->isActive) {
-                                continue;
-                            }
-                            const auto found = errors.find(static_cast<int>(i) + 1);
-                            if (found != errors.end() && !(std::abs(found->second) < 1e-7)) {
-                                accepted = false;  // NaN too
-                            }
+                    accepted = lastSolverStatus == 0 && everyConstraintHolds()
+                        && !collapsesACurve(*this, solvedSketch);
+                }
+                if (accepted) {
+                    const ShrinkFind shrunk = meetsAnAngleByShrinking(*this, solvedSketch);
+                    if (shrunk.level != Shrunk::No) {
+                        // as below for a solve that passes the first bar (ops#656 D4 row 4): an
+                        // angle met by shrinking lines is left out and must hold at the solution.
+                        // Done here, since below the diagnosis is by tag and the bar is not asked.
+                        accepted = false;
+                        if (shrunk.level == Shrunk::UnderTheBar) {
+                            solvedSketch.setSkippedConstraints({shrunk.index});
+                            solvedSketch.setUpSketch(getCompleteGeometry(),
+                                                     Constraints.getValues(),
+                                                     getExternalGeometryCount());
+                            accepted = diagnosed() && solvedSketch.solve() == 0
+                                && everyConstraintHolds() && !collapsesACurve(*this, solvedSketch)
+                                && holdsAsAnAngle(*this, solvedSketch, shrunk.index)
+                                && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No;
                         }
                     }
                 }
-                // a solution that shrank or collapsed a curve is not taken: the checks for those
-                // below set up again and hold only the fully redundant tags to the bar
-                accepted = accepted && !collapsesACurve(*this, solvedSketch)
-                    && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No;
                 if (accepted) {
                     lastDoF = retryDoF;
                     retrieveSolverDiagnostics();

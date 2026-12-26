@@ -249,6 +249,44 @@ class TestSketchFalseConflict(unittest.TestCase):
         self.assertEqual(list(sk.PartiallyRedundantConstraints), [])
         self._check_t3(sk, 32.0)
 
+    def _t3_with_angle_cycle(self, eps):
+        """T3 and, apart from it, three lines of 10 from (0, -50) at 0, 30 and 90 deg whose angles
+        disagree by `eps` deg (ops#656's cycle): Horizontal, 30, 60 + eps, Perpendicular."""
+        s0, sk = self._t3()
+        o = V(0, -50, 0)
+        a, b, c = (sk.addGeometry(Part.LineSegment(o, o + _unit(d) * 10)) for d in (0, 30, 90))
+        sk.addConstraint(
+            [
+                Sketcher.Constraint("Horizontal", a),
+                Sketcher.Constraint("Angle", a, 1, b, 1, math.radians(30)),
+                Sketcher.Constraint("Angle", b, 1, c, 1, math.radians(60 + eps)),
+                Sketcher.Constraint("Perpendicular", a, c),
+            ]
+        )
+        self.doc.recompute()
+        self.assertNotIn("Warning", sk.State)
+        return s0, sk, (a, b, c)
+
+    def testB2RetryWithAnAngleMetByShrinking(self):
+        """The retry's solve meets the cycle's Perpendicular by shrinking a line: the angle is
+        left out and holds within 1e-7 rad (the cycle is 1.7e-8 and 5.2e-8 off). Solved with no
+        warning, the sector at the new radius and every line its length. Before the fix: Warning,
+        the sector at the old radius and a line under 0.04."""
+        for eps, rout in ((1e-6, 32.032), (1e-6, 32.09), (3e-6, 32.0032), (3e-6, 32.032), (3e-6, 32.09)):
+            with self.subTest(eps=eps, rout=rout):
+                s0, sk, lines = self._t3_with_angle_cycle(eps)
+                self._t3_edit(s0, rout)
+                self.assertNotIn("Warning", sk.State)
+                self.assertEqual(list(sk.ConflictingConstraints), [])
+                self._check_t3(sk, rout)
+                for line in lines:
+                    self.assertAlmostEqual(sk.Geometry[line].length(), 10.0, delta=1e-5)
+                a, c = sk.Geometry[lines[0]], sk.Geometry[lines[2]]
+                turned = (a.EndPoint - a.StartPoint).getAngle(c.EndPoint - c.StartPoint)
+                self.assertAlmostEqual(turned, math.pi / 2, delta=EXACT)
+                self.doc.removeObject(sk.Name)
+                self.doc.removeObject(s0.Name)
+
     def testB2DisagreeingRepeatRefused(self):
         """A Radius on arc 2 at the circle's radius + 1e-6 repeats the circle through the
         two-equation Coincident and disagrees: refused by the diagnosis, as before the fix
