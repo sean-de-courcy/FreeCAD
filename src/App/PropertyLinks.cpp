@@ -1611,6 +1611,13 @@ bool PropertyLinkBase::_updateElementFingerprints(App::DocumentObject* feature,
         if (text.empty()) {
             continue;
         }
+        // The solve's write-back (feature given) of a record that didn't change, most of an open's
+        // (ops#1303): everything below would leave it as it is, without a hold or a log. Not for
+        // a setter's refresh: keepWorld() can rewrite a record whose text is the same (an ID two
+        // documents' objects share, its marks in two worlds).
+        if (feature && text == fingerprints[i]) {
+            continue;
+        }
         // The same element in its target's frame keeps the up-to faces it was saved with, none
         // included (ops#522): a Pad's Placement set before its shape is made again
         // (positionByPrevious()) gives the old shape the new placement, and a gone piece's point,
