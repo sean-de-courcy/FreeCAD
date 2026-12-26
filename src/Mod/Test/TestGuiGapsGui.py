@@ -167,7 +167,9 @@ class TestGuiGapsGui(unittest.TestCase):
         last = panel.rows[-1]
         bottom = last.mapTo(box, QtCore.QPoint(0, last.height())).y()
         self.assertLessEqual(bottom, box.height(), "the last row is clipped by the box")
-        self.assertGreaterEqual(panel.form.height(), panel.form.minimumSizeHint().height())
+        # One pixel of slack: macOS rounds the opened box's height to 255 for a hint of 256, with
+        # every row still unclipped (checked above).
+        self.assertGreaterEqual(panel.form.height() + 1, panel.form.minimumSizeHint().height())
         headers = [
             f for f in box.findChildren(QtWidgets.QFrame, options=QtCore.Qt.FindDirectChildrenOnly)
             if f.findChildren(QtWidgets.QToolButton, options=QtCore.Qt.FindDirectChildrenOnly)
