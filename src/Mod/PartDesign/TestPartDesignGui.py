@@ -128,6 +128,8 @@ from PartDesignTests.TestSketchPlaneGui import TestSketchPlaneGui  # FreeCAD-CH,
 from PartDesignTests.TestBooleanDialogGui import TestBooleanDialogGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestBooleanDialogGui import TestPartsListGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestBooleanOkUntouchedGui import TestBooleanOkUntouchedGui  # FreeCAD-CH, ops#1395
+from PartDesignTests.TestBooleanToolsDisplayGui import TestBooleanToolsDisplayGui  # FreeCAD-CH, ops#1303
+from PartDesignTests.TestLinkHiddenChildGui import TestLinkHiddenChildGui  # FreeCAD-CH, ops#1303
 from PartDesignTests.TestDialogFlowGui import TestOpeningOperationGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestDialogFlowGui import TestDialogKeysGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestDialogFlowGui import TestAnotherToolGui  # FreeCAD-CH, ops#640

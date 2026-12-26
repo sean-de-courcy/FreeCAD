@@ -73,6 +73,7 @@ public:
         return false;
     }
     void extensionModeSwitchChange() override;
+    void extensionShow() override;
 
     bool isLinkVisible() const;
     void setLinkVisible(bool);

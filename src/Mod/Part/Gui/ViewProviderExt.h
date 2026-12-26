@@ -200,6 +200,10 @@ public:
         bool normalsFromUV = false
     );
 
+    /// How many times setupCoinGeometry() has meshed a shape in this session, for tests
+    /// (FreeCAD-CH ops#1303; PartGui.coinGeometryBuildCount())
+    static unsigned long coinGeometryBuildCount();
+
 protected:
     bool setEdit(int ModNum) override;
     void unsetEdit(int ModNum) override;

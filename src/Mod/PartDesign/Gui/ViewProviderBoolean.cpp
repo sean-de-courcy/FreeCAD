@@ -458,7 +458,11 @@ void ViewProviderBoolean::onChanged(const App::Property* prop)
     ViewProvider::onChanged(prop);
 
     if (prop == &Display) {
-        updateToolsDisplay();
+        // FreeCAD-CH (ops#1303 fix 2b): Result leaves the tools unmeshed (the open restores Display too)
+        _toolsDisplayStale = true;
+        if (toolsDisplayWanted()) {
+            updateToolsDisplay();
+        }
         setDisplayMode(getConfiguredDisplayMode());
         if (_activeBodyExposure) {
             _activeBodyExposure->booleanMode = getActualMode();
@@ -497,7 +501,12 @@ void ViewProviderBoolean::updateData(const App::Property* prop)
     }
 
     ViewProvider::updateData(prop);
-    updateToolsDisplay();
+    // FreeCAD-CH (ops#1303 fix 2b): mesh the tools only when they can be seen; setModeSwitch()
+    // fills them when the switch moves onto them (was: on every property change, the open too)
+    _toolsDisplayStale = true;
+    if (toolsDisplayWanted()) {
+        updateToolsDisplay();
+    }
 
     if (std::strcmp(prop->getName() ? prop->getName() : "", "MergeAccepted") == 0) {
         signalChangeIcon();  // the tree's mark (FreeCAD-CH ops#325)
@@ -645,6 +654,32 @@ void ViewProviderBoolean::updateToolsDisplay()
     };
 
     std::ranges::for_each(boolean->Group.getValues(), addTool);
+    _toolsDisplayStale = false;
+}
+
+// Display = Tools does not move the switch onto the group at this commit (ops#1303, c803, run on
+// integration e135d88ed3: whichChild stays on the result's mode after Display = Tools and a hide
+// and show): setDisplayMode("BooleanTools") reaches no setDisplayMaskMode. The group is still
+// filled then, as before, so a fix there needs nothing here.
+bool ViewProviderBoolean::toolsDisplayWanted() const
+{
+    if (Display.getValue() != 0) {
+        return true;
+    }
+    const int index = pcModeSwitch->findChild(pcToolsDisplay.get());
+    if (index < 0) {
+        return false;
+    }
+    return pcModeSwitch->whichChild.getValue() == index || getActualMode() == index
+        || getDefaultMode() == index;
+}
+
+void ViewProviderBoolean::setModeSwitch()
+{
+    if (_toolsDisplayStale && toolsDisplayWanted()) {
+        updateToolsDisplay();
+    }
+    ViewProvider::setModeSwitch();
 }
 
 TaskDlgFeatureParameters* ViewProviderBoolean::getEditDialog()
