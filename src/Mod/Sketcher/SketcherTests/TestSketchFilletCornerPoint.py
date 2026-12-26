@@ -346,6 +346,17 @@ class TestSketchFilletCornerPoint(unittest.TestCase):
         p = self.sk.Geometry[self._corner()]
         self.assertAlmostEqual(self.sk.calculateAngleViaPoint(0, 1, p.X, p.Y), value + turn - 0.2, delta=1e-6)
 
+    # an arc's own sweep has nothing to measure on the shortened arc: it goes, and the arc's other end stays
+    def testArcSweepIsReleasedAndNothingMoves(self):
+        a = math.degrees(math.atan2(30, 40))
+        self._add(_ls(0, 30, 40, 30), _arc(0, 0, 50, -a, a))
+        self.sk.addConstraint([C("Coincident", 0, 2, 1, 2), C("Horizontal", 0), C("Coincident", 1, 3, -1, 1), C("Radius", 1, 50.0)])
+        self._named(sweep=C("Angle", 1, math.radians(2 * a)), y=C("DistanceY", -1, 1, 0, 2, 30.0))
+        self._fillet(0, 1, (30, 30), (50, 0), 4.0, "r")
+        self.assertNotIn("sweep", self._names())
+        self.assertIn("y", self._names())
+        self.assertLess((self.sk.Geometry[1].StartPoint - V(40, -30, 0)).Length, TOL)
+
     # a Blocked line isn't trimmed, as before: the corner and what sits on it stay
     def testBlockedLineIsUnchanged(self):
         self._ell()
