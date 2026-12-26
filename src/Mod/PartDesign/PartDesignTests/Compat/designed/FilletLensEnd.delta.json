@@ -1,0 +1,56 @@
+{
+ "approved": "c909 2026-12-24 (ops#1471, kickoff k-dx9: label compat-change)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestFilletLensEnd.TestFilletLensEnd.testLensEnds",
+   "here": "right",
+   "integration": "broken",
+   "note": "PartDesign Fillet r 0.4 on a pocket's front arc whose circle bulges past the lip's wall by d 2e-8 to 1.6e-4 (the lens): refused by the contract or the fillet failed; now the Boolean-built expected solid (differences < 1e-7), two tori within 1e-5, removal within 1e-6 for d >= 5e-7; d 0 unchanged"
+  },
+  {
+   "case": "TestFilletLensEnd.TestFilletLensEnd.testPartLevel",
+   "here": "right",
+   "integration": "wrong",
+   "note": "Part makeFillet on the same body at d 2e-6 and 5e-5: built the round ended on the grazed wall W (removes 0.2281569 / 0.2281360, a result that builds today and moves); now ends on the overhang B as the expected solid"
+  },
+  {
+   "case": "TestFilletLensEnd.TestFilletLensEnd.testPastTheBand",
+   "here": "right",
+   "integration": "right",
+   "note": "a guard: d 2e-4, past 1e-2 rad, counts no grazed plane and keeps today's result"
+  },
+  {
+   "case": "TestFilletLensEnd.TestFilletLensEnd.testCurvedLip",
+   "here": "right",
+   "integration": "right",
+   "note": "a guard: a curved lip (not planar) counts no grazed plane; today's result"
+  },
+  {
+   "case": "TestFilletLensEnd.TestFilletLensEnd.testSliverPickedRefuses",
+   "here": "right",
+   "integration": "right",
+   "note": "a guard: the lens's sliver arc picked with the round stays a refusal"
+  },
+  {
+   "case": "TestFilletLensEnd.TestFilletLensEnd.testNamesKept",
+   "here": "right",
+   "integration": "broken",
+   "note": "the round's faces keep their names across save, restore and recompute at d 2e-6 and 5e-5 (integration cannot build them); a d edit is not tested (ops#1502, the pocket's own arc name, the same on integration)"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1471",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1471",
+  "objectTypes": [
+   "PartDesign Fillet and Part makeFillet on a round whose end reaches a wall it only grazes (the arc's circle bulging past the wall by a hair, |n . t| < sin 1e-2 at the chain end) while another plane at that end counts as its overhang"
+  ],
+  "release": "the first release after this fork PR merges",
+  "text": "A fillet on an arc whose circle bulges past a wall by a hair (as an edit of a clearance makes) failed in PartDesign, or in Part built a round ended on that wall. The wall it only grazes is no longer taken as the round's overhang where another plane at that end is: the round ends on that plane, as Onshape's does, through OCCT's round or, when OCCT's end refuses, the ball's own round under the overhang. Past 1e-2 rad, or where the grazed wall is the only plane there, today's result stands."
+ },
+ "releaseNote": "A fillet on an arc that ends a hair past a wall it grazes now builds, ending on the face above as Onshape's does, instead of failing.",
+ "why": "fork PR (ops#1471 F081 lens, notes/fillet-lens-span-cut-1471-f081.md) changes FilletFallback's under-overhang route (src/Mod/Part/App/FilletFallback.cpp): grazed planes skipped at chain ends when another plane counts, the overhang point projected onto its plane, a unify area check, and the spandrel tool as the ladder's last try. Part-level results that build today move (testPartLevel). Tier F on c166beaf81: 0 regressed, 0 improved, 0 changed; the contract trace has no build turned into a refusal."
+}
