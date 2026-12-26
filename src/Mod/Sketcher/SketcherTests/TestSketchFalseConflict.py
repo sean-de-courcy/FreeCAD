@@ -223,7 +223,7 @@ class TestSketchFalseConflict(unittest.TestCase):
         self._check_t3_solves(32.032, rot=90.0)
 
     def testB2GuardsKeepSolving(self):
-        """Solved before the fix: the base (Coincident 13 and Symmetric 17 fully redundant), a
+        """Solved before the fix: the base (Coincident 13 and PointOnObject 17 redundant), a
         change of 0.2 and the figure turned 86.5 deg (both on the trial's 1e-5 threshold: only
         "solves" is pinned)."""
         s0, sk = self._t3()
