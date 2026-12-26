@@ -1853,6 +1853,8 @@ PyObject* ApplicationPy::sGetOpenReferenceUpdate(PyObject* /*self*/, PyObject* a
         out.setItem("skipped", Py::Long(static_cast<long>(last.skipped)));
         out.setItem("written", Py::Long(static_cast<long>(last.written)));
         out.setItem("twinBuilds", Py::Long(static_cast<long>(last.twinBuilds)));
+        // The process's, for a test that counts them over a recompute
+        out.setItem("twinBuildsInAll", Py::Long(static_cast<long>(twinIndexBuildCountForTesting())));
         Py::List documents;
         for (const auto& name : last.documents) {
             documents.append(Py::String(name));
