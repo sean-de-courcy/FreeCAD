@@ -95,6 +95,53 @@ class AbortingCopy:
         return None
 
 
+PART_PARAMS = "User parameter:BaseApp/Preferences/Mod/Part/General"
+
+
+class LateBox:
+    """A PartDesign Python feature whose execute computes for 0.6 s of CPU time on the calling
+    thread (what the time limit for one feature's geometry counts), then adds a cube of 4
+    (KernelBudgetTest's)."""
+
+    def __init__(self, obj):
+        obj.Proxy = self
+
+    def execute(self, obj):
+        import time
+
+        import Part
+
+        start = time.thread_time()
+        while time.thread_time() - start < 0.6:
+            pass
+        cube = Part.makeBox(4, 4, 4)
+        obj.AddSubShape = cube
+        obj.Shape = cube
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
+class XCopy:
+    """A Part::FeaturePython copy of its Source's shape, which may be in another document."""
+
+    def __init__(self, obj):
+        obj.addProperty("App::PropertyXLink", "Source")
+        obj.Proxy = self
+
+    def execute(self, obj):
+        obj.Shape = obj.Source.Shape.copy()
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
 class CompatCheckTest(unittest.TestCase):
     def setUp(self):
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix="compatcheck-"))
@@ -256,7 +303,8 @@ class CompatCheckTest(unittest.TestCase):
     def testOlderFilletDifferenceIsExplained(self):
         """A file saved by fork-2.2.0 (release 16) whose Part::Fillet computes differently: the
         report gives the fillet entry's text (fork PR 727, release 17) instead of "not explained";
-        the same file saved by release 17 gets none (the change was already in it)."""
+        the same file saved by release 17 gets no release-17 text (the change was already in it;
+        the later releases' texts are testOlderFilletDifferenceIsExplainedAfter2_3)."""
         # Arrange
         def moveTool(doc):
             doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
@@ -277,11 +325,53 @@ class CompatCheckTest(unittest.TestCase):
         self.assertIn("computes differently", log)
         self.assertRegex(log, r"  Fillet: ")
         self.assertNotIn("not explained by a listed change", log)
-        self.assertEqual(len(explained), 1, explained)
-        self.assertRegex(explained[0], r"^fork-2\.3\.0: a fillet around a ring .*\(ops#1431\)$")
+        own = [t for t in explained if t.startswith("fork-2.3.0: ")]
+        self.assertEqual(len(own), 1, explained)
+        self.assertRegex(own[0], r"^fork-2\.3\.0: a fillet around a ring .*\(ops#1431\)$")
         self.assertIn("computes differently", log2)
-        self.assertEqual(explained2, [])
-        self.assertIn("not explained by a listed change", log2)
+        self.assertEqual([t for t in explained2 if t.startswith("fork-2.3.0: ")], [], explained2)
+
+    def testOlderFilletDifferenceIsExplainedAfter2_3(self):
+        """A file saved by fork-2.3.0 (release 17) whose Part::Fillet computes differently: the
+        report gives fork-2.4.0's (release 18) texts for the fillet and its cut, the band touch's
+        among them (fork PR 769), and no fork-2.3.0 text; the same file saved by release 18 gets
+        no fork-2.4.0 text (those changes were already in it)."""
+        # Arrange
+        def moveTool(doc):
+            doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
+            doc.getObject("Tool").Height = 3
+
+        old = self._saved(name="CompatCheckOld", release=17)
+        new = self._saved(name="CompatCheckNew", release=18)
+        CompatCheck.beforeRecompute = moveTool
+        types = {"Part::Cut", "Part::Fillet"}
+        expected = [
+            c["issue"]
+            for c in CompatCheck.RESULT_CHANGES
+            if c["release"] == 18 and set(c["types"]) & types
+        ]
+
+        # Act
+        doc, log = self._open(old)
+        explained = CompatCheck.reports[doc.Name].get("explained")
+        App.closeDocument(doc.Name)
+        doc2, log2 = self._open(new)
+        explained2 = CompatCheck.reports[doc2.Name].get("explained")
+
+        # Assert
+        self.assertIn("computes differently", log)
+        self.assertRegex(log, r"  Fillet: ")
+        self.assertNotIn("not explained by a listed change", log)
+        self.assertTrue(expected)
+        self.assertEqual(len(explained), len(expected), explained)
+        for text in explained:
+            self.assertRegex(text, r"^fork-2\.4\.0: .*\(ops#[0-9]+\)$")
+        self.assertEqual(sorted(t.rsplit("(", 1)[1][:-1] for t in explained), sorted(expected))
+        band = [t for t in explained if "(fork PR 769) (ops#1471)" in t]
+        self.assertEqual(len(band), 1, explained)
+        self.assertRegex(band[0], r"^fork-2\.4\.0: a fillet or chamfer whose band edge touches ")
+        self.assertIn("computes differently", log2)
+        self.assertEqual([t for t in explained2 if t.startswith("fork-2.4.0: ")], [], explained2)
 
     def testSavedTouchedIsNotCompared(self):
         """An object saved touched, and what depends on it, are not compared: the tool moved
@@ -1062,6 +1152,139 @@ class CompatCheckTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self._legacyFolder(path)))
         self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)))
         self.assertFalse(any(k.startswith("ForkCH.Upgrade.") for k in doc.Meta))
+
+    def testTimeLimitStopIsNotChecked(self):
+        """A feature the time limit for one feature's geometry stops at the check (a limit that
+        depends on the machine: ops#1493, option b) is not a result change: it is reported "not
+        checked", its saved result and its dependants' stay shown, no legacy copy is written, and
+        the next open checks it again. The model: a Body holding a Python feature that computes
+        for 0.6 s of CPU time and adds a cube of 4 (64 mm3), a mirror of the Body, and a box of its
+        own. Saved under the default limit (300 s), opened under 0.3 s."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        params = App.ParamGet(PART_PARAMS)
+        had = params.GetFloat("GeometryTimeLimit", -12345.0)
+
+        def restoreLimit():
+            if had == -12345.0:
+                params.RemFloat("GeometryTimeLimit")
+            else:
+                params.SetFloat("GeometryTimeLimit", had)
+
+        self.addCleanup(restoreLimit)
+        params.RemFloat("GeometryTimeLimit")
+        doc = App.newDocument("CompatCheckLimit")
+        body = doc.addObject("PartDesign::Body", "Body")
+        late = doc.addObject("PartDesign::FeatureAdditivePython", "Late")
+        LateBox(late)
+        body.addObject(late)
+        mirror = doc.addObject("Part::Mirroring", "Mirror")
+        mirror.Source = body
+        box = doc.addObject("Part::Box", "Box")
+        doc.recompute()
+        self.assertTrue(late.isValid(), late.getStatusString())
+        self.assertAlmostEqual(late.Shape.Volume, 64, places=6)
+        self.assertAlmostEqual(mirror.Shape.Volume, 64, places=6)
+        path = os.path.join(self.dir, "CompatCheckLimit.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+        CompatCheck.beforeRecompute = lambda d: params.SetFloat("GeometryTimeLimit", 0.3)
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        late, mirror = doc.getObject("Late"), doc.getObject("Mirror")
+        self.assertIn("GeometryTimeLimit", late.getStatusString(), "the limit stopped the feature")
+        self.assertNotEqual(report["verdict"], "differ", log)
+        self.assertNotIn("computes differently", log)
+        self.assertNotIn("valid -> invalid", log)
+        self.assertIn("Late", report.get("timeLimited", {}), report)
+        self.assertRegex(log, r"Late.* not checked: .*time limit")
+        self.assertIn("Late", report["notCompared"])
+        self.assertIn("Mirror", report["notCompared"])
+        self.assertNotIn("Box", report["notCompared"], "the rest of the file is still checked")
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        self.assertFalse(any(k.startswith("ForkCH.Upgrade.") for k in doc.Meta))
+        # The saved results stay shown, and a recompute runs them again
+        self.assertAlmostEqual(late.Shape.Volume, 64, places=6)
+        self.assertAlmostEqual(mirror.Shape.Volume, 64, places=6)
+        self.assertIn("Touched", late.State)
+        self.assertIn("Touched", mirror.State)
+        # Not "same" for the stopped feature: the next open checks it again
+        cached = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
+        if cached is not None:
+            self.assertEqual(cached["verdict"], CompatCheck.SAME_IN_PART, cached)
+            self.assertIn("Late", cached["partial"])
+
+    def testTimeLimitStopInALinkedFileIsNotChecked(self):
+        """The dependant of a time-limit stop in another file (review nc1493 1): a file whose
+        Python copy reads the Body of a file whose feature the limit stops at the open is not
+        reported different either, and no copy of the set is written. The model: the Body and
+        Python feature of testTimeLimitStopIsNotChecked in one file, a copy of the Body and a box
+        in another."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        params = App.ParamGet(PART_PARAMS)
+        had = params.GetFloat("GeometryTimeLimit", -12345.0)
+
+        def restoreLimit():
+            if had == -12345.0:
+                params.RemFloat("GeometryTimeLimit")
+            else:
+                params.SetFloat("GeometryTimeLimit", had)
+
+        self.addCleanup(restoreLimit)
+        params.RemFloat("GeometryTimeLimit")
+        part = App.newDocument("CompatCheckLimitPart")
+        body = part.addObject("PartDesign::Body", "Body")
+        late = part.addObject("PartDesign::FeatureAdditivePython", "Late")
+        LateBox(late)
+        body.addObject(late)
+        part.recompute()
+        self.assertTrue(late.isValid(), late.getStatusString())
+        partPath = os.path.join(self.dir, "CompatCheckLimitPart.FCStd")
+        part.saveAs(partPath)
+        user = App.newDocument("CompatCheckLimitUser")
+        userPath = os.path.join(self.dir, "CompatCheckLimitUser.FCStd")
+        user.saveAs(userPath)  # an XLink's owner is saved first
+        copy = user.addObject("Part::FeaturePython", "Copy")
+        XCopy(copy)
+        copy.Source = body
+        user.addObject("Part::Box", "Box")
+        user.recompute()
+        self.assertAlmostEqual(copy.Shape.Volume, 64, places=6)
+        user.save()
+        App.closeDocument(user.Name)
+        App.closeDocument(part.Name)
+        for path in (partPath, userPath):
+            _setRelease(path, App.getForkRelease() - 1)
+        CompatCheck.beforeRecompute = lambda d: params.SetFloat("GeometryTimeLimit", 0.3)
+
+        # Act
+        CompatCheck.reports.clear()
+        user = App.openDocument(userPath)
+        part = App.getDocument("CompatCheckLimitPart")
+
+        # Assert
+        self.assertIn("GeometryTimeLimit", part.getObject("Late").getStatusString())
+        self.assertIn("Late", CompatCheck.reports[part.Name]["timeLimited"])
+        for doc in (part, user):
+            report = CompatCheck.reports[doc.Name]
+            self.assertNotEqual(report["verdict"], "differ", report)
+        self.assertIn("Copy", CompatCheck.reports[user.Name]["notCompared"])
+        self.assertNotIn("Box", CompatCheck.reports[user.Name]["notCompared"])
+        self.assertFalse(os.path.exists(self._legacyFolder(userPath)))
+        self.assertAlmostEqual(user.getObject("Copy").Shape.Volume, 64, places=6)
+        self.assertIn("Touched", user.getObject("Copy").State, CompatCheck.reports[user.Name])
 
     def testInvalidBeforeDependantIsCompared(self):
         """An object saved invalid that fails again at the open is not compared, but a dependant

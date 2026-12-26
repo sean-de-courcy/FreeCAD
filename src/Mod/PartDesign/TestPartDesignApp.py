@@ -157,6 +157,7 @@ from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCAD-CH, ops#1040 K2
 from PartDesignTests.TestFilletVertexEnds import TestFilletEndsPastTheEndFace  # FreeCAD-CH, ops#898 L, P
 from PartDesignTests.TestFilletTouch import TestFilletTouch  # FreeCAD-CH, ops#1471
+from PartDesignTests.TestFilletTouch import TestTouchCutRefusal, TestTouchDeclinedRunWarns  # FreeCAD-CH, ops#1485
 from PartDesignTests.TestFilletFailureText import (  # FreeCAD-CH, ops#640 F2, ops#701
     TestFilletFailureText,
     TestMultiPartWarning,
@@ -219,6 +220,7 @@ from PartDesignTests.TestStudioSequence import TestStudioSequence  # FreeCAD-CH,
 from PartDesignTests.TestStudioSequence import TestHistoryOrder  # FreeCAD-CH, ops#632
 from PartDesignTests.TestBarPlace import TestBarPlace  # FreeCAD-CH, ops#640 rank 34
 from PartDesignTests.TestDeletePart import TestDeletePart  # FreeCAD-CH, ops#635
+from PartDesignTests.TestDeletePart import TestDeleteLockLookups  # FreeCAD-CH, ops#1303
 from PartDesignTests.TestPartEnds import TestPartEnds, TestPartEndsStudio  # FreeCAD-CH, ops#1065
 from PartDesignTests.TestPartEnds import TestPatternAfterEnd  # FreeCAD-CH, ops#1079
 from PartDesignTests.TestRegenerate import (  # FreeCAD-CH, ops#640
@@ -276,6 +278,7 @@ from PartDesignTests.TestStudioHistory import TestStudioHistory
 from PartDesignTests.TestPieces import TestPieces, TestStudioUndo
 from PartDesignTests.TestBooleanScope import TestBooleanScope
 from PartDesignTests.TestImportReferences import (
+    TestCopyMissingReference,
     TestImportPieces,
     TestImportReferences,
     TestImportedSketchOnAFace,
@@ -309,3 +312,4 @@ from PartDesignTests.Compat.TestCompatRecord import TestCompatReopenBoxGap  # op
 from PartDesignTests.Compat.TestCompatRecord import TestCompatBoxExplained  # ops#855
 from PartDesignTests.Compat.TestCompatRecord import TestCompatOrderMark  # ops#1367
 from PartDesignTests.TestBooleanSpeed import TestBooleanSpeed  # ops#1463
+from PartDesignTests.TestLoneCrossingMoved import TestLoneCrossingMoved  # ops#1497

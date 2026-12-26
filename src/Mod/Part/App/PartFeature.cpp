@@ -24,6 +24,9 @@
 
 
 #include <algorithm>
+#include <charconv>
+#include <optional>
+#include <set>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
@@ -88,6 +91,11 @@
 
 #include <App/Application.h>
 #include <App/Document.h>
+#include <App/MappedName.h>
+#include <App/MergeDocuments.h>
+#include <App/NameTable.h>
+#include <App/PropertyLinks.h>
+#include <Base/Reader.h>
 #include <App/FeaturePythonPyImp.h>
 #include <App/GeoFeature.h>
 #include <App/Link.h>
@@ -4742,3 +4750,148 @@ bool Part::checkIntersection(
         return (xp.More() == Standard_True);
     }
 }
+
+namespace Part
+{
+
+std::optional<std::string> remapNameTags(const std::string& name, const std::map<long, long>& ids, int depth)
+{
+    if (depth > 64 || name.empty()) {
+        return std::nullopt;
+    }
+    // A copy: the decoding is shared, and the recursion below decodes other strings
+    Data::DecodedMappedName decoded = Data::MappedName::getDecodedMappedName(name);
+    if (decoded.empty() || Data::MappedName::makeEncodedName(decoded) != name) {
+        return std::nullopt;
+    }
+    std::size_t first = 0;
+    for (std::size_t i = 0; i < decoded.size(); ++i) {
+        if (decoded[i].opCode == Part::OpCodes::External) {
+            first = i;
+        }
+    }
+    bool changed = false;
+    auto remapList = [&](std::vector<std::string>& names) {
+        const bool sorted = std::ranges::is_sorted(names);
+        bool listChanged = false;
+        for (auto& embedded : names) {
+            if (auto remapped = remapNameTags(embedded, ids, depth + 1)) {
+                embedded = std::move(*remapped);
+                listChanged = true;
+            }
+        }
+        if (listChanged) {
+            if (sorted) {
+                std::ranges::sort(names);
+            }
+            changed = true;
+        }
+    };
+    for (std::size_t i = first; i < decoded.size(); ++i) {
+        auto& section = decoded[i];
+        long tag = 0;
+        const auto& text = section.iterationTag;
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), tag);
+        if (error == std::errc() && end == text.data() + text.size() && tag != 0) {
+            auto it = ids.find(std::abs(tag));
+            if (it != ids.end() && it->second != std::abs(tag)) {
+                section.iterationTag = std::to_string(tag < 0 ? -it->second : it->second);
+                changed = true;
+            }
+        }
+        remapList(section.linkedNames);
+        remapList(section.connectedElements);
+    }
+    if (!changed) {
+        return std::nullopt;
+    }
+    return Data::MappedName::makeEncodedName(decoded);
+}
+
+namespace
+{
+/// Import, merge and paste (ops#1489, notes/copy-missing-ref-1489.md): a reference that was missing
+/// when it was copied arrives with the mapped name it kept, which holds the IDs of the objects
+/// that made its element. The import gave every object a new ID, so the name would never be found
+/// again. Each such name takes the IDs of the copies that came in with it (saved ID -> copy's ID,
+/// per document copied from), as a split piece's witness does (ops#920). Kept as it is: the name
+/// of a reference whose linked object did not come in from the owner's document (it keeps its
+/// IDs), and every name from a document that brought a frozen object (it keeps the file's names,
+/// and what follows it is named from them), and every name read from a saved project (Merge
+/// project: its source names no document), which keeps the file's element maps in the file's IDs:
+/// left as before ops#1489 until a merge case is measured. The fingerprint of a rewritten
+/// reference takes the same IDs. The references registered in Restore under their index; nothing has looked the
+/// name up yet (the first update is afterRestore's).
+void importMissingNames(const std::vector<App::DocumentObject*>& objs, Base::XMLReader& /*reader*/)
+{
+    std::map<std::string, std::map<long, long>> ids;  // per document copied from
+    std::set<std::string> frozen;  // the documents copied from that brought a frozen object
+    for (auto obj : objs) {
+        auto source = App::importedSource(obj);
+        if (source && source->id > 0 && !source->document.empty() && obj->isAttachedToDocument()) {
+            ids[source->document][source->id] = obj->getID();
+        }
+        if (source && obj->isFreezed()) {
+            frozen.insert(source->document);
+        }
+    }
+    for (auto obj : objs) {
+        auto source = App::importedSource(obj);
+        if (!source || source->document.empty() || !obj->isAttachedToDocument()
+            || frozen.contains(source->document)) {
+            continue;
+        }
+        const auto found = ids.find(source->document);
+        if (found == ids.end()) {
+            continue;
+        }
+        const App::PropertyLinkBase::MissingNameRemap remap =
+            [&](const App::DocumentObject* linked, const std::string& bare) -> std::optional<std::string> {
+            auto target = App::importedSource(linked);
+            if (!target || target->document != source->document) {
+                return std::nullopt;
+            }
+            // The shadow holds the name as the document does, in full or interned (~<ID>
+            // references to the name table): the rewrite reads the full form, and the name goes
+            // back in the form it came in (as a piece's witness, remapWitness())
+            auto& table = Data::NameTable::instance();
+            const std::string plain = table.toPlain(bare);
+            auto remapped = remapNameTags(plain, found->second);
+            if (!remapped) {
+                return std::nullopt;
+            }
+            return plain == bare ? *remapped : table.toInterned(*remapped);
+        };
+        const App::PropertyLinkBase::MissingIdRemap idOf = [&](const App::DocumentObject* linked, long id) {
+            auto target = App::importedSource(linked);
+            if (!target || target->document != source->document) {
+                return id;
+            }
+            const auto it = found->second.find(id);
+            return it == found->second.end() ? id : it->second;
+        };
+        std::vector<App::Property*> props;
+        obj->getPropertyList(props);
+        for (auto prop : props) {
+            if (auto link = dynamic_cast<App::PropertyLinkBase*>(prop)) {
+                link->remapMissingElementNames(remap, idOf);
+            }
+        }
+    }
+}
+}  // namespace
+
+void registerMissingNameImport()
+{
+    auto watch = [](App::Document& doc) {
+        doc.signalImportObjects.connect(&importMissingNames);
+    };
+    for (auto doc : App::GetApplication().getDocuments()) {
+        watch(*doc);
+    }
+    App::GetApplication().signalNewDocument.connect([watch](const App::Document& doc, bool) {
+        watch(const_cast<App::Document&>(doc));
+    });
+}
+
+}  // namespace Part

@@ -771,3 +771,249 @@ class TestImportedSketchOnAFace(unittest.TestCase):
             copy["Follower"].ExternalGeometry[0][1], source.getObject("Follower").ExternalGeometry[0][1]
         )
         self.assertEqual(self.externalLine(copy["Follower"]), {self.A, self.B})
+
+
+class TestCopyMissingReference(unittest.TestCase):
+    """ops#1489 (notes/copy-missing-ref-1489.md): a reference that is missing when its objects are
+    copied into another document keeps its mapped name, with the copies' IDs, so the copy recovers
+    as its source does once the element is back.
+
+    A plate 80 x 40 x 10; a Pocket of a circle r = 5 from the top, depth 4, whose floor is a plane
+    face at z = 6; a sketch on that floor (a circle r = 2) and a Pad of it, length 1. The pocket
+    cut through (length 12) has no floor: the sketch's support is missing and the sketch and its
+    Pad are in error. Copied in that state, and the pocket then set to depth 5 in the copy, the
+    floor is back 1 mm from where it was: too distant for a match by place (tier 3 takes 1 % of the
+    diagonal), so only the name finds it. Expected, as in the source: nothing in error, the
+    sketch at z = 5, the volume 32000 - 125 pi + 4 pi."""
+
+    PLATE = 80.0 * 40.0 * 10.0
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="TestCopyMissingReference")
+        self.docs = []
+
+    def tearDown(self):
+        for name in self.docs:
+            if name in App.listDocuments():
+                App.closeDocument(name)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def document(self, name, solver=True):
+        doc = App.newDocument(name)
+        self.docs.append(doc.Name)
+        doc.ReferenceSolver = solver
+        return doc
+
+    def build(self, side=False):
+        """side: a second pocket (r = 3 at x = 25, depth 2) after the first, so that the floor is
+        referenced through a later feature and its name has more than one section (the form the
+        name table interns)."""
+        doc = self.document("TestCopyMissingReferenceSource")
+        body = doc.addObject("PartDesign::Body", "Body")
+        xy = [o for o in body.Origin.OutList if o.Role == "XY_Plane"][0]
+        outline = body.newObject("Sketcher::SketchObject", "Outline")
+        outline.AttachmentSupport = [(xy, "")]
+        outline.MapMode = "FlatFace"
+        corners = [V(-40, -20, 0), V(40, -20, 0), V(40, 20, 0), V(-40, 20, 0)]
+        for i in range(4):
+            outline.addGeometry(Part.LineSegment(corners[i], corners[(i + 1) % 4]), False)
+        plate = body.newObject("PartDesign::Pad", "Plate")
+        plate.Profile = outline
+        plate.Length = 10
+        hole = body.newObject("Sketcher::SketchObject", "Hole")
+        hole.AttachmentSupport = [(xy, "")]
+        hole.MapMode = "FlatFace"
+        hole.AttachmentOffset = App.Placement(V(0, 0, 10), App.Rotation())
+        hole.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 5), False)
+        pocket = body.newObject("PartDesign::Pocket", "Pocket")
+        pocket.Profile = hole
+        pocket.Length = 4
+        body.Tip = pocket
+        last = pocket
+        if side:
+            sideHole = body.newObject("Sketcher::SketchObject", "SideHole")
+            sideHole.AttachmentSupport = [(xy, "")]
+            sideHole.MapMode = "FlatFace"
+            sideHole.AttachmentOffset = App.Placement(V(0, 0, 10), App.Rotation())
+            sideHole.addGeometry(Part.Circle(V(25, 0, 0), V(0, 0, 1), 3), False)
+            last = body.newObject("PartDesign::Pocket", "Side")
+            last.Profile = sideHole
+            last.Length = 2
+            body.Tip = last
+        doc.recompute()
+        floors = [
+            i + 1
+            for i, face in enumerate(last.Shape.Faces)
+            if face.Surface.TypeId == "Part::GeomPlane" and abs(face.CenterOfMass.z - 6) < 1e-6
+        ]
+        self.assertEqual(len(floors), 1)
+        onFloor = body.newObject("Sketcher::SketchObject", "OnFloor")
+        onFloor.AttachmentSupport = [(last, "Face%d" % floors[0])]
+        onFloor.MapMode = "FlatFace"
+        onFloor.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 2), False)
+        boss = body.newObject("PartDesign::Pad", "Boss")
+        boss.Profile = onFloor
+        boss.Length = 1
+        body.Tip = boss
+        doc.recompute()
+        self.assertEqual(inError(doc), {})
+        self.check(doc, 4, side=side)
+        return doc
+
+    def support(self, doc, name="OnFloor"):
+        """The sketch's saved support: its `sub` and its `shadow` (the mapped name), from the file."""
+        path = os.path.join(self.dir, doc.Name + "-%d.FCStd" % len(os.listdir(self.dir)))
+        doc.saveCopy(path)
+        with zipfile.ZipFile(path) as archive:
+            xml = archive.read("Document.xml").decode("utf-8", "replace")
+        found = re.search(
+            r'<Object name="%s"[^>]*>.*?<Property name="AttachmentSupport"[^>]*>(.*?)</Property>' % name,
+            xml,
+            re.S,
+        )
+        self.assertIsNotNone(found)
+        sub = re.search(r'\bsub="([^"]*)"', found.group(1))
+        shadow = re.search(r'\bshadow="([^"]*)"', found.group(1))
+        return (sub.group(1) if sub else "", shadow.group(1) if shadow else "")
+
+    def check(self, doc, depth, names=None, side=False):
+        """Nothing in error; the sketch on the floor at 10 - depth, without a warning; the designed
+        volume (less the side pocket's 9 pi x 2 where there is one)."""
+        names = names or {n: n for n in ("Body", "OnFloor")}
+        self.assertEqual(inError(doc), {})
+        sketch = doc.getObject(names["OnFloor"])
+        self.assertEqual(sketch.getStatusString(), "Valid")
+        self.assertAlmostEqual(sketch.Placement.Base.z, 10 - depth, places=6)
+        self.assertAlmostEqual(
+            doc.getObject(names["Body"]).Shape.Volume,
+            self.PLATE - math.pi * 25 * depth + math.pi * 4 - (math.pi * 18 if side else 0),
+            places=4,
+        )
+
+    def broken(self, side=False):
+        """The source with the pocket cut through: the support missing, its name kept."""
+        doc = self.build(side)
+        doc.getObject("Pocket").Length = 12
+        doc.recompute()
+        self.assertIn("OnFloor", inError(doc))
+        sub, shadow = self.support(doc)
+        self.assertTrue(sub.startswith("?Face"), sub)
+        self.assertTrue(shadow.startswith(";"), shadow)
+        return doc
+
+    def copied(self, source, solver):
+        target = self.document("TestCopyMissingReferenceCopy", solver)
+        objects = list(source.Objects)
+        copies = target.copyObject(objects, False, False)
+        names = {o.Name: c.Name for o, c in zip(objects, copies)}
+        for obj in target.Objects:
+            obj.touch()
+        target.recompute()
+        # the copy of a broken model is broken, and still knows what it is missing
+        self.assertIn(names["OnFloor"], inError(target))
+        sub, shadow = self.support(target, names["OnFloor"])
+        self.assertTrue(sub.startswith("?Face"), sub)
+        self.assertTrue(shadow.startswith(";"), shadow)
+        return target, names
+
+    def repair(self, doc, depth, pocket="Pocket"):
+        doc.getObject(pocket).Length = depth
+        doc.recompute()
+
+    def testSourceRecoversByName(self):
+        """The control: the source's own repair, at another depth."""
+        doc = self.broken()
+        self.repair(doc, 5)
+        self.check(doc, 5)
+
+    def testCopyRecoversSolverOn(self):
+        target, names = self.copied(self.broken(), True)
+        self.repair(target, 5, names["Pocket"])
+        self.check(target, 5, names)
+
+    def testCopyRecoversSolverOff(self):
+        target, names = self.copied(self.broken(), False)
+        self.repair(target, 5, names["Pocket"])
+        self.check(target, 5, names)
+
+    def testCopyRecoversSolverSwitchedOnAfter(self):
+        """The merge's order: copied and repaired with the solver off, then the solver on."""
+        target, names = self.copied(self.broken(), False)
+        self.repair(target, 4, names["Pocket"])
+        self.check(target, 4, names)
+        target.ReferenceSolver = True
+        target.recompute()
+        self.check(target, 4, names)
+
+    def stillGone(self, solver):
+        """The copy recomputed while the floor is still gone (the pocket cut deeper, through as
+        before): the reference stays missing with the name it came with, and the sketch stays
+        where it was. Nothing may bind it to another face."""
+        target, names = self.copied(self.broken(), solver)
+        held = self.support(target, names["OnFloor"])
+        placement = target.getObject(names["OnFloor"]).Placement
+        self.repair(target, 13, names["Pocket"])
+        self.assertIn(names["OnFloor"], inError(target))
+        self.assertEqual(self.support(target, names["OnFloor"]), held)
+        self.assertTrue(target.getObject(names["OnFloor"]).Placement.isSame(placement, 1e-9))
+
+    def testCopyStaysMissingWhileGoneSolverOn(self):
+        self.stillGone(True)
+
+    def testCopyStaysMissingWhileGoneSolverOff(self):
+        self.stillGone(False)
+
+    def throughALaterFeature(self, solver):
+        """The floor referenced through a later pocket: a name of several sections. The copy's
+        name is not the source's (it holds the copies' IDs) and finds the floor again."""
+        source = self.broken(side=True)
+        target, names = self.copied(source, solver)
+        self.assertNotEqual(self.support(target, names["OnFloor"])[1], self.support(source)[1])
+        self.repair(target, 5, names["Pocket"])
+        self.check(target, 5, names, side=True)
+
+    def testCopyRecoversThroughALaterFeatureSolverOn(self):
+        self.throughALaterFeature(True)
+
+    def testCopyRecoversThroughALaterFeatureSolverOff(self):
+        self.throughALaterFeature(False)
+
+    def testSuppressedFeatureInTheChainAsTheSource(self):
+        """A suppressed feature between the pocket and the sketch when the copy is made: the
+        solver judges such a reference by the fingerprint's marks, which hold object IDs. The
+        copy, repaired as its source, ends as its source does (whatever that is: the source is the
+        measure)."""
+        source = self.broken(side=True)
+        source.getObject("Side").Suppressed = True
+        source.recompute()
+        target, names = self.copied(source, True)
+        self.repair(source, 5)
+        self.repair(target, 5, names["Pocket"])
+        back = {copy: name for name, copy in names.items()}
+        self.assertEqual(sorted(back[n] for n in inError(target)), sorted(inError(source)))
+        ours, theirs = target.getObject(names["OnFloor"]), source.getObject("OnFloor")
+        self.assertEqual(ours.getStatusString(), theirs.getStatusString())
+        self.assertTrue(ours.Placement.isSame(theirs.Placement, 1e-9))
+
+    def testCopyTwiceIntoOneDocument(self):
+        """A second copy into the same document: its IDs are others again."""
+        source = self.broken()
+        target, first = self.copied(source, True)
+        objects = list(source.Objects)
+        copies = target.copyObject(objects, False, False)
+        second = {o.Name: c.Name for o, c in zip(objects, copies)}
+        for obj in copies:
+            obj.touch()
+        target.recompute()
+        self.repair(target, 5, first["Pocket"])
+        self.repair(target, 3, second["Pocket"])
+        self.assertEqual(inError(target), {})
+        self.assertAlmostEqual(target.getObject(first["OnFloor"]).Placement.Base.z, 5, places=6)
+        self.assertAlmostEqual(target.getObject(second["OnFloor"]).Placement.Base.z, 7, places=6)
+
+    def testConsumerCopiedAloneKeepsItsName(self):
+        """The sketch copied without its target, within the document: the target keeps its IDs,
+        so the name is the source's, unchanged."""
+        doc = self.broken()
+        copy = doc.copyObject(doc.getObject("OnFloor"), False, False)
+        self.assertEqual(self.support(doc, copy.Name), self.support(doc, "OnFloor"))

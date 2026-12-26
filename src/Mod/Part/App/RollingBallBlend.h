@@ -61,6 +61,9 @@ struct Report
     Outcome outcome = Outcome::NotMine;
     /// Why nothing was done, or what was refused
     std::string reason;
+    /// Why each run that was not recognised was left as OCCT built it, one per run, also where
+    /// other runs were corrected (ops#1485)
+    std::vector<std::string> declined;
     /// Corrected chains, and their blend faces
     int chains = 0;
     int faces = 0;

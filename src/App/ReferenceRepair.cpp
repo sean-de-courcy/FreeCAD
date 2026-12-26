@@ -177,13 +177,13 @@ std::vector<ReferenceRow> referenceRows(const DocumentObject* obj)
             // the status and tier its kind gives, as after the resolution.
             const char* element = Data::findElementName(slot.sub.c_str());
             const std::string& kind = slot.guess.kind;
-            row.status = kind == "tier2" || kind == "tier3"     ? "resolved"
+            row.status = kind == "tier2" || kind == "tier3" || kind == "moved" ? "resolved"
                 : kind == "continued" || kind == "expanded"     ? "expanded"
                 : kind == "index"                               ? "index"
                                                                 : "guessed";
             row.tier = kind == "tier2"                                    ? 2
                 : kind == "tier3" || kind == "nearest" || kind == "geometric" ? 3
-                : kind == "continued"                                     ? 4
+                : kind == "continued" || kind == "moved"                  ? 4
                 : kind == "expanded" || kind == "piece" || kind == "rejoin" ? 1
                                                                           : -1;
             row.oldName = slot.guess.origName;

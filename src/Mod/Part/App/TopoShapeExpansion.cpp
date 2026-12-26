@@ -325,12 +325,9 @@ void TopoShape::initCache(int reset) const
 
 Data::ElementMapPtr TopoShape::resetElementMap(Data::ElementMapPtr elementMap)
 {
-    if (_cache && elementMap != this->elementMap(false)) {
-        for (auto& info : _cache->shapeAncestryCache) {
-            info.clear();
-        }
-    }
-    else {
+    // Ancestry::clear() emptied only the unread topoShapes vector, removed for ops#1303,
+    // so a cache that is kept needs nothing here.
+    if (!(_cache && elementMap != this->elementMap(false))) {
         initCache();
     }
     if (elementMap) {
@@ -8734,6 +8731,39 @@ bool builtInvalid(BRepFilletAPI_LocalOperation& maker, const TopoDS_Shape& base)
     );
 }
 
+/// How many makeElementFillet()/makeElementChamfer() calls are open on this thread: 1 in the
+/// outermost one, more in a stage's own dress-up (ops#1485)
+thread_local int openDressUps = 0;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+
+/// Counts the dress-up it is made in as open while it lives
+struct OpenDressUp
+{
+    OpenDressUp()
+    {
+        ++openDressUps;
+    }
+    ~OpenDressUp()
+    {
+        --openDressUps;
+    }
+    OpenDressUp(const OpenDressUp&) = delete;
+    OpenDressUp& operator=(const OpenDressUp&) = delete;
+    OpenDressUp(OpenDressUp&&) = delete;
+    OpenDressUp& operator=(OpenDressUp&&) = delete;
+};
+
+/** The warning where OCCT's result, invalid as built and made valid only by the touches' cut, stands
+ * although a check refuses it and every construction refused (ops#1485 way 2): before the cut such a
+ * result was not checked, and the feature repaired it into a solid
+ */
+std::string touchCutKeptWarning(const char* what, const std::string& why, const std::string& reason)
+{
+    return std::string(what)
+        + " is OCCT's result where a hole touches its band, kept as it was built before the "
+          "touches were cut although "
+        + why + ", which may not be Onshape's; its exact construction refused: " + reason;
+}
+
 [[noreturn]] void raiseThinFaceError(const char* what, const std::string& reason)
 {
     FC_THROWM(
@@ -9047,6 +9077,7 @@ private:
         add(out.blocked, "blocked");
         add(out.thin, "thin");
         add(out.invalid, "invalid");
+        add(out.rawInvalid && !out.invalid, "rawInvalid");
         add(out.cusp, "cusp");
         add(out.turns, "turns");
         add(out.ring, "ring");
@@ -9844,6 +9875,13 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
             }
             // ops#990: the feature refused OCCT's valid result on an earlier build
             out.refused = refusedScope && !out.failed && !out.thin && !out.invalid;
+            // ops#1485 part 1: where OCCT's result was invalid and only the touches' cut made it
+            // valid, the checks above are judged on the cut result, but a flagged result keeps the
+            // tries the invalid route had before the cut (the mitre corners' scope, the wider
+            // scope, then the fuzzy tries), so that every construction such a file built still
+            // builds
+            const bool cutValid = out.rawInvalid && !out.invalid;
+            const bool asInvalid = out.invalid || cutValid;
             if ((out.failed || out.thin || out.invalid || out.cusp || out.turns || out.reflexFirst
                  || out.ring || !out.wrongWay.empty() || out.refused)
                 && !prefer) {
@@ -9852,7 +9890,7 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                 // first (it refuses before any Boolean unless the selection is closed loops of
                 // them), then the construction as below
                 std::vector<FilletFallback::MitreCorner> mitres;
-                if (out.invalid && !out.cusp && !out.turns && !out.ring
+                if (asInvalid && !out.cusp && (cutValid || !out.turns) && !out.ring
                     && FilletFallback::mitreCircleCorner(base, edges, request, &mitres)) {
                     FilletFallback::Request mitreRequest = request;
                     mitreRequest.mitreOnly = true;
@@ -9897,7 +9935,7 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                 // further, fuzzy tries under an overhang come after it, so that a result the wider
                 // scope built before still stands
                 const bool widerLater = (out.reflexFirst
-                                         || (out.invalid && !out.mitreAsked
+                                         || (asInvalid && !out.mitreAsked
                                              && request.kind == FilletFallback::Kind::Fillet))
                     && !request.widerScope;
                 const bool fuzzyBefore = request.overhangFuzzy;
@@ -9916,7 +9954,7 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                 // geometry after a round trip, so the rules of the wider scope (an arc's end plane
                 // that misses its axis, Runner #21) are asked there too. Built so, the reverse
                 // order's valid result, which stood before, still comes first
-                const bool invalidWider = out.invalid && !out.mitreAsked
+                const bool invalidWider = asInvalid && !out.mitreAsked
                     && request.kind == FilletFallback::Kind::Fillet;
                 if (!out.constructed && (out.reflexFirst || invalidWider) && !request.widerScope) {
                     const std::string firstReason = out.reason;
@@ -9935,7 +9973,9 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                     if (!out.constructed) {
                         out.reason = firstReason + " (with the wider scope: " + out.reason + ")";
                     }
-                    else if (!out.reflexFirst) {
+                    else if (!out.reflexFirst && out.invalid) {
+                        // (Not where the cut made it valid: the reverse order never took a
+                        // flagged second build, ops#1485)
                         out.widerAfterInvalid = true;
                     }
                     // ... and then the first scope with the further, fuzzy tries (ops#1053, T6).
@@ -11456,11 +11496,26 @@ void makeFilletRollingBall(
                 << report.residualBefore << " mm), and its correction refused: " << report.reason
         );
     }
-    else if (touched && report.reason.find("a contact edge split at a vertex") != std::string::npos) {
-        // A hole touching the band splits its contact edge there (cutTouches): the correction
-        // doesn't move a vertex another edge holds, so OCCT's blend stays (ops#1471). Only where
-        // the cut ran: a contact split at a T-junction with no touch declines the same way, quietly
-        // as before (review r1 2). OCCT's own split of a touch (dz < 0) stays quiet too
+    if (!touched || report.outcome == RollingBallBlend::Outcome::Refused) {
+        return;
+    }
+    // A hole touching the band splits its contact edge there (cutTouches): the correction doesn't
+    // move a vertex another edge holds, so OCCT's blend stays on that run (ops#1471). Only where the
+    // cut ran: a contact split at a T-junction with no touch declines the same way, quietly as before
+    // (review r1 2). OCCT's own split of a touch (dz < 0) stays quiet too. One warning per run so
+    // declined, also where the feature's other runs were corrected (ops#1485)
+    const char* split = "a contact edge split at a vertex";
+    bool warned = false;
+    for (const std::string& why : report.declined) {
+        if (why.find(split) != std::string::npos) {
+            FC_WARN("The fillet's blend is left as OCCT built it on one run, not corrected to a "
+                    "rolling ball: "
+                    << why);
+            warned = true;
+        }
+    }
+    if (!warned && report.outcome == RollingBallBlend::Outcome::NotMine
+        && report.reason.find(split) != std::string::npos) {
         FC_WARN("The fillet's blend is left as OCCT built it, not corrected to a rolling ball: "
                 << report.reason);
     }
@@ -11670,7 +11725,18 @@ bool roundCoveredSplit(
             const double b = curve.LastParameter();
             return std::array<gp_Pnt, 3> {curve.Value(a), curve.Value((a + b) / 2), curve.Value(b)};
         };
-        auto copyOn = [&](const TopoShape& on, const TopoDS_Edge& edge) {
+        // ops#1303 (notes/fillet-speed-033-138-1303.md, F): the edges of each shape looked on,
+        // read once, and their points measured once each, on first use: getSubShape() copied the
+        // shape and named the sub-shape for every edge, once per edge looked for. The same
+        // edges in the same order (getSubShapes() reads the same map), measured where they were
+        struct EdgesOn
+        {
+            std::vector<TopoDS_Shape> edges;
+            std::vector<std::optional<std::array<gp_Pnt, 3>>> points;
+        };
+        EdgesOn edgesOnStage;
+        EdgesOn edgesOnAlone;
+        auto copyOn = [&](const TopoShape& on, EdgesOn& read, const TopoDS_Edge& edge) {
             int index = on.findShape(edge);
             if (index > 0) {
                 return index;
@@ -11679,8 +11745,25 @@ bool roundCoveredSplit(
             const double tolerance = std::max(Precision::Confusion(), BRep_Tool::Tolerance(edge));
             int found = 0;
             const int count = on.countSubShapes(TopAbs_EDGE);
+            if (read.edges.empty()) {
+                read.edges = on.getSubShapes(TopAbs_EDGE);
+                read.points.resize(read.edges.size());
+            }
+            const bool mapped = static_cast<int>(read.edges.size()) == count;
             for (int i = 1; i <= count; ++i) {
-                const auto have = pointsOf(TopoDS::Edge(on.getSubShape(TopAbs_EDGE, i)));
+                std::array<gp_Pnt, 3> read1;
+                const std::array<gp_Pnt, 3>* slot = &read1;
+                if (mapped) {
+                    auto& kept = read.points[i - 1];
+                    if (!kept) {
+                        kept = pointsOf(TopoDS::Edge(read.edges[i - 1]));
+                    }
+                    slot = &*kept;
+                }
+                else {
+                    read1 = pointsOf(TopoDS::Edge(on.getSubShape(TopAbs_EDGE, i)));
+                }
+                const auto& have = *slot;
                 const bool same = have[1].Distance(want[1]) <= tolerance
                     && ((have[0].Distance(want[0]) <= tolerance
                          && have[2].Distance(want[2]) <= tolerance)
@@ -11693,10 +11776,13 @@ bool roundCoveredSplit(
                     found = i;
                 }
             }
+            if (found > 0) {
+                KernelBudget::stepCount("fillet.split.edgeByPoints", 1);
+            }
             return found;
         };
         for (const auto& edge : rest) {
-            const int index = copyOn(stage, TopoDS::Edge(edge.getShape()));
+            const int index = copyOn(stage, edgesOnStage, TopoDS::Edge(edge.getShape()));
             if (index <= 0) {
                 FC_LOG("fillet " << how << ": an edge of the rest is not on the first group's result");
                 return false;
@@ -11719,7 +11805,7 @@ bool roundCoveredSplit(
         // one order only, or differ (review r1, T1)
         std::vector<TopoShape> firstLater;
         for (const auto& edge : first) {
-            const int index = copyOn(alone, TopoDS::Edge(edge.getShape()));
+            const int index = copyOn(alone, edgesOnAlone, TopoDS::Edge(edge.getShape()));
             if (index <= 0) {
                 FC_LOG("fillet " << how << ": an edge of the first group is not on the rest's result");
                 return false;
@@ -12169,6 +12255,7 @@ TopoShape& TopoShape::makeElementFillet(
     if (!op) {
         op = Part::OpCodes::Fillet;
     }
+    const OpenDressUp open;
     ContractScope contract(*this, shape, edges, true, radius1, radius2, -1);
     // ops#1374: this build's map replaces the last one, and only its own mitred return leaves
     // one: a nested call's note is cleared on every other exit
@@ -12614,6 +12701,9 @@ TopoShape& TopoShape::makeElementFillet(
         // Naming it failed: OCCT, as without the preference
         outcome = buildDressUp(mkFillet, input, inputEdges, request, "The fillet", false, reflex);
     }
+    // ops#1485 way 2: OCCT's cut result kept with a warning (below); as before the cut, no later step
+    // corrects it (the mitre ask, the seam join, the rolling ball), so it stays the solid it was
+    bool keptCut = false;
     if (outcome->failed || outcome->thin || outcome->invalid || outcome->turns
         || outcome->reflexFirst || outcome->ring || !outcome->wrongWay.empty() || outcome->refused) {
         // (Where the construction refuses OCCT's refused result, OCCT's is returned: the feature's
@@ -12696,10 +12786,36 @@ TopoShape& TopoShape::makeElementFillet(
         if (outcome->thin) {
             raiseThinFaceError("The fillet", outcome->reason);
         }
-        if (!outcome->wrongWay.empty()) {
+        // ops#1485 part 2 (way 2): where OCCT's result was invalid and only the touches' cut made it
+        // valid, and every construction refused, OCCT's cut result stands with a warning instead
+        // of the flag's error: before the cut, these checks were not judged on an invalid result
+        // and such a file built a solid (MANDATE R3: a solid never becomes a failure)
+        const bool keepCut = outcome->rawInvalid && !outcome->invalid && !outcome->constructed;
+        if (keepCut && (!outcome->wrongWay.empty() || outcome->turns || outcome->reflexFirst)
+            && !outcome->ring && openDressUps > 1) {
+            // A stage's own dress-up (review fx044f3 F1): as before the cut, its result is noted
+            // invalid and the stage refuses it, never kept
+            FilletFallback::noteInvalidResult(outcome->reason);
+            keptCut = true;
+        }
+        else if (keepCut && (!outcome->wrongWay.empty() || outcome->turns || outcome->reflexFirst)
+                 && !outcome->ring) {
+            const std::string warning = touchCutKeptWarning(
+                "The fillet",
+                !outcome->wrongWay.empty() ? "as OCCT builds it " + outcome->wrongWay
+                    : outcome->turns
+                    ? std::string("its tangent chain turns from concave to convex at a vertex of 4 edges")
+                    : std::string("it has a reflex corner with a circle"),
+                outcome->reason
+            );
+            FC_WARN(warning);
+            FilletFallback::noteCornerBlend(warning);
+            keptCut = true;
+        }
+        if (!outcome->wrongWay.empty() && !keepCut) {
             raiseWrongWayError("The fillet", outcome->wrongWay, outcome->reason);
         }
-        if (outcome->turns) {
+        if (outcome->turns && !keepCut) {
             // OCCT's ends there aren't Onshape's: never returned silently (decision 150)
             FC_THROWM(
                 Base::CADKernelError,
@@ -12711,7 +12827,7 @@ TopoShape& TopoShape::makeElementFillet(
         if (outcome->ring) {
             raiseRingError("The fillet", outcome->reason);
         }
-        if (outcome->reflexFirst) {
+        if (outcome->reflexFirst && !keepCut) {
             // OCCT's rounds there are valid and not Onshape's: never returned silently (the
             // user's ruling, 2026-11-13: build like Onshape, or refuse loudly)
             FC_THROWM(
@@ -12738,7 +12854,7 @@ TopoShape& TopoShape::makeElementFillet(
     // and its result stands only where its own mitre is nearer. Anything else (it refused, its time,
     // naming it failed) leaves OCCT's result: with a warning where its time ran out
     if (!outcome->failed && !outcome->thin && !outcome->invalid && !outcome->constructed
-        && !retried && radius1 == radius2) {
+        && !retried && !keptCut && radius1 == radius2) {
         // The input's own edges: after the reverse-order retry, input is that build's copy (review
         // pr941-r1, T2)
         std::vector<TopoDS_Shape> askEdges;
@@ -12891,10 +13007,10 @@ TopoShape& TopoShape::makeElementFillet(
             blends = std::move(now);
             ofSelection = keptOfSelection;
         }
-        if (!invalid) {
+        if (!invalid && !keptCut) {
             joinFilletBlendSeams(*this, blends);
         }
-        if (radius1 == radius2 && !invalid) {
+        if (radius1 == radius2 && !invalid && !keptCut) {
             // The rolling ball first: it reads the maker's generated faces, which are those of the
             // result as OCCT built it (as the join left them)
             blends.resize(ofSelection);
@@ -12985,6 +13101,7 @@ TopoShape& TopoShape::makeElementChamfer(
     if (!op) {
         op = Part::OpCodes::Chamfer;
     }
+    const OpenDressUp open;
     ContractScope contract(
         *this,
         shape,
@@ -13428,7 +13545,22 @@ TopoShape& TopoShape::makeElementChamfer(
             if (outcome->thin) {
                 raiseThinFaceError("The chamfer", outcome->reason);
             }
-            if (!outcome->wrongWay.empty()) {
+            // ops#1485 part 2 (way 2), as the fillet's
+            const bool keepCut = outcome->rawInvalid && !outcome->invalid
+                && !outcome->constructed && !outcome->cusp && !outcome->ring;
+            if (!outcome->wrongWay.empty() && keepCut && openDressUps > 1) {
+                FilletFallback::noteInvalidResult(outcome->reason);  // a stage's: as the fillet's
+            }
+            else if (!outcome->wrongWay.empty() && keepCut) {
+                const std::string warning = touchCutKeptWarning(
+                    "The chamfer",
+                    "as OCCT builds it " + outcome->wrongWay,
+                    outcome->reason
+                );
+                FC_WARN(warning);
+                FilletFallback::noteCornerBlend(warning);
+            }
+            else if (!outcome->wrongWay.empty()) {
                 raiseWrongWayError("The chamfer", outcome->wrongWay, outcome->reason);
             }
             if (outcome->cusp) {

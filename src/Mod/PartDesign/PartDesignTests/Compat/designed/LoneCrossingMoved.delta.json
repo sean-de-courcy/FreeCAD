@@ -1,0 +1,40 @@
+{
+ "approved": "c909, 2026-12-24 (PR 805 comment)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {"case": "TestLoneCrossingMoved.testOutCrossingSlides", "integration": "broken (a twin, 1 saved, 1 now)", "here": "resolved, warned (tier 4, record `moved`)"},
+  {"case": "TestLoneCrossingMoved.testInCrossingSlides", "integration": "broken (a twin, 1 saved, 1 now)", "here": "resolved, warned (tier 4)"},
+  {"case": "TestLoneCrossingMoved.testPatternCrossingSlides", "integration": "broken (a twin, 1 saved, 1 now)", "here": "resolved, warned (tier 4), to the occurrence its name gives"},
+  {"case": "TestLoneCrossingMoved.testPatternCountChangedKeepsItsOccurrence", "integration": "unchanged", "here": "unchanged"},
+  {"case": "TestLoneCrossingMoved.testRefineOff", "integration": "broken (a twin, 1 saved, 1 now)", "here": "resolved, warned (tier 4)"},
+  {"case": "TestLoneCrossingMoved.testBarThroughPlate", "integration": "broken (a twin, 1 saved, 1 now)", "here": "resolved, warned (tier 4); the sketch solves on all its elements"},
+  {"case": "TestLoneCrossingMoved.testMirroredThroughADiscBreaks", "integration": "broken (a twin, 1 saved, 1 now)", "here": "broken, the same, with \"its sides differ\""},
+  {"case": "TestLoneCrossingMoved.testSetBackIsExactAgain", "integration": "right (broken, then exact again)", "here": "right (warned, then exact again: no record, no warning)"},
+  {"case": "TestLoneCrossingMoved.testSecondRecomputeAndSecondEdit", "integration": "broken", "here": "resolved, warned, after each edit"},
+  {"case": "TestLoneCrossingMoved.testUndoWithTheRecomputeInside", "integration": "broken, then exact at the undo", "here": "warned, then exact at the undo, warned at the redo"},
+  {"case": "TestLoneCrossingMoved.testUndoWithTheRecomputeOutside", "integration": "broken, then exact at the undo", "here": "warned, then exact at the undo"},
+  {"case": "TestLoneCrossingMoved.testSaveWarnedAndReopen", "integration": "broken", "here": "warned, the same after reopening"},
+  {"case": "TestLoneCrossingMoved.testDrawnTheOtherWayInPlace", "integration": "resolved by geometry (tier 3), warned", "here": "unchanged"},
+  {"case": "TestLoneCrossingMoved.testSlideAlongACylinderStillBreaks", "integration": "broken (a twin, 1 saved, 1 now)", "here": "broken, the same, with \"its sides differ\""},
+  {"case": "TestLoneCrossingMoved.testCrossingGoneAfterAWarnedMove", "integration": "broken throughout", "here": "warned, broken while the crossing is gone (no structural candidate), warned when back"},
+  {"case": "TestLoneCrossingMoved.testAcceptedWarningIsQuiet", "integration": "broken", "here": "warned; accepted: quiet; a further move warns again"},
+  {"case": "TestLoneCrossingMoved.testSameFaceLeftAgainFurtherOn", "integration": "broken (a twin, 1 saved, 1 now)", "here": "resolved, warned (tier 4): the accepted residual, the same edge crossing the same torus face 40 mm further on"},
+  {"case": "TestLoneCrossingMoved.testWarnedRecordOfAnInPlaceRedraw", "integration": "broken (a twin, 1 saved, 1 now)", "here": "resolved, warned; the record's original kept"},
+  {"case": "TestLoneCrossingMoved.testGoneTwinsIdsGivenToAnotherBar", "integration": "broken (a twin, 1 saved, 1 now)", "here": "resolved, warned (tier 4) to the other bar's corner: the known residual (geometry ids reassigned), never quiet"},
+  {"case": "TestLoneCrossingMoved.testGoneTwinBreaksOrIsGuessed", "integration": "unchanged", "here": "unchanged"},
+  {"case": "manual: P1's model saved broken on cmd-e135d88ed3 (link ?Vertex9, point frozen at (20, 15)), opened", "integration": "broken at open and after a recompute", "here": "resolved, warned (record `moved`) at open: the link Vertex9, the point at (20, 16)"},
+  {"case": "TestLoneCrossingMoved.testEdgeDrawnTheOtherWayAndMoved", "integration": "guessed (nearest), warned", "here": "unchanged"}
+ ],
+ "format": 1,
+ "issue": "ops#1497",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1497",
+  "objectTypes": ["Sketcher::SketchObject and any other owner of a vertex reference to a crossing (a vertex where an edge of one input goes through a face of the other), saved alone, that moved"],
+  "release": "the first release after the fix/i1497-lone-crossing-sides PR merges",
+  "text": "A reference to the vertex where an edge goes through a face (named by the side the edge goes to, `in` or `out`), saved as the only such crossing and still the only one, that moved with nothing left at its old place now resolves to the vertex its name gives, with a warning (record kind `moved`, tier 4), when the directions of its edges are the saved ones. Before, it broke (\"a twin, 1 saved, 1 now\") and its sketch was computed on the frozen vertex. A file saved while such a reference was broken resolves it when it is opened (the reference update at load, before any recompute); the sketch then solves on all its elements, so its geometry and everything after it can change, toward what was drawn. With other edge directions (the other crossing of a reversed edge, a slide along a cylinder) it still breaks; a slide along a torus that keeps the directions is kept, warned."
+ },
+ "releaseNote": "A sketch's projected vertex where an edge passes through a face now follows that vertex when an edit moves it (warned), instead of breaking; a file saved with such a broken reference is repaired when opened.",
+ "why": "ops#1497, the guarded change (choice (a), comment 8037251060): one block in Data::solveOwner's moved-hit loop (src/App/ElementSolver.cpp) keeps a crossing told apart by its role when its record's count is 1, it is alone now, nothing sits at its old place and its sides saved and now agree (sidesAgree); round 2d's stop still breaks every other case. The batch writes a record of its own kind (`moved`) and drops it when the vertex is back where it was saved (its fingerprint agreeing with the record's original). Notes: lone-role-stop-1497.md and round-trip-branch-053-1455.md sections 10-11 in the ops repo."
+}
