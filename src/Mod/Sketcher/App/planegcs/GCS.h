@@ -721,10 +721,6 @@ public:
     {
         redundancyByEquation = byEquation;
     }
-    bool getRedundancyByEquation() const
-    {
-        return redundancyByEquation;
-    }
 
     void invalidatedDiagnosis();
 

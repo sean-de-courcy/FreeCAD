@@ -169,10 +169,6 @@ public:
         redundancyByEquation = byEquation;
         GCSsys.setRedundancyByEquation(byEquation);
     }
-    bool getRedundancyByEquation() const
-    {
-        return redundancyByEquation;
-    }
 
     // Inline methods
     inline bool hasConflicts() const

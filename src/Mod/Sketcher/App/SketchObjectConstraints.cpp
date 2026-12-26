@@ -1054,6 +1054,16 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 // group, and solve again. Accepted only if every driving constraint holds to
                 // 1e-7 (one equation of a repeat stays in the solve, where least squares could
                 // absorb a disagreement); otherwise today's path, which sets the sketch up anew.
+                // The flag lives only for this block, thrown out of or not: moveGeometries and the
+                // auto-constraint trials set up without a reset.
+                struct FlagOff
+                {
+                    Sketch& sketch;
+                    ~FlagOff()
+                    {
+                        sketch.setRedundancyByEquation(false);
+                    }
+                } flagOff {solvedSketch};
                 solvedSketch.setRedundancyByEquation(true);
                 const int retryDoF = solvedSketch.setUpSketch(
                     getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
@@ -1071,9 +1081,8 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                                 continue;
                             }
                             const auto found = errors.find(static_cast<int>(i) + 1);
-                            if (found != errors.end() && !std::isnan(found->second)
-                                && !(std::abs(found->second) < 1e-7)) {
-                                accepted = false;
+                            if (found != errors.end() && !(std::abs(found->second) < 1e-7)) {
+                                accepted = false;  // NaN too
                             }
                         }
                     }
@@ -1082,9 +1091,6 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 // below set up again and hold only the fully redundant tags to the bar
                 accepted = accepted && !collapsesACurve(*this, solvedSketch)
                     && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No;
-                // the flag lives only for this retry (moveGeometries and the auto-constraint
-                // trials set up without a reset)
-                solvedSketch.setRedundancyByEquation(false);
                 if (accepted) {
                     lastDoF = retryDoF;
                     retrieveSolverDiagnostics();

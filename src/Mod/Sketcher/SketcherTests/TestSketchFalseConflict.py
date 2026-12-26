@@ -209,11 +209,11 @@ class TestSketchFalseConflict(unittest.TestCase):
     def testB2SmallRadiusChangeSolves(self):
         """The B2 edit: outer radius 32 to 32.032 (Warning, conflicting [7, 9] before the fix)."""
         sk = self._check_t3_solves(32.032)
-        # a second solve and a drag keep the solution
-        self.assertEqual(sk.solve(), 0)
-        self._check_t3(sk, 32.032)
+        # a drag right after the retry, before any other solve, keeps the solution (DoF 0); so
+        # does a second solve
         sk.moveGeometry(6, 1, V(0.1, 0.1, 0), True)
-        sk.solve()
+        self._check_t3(sk, 32.032)
+        self.assertEqual(sk.solve(), 0)
         self._check_t3(sk, 32.032)
 
     def testB2BandSolves(self):
@@ -234,9 +234,25 @@ class TestSketchFalseConflict(unittest.TestCase):
         self._check_t3_solves(32.2)
         self._check_t3_solves(32.032, rot=86.5)
 
+    def testB2RejectedRetryChangesNothing(self):
+        """The chord dimensioned twice, 1e-6 apart: DoF 0 and no conflict, but the repeat misses
+        the 1e-7 bar, so the retry runs and must be rejected. The second chord is left out with a
+        Warning, as before the fix; its report is the first diagnosis's."""
+        s0, sk = self._t3()
+        sk.addConstraint(Sketcher.Constraint("Distance", 0, 2, 1, 2, 2.0 + 1e-6))
+        self.doc.recompute()
+        self.assertIn("Warning", sk.State)
+        self.assertEqual(sk.solve(), -2)
+        self.assertEqual(sk.DoF, 0)
+        self.assertEqual(list(sk.ConflictingConstraints), [])
+        self.assertEqual(list(sk.RedundantConstraints), [13, 17, 22])
+        self.assertEqual(list(sk.PartiallyRedundantConstraints), [])
+        self._check_t3(sk, 32.0)
+
     def testB2DisagreeingRepeatRefused(self):
         """A Radius on arc 2 at the circle's radius + 1e-6 repeats the circle through the
-        two-equation Coincident and disagrees: refused as before the fix (over-constrained, every
+        two-equation Coincident and disagrees: refused by the diagnosis, as before the fix
+        (over-constrained, so the retry is never reached; every
         constraint of the sector but the two Parallels, Horizontal(5) and the chord in conflict)."""
         s0, sk = self._t3(arc_radius=32.0 + 1e-6)
         self.assertEqual(sk.solve(), -4)
