@@ -5769,7 +5769,8 @@ void System::identifyConflictingRedundantConstraints(
         return groups;
     };
 
-    std::set<Constraint*> skipped = chooseSkipped(true);
+    // FreeCAD-CH (ops#1455, B2): by equation only in SketchObject::solve's retry
+    std::set<Constraint*> skipped = chooseSkipped(!redundancyByEquation);
 
     // Augment information regarding the choice made by popularity contest
     if (debugMode == IterationLevel) {
@@ -5812,7 +5813,7 @@ void System::identifyConflictingRedundantConstraints(
                 && constr->isInternalAlignment() != Constraint::Alignment::InternalAlignment;
         });
     }
-    if (tagSkipFailed && eligibleOpen) {
+    if (tagSkipFailed && eligibleOpen && !redundancyByEquation) {
         for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
             *pdiagnoselist[k] = start[k];
         }
