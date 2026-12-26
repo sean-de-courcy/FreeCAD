@@ -165,6 +165,9 @@ int SketchObject::delGeometries(InputIt first, InputIt last, DeleteOptions optio
             }
         }
     }
+    // FreeCAD-CH (ops#1455): and the points that Trim left on it
+    const std::vector<int> trimPoints = getTrimPointsOf(sGeoIds);
+    sGeoIds.insert(sGeoIds.end(), trimPoints.begin(), trimPoints.end());
 
     std::ranges::sort(sGeoIds);
     // eliminate duplicates
@@ -948,6 +951,7 @@ std::unique_ptr<Constraint> getNewConstraintAtTrimCut(
         // Points are sufficiently far apart: use point-on-object
         newConstr->Type = Sketcher::PointOnObject;
         newConstr->SecondPos = PointPos::none;
+        SketchObject::markTrimCutTie(*newConstr);  // FreeCAD-CH (ops#1455)
     }
     return newConstr;
 }
@@ -1297,21 +1301,30 @@ void createNewConstraintsForTrim(
     }
 }
 
-// FreeCAD-CH (ops#1455 4a): a constraint on an end that Trim cuts away follows that end's first Coincident
-// partner, the rule `delConstraintOnPoint` uses when a point is deleted (notes/sketcher-trim-dimensions-1455.md).
-// Decided before anything is deleted: `retargeted` holds, per old constraint index, a clone (same tag, so its
-// name and expression bindings follow) with the removed end replaced by the survivor; those indices leave
+// FreeCAD-CH (ops#1455): rule G, "the cut-away end stays as a point" (notes/sketcher-trim-edit-1455.md).
+// What sat on an end that Trim removes goes to the first point Coincident with that end (the survivor),
+// or, where there is none, to a construction point left where the end was (Onshape's orphan). Either is
+// put on the trimmed curve's carrier, so the sketch keeps the solutions it had.
+// Decided before anything is deleted: `retargeted` holds, per old constraint index, a clone (same tag, so
+// its name and expression bindings follow) with the removed end replaced; those indices leave
 // `idsOfOldConstraints`. What cannot follow stays there, is deleted as before, and is listed in `released`.
-// Survivors that were tied only through the removed end are tied again, and the first survivor is put on the
-// trimmed curve's carrier (Onshape does both, oracle rows O1/O2); these go to `carrierTies`, which
-// `dropRedundantTies` checks.
+// New constraints (the ties between survivors, the carrier tie, converted tangencies) go to `carrierTies`,
+// which `dropRedundantTies` checks.
 namespace
 {
 struct TrimEndFollow
 {
     std::vector<std::pair<int, std::unique_ptr<Constraint>>> retargeted;
     std::vector<int> released;
+    std::unique_ptr<Part::GeomPoint> orphan;  // to be added as the next geometry
 };
+
+// Two things rule G keeps and Onshape's Trim drops (ops#1455, oracle rows T3 and T4). `false` gives
+// Onshape's behaviour.
+// A dimension between the two ends of the trimmed curve measures on to the removed corner.
+constexpr bool keepEdgeDimensionOfCutEdge = true;
+// A curve whose removed end was Coincident with the origin still passes through the origin.
+constexpr bool keepTieToOrigin = true;
 }  // namespace
 
 static void retargetDeletedEnds(
@@ -1324,9 +1337,20 @@ static void retargetDeletedEnds(
     TrimEndFollow& out
 )
 {
+    if (startDeleted == endDeleted) {
+        return;  // a cut in the middle keeps both ends; with both gone the whole curve goes
+    }
     using Pt = std::pair<int, PointPos>;
     const auto& vals = obj->Constraints.getValues();
     const auto* curve = obj->getGeometry(GeoId);
+    const PointPos ePos = startDeleted ? PointPos::start : PointPos::end;
+    const PointPos keptPos = startDeleted ? PointPos::end : PointPos::start;
+    const Pt E {GeoId, ePos};
+    const Base::Vector3d at = obj->getPoint(GeoId, ePos);
+    // a B-spline's point-on-object is bounded: it has no carrier beyond its ends
+    const bool hasCarrier = curve->is<Part::GeomLineSegment>()
+        || curve->isDerivedFrom<Part::GeomArcOfConic>();
+
     std::set<int> internalGeos;
     for (const auto* c : vals) {
         if (c->Type == InternalAlignment && c->Second == GeoId) {
@@ -1336,123 +1360,224 @@ static void retargetDeletedEnds(
     auto onTrimmed = [&](int geoId) {
         return geoId == GeoId || internalGeos.contains(geoId);
     };
-    std::map<Pt, std::vector<std::pair<Pt, int>>> adj;  // Coincident graph: neighbour, constraint index
-    for (int i = 0; i < int(vals.size()); ++i) {
-        const auto* c = vals[i];
-        if (c->Type != Coincident) {
-            continue;
+    auto isEnd = [](PointPos pos) {
+        return pos == PointPos::start || pos == PointPos::end;
+    };
+    // an end-to-end Tangent or Perpendicular makes the two ends coincident as well
+    auto joinsEnds = [&](const Constraint* c) {
+        return (c->Type == Tangent || c->Type == Perpendicular) && c->First != c->Second
+            && isEnd(c->FirstPos) && isEnd(c->SecondPos) && c->Third == GeoEnum::GeoUndef;
+    };
+    // Split's joint of two lines: `createNewConstraintsForTrim` keeps it as a collinear tie
+    auto isSplitJoint = [&](const Constraint* c) {
+        if (c->Type != Tangent || !joinsEnds(c) || !curve->is<Part::GeomLineSegment>()) {
+            return false;
         }
-        const Pt a {c->First, c->FirstPos};
-        const Pt b {c->Second, c->SecondPos};
-        adj[a].emplace_back(b, i);
-        adj[b].emplace_back(a, i);
+        const int other = c->First == GeoId ? c->Second : c->First;
+        const auto* otherGeo = other >= 0 ? obj->getGeometry(other) : nullptr;
+        return otherGeo && onSameCarrier(curve, otherGeo);
+    };
+
+    // 1. The survivors: the points joined to E, never walking through the trimmed curve or its internal
+    // geometry, that lie on E as drawn.
+    std::map<Pt, std::vector<Pt>> adj;
+    for (const auto* c : vals) {
+        if (c->Type == Coincident || joinsEnds(c)) {
+            const Pt a {c->First, c->FirstPos};
+            const Pt b {c->Second, c->SecondPos};
+            adj[a].push_back(b);
+            adj[b].push_back(a);
+        }
     }
-    std::set<int> handled;
-    for (const PointPos ePos : {PointPos::start, PointPos::end}) {
-        if ((ePos == PointPos::start && !startDeleted) || (ePos == PointPos::end && !endDeleted)) {
+    std::vector<Pt> survivors;
+    std::set<Pt> seen {E};
+    std::vector<Pt> stack {E};
+    while (!stack.empty()) {
+        const Pt p = stack.back();
+        stack.pop_back();
+        for (const Pt& q : adj[p]) {
+            if (!seen.insert(q).second || onTrimmed(q.first)) {
+                continue;
+            }
+            stack.push_back(q);
+            if ((obj->getPoint(q.first, q.second) - at).Length() < 1e-7) {
+                survivors.push_back(q);
+            }
+        }
+    }
+    const Pt origin {GeoEnum::RtPnt, PointPos::start};
+    if constexpr (!keepTieToOrigin) {
+        std::erase(survivors, origin);
+    }
+    // GeoId >= 0 first, then the axes and externals (origin first), each by (GeoId, pos)
+    std::ranges::sort(survivors, [](const Pt& a, const Pt& b) {
+        auto key = [](const Pt& p) {
+            return std::make_tuple(p.first < 0, std::abs(p.first), static_cast<int>(p.second));
+        };
+        return key(a) < key(b);
+    });
+    const bool hasSurvivor = !survivors.empty();
+    auto isSurvivor = [&](int geoId, PointPos pos) {
+        return std::ranges::find(survivors, Pt {geoId, pos}) != survivors.end();
+    };
+    // The point that takes E's place: the first survivor, or the orphan (the next geometry)
+    const bool hasTarget = hasSurvivor || hasCarrier;
+    const Pt target = hasSurvivor ? survivors.front()
+                                  : Pt {obj->getHighestCurveIndex() + 1, PointPos::start};
+    bool orphanUsed = false;
+    // An earlier cut's tie to its cutter says nothing once a later cut takes that end: alone it leaves no
+    // orphan (Onshape, oracle row T1: only the dimensioned end leaves one)
+    const bool carriesMore = std::ranges::any_of(idsOfOldConstraints, [&](int id) {
+        return vals[id]->involvesGeoIdAndPosId(GeoId, ePos) && !SketchObject::isTrimCutTie(*vals[id]);
+    });
+
+    std::vector<Constraint*> converted;  // tangencies in the form that needs no end of the curve
+    auto pointOn = [&](const Pt& p, int geoId) {
+        auto* tie = new Constraint();
+        tie->Type = PointOnObject;
+        tie->First = p.first;
+        tie->FirstPos = p.second;
+        tie->Second = geoId;
+        return tie;
+    };
+
+    // Whether moving `c` from E to the target leaves a constraint that still says something
+    auto canMove = [&](const Constraint* c) {
+        bool holdsSomething = !hasSurvivor || target.first >= 0;
+        for (size_t k = 0; k < c->getElementsSize(); ++k) {
+            const auto el = c->getElement(k);
+            if (el.GeoId == GeoEnum::GeoUndef || (el.GeoId == GeoId && el.Pos == ePos)) {
+                continue;
+            }
+            if (el.GeoId >= 0) {
+                holdsSomething = true;
+            }
+            if (!hasCarrier && onTrimmed(el.GeoId)) {
+                return false;
+            }
+            if constexpr (!keepEdgeDimensionOfCutEdge) {
+                if (el.GeoId == GeoId && el.Pos == keptPos
+                    && (c->Type == Sketcher::Distance || c->Type == Sketcher::DistanceX
+                        || c->Type == Sketcher::DistanceY)) {
+                    return false;
+                }
+            }
+            // a survivor, or the curve the target is an end of: it would measure nothing
+            if (hasSurvivor
+                && (isSurvivor(el.GeoId, el.Pos)
+                    || (el.GeoId == target.first && el.Pos == PointPos::none))) {
+                return false;
+            }
+        }
+        return holdsSomething;
+    };
+
+    // 2. What sits on E
+    for (int id : idsOfOldConstraints) {
+        const auto* c = vals[id];
+        if (!c->involvesGeoIdAndPosId(GeoId, ePos)) {
             continue;
         }
-        const Pt E {GeoId, ePos};
-        const Base::Vector3d at = obj->getPoint(GeoId, ePos);
-        // 1. E's class, never walking through the trimmed curve or its internal geometry
-        std::vector<Pt> survivors;
-        std::set<Pt> seen {E};
-        std::vector<Pt> stack {E};
-        while (!stack.empty()) {
-            const Pt p = stack.back();
-            stack.pop_back();
-            for (const auto& [q, ci] : adj[p]) {
-                if (seen.contains(q)) {
-                    continue;
-                }
-                seen.insert(q);
-                if (onTrimmed(q.first)) {
-                    continue;
-                }
-                stack.push_back(q);
-                if ((obj->getPoint(q.first, q.second) - at).Length() < 1e-7) {
-                    survivors.push_back(q);
-                }
-            }
+        if (!hasSurvivor && !carriesMore) {
+            continue;  // deleted with the end, as any cut's tie: nothing the user made is lost
         }
-        // GeoId >= 0 first, then the axes and externals (origin first), each by (GeoId, pos)
-        std::ranges::sort(survivors, [](const Pt& a, const Pt& b) {
-            auto key = [](const Pt& p) {
-                return std::make_tuple(p.first < 0, std::abs(p.first), static_cast<int>(p.second));
-            };
-            return key(a) < key(b);
-        });
-        // 2./3. constraints at E: follow S0, or released
-        bool followed = false;
-        for (int id : idsOfOldConstraints) {
-            const auto* c = vals[id];
-            if (handled.contains(id) || !c->involvesGeoIdAndPosId(GeoId, ePos)
-                || c->involvesGeoIdAndPosId(GeoId, PointPos::none) || c->Type == Coincident) {
-                continue;
-            }
-            // an Angle at E is carried to a piece by `createNewConstraintsForTrim` (it never reaches
-            // its `continue`), and released there if it can't be: not this path's to report
-            if (c->Type == Sketcher::Angle) {
-                continue;
-            }
-            const bool endToEnd = c->First != c->Second && c->FirstPos != PointPos::none
-                && c->FirstPos != PointPos::mid && c->SecondPos != PointPos::none
-                && c->SecondPos != PointPos::mid;
-            if (c->Type == Tangent && endToEnd && curve->is<Part::GeomLineSegment>()) {
-                // Split's joint of two lines: `createNewConstraintsForTrim` keeps it as a carrier tie
-                const int other = c->First == GeoId ? c->Second : c->First;
-                const auto* otherGeo = other >= 0 ? obj->getGeometry(other) : nullptr;
-                if (otherGeo && onSameCarrier(curve, otherGeo)) {
-                    continue;
-                }
-            }
-            handled.insert(id);
-            const bool follows = c->Type == Sketcher::Distance || c->Type == Sketcher::DistanceX || c->Type == Sketcher::DistanceY
-                || c->Type == Sketcher::PointOnObject || c->Type == Sketcher::Pierce || c->Type == Sketcher::Midpoint;
-            bool ok = follows && !survivors.empty();
-            std::unique_ptr<Constraint> nc;
-            if (ok) {
-                const Pt& s0 = survivors.front();
-                for (size_t k = 0; k < c->getElementsSize(); ++k) {
-                    const auto el = c->getElement(k);
-                    if (el.GeoId == GeoEnum::GeoUndef || (el.GeoId == GeoId && el.Pos == ePos)) {
-                        continue;
-                    }
-                    // the other reference is on the trimmed curve (an edge dimension), is a survivor
-                    // (S0 or one the hub ties to it: zero by construction), or is the curve S0 belongs
-                    // to: it would measure nothing
-                    const bool isSurvivor = std::ranges::find(survivors, Pt {el.GeoId, el.Pos})
-                        != survivors.end();
-                    if (onTrimmed(el.GeoId) || isSurvivor
-                        || (el.GeoId == s0.first && el.Pos == PointPos::none)) {
-                        ok = false;
-                    }
-                }
-            }
-            if (ok) {
-                nc.reset(c->clone());
-                nc->substituteIndexAndPos(GeoId, ePos, survivors.front().first, survivors.front().second);
-                bool holdsSomething = false;
-                for (size_t k = 0; k < nc->getElementsSize(); ++k) {
-                    const auto el = nc->getElement(k);
-                    if (el.GeoId != GeoEnum::GeoUndef && el.GeoId >= 0) {
-                        holdsSomething = true;
-                    }
-                }
-                ok = holdsSomething;
-            }
-            if (ok) {
-                out.retargeted.emplace_back(id, std::move(nc));
-                followed = true;
+        auto moveInPlace = [&] {
+            std::unique_ptr<Constraint> nc(c->clone());
+            nc->substituteIndexAndPos(GeoId, ePos, target.first, target.second);
+            SketchObject::clearTrimMark(*nc);
+            out.retargeted.emplace_back(id, std::move(nc));
+            orphanUsed = !hasSurvivor;
+        };
+        const bool viaE = (c->Type == Sketcher::Angle || c->Type == Tangent || c->Type == Perpendicular)
+            && c->Third == GeoId && c->ThirdPos == ePos && c->FirstPos == PointPos::none
+            && c->SecondPos == PointPos::none;
+        if (viaE) {
+            if (hasCarrier) {
+                moveInPlace();
             }
             else {
                 out.released.push_back(id);
             }
-        }
-        if (survivors.empty()) {
             continue;
         }
-        // 4. hub: survivors tied only through E are tied to S0 again
+        if (c->involvesGeoIdAndPosId(GeoId, PointPos::none) || c->Type == Sketcher::Angle
+            || isSplitJoint(c)) {
+            // an Angle's position on a line is only the line's sense: `createNewConstraintsForTrim`
+            // carries it to the piece, and reports it if it can't
+            continue;
+        }
+        switch (c->Type) {
+            case Coincident: {
+                const Pt other = Pt {c->First, c->FirstPos} == E ? Pt {c->Second, c->SecondPos}
+                                                                 : Pt {c->First, c->FirstPos};
+                const bool droppedOrigin = !keepTieToOrigin && other == origin;
+                if (!hasSurvivor && hasTarget && !droppedOrigin && !onTrimmed(other.first)) {
+                    moveInPlace();  // the partner isn't where E is drawn: the orphan stands in for E
+                }
+                break;
+            }
+            case Tangent:
+            case Perpendicular: {
+                const Pt other = Pt {c->First, c->FirstPos} == E ? Pt {c->Second, c->SecondPos}
+                                                                 : Pt {c->First, c->FirstPos};
+                const bool endToEnd = joinsEnds(c) && isSurvivor(other.first, other.second);
+                const bool endToCurve = other.second == PointPos::none
+                    && c->Third == GeoEnum::GeoUndef && other.first != GeoEnum::GeoUndef;
+                const auto* otherGeo = obj->getGeometry(other.first);
+                const bool isSpline = otherGeo && otherGeo->is<Part::GeomBSplineCurve>();
+                const bool isKnot = otherGeo && otherGeo->is<Part::GeomPoint>();
+                if (!hasCarrier || !(endToEnd || endToCurve)
+                    || (endToEnd && (isSpline || isKnot) && c->Type != Tangent)) {
+                    out.released.push_back(id);
+                    break;
+                }
+                if (endToEnd && (isSpline || isKnot)) {
+                    // a B-spline's end or knot has no via-point form of its own: end to curve
+                    auto* tangent = c->copy();
+                    tangent->First = other.first;
+                    tangent->FirstPos = other.second;
+                    tangent->Second = GeoId;
+                    tangent->SecondPos = PointPos::none;
+                    converted.push_back(tangent);
+                    break;
+                }
+                // The same two curves in the same order, so the stored angle keeps its meaning
+                auto* via = c->copy();
+                via->FirstPos = PointPos::none;
+                via->SecondPos = PointPos::none;
+                via->Third = endToEnd ? other.first : target.first;
+                via->ThirdPos = endToEnd ? other.second : target.second;
+                if (endToCurve) {
+                    orphanUsed = !hasSurvivor;
+                    if (target.first != other.first) {
+                        carrierTies.push_back(pointOn(target, other.first));
+                    }
+                }
+                converted.push_back(via);
+                break;
+            }
+            case Sketcher::Distance:
+            case Sketcher::DistanceX:
+            case Sketcher::DistanceY:
+            case Sketcher::PointOnObject:
+            case Sketcher::Pierce:
+            case Sketcher::Midpoint:
+            case Sketcher::Horizontal:
+            case Sketcher::Vertical:
+            case Sketcher::Symmetric:
+                if (hasTarget && canMove(c)) {
+                    moveInPlace();
+                    break;
+                }
+                [[fallthrough]];
+            default:
+                out.released.push_back(id);
+                break;
+        }
+    }
+
+    // 3. Survivors joined only through E are tied to the first one again
+    if (hasSurvivor) {
         std::map<Pt, Pt> parent;
         std::function<Pt(Pt)> root = [&](Pt p) {
             auto it = parent.find(p);
@@ -1462,8 +1587,7 @@ static void retargetDeletedEnds(
             return it->second = root(it->second);
         };
         for (const auto* c : vals) {
-            if (c->Type != Coincident || c->involvesGeoIdAndPosId(GeoId, PointPos::start)
-                || c->involvesGeoIdAndPosId(GeoId, PointPos::end) || onTrimmed(c->First)
+            if (!(c->Type == Coincident || joinsEnds(c)) || onTrimmed(c->First)
                 || onTrimmed(c->Second)) {
                 continue;
             }
@@ -1473,35 +1597,35 @@ static void retargetDeletedEnds(
                 parent[ra] = rb;
             }
         }
-        const Pt& s0 = survivors.front();
-        std::set<Pt> tiedRoots {root(s0)};
+        std::set<Pt> tiedRoots {root(target)};
         for (const Pt& sk : survivors) {
-            if (sk.first < 0 && s0.first < 0) {
+            if (sk.first < 0 && target.first < 0) {
                 continue;  // two fixed points: nothing to tie
             }
             if (tiedRoots.insert(root(sk)).second) {
                 auto* tie = new Constraint();
                 tie->Type = Coincident;
-                tie->First = s0.first;
-                tie->FirstPos = s0.second;
+                tie->First = target.first;
+                tie->FirstPos = target.second;
                 tie->Second = sk.first;
                 tie->SecondPos = sk.second;
                 carrierTies.push_back(tie);
             }
         }
-        // 4b. S0 stays on the trimmed curve's carrier, as it was through E (a B-spline's point-on-object is
-        // bounded, so not there). Only when something at E followed S0: a joint with nothing on it ties
-        // nothing (reviews r1/r2, TestSketchTrimSplit's *TiesNothing tests).
-        if (followed
-            && (curve->is<Part::GeomLineSegment>() || curve->isDerivedFrom<Part::GeomArcOfConic>())) {
-            auto* tie = new Constraint();
-            tie->Type = PointOnObject;
-            tie->First = s0.first;
-            tie->FirstPos = s0.second;
-            tie->Second = GeoId;
-            carrierTies.push_back(tie);
-        }
     }
+    // 4. The point stays on the trimmed curve's carrier, as it was through E, with or without anything
+    // else on it (Onshape, oracle row T7)
+    if (hasCarrier && (hasSurvivor || orphanUsed)) {
+        auto* tie = pointOn(target, GeoId);
+        if (!hasSurvivor) {
+            SketchObject::markTrimPointTie(*tie);
+            out.orphan = std::make_unique<Part::GeomPoint>(at);
+        }
+        carrierTies.push_back(tie);
+    }
+    // last, so that `dropRedundantTies` tries them first: two arcs of one circle are tangent already
+    carrierTies.insert(carrierTies.end(), converted.begin(), converted.end());
+
     std::erase_if(idsOfOldConstraints, [&out](int i) {
         return std::ranges::any_of(out.retargeted, [i](const auto& r) { return r.first == i; });
     });
@@ -1618,15 +1742,23 @@ int SketchObject::trim(int GeoId, const Base::Vector3d& point, bool includeSketc
                 && ((involvesStart && keepStart) || (involvesEnd && keepEnd));
         });
     }
-    std::erase_if(idsOfOldConstraints, [&GeoId, &allConstraints](const auto& i) {
-        return (allConstraints[i]->involvesGeoIdAndPosId(GeoId, PointPos::mid));
+    std::erase_if(idsOfOldConstraints, [&](const auto& i) {
+        const auto* constr = allConstraints[i];
+        // FreeCAD-CH (ops#1455): one between the centre and a removed end is that end's: it must not
+        // stay on the new end
+        const bool onRemovedEnd = !isOriginalCurveClosed
+            && ((cuttingGeoIds[0] == GeoEnum::GeoUndef
+                 && constr->involvesGeoIdAndPosId(GeoId, PointPos::start))
+                || (cuttingGeoIds[1] == GeoEnum::GeoUndef
+                    && constr->involvesGeoIdAndPosId(GeoId, PointPos::end)));
+        return constr->involvesGeoIdAndPosId(GeoId, PointPos::mid) && !onRemovedEnd;
     });
 
     // FreeCAD-CH (ops#656): the two pieces of a line are tied collinear below.
     const bool piecesTied = newIds.size() > 1 && geoAsCurve->is<Part::GeomLineSegment>();
     std::vector<Constraint*> carrierTies;
     std::vector<int> released;
-    // FreeCAD-CH (ops#1455 4a): constraints on a cut-away end follow its first Coincident partner.
+    // FreeCAD-CH (ops#1455): what sits on a cut-away end stays on a point (rule G).
     TrimEndFollow endFollow;
     if (!isOriginalCurveClosed) {
         retargetDeletedEnds(
@@ -1683,6 +1815,9 @@ int SketchObject::trim(int GeoId, const Base::Vector3d& point, bool includeSketc
 
     // FreeCAD-CH (ops#1455 4a): the followed constraints change in place while the indices are the
     // pre-deletion ones (clones keep their tags, so names and expression bindings follow them).
+    if (endFollow.orphan) {
+        addGeometry(std::move(endFollow.orphan), /*construction=*/true);
+    }
     if (!endFollow.retargeted.empty()) {
         Base::StateLocker lock(managedoperation, true);  // no solver setup on this intermediate state
         std::vector<Constraint*> vals(allConstraints.begin(), allConstraints.end());
@@ -2260,6 +2395,18 @@ int SketchObject::join(
         false,
         true
     );
+
+    // FreeCAD-CH (ops#1455): the joined B-spline has no carrier beyond its ends for Trim's points
+    if (const std::vector<int> trimPoints = getTrimPointsOf({geoId1, geoId2}); !trimPoints.empty()) {
+        delGeometriesExclusiveList(trimPoints, DeleteOption::NoSolve);
+        const auto shift = [&trimPoints](int geoId) {
+            return geoId - static_cast<int>(std::ranges::count_if(trimPoints, [geoId](int point) {
+                       return point < geoId;
+                   }));
+        };
+        geoId1 = shift(geoId1);
+        geoId2 = shift(geoId2);
+    }
 
     // int newGeoId = addGeometry(newSpline);
     std::vector<Part::Geometry*> newGeos {newSpline};

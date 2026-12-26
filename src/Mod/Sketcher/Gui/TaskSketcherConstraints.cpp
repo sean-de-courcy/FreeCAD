@@ -1351,7 +1351,9 @@ void TaskSketcherConstraints::onDeleteAllConstraints()
     const Sketcher::SketchObject* sketch = sketchView->getSketchObject();
     sketchView->getDocument()->openCommand(QT_TRANSLATE_NOOP("Command", "Delete all constraints"));
     try {
+        const std::set<long> usedTrimPoints = sketch->getUsedTrimPointIds();
         Gui::cmdAppObjectArgs(sketch, "deleteAllConstraints()");
+        SketcherGui::deleteLooseTrimPoints(sketch, usedTrimPoints);
         deleteUnusedHelpers(sketch);
         sketchView->getDocument()->commitCommand();
     }
@@ -1370,7 +1372,9 @@ void TaskSketcherConstraints::onDeleteConstraints(const QList<int>& ids)
     const std::string idList = fmt::format("[{}]", fmt::join(ids, ", "));
     sketchView->getDocument()->openCommand(QT_TRANSLATE_NOOP("Command", "Delete constraints"));
     try {
+        const std::set<long> usedTrimPoints = sketch->getUsedTrimPointIds();
         Gui::cmdAppObjectArgs(sketch, "delConstraints(%s)", idList.c_str());
+        SketcherGui::deleteLooseTrimPoints(sketch, usedTrimPoints);
         deleteUnusedHelpers(sketch);
         sketchView->getDocument()->commitCommand();
     }
