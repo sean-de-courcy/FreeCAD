@@ -152,7 +152,13 @@ from PartDesignTests.TestFillet import TestFilletSplitEdge  # FreeCAD-CH, ops#14
 from PartDesignTests.TestFillet import TestFilletToldApartPieces  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFillet import TestFilletOverAnEarlierRound  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFilletPropagation import TestFilletPropagation  # FreeCAD-CH, ops#655
-from PartDesignTests.TestFilletContractRoutes import TestFilletContractRoutes, TestFilletContractReport  # FreeCAD-CH, ops#1303
+from PartDesignTests.TestFilletContractRoutes import (  # FreeCAD-CH, ops#1303
+    TestFilletContractRoutes,
+    TestFilletContractReport,
+    TestFilletContractEnforced,
+    TestFilletContractOlderBlend,
+    TestFilletContractValidReuse,
+)
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD-CH, ops#1040
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCAD-CH, ops#1040 K2
 from PartDesignTests.TestFilletVertexEnds import TestFilletEndsPastTheEndFace  # FreeCAD-CH, ops#898 L, P
