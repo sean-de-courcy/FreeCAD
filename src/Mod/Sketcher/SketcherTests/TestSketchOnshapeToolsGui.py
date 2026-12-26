@@ -1117,6 +1117,10 @@ class TestSketchTrimOrphanGui(SketchSplitTestCase):
 
     def test_deleting_the_dimension_deletes_the_point(self):
         self.trim_the_end()
+        # Esc ends the tool, whose gate takes no constraint
+        self.key_click(self.view.graphicsView().viewport(), QtCore.Qt.Key_Escape)
+        self.flush_gui(200)
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit(), "Esc left the sketch")
         FreeCADGui.Selection.clearSelection()
         FreeCADGui.Selection.addSelection(self.sketch, f"Constraint{self.index() + 1}")
         FreeCADGui.runCommand("Std_Delete")
@@ -1124,6 +1128,19 @@ class TestSketchTrimOrphanGui(SketchSplitTestCase):
         self.assertIsNone(self.index())
         self.assertEqual(self.points(), [])
         self.assertTrue(self.has_line(V(0, 5, 0), V(6, 5, 0)), f"{self.sketch.Geometry}")
+
+    def test_deleting_the_constraints_in_the_panel_deletes_the_point(self):
+        """The panel's Delete of all the constraints it lists; the sketch is solved without the point."""
+        from PySide6 import QtWidgets
+
+        self.trim_the_end()
+        panel = FreeCADGui.getMainWindow().findChild(QtWidgets.QListWidget, "listWidgetConstraints")
+        self.assertIsNotNone(panel)
+        self.assertTrue(QtCore.QMetaObject.invokeMethod(panel, "deleteFilterItems", QtCore.Qt.DirectConnection))
+        self.flush_gui(200)
+        self.assertEqual(self.sketch.ConstraintCount, 0)
+        self.assertEqual(self.points(), [])
+        self.assertEqual(self.sketch.DoF, 8)  # two free lines
 
 
 class TestSketchTrimPointsGui(SketchSplitTestCase):

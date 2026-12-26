@@ -1425,10 +1425,24 @@ static void retargetDeletedEnds(
     const Pt target = hasSurvivor ? survivors.front()
                                   : Pt {obj->getHighestCurveIndex() + 1, PointPos::start};
     bool orphanUsed = false;
+    auto isViaE = [&](const Constraint* c) {
+        return (c->Type == Sketcher::Angle || c->Type == Tangent || c->Type == Perpendicular)
+            && c->Third == GeoId && c->ThirdPos == ePos && c->FirstPos == PointPos::none
+            && c->SecondPos == PointPos::none;
+    };
+    // an Angle's position on a line is only the line's sense: `createNewConstraintsForTrim` carries
+    // it to the piece, and reports it if it can't
+    auto staysOnCurve = [&](const Constraint* c) {
+        return !isViaE(c)
+            && (c->involvesGeoIdAndPosId(GeoId, PointPos::none) || c->Type == Sketcher::Angle
+                || isSplitJoint(c));
+    };
     // An earlier cut's tie to its cutter says nothing once a later cut takes that end: alone it leaves no
     // orphan (Onshape, oracle row T1: only the dimensioned end leaves one)
     const bool carriesMore = std::ranges::any_of(idsOfOldConstraints, [&](int id) {
-        return vals[id]->involvesGeoIdAndPosId(GeoId, ePos) && !SketchObject::isTrimCutTie(*vals[id]);
+        const auto* c = vals[id];
+        return c->involvesGeoIdAndPosId(GeoId, ePos) && !SketchObject::isTrimCutTie(*c)
+            && !staysOnCurve(c);
     });
 
     std::vector<Constraint*> converted;  // tangencies in the form that needs no end of the curve
@@ -1488,22 +1502,13 @@ static void retargetDeletedEnds(
             out.retargeted.emplace_back(id, std::move(nc));
             orphanUsed = !hasSurvivor;
         };
-        const bool viaE = (c->Type == Sketcher::Angle || c->Type == Tangent || c->Type == Perpendicular)
-            && c->Third == GeoId && c->ThirdPos == ePos && c->FirstPos == PointPos::none
-            && c->SecondPos == PointPos::none;
-        if (viaE) {
+        if (isViaE(c)) {
             if (hasCarrier) {
                 moveInPlace();
             }
-            else {
-                out.released.push_back(id);
-            }
-            continue;
+            continue;  // on a B-spline `createNewConstraintsForTrim` handles and reports it
         }
-        if (c->involvesGeoIdAndPosId(GeoId, PointPos::none) || c->Type == Sketcher::Angle
-            || isSplitJoint(c)) {
-            // an Angle's position on a line is only the line's sense: `createNewConstraintsForTrim`
-            // carries it to the piece, and reports it if it can't
+        if (staysOnCurve(c)) {
             continue;
         }
         switch (c->Type) {
@@ -1648,6 +1653,18 @@ int SketchObject::trim(int GeoId, const Base::Vector3d& point, bool includeSketc
     bool isOriginalCurveConstruction = GeometryFacade::getConstruction(geoAsCurve);
     bool isOriginalCurveClosed = isClosedCurve(geoAsCurve);
 
+    // FreeCAD-CH (ops#1455): the points that earlier trims left on the curve go with it. Not in
+    // delGeometry, whose callers count on it taking one index away.
+    auto deleteWhole = [this, GeoId] {
+        int curve = GeoId;
+        if (const std::vector<int> points = getTrimPointsOf({GeoId}); !points.empty()) {
+            delGeometriesExclusiveList(points, DeleteOption::NoSolve);
+            curve -= static_cast<int>(
+                std::ranges::count_if(points, [GeoId](int point) { return point < GeoId; }));
+        }
+        delGeometry(curve, DeleteOption::IncludeInternalGeometry);
+    };
+
     //******************* Step A => Detection of intersection - Common to all Geometries
     //****************************************//
     // GeoIds intersecting the curve around `point`
@@ -1676,7 +1693,7 @@ int SketchObject::trim(int GeoId, const Base::Vector3d& point, bool includeSketc
             cutPoints[1]
         )) {
         // If no suitable trim points are found, then trim defaults to deleting the geometry
-        delGeometry(GeoId, DeleteOption::IncludeInternalGeometry);
+        deleteWhole();
         return 0;
     }
 
@@ -1696,7 +1713,7 @@ int SketchObject::trim(int GeoId, const Base::Vector3d& point, bool includeSketc
 
     switch (paramsOfNewGeos.size()) {
         case 0: {
-            delGeometry(GeoId, DeleteOption::IncludeInternalGeometry);
+            deleteWhole();
             return 0;
         }
         case 1: {

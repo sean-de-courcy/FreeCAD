@@ -241,13 +241,6 @@ int SketchObject::delGeometry(int GeoId, DeleteOptions options)
         return -1;
     }
 
-    // FreeCAD-CH (ops#1455): the points that Trim left on the curve go with it
-    if (const std::vector<int> trimPoints = getTrimPointsOf({GeoId}); !trimPoints.empty()) {
-        delGeometriesExclusiveList(trimPoints, DeleteOption::NoSolve);
-        GeoId -= static_cast<int>(
-            std::ranges::count_if(trimPoints, [GeoId](int point) { return point < GeoId; }));
-    }
-
     if (options.testFlag(DeleteOption::IncludeInternalGeometry) && hasInternalGeometry(getGeometry(GeoId))) {
         // Only for supported types
         this->deleteUnusedInternalGeometry(GeoId, true);

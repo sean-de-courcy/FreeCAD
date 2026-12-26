@@ -1155,6 +1155,6 @@ void SketcherGui::deleteLooseTrimPoints(const Sketcher::SketchObject* obj, const
         list += (list.empty() ? "" : ",") + std::to_string(point);
     }
     if (!list.empty()) {
-        Gui::cmdAppObjectArgs(obj, "delGeometries([%s], True)", list.c_str());
+        Gui::cmdAppObjectArgs(obj, "delGeometries([%s])", list.c_str());
     }
 }
