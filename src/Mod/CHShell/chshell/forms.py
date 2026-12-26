@@ -130,12 +130,16 @@ class gate(Item):
     `check`: the name of the dialog's own check box (the dialog gives it its meaning; the rows
     below simply follow it), or a literal `"=Draft"` for a check box the form adds. An added
     check box needs `field` (the name of the field that carries the option) and `off` (the value
-    that means the option is off): see the module text for what ticking and unticking do."""
+    that means the option is off): see the module text for what ticking and unticking do.
+    `also`: names of fields the "off" value overwrites as a side effect (a direction's vector,
+    rewritten when the normal is chosen): an untick keeps their values with the field's, and
+    the next tick puts them back after it."""
 
     kind = "gate"
 
-    def __init__(self, check, *items, field="", off=0, name=""):
+    def __init__(self, check, *items, field="", off=0, name="", also=()):
         self.check, self.items, self.field, self.off, self.name = check, items, field, off, name
+        self.also = tuple(also)
 
 
 class more(Item):
@@ -211,11 +215,14 @@ def set_value(widget, value):
             widget.click()
         return
     if isinstance(widget, QtWidgets.QComboBox):
+        if not 0 <= int(value) < widget.count():
+            return False  # an entry gone since (the list was refilled): nothing is chosen
         if widget.currentIndex() != int(value):
             widget.setCurrentIndex(int(value))
-            if widget.currentIndex() == int(value):  # a handler may have refused the entry
-                widget.activated.emit(int(value))
-                widget.textActivated.emit(widget.currentText())
+            if widget.currentIndex() != int(value):
+                return False  # a handler refused the entry
+            widget.activated.emit(int(value))
+            widget.textActivated.emit(widget.currentText())
         return
     if widget.property("rawValue") is not None:
         widget.setProperty("rawValue", float(value))
@@ -420,6 +427,8 @@ class _Gate:
         self.form, self.item, self.check, self.group = form, item, check, group
         self.field, self.added = field, added
         self.held = None
+        self.held_also = []  # (field, value) of the gate's `also` fields at the untick
+        self.held_text = None  # a combo's entry text at the untick: the same index may name another entry later
         self.seen = None  # the field's value at the last poll
 
     def ticked(self):
@@ -435,6 +444,8 @@ class _Gate:
         value = value_of(self.field)
         if self.seen is not None and not _same(value, self.seen):
             self.check.setChecked(not _same(value, self.item.off))
+            # the user (or an undo) set it since: what an untick kept is no longer theirs
+            self.held, self.held_also = None, []
         self.seen = value
 
     def apply(self):
@@ -1000,8 +1011,18 @@ class Form:
         if g.field is None or not util.alive(g.field):
             return
         if on:
-            if g.held is not None and not _same(g.held, g.item.off):
-                set_value(g.field, g.held)
+            same_entry = not isinstance(g.field, QtWidgets.QComboBox) or g.field.itemText(int(g.held or 0)) == g.held_text
+            if (
+                g.held is not None
+                and not _same(g.held, g.item.off)
+                and same_entry
+                and set_value(g.field, g.held) is not False
+            ):
+                for w, value in g.held_also:
+                    if util.alive(w) and not _same(value_of(w), value):
+                        set_value(w, value)
+            g.held, g.held_also = None, []  # put back once: a later tick finds what is there then
+            g.seen = value_of(g.field)  # the gate's own write, not one from outside
             self.refresh()
             g.field.setFocus()
             try:
@@ -1010,8 +1031,12 @@ class Form:
                 pass
         else:
             g.held = value_of(g.field)
+            if isinstance(g.field, QtWidgets.QComboBox):
+                g.held_text = g.field.itemText(int(g.held))
+            g.held_also = [(w, value_of(w)) for w in (self.find(n) for n in g.item.also) if w is not None]
             if not _same(g.held, g.item.off):
                 set_value(g.field, g.item.off)
+            g.seen = value_of(g.field)  # the gate's own write, not one from outside
             self.refresh()
 
     def _build_more(self, item, group):
@@ -1358,6 +1383,35 @@ def _headers(panel):
         break
     out.sort(key=lambda t: t[0])
     return out
+
+
+GENERIC_TITLES = ("Form", "Dialog", "Widget", "MainWindow")  # Designer's defaults: no title
+
+
+def inner_title(panel):
+    """For a dialog no header names (a Python form without a title): the first window title one
+    of its first box's widgets carries (the `.ui` the form loaded, "Joint"), Designer's defaults
+    skipped; "" for none. Kept on the box: the card asks four times a second."""
+    for area in util.descendants(panel, QtWidgets.QScrollArea):
+        column = area.widget()
+        if column is None:
+            return ""
+        boxes = util.descendants(column, QtWidgets.QWidget, direct=True)
+        if not boxes:
+            return ""
+        box = min(boxes, key=lambda w: w.y())
+        kept = box.property("chshellInnerTitle")
+        if kept is not None:
+            return kept
+        title = ""
+        for w in [box] + util.descendants(box, QtWidgets.QWidget):
+            text = w.windowTitle().replace("&", "").strip()
+            if text and text not in GENERIC_TITLES:
+                title = text
+                break
+        box.setProperty("chshellInnerTitle", title)
+        return title
+    return ""
 
 
 def tidy(panel):
