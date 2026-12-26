@@ -31,7 +31,7 @@ REFUSAL = "an input holds the shape read from the file (designed)"
 RUNS = {}  # object name -> runs since the last reset
 ORDER = []  # object names in the order they ran since the last reset (tests 20, 23)
 FROM_FILE = {}  # (document name, object name) -> its Shape as the open read it
-ABORT = set()  # names whose next run raises a user abort (test 15)
+ABORT = set()  # names whose next run raises FreeCADAbort (test 15)
 BROKEN = set()  # names whose every run fails, of its own (test 26)
 
 
@@ -659,8 +659,10 @@ class TestFileInputRetry(unittest.TestCase):
     # -- 15. an abort between the refusal and the second run ---------------------------------
 
     def testAbortBetween(self):
-        """15. A's retry run is stopped by a user abort (in a pass, and alone): the pass ends and
-        Follower is left in error with its text (the held refusal is booked).
+        """15. A's retry run raises FreeCADAbort (in a pass, and alone). From Python that is an
+        ordinary failure of A, not the end of the pass: B and Follower are stopped, each naming
+        its input, and the held refusal is gone. The abort that does end the pass (Esc) is
+        FeatureFillet.cpp's abortBetweenRefusalAndRetry.
         Red on integration: A never runs (no retry), so the abort never happens."""
         path = self._chain()
         for alone in (False, True):
@@ -673,7 +675,11 @@ class TestFileInputRetry(unittest.TestCase):
                 f.touch()
                 doc.recompute()
             self.assertEqual(RUNS.get("A"), 1, f"alone={alone}: A's retry run did not happen")
-            self.assertRefused(f)
+            self.assertIn("stopped by the test", doc.getObject("A").getStatusString())
+            self.assertIn("'A'", doc.getObject("B").getStatusString())
+            self.assertFalse(f.isValid())
+            self.assertIn("'B'", f.getStatusString())
+            self.assertNotIn(ASK_TEXT, f.getStatusString())
             App.closeDocument(doc.Name)
 
     # -- 16. an edited input runs before the refusal: no retry in that call ------------------
