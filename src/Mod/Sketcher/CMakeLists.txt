@@ -42,6 +42,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchTrimDimensions.py
     SketcherTests/TestSketchTrimOrphan.py
+    SketcherTests/TestSketchFilletCornerPoint.py
     SketcherTests/TestSketchPierce.py
     SketcherTests/TestSketchExtend.py
     SketcherTests/TestSketchPattern.py
