@@ -124,6 +124,7 @@
 #include <ShapeFix_Shell.hxx>
 #include <ShapeFix_ShapeTolerance.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
+#include <Message_ProgressScope.hxx>
 #include <NCollection_DataMap.hxx>
 #include <NCollection_Map.hxx>
 #include <Standard_Failure.hxx>
@@ -233,6 +234,28 @@ struct BooleanRefusal: Refusal
 [[noreturn]] void refuseBoolean(const std::string& reason)
 {
     throw BooleanRefusal {{reason}};
+}
+
+/// The run's cancel was read (CancelScope, ops#1496): derived from nothing the constructions catch,
+/// so that it ends the work; the run throws its own error for the stop
+struct Stopped
+{};
+
+/// The scope CancelScope opened on this thread's work, else null
+thread_local Message_ProgressScope* cancelScope = nullptr;
+
+/// A step of the work's scope for one call that reads its cancel (an empty range without a scope)
+Message_ProgressRange cancelStep()
+{
+    return cancelScope ? cancelScope->Next() : Message_ProgressRange();
+}
+
+/// Throws Stopped once the work's run has been cancelled
+void stopIfCancelled()
+{
+    if (cancelScope && cancelScope->UserBreak()) {
+        throw Stopped {};
+    }
 }
 
 /// The kind of an edge's curve, for a refusal's text
@@ -23046,18 +23069,217 @@ struct NoOverhang
 /// builds with one of the two and never with neither, to the same result; 3e-4 adds none, 1e-3
 /// builds none
 constexpr std::array<double, 2> overhangFuzzies {1e-5, 1e-4};
+/// The fuzzy values of a cut of a piece by its round built again where its exact split missed
+/// part of its section (ops#1254): no larger, so that the result stays within the tolerances a
+/// fuzzy try leaves today
+constexpr std::array<double, 2> removalFuzzies {1e-6, 1e-5};
+
+/// ops#1471 F081 lens: the angle below which an edge ending at a plane only grazes it (the slight
+/// band of the run-on, fork PR 786). An arc whose end lies a bulge of 1e-6 to 1e-4 past a wall it
+/// should be tangent to crosses the wall at 1e-3 to 6e-3 rad and rises a radius out of it further
+/// along: the wall is no face the edge ends against
+constexpr double grazingAngle = 1e-2;
+
+/// The unit tangent of \a edge at its end \a vertex, pointing along the edge away from the vertex;
+/// false where the curve has no defined tangent there
+bool tangentAway(const TopoDS_Edge& edge, const TopoDS_Vertex& vertex, gp_Vec& tangent)
+{
+    BRepAdaptor_Curve curve(edge);
+    const double u = BRep_Tool::Parameter(vertex, edge);
+    gp_Pnt point;
+    gp_Vec d1;
+    curve.D1(u, point, d1);
+    if (d1.Magnitude() <= linearTolerance) {
+        return false;
+    }
+    tangent = d1.Normalized();
+    if (std::abs(u - curve.LastParameter()) < std::abs(u - curve.FirstParameter())) {
+        tangent.Reverse();
+    }
+    return true;
+}
+
+/// Whether an edge leaving a plane of outward normal \a outward along \a tangent only grazes it
+bool grazes(const gp_Dir& outward, const gp_Vec& tangent)
+{
+    return std::abs(gp_Vec(outward).Dot(tangent)) < std::sin(grazingAngle);
+}
+
+/** ops#1471 F081 lens: the rolling ball's own tool for a round on a circle edge between a plane
+ * square to its axis and the coaxial cylinder of its radius, where OCCT's round on the piece is
+ * not usable (its end vertex's tolerance grew, so the cap merged into the face over it gets a
+ * trim that does not match its wire). The tool is the spandrel the ball sweeps: the profile
+ * between the edge's corner, the two tangent points a radius from it and the ball's arc, revolved
+ * about the axis, common the piece; the one solid of the common at the edge. \a common keeps the
+ * common's history, \a blends gets the revolution's toroidal face. Refuses where the edge is no
+ * such edge, is not convex, the torus degenerates, or the common gives no one valid solid there
+ */
+TopoDS_Shape spandrelTool(
+    const TopoDS_Shape& piece,
+    const TopoDS_Edge& edge,
+    const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces,
+    double radius,
+    BRepAlgoAPI_Common& common,
+    TopTools_ListOfShape& blends
+)
+{
+    BRepAdaptor_Curve curve(edge);
+    if (curve.GetType() != GeomAbs_Circle) {
+        refuse("the ball's own round under an overhang is for a circle edge, and this edge is none");
+    }
+    const gp_Circ circle = curve.Circle();
+    const double circleRadius = circle.Radius();
+    const gp_Pnt centre = circle.Location();
+    const gp_Dir axis = circle.Axis().Direction();
+    const auto& around = edgeFaces.FindFromKey(edge);
+    TopoDS_Face planeFace;
+    TopoDS_Face cylinderFace;
+    for (const auto& shape : around) {
+        BRepAdaptor_Surface surface(TopoDS::Face(shape), Standard_False);
+        if (surface.GetType() == GeomAbs_Plane
+            && surface.Plane().Axis().Direction().IsParallel(axis, angularTolerance)) {
+            planeFace = TopoDS::Face(shape);
+        }
+        else if (
+            surface.GetType() == GeomAbs_Cylinder
+            && surface.Cylinder().Axis().Direction().IsParallel(axis, angularTolerance)
+            && gp_Lin(surface.Cylinder().Axis()).Distance(centre) < linearTolerance
+            && std::abs(surface.Cylinder().Radius() - circleRadius) < linearTolerance
+        ) {
+            cylinderFace = TopoDS::Face(shape);
+        }
+    }
+    if (around.Extent() != 2 || planeFace.IsNull() || cylinderFace.IsNull()) {
+        refuse(
+            "the ball's own round under an overhang is for a circle edge between a plane square "
+            "to its axis and the cylinder of its radius, and this edge's faces are not those two"
+        );
+    }
+    const gp_Pnt middle = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+    const gp_Vec radial = gp_Vec(centre, middle).Normalized();
+    const gp_Vec planeOut(outwardNormal(planeFace, middle));
+    const gp_Vec cylinderOut(outwardNormal(cylinderFace, middle));
+    // +1 where the material lies outside the cylinder (a hole's rim), -1 inside (a boss's)
+    const double side = cylinderOut.Dot(radial) < 0 ? 1.0 : -1.0;
+    if (side < 0 && circleRadius - radius < radius) {
+        refuse("the ball's own round under an overhang: its torus would cross its own axis");
+    }
+    // Convex: of the four quadrants around the edge only the one behind both faces is material
+    BRepClass3d_SolidClassifier classifier(piece);
+    int inside = 0;
+    bool behindBoth = false;
+    for (const double a : {-1.0, 1.0}) {
+        for (const double b : {-1.0, 1.0}) {
+            classifier.Perform(
+                middle.Translated(planeOut * (a * radius / 2) + cylinderOut * (b * radius / 2)),
+                1e-7
+            );
+            if (classifier.State() == TopAbs_IN) {
+                ++inside;
+                behindBoth = behindBoth || (a < 0 && b < 0);
+            }
+        }
+    }
+    if (inside != 1 || !behindBoth) {
+        refuse("the ball's own round under an overhang is for a convex edge, and this one is not");
+    }
+    // The profile in the half-plane of the axis opposite the edge's middle: the revolution's seam
+    // there, away from the edge, so that its torus is one face in the result
+    const gp_Vec intoFromPlane = -planeOut;
+    const gp_Vec away = -radial;
+    const gp_Vec intoFromCylinder = away * side;
+    const gp_Pnt corner = centre.Translated(away * circleRadius);
+    const gp_Pnt onPlane = corner.Translated(intoFromCylinder * radius);
+    const gp_Pnt onCylinder = corner.Translated(intoFromPlane * radius);
+    const gp_Pnt ball = corner.Translated(intoFromCylinder * radius + intoFromPlane * radius);
+    const gp_Pnt arcMiddle = ball.Translated(
+        (intoFromCylinder + intoFromPlane) * (-radius / std::sqrt(2.0))
+    );
+    const TopoDS_Edge first = BRepBuilderAPI_MakeEdge(corner, onPlane);
+    const TopoDS_Edge arc = BRepBuilderAPI_MakeEdge(
+        GC_MakeArcOfCircle(onPlane, arcMiddle, onCylinder).Value()
+    );
+    const TopoDS_Edge last = BRepBuilderAPI_MakeEdge(onCylinder, corner);
+    const TopoDS_Face profile = BRepBuilderAPI_MakeFace(
+        BRepBuilderAPI_MakeWire(first, arc, last).Wire()
+    );
+    BRepPrimAPI_MakeRevol revolution(profile, gp_Ax1(centre, axis));
+    revolution.Build();
+    if (!revolution.IsDone()) {
+        refuse("the ball's own round under an overhang: revolving its profile failed");
+    }
+    TopTools_ListOfShape arguments;
+    arguments.Append(piece);
+    TopTools_ListOfShape tools;
+    tools.Append(revolution.Shape());
+    common.SetArguments(arguments);
+    common.SetTools(tools);
+    common.SetNonDestructive(Standard_True);
+    common.SetRunParallel(Standard_False);
+    common.Build();
+    if (!common.IsDone() || common.HasErrors()) {
+        refuseBoolean("the ball's own round under an overhang: its common with the piece failed");
+    }
+    // The solid at the edge (where the ring passes through the piece elsewhere, not that part)
+    const gp_Pnt probe = middle.Translated(
+        radial * (side * radius / 10) + intoFromPlane * (radius / 10)
+    );
+    TopoDS_Shape held;
+    int holding = 0;
+    for (TopExp_Explorer it(common.Shape(), TopAbs_SOLID); it.More(); it.Next()) {
+        BRepClass3d_SolidClassifier in(it.Current(), probe, 1e-7);
+        if (in.State() == TopAbs_IN) {
+            held = it.Current();
+            ++holding;
+        }
+    }
+    if (holding != 1 || !BRepCheck_Analyzer(held).IsValid()) {
+        refuseBoolean("the ball's own round under an overhang gives no one valid solid at its edge");
+    }
+    for (const auto& face : revolution.Generated(arc)) {
+        blends.Append(face);
+    }
+    return held;
+}
+
+/// What constructUnderOverhangWith() takes as what the round removes: OCCT's round's cut, or the
+/// ball's own spandrel (ops#1471 F081 lens)
+enum class RemovalTool
+{
+    OcctRound,
+    Spandrel
+};
 
 /// constructUnderOverhang() with its Booleans at the given fuzzy value (0: none). \a copyRound: the
-/// piece is cut by a topology copy of OCCT's round, so that the two operands share no edge (ops#1245)
+/// piece is cut by a topology copy of OCCT's round, so that the two operands share no edge
+/// (ops#1245).
+/// \a leftOut: null, the solids of a cut of the piece that hold material of the round refuse as
+/// before; else they are left out where the rest balances, and it is set to whether any was (ops#1254)
+/// \a retried: null, no retry of what the round removes; else set to whether it was cut again with
+/// a fuzzy value (ops#1254, FGH)
+/// \a toolOf: RemovalTool::Spandrel (ops#1471 F081 lens): the tool is the ball's own spandrel
+/// (spandrelTool()), checked against OCCT's round's, in place of OCCT's round. A type of its own,
+/// so that no pointer or bool passed by position can ask for it
 TopoDS_Shape constructUnderOverhangWith(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
     const Request& request,
     ShapeMapper& mapper,
     double fuzzy,
-    bool copyRound = false
+    bool copyRound = false,
+    bool* leftOut = nullptr,
+    bool* retried = nullptr,
+    RemovalTool toolOf = RemovalTool::OcctRound
 )
 {
+    stopIfCancelled();
+    const bool spandrel = toolOf == RemovalTool::Spandrel;
+    if (leftOut) {
+        *leftOut = false;
+    }
+    if (retried) {
+        *retried = false;
+    }
     if (request.kind != Kind::Fillet || request.size1 <= 0
         || std::abs(request.size1 - request.size2) > linearTolerance || edges.empty()
         || countSolids(baseShape) != 1) {
@@ -23116,6 +23338,7 @@ TopoDS_Shape constructUnderOverhangWith(
     struct Group
     {
         std::vector<TopoDS_Shape> selected;
+        int memberCount = 0;  // the edges OCCT rounds in it (contour edges too)
         std::vector<gp_Pnt> samples;
         std::vector<Overhang> overhangs;
         // What its round removes, and where the tool's faces come from
@@ -23139,6 +23362,7 @@ TopoDS_Shape constructUnderOverhangWith(
                 continue;
             }
             members.Add(chain(i));
+            ++group.memberCount;
             for (const auto& face : edgeFaces.FindFromKey(chain(i))) {
                 ownFaces.Add(face);
             }
@@ -23161,22 +23385,55 @@ TopoDS_Shape constructUnderOverhangWith(
         }
         // The planar faces at the group's vertices, not next to its edges, that face them:
         // every sample in front of the face, and the edges a radius or more out from it
+        int grazedSkipped = 0;
         for (int i = 1; i <= members.Extent(); ++i) {
             for (TopExp_Explorer it(members(i), TopAbs_VERTEX); it.More(); it.Next()) {
                 const auto* faces = vertexFaces.Seek(it.Current());
                 if (!faces) {
                     continue;
                 }
-                const gp_Pnt point = BRep_Tool::Pnt(TopoDS::Vertex(it.Current()));
+                const TopoDS_Vertex& vertex = TopoDS::Vertex(it.Current());
+                const gp_Pnt vertexPoint = BRep_Tool::Pnt(vertex);
+                // ops#1471 F081 lens: at a chain's end (one of its edges at the vertex), the
+                // edge's tangent there, for the planes it only grazes
+                TopoDS_Edge endEdge;
+                int edgesHere = 0;
+                if (const auto* around = vertexEdges.Seek(vertex)) {
+                    TopTools_MapOfShape seen;
+                    for (const auto& other : *around) {
+                        if (members.Contains(other) && seen.Add(other)) {
+                            endEdge = TopoDS::Edge(other);
+                            ++edgesHere;
+                        }
+                    }
+                }
+                gp_Vec tangent;
+                const bool chainEnd = edgesHere == 1 && tangentAway(endEdge, vertex, tangent);
+                struct Passing
+                {
+                    gp_Pnt point;
+                    gp_Dir outward;
+                    bool grazed;
+                };
+                std::vector<Passing> passing;
                 for (const auto& shape : *faces) {
                     if (ownFaces.Contains(shape)) {
                         continue;
                     }
                     const TopoDS_Face& face = TopoDS::Face(shape);
-                    if (BRepAdaptor_Surface(face, Standard_False).GetType() != GeomAbs_Plane) {
+                    BRepAdaptor_Surface surface(face, Standard_False);
+                    if (surface.GetType() != GeomAbs_Plane) {
                         continue;
                     }
-                    const gp_Dir outward = outwardNormal(face, point);
+                    const gp_Dir outward = outwardNormal(face, vertexPoint);
+                    // ops#1471 F081 lens: the overhang's plane is the face's own, through the
+                    // vertex's point moved onto it (a vertex merged within a tolerance of 5e-4
+                    // lies off the plane by that much, and the piece would be cut behind it)
+                    const gp_Pln plane = surface.Plane();
+                    const gp_Vec normal(plane.Axis().Direction());
+                    const gp_Pnt point = vertexPoint.Translated(
+                        normal * -gp_Vec(plane.Location(), vertexPoint).Dot(normal)
+                    );
                     double most = 0.0;
                     bool behind = false;
                     for (const auto& sample : group.samples) {
@@ -23190,31 +23447,51 @@ TopoDS_Shape constructUnderOverhangWith(
                     if (behind || most < radius) {
                         continue;
                     }
-                    bool known = std::any_of(
+                    passing.push_back({point, outward, chainEnd && grazes(outward, tangent)});
+                }
+                // A plane the chain's end only grazes is no face it ends against: skipped, but
+                // only where another plane at the vertex is one (else the set stands as it was,
+                // so that no group loses its every overhang)
+                const bool another = std::any_of(passing.begin(), passing.end(), [](const Passing& p) {
+                    return !p.grazed;
+                });
+                for (const auto& candidate : passing) {
+                    if (candidate.grazed && another) {
+                        ++grazedSkipped;
+                        continue;
+                    }
+                    const bool known = std::any_of(
                         group.overhangs.begin(),
                         group.overhangs.end(),
                         [&](const Overhang& o) {
-                            return o.outward.Dot(outward) > 1 - angularTolerance
-                                && std::abs(gp_Vec(o.point, point).Dot(gp_Vec(outward)))
-                                    < linearTolerance;
+                            return o.outward.Dot(candidate.outward) > 1 - angularTolerance
+                                && std::abs(
+                                       gp_Vec(o.point, candidate.point).Dot(gp_Vec(candidate.outward))
+                                   )
+                                < linearTolerance;
                         }
                     );
                     if (!known) {
-                        group.overhangs.push_back({point, outward});
+                        group.overhangs.push_back({candidate.point, candidate.outward});
                     }
                 }
             }
         }
+        FC_LOG(
+            "under an overhang: " << group.overhangs.size() << " overhang plane(s), a grazed plane "
+                                  << grazedSkipped << " time(s) skipped"
+        );
         allOverhang = allOverhang && !group.overhangs.empty();
         groups.push_back(std::move(group));
     }
     if (groups.empty() || !allOverhang) {
         throw NoOverhang {};
     }
-    auto boolean = [fuzzy](BRepAlgoAPI_BooleanOperation& operation,
-                           const TopoDS_Shape& argument,
-                           const TopoDS_Shape& tool,
-                           const char* failure) {
+    auto booleanAt = [](BRepAlgoAPI_BooleanOperation& operation,
+                        const TopoDS_Shape& argument,
+                        const TopoDS_Shape& tool,
+                        const char* failure,
+                        double fuzzy) {
         TopTools_ListOfShape arguments;
         arguments.Append(argument);
         TopTools_ListOfShape tools;
@@ -23226,12 +23503,21 @@ TopoDS_Shape constructUnderOverhangWith(
         if (fuzzy > 0) {
             operation.SetFuzzyValue(fuzzy);
         }
-        operation.Build();
+        operation.Build(cancelStep());
         if (!operation.IsDone() || operation.HasErrors()) {
+            // A Boolean stopped by the cancel fails: the stop, never a refusal the ladder tries again
+            stopIfCancelled();
             refuseBoolean(failure);
         }
         return operation.Shape();
     };
+    auto boolean = [&booleanAt, fuzzy](BRepAlgoAPI_BooleanOperation& operation,
+                                       const TopoDS_Shape& argument,
+                                       const TopoDS_Shape& tool,
+                                       const char* failure) {
+        return booleanAt(operation, argument, tool, failure, fuzzy);
+    };
+    double baseFuzzy = fuzzy;  // raised by a retried cut of a piece (ops#1254)
     double toolVolume = 0.0;
     TopoDS_Compound allTools;
     BRep_Builder builder;
@@ -23336,9 +23622,16 @@ TopoDS_Shape constructUnderOverhangWith(
                     }
                 }
             }
-            const RollingBallBlend::Report ball = RollingBallBlend::correct(rounded, faces, radius);
+            // (The spandrel's tool is the ball's own: no correction, whose refusal would block it)
+            const RollingBallBlend::Report ball = spandrel
+                ? RollingBallBlend::Report {}
+                : RollingBallBlend::correct(rounded, faces, radius);
             if (ball.outcome == RollingBallBlend::Outcome::Refused) {
-                refuse("a round's blend is not the surface of a rolling ball and its correction refused: " + ball.reason);
+                refuse(
+                    "a round's blend is not the surface of a rolling ball and its correction "
+                    "refused: "
+                    + ball.reason
+                );
             }
             if (ball.outcome == RollingBallBlend::Outcome::Corrected) {
                 rounded = ball.shape;
@@ -23365,13 +23658,13 @@ TopoDS_Shape constructUnderOverhangWith(
             copyRound ? roundCopy.Shape() : rounded,
             "finding what a round under an overhang removes failed"
         );
-        const Stage removed(removal.History(), group.tool);
+        Handle(BRepTools_History) removalHistory;  // a retried cut's (ops#1254)
         if (countSolids(group.tool) < 1 || !BRepCheck_Analyzer(group.tool).IsValid()) {
             refuseBoolean("a round under an overhang removes no valid solid");
         }
         // Adaptively: the tool is a sliver between free-form faces, and OCCT's default
         // integration of it is off by more than a percent (16.863 for 16.665 on the designed case)
-        const double volume = MassProperties::volume(group.tool, true);
+        double volume = MassProperties::volume(group.tool, true);
         if (volume <= 0) {
             refuseBoolean("a round under an overhang removes no valid solid");
         }
@@ -23379,10 +23672,107 @@ TopoDS_Shape constructUnderOverhangWith(
         // edge in the group) would lose the addition, so the piece's volumes must balance
         const double before = MassProperties::volume(solid, true);
         const double after = MassProperties::volume(rounded, true);
-        if (std::abs(before - after - volume) > 1e-2 * volume + 1e-6 * std::abs(before)) {
-            refuse("a round under an overhang adds material (a concave edge)");
+        const auto balances = [&](double removes) {
+            return std::abs(before - after - removes) <= 1e-2 * removes + 1e-6 * std::abs(before);
+        };
+        if (!balances(volume)) {
+            // ops#1254: a cut of more than one solid, some of which hold material the round
+            // keeps, is no addition but the Boolean misclassifying near-coincident faces (the
+            // ops#1053 sign: the tool comes out with most of the piece in it). What the round
+            // removes never lies inside the round: where asked, those solids go and the rest
+            // must balance. A tool of one solid, one with none to leave out, or a rest that
+            // doesn't balance refuses as before
+            if (leftOut && countSolids(group.tool) > 1) {
+                int dropped = 0;
+                const TopoDS_Shape kept = outsideRound(group.tool, rounded, &dropped);
+                const double keptVolume = dropped > 0 && countSolids(kept) > 0
+                    ? MassProperties::volume(kept, true)
+                    : 0.0;
+                if (keptVolume > 0 && balances(keptVolume)) {
+                    FC_LOG("under an overhang: " << dropped
+                                                 << " solids of what the round removes held "
+                                                    "material the round keeps and are left out");
+                    group.tool = kept;
+                    volume = keptVolume;
+                    *leftOut = true;
+                }
+            }
+            // ops#1254 (FGH): a cut whose exact split missed part of its section by last bits
+            // (the region to remove never separated: the piece whole and a sliver) has nothing
+            // to leave out. Where asked, and only where this refused, the cut alone is built
+            // again with a fuzzy value a little above the tolerances (the piece's other Booleans
+            // stay exact); then the cut of the base takes the same value. Not under the wider
+            // scope: there the try sampling more points of the run-off check (ops#1139), which
+            // came after this refusal before, is asked first
+            if (!balances(volume) && leftOut && retried && fuzzy == 0.0 && !request.widerScope) {
+                double used = 0.0;
+                Handle(BRepTools_History) history;
+                const TopoDS_Shape again = retriedCut(
+                    solid,
+                    copyRound ? roundCopy.Shape() : rounded,
+                    {removalFuzzies.begin(), removalFuzzies.end()},
+                    [&](const TopoDS_Shape& shape) {
+                        return balances(MassProperties::volume(shape, true));
+                    },
+                    &used,
+                    &history
+                );
+                if (!again.IsNull()) {
+                    FC_LOG("under an overhang: what the round removes cut again with a fuzzy "
+                           "value of "
+                           << used);
+                    group.tool = again;
+                    volume = MassProperties::volume(again, true);
+                    removalHistory = history;
+                    baseFuzzy = std::max(baseFuzzy, used);
+                    *leftOut = true;
+                    *retried = true;
+                }
+                else {
+                    FC_LOG("under an overhang: what the round removes, cut again with fuzzy "
+                           "values up to "
+                           << removalFuzzies.back() << ", is not one valid solid that balances");
+                }
+            }
+            if (!balances(volume)) {
+                refuse("a round under an overhang adds material (a concave edge)");
+            }
         }
+        Stage removed(removalHistory ? removalHistory : removal.History(), group.tool);
         toolVolume += volume;
+        // ops#1471 F081 lens: the ball's own spandrel as the tool (spandrelTool()), for one edge
+        // alone, where its region is OCCT's tool's (within 1e-3 of its volume)
+        std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> spandrelBlends;
+        if (spandrel) {
+            if (group.memberCount != 1 || group.selected.size() != 1) {
+                refuse("the ball's own round under an overhang is for one edge alone");
+            }
+            BRepAlgoAPI_Common common;
+            TopTools_ListOfShape tori;
+            const TopoDS_Shape held = spandrelTool(
+                solid,
+                TopoDS::Edge(group.selected.front()),
+                edgeFaces,
+                radius,
+                common,
+                tori
+            );
+            const double spandrelVolume = MassProperties::volume(held, true);
+            if (std::abs(spandrelVolume - volume) > 1e-3 * volume) {
+                refuse(
+                    "the ball's own round under an overhang removes " + describe(spandrelVolume)
+                    + " where OCCT's round removes " + describe(volume)
+                );
+            }
+            toolVolume += spandrelVolume - volume;
+            group.tool = held;
+            removed = Stage(common.History(), held);
+            for (const auto& torus : tori) {
+                for (const auto& face : removed.images(torus)) {
+                    spandrelBlends.emplace_back(group.selected.front(), face);
+                }
+            }
+        }
         Bnd_Box toolBounds;
         BRepBndLib::AddOptimal(group.tool, toolBounds, Standard_False, Standard_False);
         const gp_Pnt toolLow = toolBounds.CornerMin();
@@ -23397,7 +23787,11 @@ TopoDS_Shape constructUnderOverhangWith(
                 group.ofPiece.Add(image);
             }
         }
+        group.blends = spandrelBlends;
         for (const auto& pair : inPiece) {
+            if (spandrel) {
+                break;  // (the blends are the spandrel's torus)
+            }
             for (const auto& blend : maker.Generated(pair.second)) {
                 TopoDS_Shape now = blend;
                 for (const auto& corrected : asBall) {
@@ -23416,12 +23810,28 @@ TopoDS_Shape constructUnderOverhangWith(
     }
     // The whole base less the tools
     BRepAlgoAPI_Cut whole;
-    TopoDS_Shape shape = boolean(
+    TopoDS_Shape shape = booleanAt(
         whole,
         baseShape,
         allTools,
-        "cutting a round under an overhang from the base failed"
+        "cutting a round under an overhang from the base failed",
+        baseFuzzy
     );
+    if (baseFuzzy > fuzzy && countSolids(shape) > 1) {
+        // ops#1254: a tool cut again with a fuzzy value lies on the base's faces within it, and
+        // the cut can keep the tool's own region as a solid of its own. What the base keeps
+        // never lies inside a tool: such solids go where one solid is left (the checks below
+        // judge it)
+        int dropped = 0;
+        const TopoDS_Shape kept = outsideRound(shape, allTools, &dropped);
+        if (dropped > 0 && countSolids(kept) == 1) {
+            FC_LOG("under an overhang: " << dropped
+                                         << " solids of the cut base lay inside a round's tool "
+                                            "and are left out");
+            TopExp_Explorer it(kept, TopAbs_SOLID);
+            shape = it.Current();
+        }
+    }
     std::vector<Stage> stages;
     stages.emplace_back(whole.History(), shape);
     // The tools' faces on their pieces' own faces: of those only the caps in the overhangs' planes
@@ -23449,6 +23859,35 @@ TopoDS_Shape constructUnderOverhangWith(
         ShapeUpgrade_UnifySameDomain unify(shape, false, true, false);
         unify.KeepShapes(keep);
         unify.Build();
+        // ops#1471 F081 lens: the merge must keep the merged faces' area. Where a vertex of the
+        // round's end has a grown tolerance (3.8e-3 at an arc's end on the overhang's plane), the
+        // merged face's trim does not match its own wire, 7.5e-3 too much area
+        double areaBefore = 0.0;
+        double areaAfter = 0.0;
+        TopTools_IndexedMapOfShape merged;
+        for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
+            const auto& images = unify.History()->Modified(it.Current());
+            if (images.IsEmpty()) {
+                continue;
+            }
+            GProp_GProps props;
+            BRepGProp::SurfaceProperties(it.Current(), props);
+            areaBefore += props.Mass();
+            for (const auto& image : images) {
+                merged.Add(image);
+            }
+        }
+        for (int i = 1; i <= merged.Extent(); ++i) {
+            GProp_GProps props;
+            BRepGProp::SurfaceProperties(merged(i), props);
+            areaAfter += props.Mass();
+        }
+        if (std::abs(areaAfter - areaBefore) > 1e-6 * areaBefore + 1e-9) {
+            refuseBoolean(
+                "merging a round's cap into the face over it changed the face's area by "
+                + describe(areaAfter - areaBefore)
+            );
+        }
         shape = unify.Shape();
         stages.emplace_back(unify.History(), shape);
     }
@@ -23458,6 +23897,23 @@ TopoDS_Shape constructUnderOverhangWith(
     }
     if (!BRepCheck_Analyzer(shape).IsValid()) {
         refuseBoolean("the result is not valid");
+    }
+    // ops#1496: a try whose cut made vertices of tolerance 0.4 to 0.9 mm built a valid solid of the
+    // right volume on which the next Boolean fails silently (the recess check's cut gave back most
+    // of the part). Clean results have the maker's 1e-4; the bound lets the base's own tolerances
+    // through, so a coarse base's are never refused here
+    double largest = 0.0;
+    for (auto type : {TopAbs_EDGE, TopAbs_VERTEX}) {
+        for (TopExp_Explorer it(shape, type); it.More(); it.Next()) {
+            largest = std::max(
+                largest,
+                type == TopAbs_EDGE ? BRep_Tool::Tolerance(TopoDS::Edge(it.Current()))
+                                    : BRep_Tool::Tolerance(TopoDS::Vertex(it.Current()))
+            );
+        }
+    }
+    if (largest > std::max(1e-2, 10 * largestTolerance(baseShape))) {
+        refuseBoolean("the result has a vertex of tolerance " + describe(largest) + " mm");
     }
     if (!thinFace(shape, baseShape).IsNull()) {
         refuse("the result has a face of zero width");
@@ -23527,32 +23983,66 @@ TopoDS_Shape constructUnderOverhangWith(
  * further tries ask the same rules and checks; only after a refusal, so a result the route builds
  * today stays as it is.
  *
- * @param fuzzyBuilt Null: no further tries. Else set to whether a further try built it
+ * @param fuzzyBuilt Null: no further tries, and no solid of a cut left out. Else set to whether a
+ * further try built it
+ * @param leftOut With \a fuzzyBuilt: set to whether the first try built it with solids of a cut
+ * of the piece left out (ops#1254). Like a further try's, such a result refused before
+ * @param retried With \a leftOut: set to whether what the round removes was cut again with a
+ * fuzzy value (ops#1254, FGH)
  */
 TopoDS_Shape constructUnderOverhang(
     const TopoDS_Shape& baseShape,
     const std::vector<TopoDS_Shape>& edges,
     const Request& request,
     ShapeMapper& mapper,
-    bool* fuzzyBuilt = nullptr
+    bool* fuzzyBuilt = nullptr,
+    bool* leftOut = nullptr,
+    bool* retried = nullptr
 )
 {
     if (fuzzyBuilt) {
         *fuzzyBuilt = false;
     }
+    if (retried) {
+        *retried = false;
+    }
+    bool dropped = false;
+    bool again = false;
     try {
-        return constructUnderOverhangWith(baseShape, edges, request, mapper, 0.0);
+        TopoDS_Shape shape = constructUnderOverhangWith(
+            baseShape,
+            edges,
+            request,
+            mapper,
+            0.0,
+            false,
+            fuzzyBuilt ? &dropped : nullptr,
+            fuzzyBuilt ? &again : nullptr
+        );
+        if (leftOut) {
+            *leftOut = dropped;
+        }
+        if (retried) {
+            *retried = again;
+        }
+        return shape;
     }
     catch (const BooleanRefusal& refusal) {
         // (Only a refusal its Booleans' results decide: one before any Boolean, by the inner
-        // maker, the rolling ball, the volume balance or the piece's walls, refuses again the same)
+        // maker, the rolling ball, the volume balance or the piece's walls, refuses again the same.
+        // ops#1254: so does one after solids of a cut were left out, which refused at the balance
+        // before and gets no further tries)
         if (!fuzzyBuilt) {
             throw;
+        }
+        if (dropped) {
+            refuse(refusal.reason);
         }
         // ops#1245: then the same values with the round copied before the cut (last, so that a
         // result built today by one of the first tries stays as it is)
         for (const bool copyRound : {false, true}) {
             for (const double fuzzy : overhangFuzzies) {
+                stopIfCancelled();
                 try {
                     // Each try on a mapper of its own, so that nothing a refused try mapped is kept
                     ShapeMapper attempt;
@@ -23582,6 +24072,34 @@ TopoDS_Shape constructUnderOverhang(
                            << " too: OCCT: " << e.GetMessageString());
                 }
             }
+        }
+        // ops#1471 F081 lens: last, the ball's own spandrel as the tool, where OCCT's round on the
+        // piece left a vertex whose tolerance grew (the cap merged over it gets a trim that does
+        // not match its wire, and the merge's area check refused)
+        try {
+            ShapeMapper attempt;
+            TopoDS_Shape shape
+                = constructUnderOverhangWith(
+                    baseShape,
+                    edges,
+                    request,
+                    attempt,
+                    0.0,
+                    false,
+                    nullptr,
+                    nullptr,
+                    RemovalTool::Spandrel
+                );
+            mapper = std::move(attempt);
+            *fuzzyBuilt = true;
+            FC_LOG("under an overhang: built with the ball's own round after: " << refusal.reason);
+            return shape;
+        }
+        catch (const Refusal& again) {
+            FC_LOG("under an overhang: with the ball's own round too: " << again.reason);
+        }
+        catch (const Standard_Failure& e) {
+            FC_LOG("under an overhang: with the ball's own round too: OCCT: " << e.GetMessageString());
         }
         // The first try's reason stands
         throw;
@@ -29443,6 +29961,21 @@ NoVertexMitreScope::NoVertexMitreScope()
 NoVertexMitreScope::~NoVertexMitreScope()
 {
     noVertexMitre = outer;
+}
+
+CancelScope::CancelScope(const Message_ProgressRange& range)
+{
+    if (!cancelScope) {
+        scope = std::make_unique<Message_ProgressScope>(range, "The construction", 1.0, true);
+        cancelScope = scope.get();
+    }
+}
+
+CancelScope::~CancelScope()
+{
+    if (scope) {
+        cancelScope = nullptr;
+    }
 }
 
 bool NoVertexMitreScope::active()
@@ -36900,6 +37433,9 @@ bool constructSolid(
     catch (const std::exception& e) {
         why = e.what();
     }
+    catch (const Stopped&) {
+        throw;
+    }
     catch (...) {
         why = "an unknown exception";
     }
@@ -36942,12 +37478,16 @@ bool constructSolid(
     try {
         auto mapper = std::make_shared<ShapeMapper>();
         bool fuzzyBuilt = false;
+        bool leftOut = false;
+        bool retried = false;
         TopoDS_Shape shape = constructUnderOverhang(
             base,
             edges,
             request,
             *mapper,
-            request.overhangFuzzy ? &fuzzyBuilt : nullptr
+            request.overhangFuzzy ? &fuzzyBuilt : nullptr,
+            &leftOut,
+            &retried
         );
         TopTools_IndexedMapOfShape selected;
         for (const auto& edge : edges) {
@@ -36960,8 +37500,12 @@ bool constructSolid(
         // ops#1053: built only by a further, fuzzy try, which refused before: where a route that
         // comes after the construction's refusal (OCCT in the reverse order) builds the fillet, it
         // did so before, and its result stands
-        out.newRule = fuzzyBuilt;
-        out.fuzzy = fuzzyBuilt;
+        // ops#1254: so is one built with solids of a cut left out, which only the same request as
+        // the further tries asks, and which goes as theirs (TopoShape::makeElementFillet keeps a
+        // construction that refused before only where it is marked fuzzy)
+        out.newRule = fuzzyBuilt || leftOut;
+        out.fuzzy = fuzzyBuilt || leftOut;
+        out.fuzzyRemoval = retried;
         return true;
     }
     catch (const NoOverhang&) {
@@ -36977,6 +37521,9 @@ bool constructSolid(
     }
     catch (const std::exception& e) {
         second = e.what();
+    }
+    catch (const Stopped&) {
+        throw;
     }
     catch (...) {
         second = "an unknown exception";
@@ -37052,6 +37599,9 @@ bool constructSolid(
         }
         catch (const std::exception& e) {
             surfaceWhy = e.what();
+        }
+        catch (const Stopped&) {
+            throw;
         }
         catch (...) {
             surfaceWhy = "an unknown exception";
@@ -38597,7 +39147,9 @@ bool buildAcrossRecess(
     auto alone = std::make_shared<Alone>();
     KernelBudget::run(
         "The fillet",
-        [shape = input.getShape(), rounded, request, alone](const Message_ProgressRange& /*range*/) {
+        [shape = input.getShape(), rounded, request, alone](const Message_ProgressRange& range) {
+            // ops#1496: the constructions read the run's cancel
+            CancelScope cancel(range);
             alone->built = construct(shape, rounded, request, alone->construction, &alone->reason);
         }
     );
@@ -38706,6 +39258,86 @@ std::optional<gp_Pnt> materialIn(const TopoDS_Shape& result, const TopoDS_Shape&
         }
     }
     return std::nullopt;
+}
+
+TopoDS_Shape outsideRound(const TopoDS_Shape& tool, const TopoDS_Shape& round, int* dropped)
+{
+    TopoDS_Compound kept;
+    BRep_Builder builder;
+    builder.MakeCompound(kept);
+    std::vector<TopoDS_Shape> rounds;
+    for (TopExp_Explorer it(round, TopAbs_SOLID); it.More(); it.Next()) {
+        rounds.push_back(it.Current());
+    }
+    if (rounds.empty()) {
+        rounds.push_back(round);
+    }
+    int count = 0;
+    for (TopExp_Explorer it(tool, TopAbs_SOLID); it.More(); it.Next()) {
+        const bool inRound = std::any_of(rounds.begin(), rounds.end(), [&](const TopoDS_Shape& r) {
+            return materialIn(r, it.Current()).has_value();
+        });
+        if (inRound) {
+            ++count;
+        }
+        else {
+            builder.Add(kept, it.Current());
+        }
+    }
+    if (dropped) {
+        *dropped = count;
+    }
+    return kept;
+}
+
+TopoDS_Shape retriedCut(
+    const TopoDS_Shape& argument,
+    const TopoDS_Shape& tool,
+    const std::vector<double>& fuzzies,
+    const std::function<bool(const TopoDS_Shape&)>& accept,
+    double* used,
+    Handle(BRepTools_History)* history
+)
+{
+    for (const double fuzzy : fuzzies) {
+        // (an OCCT failure at one value goes on to the next)
+        try {
+            BRepAlgoAPI_Cut cut;
+            TopTools_ListOfShape arguments;
+            arguments.Append(argument);
+            TopTools_ListOfShape tools;
+            tools.Append(tool);
+            cut.SetArguments(arguments);
+            cut.SetTools(tools);
+            cut.SetNonDestructive(Standard_True);
+            cut.SetRunParallel(Standard_False);
+            cut.SetFuzzyValue(fuzzy);
+            cut.Build(cancelStep());
+            if (!cut.IsDone() || cut.HasErrors()) {
+                stopIfCancelled();  // (a cut stopped by the cancel, ops#1496: no further try)
+                continue;
+            }
+            const TopoDS_Shape shape = cut.Shape();
+            int solids = 0;
+            for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+                ++solids;
+            }
+            if (solids != 1 || !BRepCheck_Analyzer(shape).IsValid() || !accept(shape)) {
+                continue;
+            }
+            if (used) {
+                *used = fuzzy;
+            }
+            if (history) {
+                *history = cut.History();
+            }
+            return shape;
+        }
+        catch (const Standard_Failure&) {
+            stopIfCancelled();
+        }
+    }
+    return {};
 }
 
 namespace
