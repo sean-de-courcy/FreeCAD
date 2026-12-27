@@ -198,6 +198,49 @@ class TestSketchOverdefiningDimensionGui(SketchOnshapeTestCase):
         self.assertEqual(self.sketch.ConstraintCount, 3)
         self.assertTrue(self.sketch.Constraints[2].Driving)
 
+    def slanted_rectangle(self):
+        """The setUp sketch emptied, then a 20 x 10 rectangle turned 17.3 degrees: right angles,
+        lengths on the bottom (Edge1) and the right side (Edge2); the top (Edge3) follows"""
+        self.sketch.deleteAllGeometry()
+        turn = math.radians(17.3)
+        along, up = V(math.cos(turn), math.sin(turn), 0), V(-math.sin(turn), math.cos(turn), 0)
+        corners = [V(), along * 20, along * 20 + up * 10, up * 10]
+        for i in range(4):
+            self.sketch.addGeometry(Part.LineSegment(corners[i], corners[(i + 1) % 4]), False)
+        con = Sketcher.Constraint
+        self.sketch.addConstraint([con("Coincident", i, 2, (i + 1) % 4, 1) for i in range(4)])
+        self.sketch.addConstraint([con("Perpendicular", i, i + 1) for i in range(3)])
+        self.sketch.addConstraint([con("Distance", 0, 20.0), con("Distance", 1, 10.0)])
+        self.doc.recompute()
+        self.assertEqual(self.sketch.solve(), 0)
+
+    def assert_the_top_is_driven(self, *extra):
+        """With `extra` in the slanted rectangle, a dimension on its top edge comes out driven"""
+        self.slanted_rectangle()
+        if extra:
+            self.sketch.addConstraint(list(extra))
+            self.doc.recompute()
+        count, solved = self.sketch.ConstraintCount, self.sketch.solve()
+        self.dimension("Sketcher_ConstrainDistance", "Edge3")
+        self.assertEqual(self.sketch.ConstraintCount, count + 1)
+        self.assertFalse(self.sketch.Constraints[-1].Driving)
+        self.assertAlmostEqual(self.sketch.Constraints[-1].Value, 20, places=6)
+        self.assertEqual(self.sketch.solve(), solved)
+
+    def test_an_implied_length_on_a_slanted_edge_is_driven(self):
+        self.assert_the_top_is_driven()
+
+    def test_an_implied_length_beside_a_quiet_repeat_is_driven(self):
+        """The sketch already repeats itself (its opposite sides parallel and equal)"""
+        self.assert_the_top_is_driven(
+            Sketcher.Constraint("Parallel", 0, 2), Sketcher.Constraint("Equal", 1, 3)
+        )
+
+    def test_an_implied_length_in_a_conflicting_sketch_is_driven(self):
+        """The left side dimensioned 12 against the right side's 10: that conflict stays, and the
+        top's length does not join it"""
+        self.assert_the_top_is_driven(Sketcher.Constraint("Distance", 3, 12.0))
+
     def test_the_driven_dimension_is_one_undo_step(self):
         self.doc.UndoMode = 1
         self.dimension("Sketcher_ConstrainDistanceX", "Edge1")
