@@ -1883,6 +1883,124 @@ class CompatCheckTest(unittest.TestCase):
         self.assertTrue(CompatCheck.notCarriedThrough(path))
         self._assertSaveKeepsTheFile(doc, path)
 
+    def _assertLeftOutKeepsTheFile(self, path, leftOut):
+        """The check says "same, but for" the objects `leftOut`; a save after its first open and
+        a save after the next, which the cache lets go unchecked, each keep the file as it was."""
+        with open(path, "rb") as fh:
+            before = fh.read()
+        doc, log = self._open(path)
+        self.assertRegex(
+            log, r"(?m): same, but for the objects not compared; a save keeps the file as it was first$"
+        )
+        self.assertEqual(sorted(CompatCheck.reports[doc.Name]["notCompared"]), leftOut)
+        self.assertFalse(CompatCheck.notCarriedThrough(path), "the check itself came to its end")
+        self._assertSaveKeepsTheFile(doc, path)
+        App.closeDocument(doc.Name)
+        # the same file elsewhere: opened twice, saved after the second open; and left by a crash
+        for case in ("reopened", "recovered"):
+            with self.subTest(case):
+                again = os.path.join(self.dir, case, os.path.basename(path))
+                os.makedirs(os.path.dirname(again))
+                with open(again, "wb") as fh:
+                    fh.write(before)
+                doc, _ = self._open(again)
+                App.closeDocument(doc.Name)
+                CompatCheck._pending.clear()
+                if case == "reopened":
+                    doc, log = self._open(again)
+                    self.assertNotIn("Checked", log, "not checked again")
+                else:
+                    CompatCheck.noteRecovered(again)
+                    doc = App.newDocument("CompatCheckLeftOutRecovered")
+                    doc.saveAs(again)
+                    self.assertTrue(os.path.isdir(self._legacyFolder(again)))
+                    continue
+                self._assertSaveKeepsTheFile(doc, again)
+                App.closeDocument(doc.Name)
+
+    def testAnExpressionRunAtTheOpenKeepsTheFileAtASave(self):
+        """An expression that gives another value at the open changes the results of its object
+        and its dependants, which are not compared: the first save keeps the file (ops#1527)."""
+        # Arrange: the tool of radius 1 is computed at each open, by now as 2
+        doc = App.newDocument("CompatCheckExpression")
+        box = doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        tool = doc.addObject("Part::Cylinder", "Tool")
+        tool.Radius, tool.Height = 1, 4
+        tool.Placement.Base = App.Vector(5, 3, 0)
+        tool.setExpression("Radius", "0.5 mm + 0.5 mm")
+        tool.setPropertyStatus("Radius", 14)  # Property::EvalOnRestore, which has no name here
+        cut = doc.addObject("Part::Cut", "Cut")
+        cut.Base, cut.Tool = box, tool
+        doc.recompute()
+        self.assertAlmostEqual(cut.Shape.Volume, 240 - 4 * math.pi, places=6)
+        path = os.path.join(self.dir, "CompatCheckExpression.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+
+        def older(text):
+            self.assertEqual(text.count('expression="0.5 mm + 0.5 mm"'), 1)
+            return text.replace('expression="0.5 mm + 0.5 mm"', 'expression="1.5 mm + 0.5 mm"')
+
+        _editDocumentXml(path, older)
+        _setRelease(path, App.getForkRelease() - 1)
+        doc, _ = self._open(path)
+        self.assertAlmostEqual(doc.Cut.Shape.Volume, 240 - 16 * math.pi, places=6)
+        App.closeDocument(doc.Name)
+        os.remove(CompatCheck.cachePath())
+
+        # Act, Assert
+        self._assertLeftOutKeepsTheFile(path, ["Cut", "Tool"])
+
+    def testAnObjectSavedTouchedKeepsTheFileAtASave(self):
+        """An object saved touched and its dependants are not compared: the first save keeps the
+        file, also after an open the cache answers with "same" (ops#1527)."""
+        # Arrange
+        doc = App.newDocument("CompatCheckLeftTouched")
+        box = doc.addObject("Part::Box", "Box")
+        tool = doc.addObject("Part::Cylinder", "Tool")
+        tool.Radius, tool.Height = 1, 20
+        cut = doc.addObject("Part::Cut", "Cut")
+        cut.Base, cut.Tool = box, tool
+        doc.recompute()
+        tool.Radius = 2  # an edit saved without a recompute
+        path = os.path.join(self.dir, "CompatCheckLeftTouched.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+
+        # Act, Assert
+        self._assertLeftOutKeepsTheFile(path, ["Cut", "Tool"])
+
+    def testAFrozenObjectsDependantIsCompared(self):
+        """A frozen object keeps its saved result, and what depends on it is compared: a changed
+        result there is reported, and the file as it was is kept (ops#1527)."""
+        # Arrange
+        path = self._saved("CompatCheckFrozen")
+
+        def freeze(text):
+            text, count = re.subn(r'(<Object type=[^>]*name="Tool" )', r'\1Freeze="1" ', text)
+            self.assertEqual(count, 1)
+            return text
+
+        _editDocumentXml(path, freeze)
+
+        def widen(d):  # the stand-in for a result change
+            d.Fillet.Edges = [(i, 0.7, 0.7) for i, _r1, _r2 in d.Fillet.Edges]
+
+        CompatCheck.beforeRecompute = widen
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertEqual(doc.Tool.getStatusString(), "Freezed")
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(report["verdict"], "differ", log)
+        self.assertEqual(list(report["objects"]), ["Fillet"])
+        self.assertTrue(os.path.isfile(report["copy"]))
+        self.assertAlmostEqual(doc.Tool.Shape.Volume, 2 * math.pi, places=6)
+
     def testShapeEntriesAreThePropertiesValues(self):
         """CompatRecord.shapeEntries (Part.shapeMeasures, in parallel) gives exactly the entries
         the shapes' Python properties give (_shapeEntry), for each kind of centre: a filleted
