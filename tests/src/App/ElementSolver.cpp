@@ -13343,6 +13343,221 @@ TEST(SolveOwner, faceGeneratorHeldByADescendantKeepsTheSurvivor)
     EXPECT_EQ(outcome.tier, 1);
 }
 
+namespace
+{
+
+// A pad's start cap (the profile face itself) meets a body face in an edge, the far cap (one
+// section linking the profile) in its twin (ops#1455, design N)
+struct RegionPad
+{
+    std::string body = generated({sketchEdge(1, 7)}, 9, "XTR", 'F');
+
+    static std::string region(const std::vector<int>& edges)
+    {
+        std::vector<std::string> names;
+        for (int e : edges) {
+            names.push_back(sketchEdge(e));
+        }
+        return section({}, names, 5, "MKR", 0, 'F', {"LOW", "NDU"});
+    }
+    static std::string far(const std::string& profile)
+    {
+        return section({}, {profile}, 6, "XTR", 0, 'F', {"PRJ"});
+    }
+    std::string edgeOn(const std::string& cap, int index = 0) const
+    {
+        return generated({body, cap}, 6, "FUS", 'E', index);
+    }
+    // The cap's edge from x0 to x1 at y (the cap's place)
+    static ElementFingerprint line(double x0, double x1, double y)
+    {
+        ElementFingerprint fp;
+        fp.type = 'E';
+        fp.kind = "Line";
+        fp.size = std::abs(x1 - x0);
+        fp.center = Base::Vector3d((x0 + x1) / 2, y, 10);
+        fp.direction = Base::Vector3d(1, 0, 0);
+        fp.outline = {Base::Vector3d(x0, y, 10), Base::Vector3d(x1, y, 10)};
+        return fp;
+    }
+    // The pick ran x 0..16 at y 5, recorded when the sketch's last geometry ID was \a mark; the
+    // edges now run \a runs (0..16 without) at y 8, 9...
+    SolveInput input(const std::string& old,
+                     const std::vector<std::string>& edges,
+                     const std::vector<std::pair<double, double>>& runs = {},
+                     long mark = 8) const
+    {
+        SolveInput input;
+        input.diagonal = 60;
+        input.pool["Face"] = {element("Face1", {body})};
+        std::map<std::string, ElementFingerprint> now;
+        for (std::size_t i = 0; i < edges.size(); ++i) {
+            const auto index = "Edge" + std::to_string(i + 1);
+            input.pool["Edge"].push_back(element(index, {edges[i]}));
+            const auto run = i < runs.size() ? runs[i] : std::pair {0.0, 16.0};
+            now[index] = line(run.first, run.second, 8.0 + i);
+        }
+        input.fingerprintOf = [now](const std::string& index) {
+            const auto it = now.find(index);
+            return it == now.end() ? ElementFingerprint() : it->second;
+        };
+        input.entries = {missing(old, "Edge")};
+        input.entries[0].fingerprint = line(0, 16, 5);
+        if (mark >= 0) {
+            input.entries[0].fingerprint.marks = {{5, mark}, {7, 8}};
+        }
+        return input;
+    }
+};
+
+}  // namespace
+
+TEST(SolveOwner, regionGainedAnEdgeKeepsItsCapsEdge)
+{
+    // The region's face has one more edge, so another name, and no face holds the old one: the
+    // face-generator net dropped every survivor, the right edge with them. The survivor made from
+    // the same region, grown, is the element: by name, for either cap, its twin never.
+    RegionPad p;
+    const auto grown = RegionPad::region({1, 2, 3, 4, 9});
+    const auto start = p.edgeOn(grown);
+    const auto end = p.edgeOn(RegionPad::far(grown));
+    const auto old = RegionPad::region({1, 2, 3, 4});
+
+    auto outcome = Data::solveOwner(p.input(p.edgeOn(old), {end, start}))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_EQ(outcome.element, "Edge2");
+    EXPECT_EQ(outcome.tier, 1);
+
+    outcome = Data::solveOwner(p.input(p.edgeOn(RegionPad::far(old)), {end, start}))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_EQ(outcome.element, "Edge1");
+    EXPECT_EQ(outcome.tier, 1);
+}
+
+TEST(SolveOwner, regionThatLostAnEdgeIsNotTheSame)
+{
+    // An edge gone (redrawn, or an outer loop deleted that leaves its hole as the region), or
+    // another region altogether: dropped, as before
+    RegionPad p;
+    const auto old = p.edgeOn(RegionPad::region({1, 2, 3, 4}));
+    for (const auto& now : {std::vector<int> {1, 2, 3, 9, 10},
+                            std::vector<int> {1, 2, 3},
+                            std::vector<int> {5, 6, 7, 8, 9}}) {
+        auto outcome = Data::solveOwner(p.input(old, {p.edgeOn(RegionPad::region(now))}))[0];
+        EXPECT_EQ(outcome.status, SolveStatus::Broken) << outcome.evidence;
+    }
+}
+
+TEST(SolveOwner, regionGrownIntoTwoEdgesIsNeverOneSilently)
+{
+    // A slot through the pick leaves the cap two edges with the body face: both stay candidates
+    RegionPad p;
+    const auto grown = RegionPad::region({1, 2, 3, 4, 9, 10, 11, 12});
+    for (const auto& [a, b] : {std::pair {7.0, 9.0}, std::pair {13.0, 14.0}}) {
+        auto outcome = Data::solveOwner(p.input(p.edgeOn(RegionPad::region({1, 2, 3, 4})),
+                                                {p.edgeOn(grown, 0), p.edgeOn(grown, 1)},
+                                                {{0.0, a}, {b, 16.0}}))[0];
+        EXPECT_TRUE(outcome.status == SolveStatus::Broken || !outcome.guessKind.empty())
+            << outcome.evidence;
+    }
+}
+
+TEST(SolveOwner, regionGrownAndItsOtherPieceHeld)
+{
+    // The other piece is no candidate where another reference holds it, but there are still two:
+    // not by name. Another face's edge with the cap isn't a piece of the old one
+    RegionPad p;
+    const auto grown = RegionPad::region({1, 2, 3, 4, 9, 10, 11, 12});
+    const auto besideIt = generated({sketchEdge(2, 7)}, 9, "XTR", 'F');
+    const auto othersEdge = generated({besideIt, grown}, 6, "FUS", 'E');
+    for (const auto& [other, same] :
+         {std::pair {p.edgeOn(grown, 1), false}, std::pair {othersEdge, true}}) {
+        auto input = p.input(p.edgeOn(RegionPad::region({1, 2, 3, 4})),
+                             {p.edgeOn(grown, 0), other},
+                             {{0.0, 13.0}, {14.0, 16.0}});
+        input.pool["Face"].push_back(element("Face2", {besideIt}));
+        input.entries.push_back(exact("Edge2", "Edge"));
+        const auto outcome = Data::solveOwner(input)[0];
+        EXPECT_EQ(outcome.status == SolveStatus::Resolved && outcome.tier == 1, same)
+            << outcome.evidence;
+    }
+}
+
+TEST(SolveOwner, regionHoldingTheOldEdgesMayBeAnother)
+{
+    // The old name is only the edges no neighbour shared, so another region can hold them all.
+    // Each differs from the grown one (the first line, resolved) in one thing: an added edge that
+    // was there when the pick was recorded (a merge), an edge beside the old one's stretch (the
+    // region across a kept line) or touching it, more edges added than kept, no marks
+    RegionPad p;
+    struct Case
+    {
+        std::vector<int> now;
+        std::pair<double, double> run;
+        long mark;
+        bool same;
+    };
+    for (const auto& c : {Case {{1, 2, 9}, {0, 16}, 8, true},
+                          Case {{1, 2, 9, 10}, {0, 16}, 8, true},
+                          Case {{1, 2, 9, 10, 11}, {0, 16}, 8, false},
+                          Case {{1, 2, 9}, {4, 16}, 8, true},
+                          Case {{1, 2, 7}, {0, 16}, 8, false},
+                          Case {{1, 2, 7, 9}, {0, 16}, 8, false},
+                          Case {{1, 2, 9}, {0, 16}, 9, false},
+                          Case {{1, 2, 9}, {-16, 0}, 8, false},
+                          Case {{1, 2, 9}, {12, 28}, 8, false},
+                          Case {{1, 2, 9}, {-20, 40}, 8, false},
+                          Case {{1, 2, 9}, {0, 16}, -1, false}}) {
+        for (bool end : {false, true}) {
+            const auto cap = [end](const std::vector<int>& edges) {
+                const auto region = RegionPad::region(edges);
+                return end ? RegionPad::far(region) : region;
+            };
+            const auto outcome = Data::solveOwner(
+                p.input(p.edgeOn(cap({1, 2})), {p.edgeOn(cap(c.now))}, {c.run}, c.mark)
+            )[0];
+            const bool silent = outcome.status == SolveStatus::Resolved && outcome.guessKind.empty()
+                && outcome.tier == 1;
+            EXPECT_EQ(silent, c.same) << c.now.size() << " " << c.run.first << " " << c.mark << " "
+                                      << outcome.evidence;
+        }
+    }
+}
+
+TEST(SolveOwner, regionGrownNeedsTheWholeRecord)
+{
+    // The record lacks the sketch's mark or lists only part of the closure, the edge has other
+    // sides now, or isn't straight: broken, as before
+    RegionPad p;
+    const auto old = p.edgeOn(RegionPad::region({1, 2}));
+    const auto now = p.edgeOn(RegionPad::region({1, 2, 9}));
+    const ElementFingerprint::Side up {0, Base::Vector3d(0, 0, 1)};
+    const ElementFingerprint::Side down {0, Base::Vector3d(0, 0, -1)};
+    auto solve = [&](const std::function<void(ElementFingerprint&, ElementFingerprint&)>& change) {
+        auto input = p.input(old, {now});
+        auto there = RegionPad::line(0, 16, 8);
+        change(input.entries[0].fingerprint, there);
+        input.fingerprintOf = [there](const std::string&) {
+            return there;
+        };
+        return Data::solveOwner(input)[0];
+    };
+    auto outcome = solve([&](auto& saved, auto& there) { saved.sides = there.sides = {up}; });
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_EQ(outcome.tier, 1);
+    outcome = solve([](auto& saved, auto&) { saved.marks = {{7, 8}}; });
+    EXPECT_NE(outcome.tier, 1) << outcome.evidence;
+    outcome = solve([](auto& saved, auto&) { saved.marksPartial = true; });
+    EXPECT_NE(outcome.tier, 1) << outcome.evidence;
+    outcome = solve([&](auto& saved, auto& there) {
+        saved.sides = {up};
+        there.sides = {down};
+    });
+    EXPECT_NE(outcome.tier, 1) << outcome.evidence;
+    outcome = solve([](auto& saved, auto& there) { saved.kind = there.kind = "Circle"; });
+    EXPECT_NE(outcome.tier, 1) << outcome.evidence;
+}
+
 TEST(NameAncestry, twinNames)
 {
     // The twin test (ops#503 D1): names equal up to an order key

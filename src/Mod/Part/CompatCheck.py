@@ -516,6 +516,29 @@ RESULT_CHANGES = [
         "with a warning, when the cut is moved away and the edge is in one piece again, where it "
         "broke; the piece comes back with the cut (fork PR 820)",
     },
+    {
+        "release": 20,
+        "issue": "ops#1455",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "Part::Sweep",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("RegionGrownPick",),
+        "text": "a reference to an edge between a body's face and a pad's cap keeps that edge when "
+        "the pad's sketch region gains an edge (a line split in two), where it broke or was found "
+        "by its place with a warning (fork PR 828)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

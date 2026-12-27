@@ -1,0 +1,130 @@
+{
+ "approved": "pending: the coordinator's decision on the PR",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testSplit",
+   "integration": "right edge by its place only, warned (\"Edge reference found again in the same place\")",
+   "here": "resolved by name to the same edge, no warning"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testSplitAndMoved",
+   "integration": "broken (\"Missing edge reference\"), the chamfer invalid",
+   "here": "resolved by name to the same edge, no warning"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testFarCapSplit",
+   "integration": "right edge by its place only, warned (\"Edge reference found again in the same place\")",
+   "here": "resolved by name to the same edge, no warning"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testFarCapSplitAndMoved",
+   "integration": "broken (\"Missing edge reference\"), the chamfer invalid",
+   "here": "resolved by name to the same edge, no warning"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testPickedByRegion",
+   "integration": "broken (\"Missing edge reference\"), the chamfer invalid",
+   "here": "resolved by name to the same edge, no warning"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testCornerCutAndMoved",
+   "integration": "broken (\"Missing edge reference\"), the chamfer invalid",
+   "here": "resolved by name to the same edge, no warning"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testSplitInThree",
+   "integration": "broken (\"Missing edge reference\"), the chamfer invalid",
+   "here": "resolved by name to the same edge, no warning"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testBothRegionsGrow",
+   "integration": "broken (\"Missing edge reference\"), the chamfer invalid",
+   "here": "resolved by name to the same edge, no warning"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testMergedAsTheLargerPart",
+   "integration": "broken",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testCornerCutThenRestored",
+   "integration": "right edge without a warning: broken after the cut, so the reference kept its first name",
+   "here": "right edge after the cut; after the restore found again by its place, warned"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testRegionAcrossAKeptLine",
+   "integration": "broken",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testRegionAcrossTwoKeptLines",
+   "integration": "broken",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testRegionRoundAKeptLine",
+   "integration": "not silent",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testAnotherRegionOnTheOldPlace",
+   "integration": "not silent",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testMergedIntoTheRegionAround",
+   "integration": "broken",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testHalvesMerged",
+   "integration": "broken",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testRegionGainsAHole",
+   "integration": "right",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testMovedOnly",
+   "integration": "right",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testSlotThroughThePick",
+   "integration": "never silently on one of two pieces",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testOuterLoopDeleted",
+   "integration": "not silent",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testEdgeRedrawnAndMoved",
+   "integration": "not silent",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestRegionGrownPick.TestRegionGrownPick.testTaperOfAGrownRegion",
+   "integration": "never silently wrong",
+   "here": "unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1455",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1455",
+  "objectTypes": [
+   "Any owner of an edge reference to an edge between a body's face and the cap of a feature made from a sketch region (pad, pocket, revolution, their mirrored and patterned copies): PartDesign::Fillet, PartDesign::Chamfer, Sketcher::SketchObject and the others"
+  ],
+  "release": "the first release after the fix/i1455-region-grown-pick PR merges",
+  "text": "A reference to an edge between a body's face and a pad's cap now keeps that edge, without a warning, when the pad's sketch region gains edges drawn since the reference was recorded and keeps all it had, at least half of what it has now (a line split, a corner cut), also when the cap moves across the edge in the same edit. A region merged with a neighbour, or drawn on the other side of a kept line, still breaks the reference. Before, it was found again by its place, with a warning, or it broke (\"Missing edge reference\") and a dress-up on it failed. A corner cut and then restored in a second edit now gives a warning after the second, as the reference had followed the first. A file saved while such a reference was broken resolves it when its feature is computed again."
+ },
+ "releaseNote": "A fillet, chamfer or sketch on an edge at a pad's end keeps that edge when a line of the pad's sketch is split or a corner is cut, instead of losing the reference.",
+ "why": "ops#1455, design N (notes/dressup-lost-after-edit-l2c-1455.md in the ops repo): a profile face is named after all its boundary edges, so one more edge gives it another name; no face held the old one, and the face-generator net in Data::solveOwner (src/App/ElementSolver.cpp) dropped the right edge. isGrownRegion: a region whose new name still links every edge of the old one, is the same region if the record vouches for it: the added edges are no more than the old ones and newer than the sketch's highest geometry ID in the record, and the picked edge still runs along the old one's stretch with the same sides (a line shared with a neighbour isn't in the name, so the region across a kept line, or a merged one, can hold the old edges too), for the start cap and the far cap. Edges only, and only where no face holds the old generator."
+}
