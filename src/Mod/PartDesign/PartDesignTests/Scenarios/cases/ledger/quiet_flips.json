@@ -1,0 +1,14 @@
+{
+"entries": {
+"CirclePassedByItsOwnSketchLine|rim|V2s": {"axes": ["M1", "E2"], "classes": ["B"], "expect": "CORRECT", "expected": "wrong", "found_by": "port", "issue": "ops#1512", "tier": "F"},
+"CrossingDrawnTheOtherWay|crossing|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "OWN-OR-BROKEN", "expected": "wrong", "found_by": "port", "issue": "ops#1510", "tier": "F"},
+"DiscHalfGone|rim|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "BROKEN", "expected": "broken", "found_by": "port", "issue": "ops#1510", "tier": "F"},
+"DiscHalfShrinks|rim|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "CORRECT", "expected": "broken", "found_by": "port", "issue": "ops#1510", "tier": "F"},
+"HolesTradePlaces|rim|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "BROKEN", "expected": "broken", "found_by": "port", "issue": "ops#1510", "tier": "F"},
+"MirroredBossCrossesThePlane|rim|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "CORRECT", "expected": "correct", "found_by": "port", "issue": "ops#1510", "tier": "F"},
+"SlotPiecesTradeLengthsChamfer|chamfer|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "CORRECT", "expected": "correct", "found_by": "port", "issue": "ops#1510", "tier": "F"},
+"SlotPiecesTradeLengths|external|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "CORRECT", "expected": "correct", "found_by": "port", "issue": "ops#1510", "tier": "F"},
+"SlotRunsOffTheEndChamfer|chamfer|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "BROKEN", "expected": "broken", "found_by": "port", "issue": "ops#1510", "tier": "F"},
+"SlotRunsOffTheEnd|external|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "BROKEN", "expected": "broken", "found_by": "port", "issue": "ops#1510", "tier": "F"}
+}
+}
