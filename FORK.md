@@ -745,6 +745,17 @@ names it.
 | `fix/i1455-retry-after-failed-solve` | fix | ops#1455 | - | `fix/i1455-twin-corner-retry` `0675dd95d7` | (fork PR 818, via fork PR 822) | never (fork fix; the retry by equation also runs after a first solve that failed) |
 | `fix/i1455-saddle-direction` | fix | ops#1455, ops#1486 | - | `fix/i1455-external-saddle-guard` `95ea4f5ae6` | (fork PR 817, via fork PR 822) | never (fork fix; a line drawn at the exact wrong right angle turns to Onshape's side, and follows a Pad's or Pocket's edge) |
 | `fix/i1303-open-reference-update` | fix | ops#1303 | - | `integration` `29c95f85fa` | (fork PR 816, via fork PR 822) | never (fork speed fix; one twin index, box and record parse per reference solve) |
+| `fix/i1515-repeats-link` | fix | ops#1515 | - | `cand/train8` `a3b7141994` | (fork PR 831, via fork PR 830) | never (fork fix; the repeated-constraints link in the Onshape-style card) |
+| `fix/i1455-repeats-messages` | fix | ops#1455 | - | `fix/i1515-repeats-link` `4a4ad5529d` | (fork PR 832, via fork PR 830) | never (fork fix; messages about repeated and conflicting constraints are right and appear once; a double-click ends a chain of lines) |
+| `fix/i1517-stopped-check` | fix | ops#1517 | - | `fix/i1455-repeats-messages` `377f1caae7` | (fork PR 833, via fork PR 830) | never (fork fix; a stopped upgrade check is not "same", and a save keeps the older file first) |
+| `fix/i1518-recompute-key` | fix | ops#1518 | - | `fix/i1517-stopped-check` `c343f61e85` | (fork PR 834, via fork PR 830) | never (fork fix; Ctrl+Shift+R works in the FreeCAD-CH window) |
+| `feat/i1455-slice1` | feat | ops#1455 | - | `fix/i1518-recompute-key` `67797d0d55` | (fork PR 835, via fork PR 830) | never (fork feature; hovering and editing a large sketch recomputes and shades it once per change) |
+| `fix/i1520-check-survives` | fix | ops#1520, ops#1521 | - | `feat/i1455-slice1` `e9dc276a94` | (fork PR 836, via fork PR 830) | never (fork fix; the upgrade check survives an object it can't read; a drawing's line formats and cosmetics are not freed twice) |
+| `fix/i1455-trim-orphan-point` | fix | ops#1455 | - | `integration` `29c95f85fa` | (fork PR 809, via fork PR 830) | never (fork fix; what sat on an end that Trim cuts away stays, on a point of the trimmed curve's line or arc) |
+| `fix/i1455-fillet-corner-point` | fix | ops#1455 | - | `fix/i1455-trim-orphan-point` `53ec99ed43` | (fork PR 815, via fork PR 830) | never (fork fix; what sat on a corner that a sketch fillet cuts away stays, on a point of both curves) |
+| `infra/1455-kept-piece-cases` | test | ops#1455 | - | `integration` `41b32109ab` | (fork PR 821, via fork PR 830) | never (fork tests: six cases expect the whole edge for a kept piece once the edge is one again) |
+| `fix/i1455-l3-cut-rejoin` | fix | ops#1455 | - | `integration` `41b32109ab` | (fork PR 820, via fork PR 830; holds PR 821) | never (fork fix; a reference to a piece of a cut edge takes the whole edge when the pieces join again) |
+| `fix/i1456-dressup-preview` | fix | ops#1456 | - | `integration` `41b32109ab` | (fork PR 824, via fork PR 830) | never (fork fix: studio features are the fork's) |
 
 ## Fork-only commits in carried topics
 
