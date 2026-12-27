@@ -186,6 +186,7 @@ void Sketch::clear()
 
     internalAlignmentGeometryMap.clear();
     tangentContactPoints.clear();
+    tangentAtHeldPointFound = false;
 
     // deleting the geometry copied into this sketch
     for (auto geom : Geoms) {
@@ -3507,7 +3508,13 @@ void Sketch::buildTangentContactPoints(
     //  (iv)  the other curve is external and the chain holds an external point lying on it
     //        (judged here, at each set-up).
     // The first held end wins: the first curve's start, its end, then the second curve's.
+    // FreeCAD-CH (ops#1471, notes/fillet-runon-arc-in-pieces-1471.md D0): with no such end,
+    //  (v)   the first point of a PointOnObject on one of the curves that (i)-(iv) hold on the
+    //        other: a circle through an outside vertex that lies on the outside line it touches.
+    // Every point held on both curves is in a PointOnObject on one of them, or shares the class of an
+    // end: at most one of the two is external, and nothing else holds a point on an internal curve.
     tangentContactPoints.clear();
+    tangentAtHeldPointFound = false;
 
     const int geoCount = static_cast<int>(Geoms.size());
     const int pointCount = static_cast<int>(Points.size());
@@ -3641,6 +3648,22 @@ void Sketch::buildTangentContactPoints(
             for (int end : {Geoms[curve].startPointId, Geoms[curve].endPointId}) {
                 if (contact < 0 && end >= 0 && end < pointCount && heldOn(end, other)) {
                     contact = end;
+                }
+            }
+        }
+        if (contact < 0 && tangentsAtHeldPoints) {
+            // never a centre of the pair: held on a curve too, it is no place the curves touch
+            auto isCentreOf = [&](int point, int curve) {
+                const int centre = Geoms[curve].type == Line ? -1 : Geoms[curve].midPointId;
+                return centre >= 0 && centre < pointCount && root(centre) == root(point);
+            };
+            for (const auto& [point, onCurve] : onObject) {
+                if ((onCurve == first || onCurve == second) && !isCentreOf(point, first)
+                    && !isCentreOf(point, second)
+                    && heldOn(point, onCurve == first ? second : first)) {
+                    contact = point;
+                    tangentAtHeldPointFound = true;
+                    break;
                 }
             }
         }

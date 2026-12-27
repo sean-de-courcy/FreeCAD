@@ -2518,7 +2518,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 {
     Part::KernelBudget::PhaseTimer phase(Part::KernelBudget::Phase::Solve);
     // lent by execute() for this solve alone (ops#1512)
-    const auto externalsBefore = std::exchange(externalsBeforeRebuild, {});
+    auto externalsBefore = std::exchange(externalsBeforeRebuild, {});
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
 
@@ -2532,6 +2532,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     lastSolveAccepted = false;
     solvedSketch.setSkippedConstraints({});
     solvedSketch.setRedundancyByEquation(false);  // FreeCAD-CH (ops#1455, B2)
+    solvedSketch.setTangentsAtHeldPoints(!std::exchange(pendingEdgeTangents, false));  // ops#1471
 
     // if updateGeoAfterSolving=false, the solver information is updated, but the Sketch is nothing
     // updated. It is useful to avoid triggering an OnChange when the goeometry did not change but
@@ -2554,6 +2555,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     solverNeedsUpdate = false;
 
     retrieveSolverDiagnostics();
+    const bool tangentAtHeldPoint = solvedSketch.hasTangentAtHeldPoint();  // ops#1471
 
     lastSolveTime = 0.0;
 
@@ -2708,6 +2710,19 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 }
             }
         }
+    }
+
+    // FreeCAD-CH (ops#1471): the angle at a held point is sharper than the edge form: a circle of
+    // radius 20 that crosses a line by 1e-9 meets the edge form's bar and is 1e-5 rad off at the point.
+    // So a sketch that does not solve cleanly with it is solved from the start in the edge form,
+    // exactly as it was before that rule: none is newly refused.
+    if (tangentAtHeldPoint
+        && (err != 0 || !everyConstraintHolds(Constraints.getValues(), solvedSketch)
+            || collapsesACurve(*this, solvedSketch) || leavesTheDrawnSide(*this, solvedSketch))) {
+        externalsBeforeRebuild = std::move(externalsBefore);
+        pendingNewcomer = newcomer;
+        pendingEdgeTangents = true;
+        return solve(updateGeoAfterSolving);
     }
 
     // FreeCAD-CH (ops#640, sketch conflicts): as Onshape does, a conflict does not stop the
@@ -3532,6 +3547,12 @@ int SketchObject::setUpSketch()
     solvedSketch.setRedundancyByEquation(false);  // FreeCAD-CH (ops#1455, B2)
     lastDoF = solvedSketch.setUpSketch(
         getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
+    if (solvedSketch.hasTangentAtHeldPoint() && (lastDoF < 0 || solvedSketch.hasConflicts())) {
+        // FreeCAD-CH (ops#1471): as solve() does with a tangency that does not hold at its point
+        solvedSketch.setTangentsAtHeldPoints(false);
+        lastDoF = solvedSketch.setUpSketch(
+            getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
+    }
 
     // the last solve's names stay while its solve around stands: a conflict the diagnosis does not
     // see at the drawn parameters (solveAroundConflict, pass 2) is named only by that solve, and
