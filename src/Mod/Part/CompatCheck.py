@@ -518,6 +518,15 @@ RESULT_CHANGES = [
     },
     {
         "release": 20,
+        "issue": "ops#1471",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("FilletFlushEndOverSlightCorner",),
+        "text": "a fillet at a wall's foot that ends flush on the border of the floor also builds "
+        "where the picked edges bend slightly (under 5.7 degrees), where it was refused "
+        "(\"an end face parallel to the edge\") (fork PR ?)",
+    },
+    {
+        "release": 20,
         "issue": "ops#1455",
         "types": (
             "Part::Chamfer",
