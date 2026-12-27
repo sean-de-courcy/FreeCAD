@@ -53,7 +53,10 @@
 #include <future>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <numbers>
+
+#include <Eigen/SparseCholesky>
 
 #include "GCS.h"
 #include "qp_eq.h"
@@ -5055,6 +5058,310 @@ int System::solve(SubSystem* subsysA, SubSystem* subsysB, bool /*isFine*/, bool 
     subsysA->revertParams();
     subsysB->revertParams();
     return ret;
+}
+
+bool System::followMovedParameters(const std::vector<std::pair<double*, double>>& moved,
+                                   std::size_t references,
+                                   const std::map<double*, double>& drawn,
+                                   const SET_pD& compared)
+{
+    constexpr double drawnBar = 1e-5;       // a drawing misses by no more than the solver allows
+    constexpr double converged = 1e-10;
+    constexpr double still = 1e-9;          // a correction no larger than this: rounding
+    constexpr double turned = 0.7;          // of turnBetween(): a step no longer than this
+    constexpr double met = 1e-7;            // SketchObject's bar for a constraint that holds
+    constexpr double elsewhere = 1e-5;      // farther apart than this: another solution
+    constexpr double shortestStep = 1.0 / 256;
+    constexpr int corrections = 6;          // of one step
+    constexpr int maxFactorisations = 120;  // of one part
+
+    std::vector<std::pair<double*, double>> targets;  // the new values, in the order of moved
+    std::map<double*, double> shift;
+    for (const auto& [param, old] : moved) {
+        targets.emplace_back(param, *param);
+        shift[param] = *param - old;
+    }
+    SET_pD seeds;  // a figure that no reference holds is not followed for its dimension alone
+    for (std::size_t i = 0; i < std::min(references, moved.size()); ++i) {
+        seeds.insert(moved[i].first);
+    }
+    const auto moveTo = [&](double t) {
+        for (std::size_t i = 0; i < moved.size(); ++i) {
+            *moved[i].first = t >= 1.0 ? targets[i].second
+                                       : moved[i].second + t * (targets[i].second - moved[i].second);
+        }
+    };
+
+    std::vector<Constraint*> active;  // the repeats left out of the solve too: they must hold as well
+    std::map<double*, std::vector<Constraint*>> users;
+    for (Constraint* constr : clist) {
+        if (constr->isDriving() && constr->getTag() >= 0) {
+            active.push_back(constr);
+            for (double* param : constr->params()) {
+                if (pIndex.count(param)) {
+                    users[param].push_back(constr);
+                }
+            }
+        }
+    }
+    const SET_pD freeOnes(pDependentParameters.begin(), pDependentParameters.end());
+
+    bool taken = false;
+    std::set<Constraint*> seen;
+    for (Constraint* seed : active) {
+        const VEC_pD seedParams = seed->params();
+        if (seen.count(seed) || std::none_of(seedParams.begin(), seedParams.end(), [&](double* p) {
+                return seeds.count(p) != 0;
+            })) {
+            continue;
+        }
+        // the part of the system connected to it through unknowns
+        std::set<Constraint*> reached {seed};
+        std::vector<Constraint*> open {seed};
+        std::vector<double*> unknowns;
+        std::map<double*, int> column;
+        while (!open.empty()) {
+            Constraint* constr = open.back();
+            open.pop_back();
+            for (double* param : constr->params()) {
+                if (!pIndex.count(param) || !column.emplace(param, int(unknowns.size())).second) {
+                    continue;
+                }
+                unknowns.push_back(param);
+                for (Constraint* user : users[param]) {
+                    if (reached.insert(user).second) {
+                        open.push_back(user);
+                    }
+                }
+            }
+        }
+        seen.insert(reached.begin(), reached.end());
+        std::vector<Constraint*> all;   // in the order of clist: the same on every run
+        std::vector<Constraint*> rows;  // without the repeats
+        for (Constraint* constr : active) {
+            if (reached.count(constr)) {
+                all.push_back(constr);
+                if (!redundant.count(constr)) {
+                    rows.push_back(constr);
+                }
+            }
+        }
+        const int n = int(unknowns.size());
+        const int m = int(rows.size());
+        if (n == 0 || m == 0) {
+            continue;
+        }
+
+        const auto read = [&]() {
+            Eigen::VectorXd values(n);
+            for (int i = 0; i < n; ++i) {
+                values[i] = *unknowns[i];
+            }
+            return values;
+        };
+        const auto write = [&](const Eigen::VectorXd& values) {
+            for (int i = 0; i < n; ++i) {
+                *unknowns[i] = values[i];
+            }
+        };
+        const auto allHold = [&](double bar) {
+            return std::all_of(all.begin(), all.end(), [&](Constraint* constr) {
+                return std::abs(constr->error()) < bar;  // false for NaN
+            });
+        };
+        int factorisations = 0;
+        struct Linearised
+        {
+            Eigen::SparseMatrix<double> jacobian;
+            Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> factors;  // of J J^T
+        };
+        const auto linearise = [&]() {
+            std::unique_ptr<Linearised> here;
+            if (factorisations >= maxFactorisations) {
+                return here;
+            }
+            ++factorisations;
+            std::vector<Eigen::Triplet<double>> entries;
+            for (int i = 0; i < m; ++i) {
+                SET_pD done;  // a parameter can be named twice, and grad() gives the sum
+                for (double* param : rows[i]->params()) {
+                    const auto col = column.find(param);
+                    if (col != column.end() && done.insert(param).second) {
+                        const double deriv = rows[i]->grad(param);
+                        if (!std::isfinite(deriv)) {
+                            return here;
+                        }
+                        entries.emplace_back(i, col->second, deriv);
+                    }
+                }
+            }
+            here = std::make_unique<Linearised>();
+            here->jacobian.resize(m, n);
+            here->jacobian.setFromTriplets(entries.begin(), entries.end());
+            const Eigen::SparseMatrix<double> normal = here->jacobian
+                * here->jacobian.transpose();
+            here->factors.compute(normal);
+            if (here->factors.info() != Eigen::Success) {
+                here.reset();
+            }
+            return here;
+        };
+        // the least move that makes up for what is missed: J+ (-missed)
+        const auto leastMove = [](const Linearised& here, const Eigen::VectorXd& missed) {
+            const Eigen::VectorXd weights = here.factors.solve(-missed);
+            return Eigen::VectorXd(here.jacobian.transpose() * weights);
+        };
+        // How far the equations turned between two solutions: the largest eigenvalue of
+        // (J1 - J0) J0+, by a few power iterations. Below 1 the way between them passes no place
+        // where two solutions meet, so the second is no mirror image. Neither a move of everything
+        // together nor the other figures of the part hide a flip from it
+        const auto turnBetween = [&](const Linearised& from, const Linearised& to) {
+            // The mean of the last half: fewer rounds miss a mirror image in a part of many figures,
+            // and the last few alone read too much where the eigenvalues come in conjugate pairs
+            constexpr int rounds = 24;
+            constexpr double goldenRatio = 0.6180339887498949;
+            Eigen::VectorXd v(m);
+            for (int i = 0; i < m; ++i) {
+                v[i] = 1.0 + std::fmod(i * goldenRatio, 1.0);  // no period a symmetric sketch could share
+            }
+            v.normalize();
+            double logs = 0.0;
+            for (int i = 0; i < rounds; ++i) {
+                const Eigen::VectorXd back = leastMove(from, -v);
+                const Eigen::VectorXd next = to.jacobian * back - from.jacobian * back;
+                const double size = next.norm();
+                if (size < 1e-14) {
+                    return 0.0;
+                }
+                if (i >= rounds / 2) {
+                    logs += std::log(size);
+                }
+                v = next / size;
+            }
+            return std::exp(logs / (rounds - rounds / 2));  // NaN: refused by the caller
+        };
+        const auto residual = [&]() {
+            Eigen::VectorXd missed(m);
+            for (int i = 0; i < m; ++i) {
+                missed[i] = rows[i]->error();
+            }
+            return missed;
+        };
+        // whole steps, each at most half the last: near a solution they shrink far faster, and where
+        // two solutions compete they do not. Then the step along the path is halved
+        const auto correct = [&]() {
+            double last = std::numeric_limits<double>::infinity();
+            for (int i = 0; i <= corrections; ++i) {
+                const Eigen::VectorXd missed = residual();
+                if (!missed.allFinite()) {
+                    return false;
+                }
+                if (missed.lpNorm<Eigen::Infinity>() < converged) {
+                    return true;
+                }
+                const auto here = i < corrections ? linearise() : nullptr;
+                if (!here) {
+                    return false;
+                }
+                const Eigen::VectorXd move = leastMove(*here, missed);
+                const double size = move.norm();
+                if (size <= still) {  // an error in mm^2 can stay above `converged` in a large sketch
+                    write(read() + move);
+                    return allHold(met);
+                }
+                if (!(size <= 0.5 * last)) {
+                    return false;
+                }
+                last = size;
+                write(read() + move);
+            }
+            return false;
+        };
+        const auto follow = [&]() {
+            if (!allHold(drawnBar)) {
+                return false;  // not a solution before the move: a constraint added, an earlier failure
+            }
+            auto here = linearise();
+            if (!here) {
+                return false;
+            }
+            double reachedAt = 0.0;
+            double step = 1.0;
+            while (reachedAt < 1.0) {
+                if (step < shortestStep || factorisations >= maxFactorisations) {
+                    return false;
+                }
+                const double next = std::min(1.0, reachedAt + step);
+                const Eigen::VectorXd from = read();
+                // where the solution is heading, seen from here
+                Eigen::VectorXd missed = Eigen::VectorXd::Zero(m);
+                for (int i = 0; i < m; ++i) {
+                    SET_pD done;
+                    for (double* param : rows[i]->params()) {
+                        const auto by = shift.find(param);
+                        if (by != shift.end() && done.insert(param).second) {
+                            missed[i] += rows[i]->grad(param) * by->second * (next - reachedAt);
+                        }
+                    }
+                }
+                const Eigen::VectorXd move = leastMove(*here, missed);
+                bool good = move.allFinite();
+                std::unique_ptr<Linearised> there;
+                if (good) {
+                    write(from + move);
+                    moveTo(next);
+                    good = correct();
+                }
+                if (good) {
+                    there = linearise();
+                    good = there && turnBetween(*here, *there) <= turned;
+                }
+                if (good) {
+                    here = std::move(there);
+                    reachedAt = next;
+                    step *= 2.0;
+                }
+                else {
+                    write(from);
+                    moveTo(reachedAt);
+                    step /= 2.0;
+                }
+            }
+            return allHold(met);
+        };
+
+        const Eigen::VectorXd current = read();
+        Eigen::VectorXd start(n);
+        bool known = true;
+        for (int i = 0; i < n; ++i) {
+            const auto value = drawn.find(unknowns[i]);
+            known = known && value != drawn.end();
+            start[i] = known ? value->second : 0.0;
+        }
+        bool another = false;
+        if (known) {
+            write(start);
+            moveTo(0.0);
+            if (follow()) {
+                for (int i = 0; i < n; ++i) {
+                    another = another
+                        || (compared.count(unknowns[i]) && !freeOnes.count(unknowns[i])
+                            && std::abs(*unknowns[i] - current[i]) > elsewhere);
+                }
+            }
+            moveTo(1.0);
+        }
+        if (another) {
+            taken = true;
+        }
+        else {
+            write(current);
+        }
+    }
+    if (taken) {
+        evaluateDrivenConstraints();
+    }
+    return taken;
 }
 
 void System::applySolution()

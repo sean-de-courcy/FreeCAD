@@ -26,6 +26,8 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <numbers>
+#include <utility>
 
 #include <BRepAdaptor_Curve.hxx>
 #include <TopoDS.hxx>
@@ -1845,6 +1847,94 @@ static bool everyConstraintHolds(const std::vector<Constraint*>& constraints, co
     return true;
 }
 
+// FreeCAD-CH (ops#1512, notes/sketcher-external-ramp-1512.md): a figure held by a distance to the end of
+// a used edge has a mirror image that meets the same constraints. The solve starts from the drawn
+// figure against the edge's new place, so an edge that moved past the figure took it to the other
+// side, silently. The right solution is the one reached when the references go from their old place
+// to the new one without a jump. The side of the edge does not tell: an edge can rightly turn under a
+// point that stays, and a point placed from the origin rightly ends beyond it.
+bool SketchObject::followMovedReferences(const std::vector<std::unique_ptr<Part::Geometry>>& before)
+{
+    constexpr double bar = 1e-7;  // moved less than this: not moved
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    std::set<int> used;
+    for (const Constraint* c : constraints) {
+        if (!c->isActive) {
+            continue;
+        }
+        if (c->Type == Group || c->Type == Text) {
+            return false;  // placed outside the solver
+        }
+        for (int i = 0; c->isDriving && c->hasElement(i); ++i) {
+            const int geoId = c->getGeoId(i);
+            if (geoId <= GeoEnum::RefExt && geoId != GeoEnum::GeoUndef) {
+                used.insert(geoId);
+            }
+        }
+    }
+    if (used.empty()) {
+        return false;
+    }
+
+    std::map<long, const Part::Geometry*> byId;
+    for (const auto& geo : before) {
+        byId.emplace(GeometryFacade::getId(geo.get()), geo.get());
+    }
+    std::map<int, const Part::Geometry*> moved;
+    for (int geoId : used) {
+        const Part::Geometry* now = getGeometry(geoId);
+        const auto found = now ? byId.find(GeometryFacade::getId(now)) : byId.end();
+        if (found == byId.end() || found->second->getTypeId() != now->getTypeId()) {
+            return false;  // no old place to come from
+        }
+        const Part::Geometry* old = found->second;
+        if (const auto* line = freecad_cast<const Part::GeomLineSegment*>(now)) {
+            // from a right angle on the line may have turned either way round, or be the same line
+            // with its ends exchanged
+            const auto* was = freecad_cast<const Part::GeomLineSegment*>(old);
+            if ((was->getStartPoint() - line->getStartPoint()).Length() < bar
+                && (was->getEndPoint() - line->getEndPoint()).Length() < bar) {
+                continue;
+            }
+            if ((was->getEndPoint() - was->getStartPoint())
+                    * (line->getEndPoint() - line->getStartPoint()) <= 0.0) {
+                return false;
+            }
+        }
+        else if (old->isSame(*now, bar, bar)) {
+            continue;
+        }
+        else if (!freecad_cast<const Part::GeomCircle*>(now) && !freecad_cast<const Part::GeomPoint*>(now)) {
+            return false;
+        }
+        moved.emplace(geoId, old);
+    }
+    if (moved.empty()) {
+        return false;
+    }
+
+    // a dimension that follows the same variable as the model changes in the same recompute
+    std::map<const Constraint*, double> datums;
+    const std::size_t count = std::min(constraints.size(), lastSolvedDatums.size());
+    for (std::size_t i = 0; i < count; ++i) {
+        const Constraint* c = constraints[i];
+        const auto& [identity, solvedWith] = lastSolvedDatums[i];
+        if (!c->isDriving || !c->isActive || !c->isDimensional() || identity != datumIdentity(*c)
+            || !std::isfinite(solvedWith) || solvedWith == c->getValue()) {
+            continue;
+        }
+        if (c->Type == Angle && std::abs(c->getValue() - solvedWith) >= std::numbers::pi / 2) {
+            return false;  // which way round is not known
+        }
+        datums.emplace(c, solvedWith);
+    }
+
+    return solvedSketch.followExternals(moved, datums, [&]() {
+        return everyConstraintHolds(constraints, solvedSketch) && !collapsesACurve(*this, solvedSketch)
+            && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No;
+    });
+}
+
 using CurveEnd = std::pair<int, PointPos>;
 
 // The wire builder joins ends no farther apart than this (SketchObject::buildShape)
@@ -1962,7 +2052,8 @@ static std::vector<std::pair<CurveEnd, CurveEnd>> untiedTwinCorners(const Sketch
 
 bool SketchObject::closeTwinCorners(
     std::vector<std::unique_ptr<Part::Geometry>>& kept,
-    int newcomer
+    int newcomer,
+    bool fromSolution
 )
 {
     const auto corners = untiedTwinCorners(*this);  // as drawn, before this solve is written
@@ -2075,9 +2166,18 @@ bool SketchObject::closeTwinCorners(
         for (const auto& tie : ties) {
             tied.push_back(tie.get());
         }
-        if (!solves(tied,
-                    solvedSketch.setUpSketch(
-                        getCompleteGeometry(), tied, getExternalGeometryCount()))) {
+        // FreeCAD-CH (ops#1512): not from the drawing where a figure was kept on its side of a
+        // reference that moved past it: from there the solve takes it to the other side again
+        std::vector<Part::Geometry*> start;
+        if (fromSolution) {
+            for (const auto& geo : kept) {
+                start.push_back(geo.get());
+            }
+        }
+        else {
+            start = getCompleteGeometry();
+        }
+        if (!solves(tied, solvedSketch.setUpSketch(start, tied, getExternalGeometryCount()))) {
             return false;
         }
         const bool opened = std::any_of(corners.begin(), corners.end(), isOpen);
@@ -2395,6 +2495,8 @@ bool SketchObject::solveKeepingTurnedLines()
 int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 {
     Part::KernelBudget::PhaseTimer phase(Part::KernelBudget::Phase::Solve);
+    // lent by execute() for this solve alone (ops#1512)
+    const auto externalsBefore = std::exchange(externalsBeforeRebuild, {});
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
 
@@ -2688,6 +2790,15 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         }
     }
 
+    // FreeCAD-CH (ops#1512): only over a plain solution or the B2 retry's
+    bool followed = false;
+    if (!externalsBefore.empty() && updateGeoAfterSolving && err == 0 && lastSolverStatus == 0
+        && (solvedAsIs || byEquation) && !byContinuation && !lastSolvedAroundConflict
+        && solvedSketch.getSkippedConstraints().empty() && followMovedReferences(externalsBefore)) {
+        followed = true;
+        Base::Console().log("%s: kept on its side of the references that moved\n", getFullLabel().c_str());
+    }
+
     // FreeCAD-CH (ops#1455 group D): a corner the edit opened, its twin tied, is kept closed when a
     // solution allows it. Only over a plain solution: not one solved around a conflict, continued,
     // retried or turned. A drag does not come here.
@@ -2695,7 +2806,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     if (solvedAsIs && updateGeoAfterSolving && lastSolverStatus == 0 && lastDoF > 0
         && !lastSolvedAroundConflict && solvedSketch.getSkippedConstraints().empty()) {
         try {
-            closeTwinCorners(keptGeometry, newcomer);
+            closeTwinCorners(keptGeometry, newcomer, followed);
         }
         catch (const Base::Exception&) {  // refused: the first solution stands
         }
