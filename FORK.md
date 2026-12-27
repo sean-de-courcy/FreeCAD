@@ -756,6 +756,7 @@ names it.
 | `infra/1455-kept-piece-cases` | test | ops#1455 | - | `integration` `41b32109ab` | (fork PR 821, via fork PR 830) | never (fork tests: six cases expect the whole edge for a kept piece once the edge is one again) |
 | `fix/i1455-l3-cut-rejoin` | fix | ops#1455 | - | `integration` `41b32109ab` | (fork PR 820, via fork PR 830; holds PR 821) | never (fork fix; a reference to a piece of a cut edge takes the whole edge when the pieces join again) |
 | `fix/i1456-dressup-preview` | fix | ops#1456 | - | `integration` `41b32109ab` | (fork PR 824, via fork PR 830) | never (fork fix: studio features are the fork's) |
+| `fix/i1455-quiet-picks` | fix | ops#1455 | - | `cand/train9` `a333d467ec` | (fork PR 842) | never (fork fix; a wrong or repeated pick, and a cut, say nothing loud) |
 
 ## Fork-only commits in carried topics
 
