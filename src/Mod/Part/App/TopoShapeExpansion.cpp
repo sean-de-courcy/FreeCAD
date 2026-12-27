@@ -10627,6 +10627,15 @@ bool pinchedContourEnd(
  * under the feature's time limit. It rounds the selection and what OCCT's contours add to it
  * along tangent chains proper (runs: the contours cut at their kinks), not past a kink, where
  * Onshape's propagation does not carry on either. Named into result.
+ * With widerAfter (a fillet over a kink, ops#1471), a selection the plain request refuses is tried
+ * once more with Request::widerScope, as the route without a kink does where OCCT gives nothing
+ * usable (an arc that ends tangentially on its floor's border, ops#898 cause P). Only after the
+ * refusal, so nothing the plain request builds moves; both under the one time limit. Not where a
+ * rounded edge ends at an edge of these contours that is not rounded: the wider scope runs an arc on
+ * past the kink to the next wall's plane, and Onshape's end there is not known. What still
+ * differs from that route: the strips are checked below the limit too (limitOnly off), the contour
+ * is cut at its kinks, and there is no tool past both faces (pastBothFaces), no fuzzy retry of the
+ * wider scope and no touch limit. A chamfer needs none of it: its cusp end is in the plain scope.
  *
  * @return Whether it was built and named: if not, reason says why
  */
@@ -10638,7 +10647,8 @@ bool constructOverKink(
     const std::vector<std::vector<TopoDS_Shape>>& runs,
     const char* what,
     const char* op,
-    std::string& reason
+    std::string& reason,
+    bool widerAfter = false
 )
 {
     struct Alone
@@ -10669,10 +10679,32 @@ bool constructOverKink(
         }
     }
     request.contour = edges;
+    if (widerAfter) {
+        TopTools_IndexedMapOfShape vertices;
+        for (const auto& edge : edges) {
+            TopExp::MapShapes(edge, TopAbs_VERTEX, vertices);
+        }
+        const auto endsThere = [&](const TopoDS_Shape& edge) {
+            if (rounded.Contains(edge)) {
+                return false;
+            }
+            for (TopExp_Explorer it(edge, TopAbs_VERTEX); it.More(); it.Next()) {
+                if (vertices.Contains(it.Current())) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        widerAfter = std::none_of(runs.begin(), runs.end(), [&](const auto& run) {
+            return std::any_of(run.begin(), run.end(), endsThere);
+        });
+    }
     auto alone = std::make_shared<Alone>();
     KernelBudget::run(
         what,
-        [base = input.getShape(), edges, request, alone](const Message_ProgressRange& range) {
+        [base = input.getShape(), edges, request, widerAfter, alone](
+            const Message_ProgressRange& range
+        ) {
             // ops#1496: the constructions read the run's cancel
             FilletFallback::CancelScope cancel(range);
             alone->built = FilletFallback::construct(
@@ -10682,6 +10714,20 @@ bool constructOverKink(
                 alone->construction,
                 &alone->reason
             );
+            if (alone->built || !widerAfter || range.UserBreak()) {
+                return;
+            }
+            FilletFallback::Request wider = request;
+            wider.widerScope = true;
+            FilletFallback::Construction construction;
+            std::string widerReason;
+            alone->built = FilletFallback::construct(base, edges, wider, construction, &widerReason);
+            if (alone->built) {
+                alone->construction = std::move(construction);
+            }
+            else if (widerReason != alone->reason) {
+                alone->reason += " (with the wider scope: " + widerReason + ")";
+            }
         }
     );
     if (alone->built) {
@@ -12502,7 +12548,9 @@ TopoShape& TopoShape::makeElementFillet(
     std::vector<std::vector<TopoDS_Shape>> runs;
     if (FilletFallback::kinkedContour(makerContours(*mkFillet), &kinkAt, &runs)) {
         std::string reason;
-        if (constructOverKink(*this, input, inputEdges, request, runs, "The fillet", op, reason)) {
+        if (constructOverKink(
+                *this, input, inputEdges, request, runs, "The fillet", op, reason, true
+            )) {
             return *this;
         }
         FC_THROWM(
