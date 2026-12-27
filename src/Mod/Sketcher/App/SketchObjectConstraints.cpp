@@ -2476,7 +2476,11 @@ int SketchObject::delConstraintOnPoint(int geoId, PointPos posId, bool onlyCoinc
             case Sketcher::PointOnObject:
             case Sketcher::Pierce:      // FreeCAD-CH (Onshape's Pierce): as Point on object
             case Sketcher::Midpoint: {  // FreeCAD-CH (ops#656): as Point on object
-                return transferToReplacement(constr->First, constr->FirstPos);
+                const bool moved = transferToReplacement(constr->First, constr->FirstPos);
+                if (moved) {
+                    clearTrimMark(*constr);  // FreeCAD-CH (ops#1455): the other point isn't Trim's
+                }
+                return moved;
             }
             case Sketcher::Tangent:
             case Sketcher::Perpendicular: {
@@ -2557,6 +2561,7 @@ int SketchObject::transferConstraints(
         ) {
             std::unique_ptr<Constraint> constNew(newVals[i]->clone());
             constNew->substituteIndexAndPos(fromGeoId, fromPosId, toGeoId, toPosId);
+            clearTrimMark(*constNew);  // FreeCAD-CH (ops#1455): the other point isn't Trim's
             if (vals[i]->First < 0 && vals[i]->Second < 0) {
                 // TODO: Can `vals[i]->Third` be involved as well?
                 // If it is, we need to be sure at most ONE of these is external
@@ -3320,6 +3325,13 @@ bool SketchObject::deriveConstraintsForPieces(
                 if (idx.has_value()) {
                     Constraint* trans = con->copy();
                     trans->substituteIndex(oldId, newIds[idx.value()]);
+                    newConstraints.push_back(trans);
+                    return true;
+                }
+                // FreeCAD-CH (ops#1455): the point may lie on the part a cut removed, on the carrier
+                if (piecesShareCarrier(geo)) {
+                    Constraint* trans = con->copy();
+                    trans->substituteIndex(oldId, newIds[nearestPiece(this, geo, point, newIds, newGeos)]);
                     newConstraints.push_back(trans);
                     return true;
                 }

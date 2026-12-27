@@ -2,7 +2,9 @@
 # ops#1455 part 4a: Trim keeps a dimension whose end is cut away (notes/sketcher-trim-dimensions-1455.md).
 # Designed geometry only. Rule: a Distance*/PointOnObject on a trimmed-away end E moves to E's first Coincident
 # survivor S0 (GeoId >= 0 first); hub survivors are re-tied; S0 is put on the trimmed curve's carrier (rev 3, 4b,
-# Onshape O1/O2); the rest is released (and reported, GUI test T9).
+# Onshape O1/O2); the rest is released (and reported, GUI test T9). Rule G (TestSketchTrimOrphan.py) widened it:
+# without a survivor a point takes S0's place; Symmetric and tangent corners follow too. A cut line's own
+# length and a tie to the origin are released, as in Onshape (S15).
 # Prepared by sk8 against integration dfb44a96 (today: T1, T4, T5 x2, T6, T8, T12, T13, T15 fail; T2, T3, T7, T10, T11, T16 pass).
 
 import unittest
@@ -100,11 +102,15 @@ class TestSketchTrimDimensions(unittest.TestCase):
         self.assertAlmostEqual(sk.Geometry[l1].StartPoint.x, 28.0, delta=TOL)
         self.assertAlmostEqual(sk.Geometry[l1].StartPoint.y, 0.0, delta=TOL)
 
-    # T2 overhang: nothing at L0's end, the dimension is released; DoF 0 and the edit follows.
+    # T2 overhang: nothing at L0's end, the dimension stays on a point left there (rule G); DoF 0.
     def testT2Overhang(self):
         sk = self._base()
         self._trim()
-        self.assertEqual(_named(sk, "cx"), (None, None))
+        _, c = _named(sk, "cx")
+        self.assertIsNotNone(c, "cx released")
+        p = c.First if c.First >= 0 else c.Second
+        self.assertIsInstance(sk.Geometry[p], Part.Point)
+        self.assertTrue(self._on(p, 1, self.L0))
         self.assertEqual(sk.solve(), 0)
         self.assertEqual(sk.DoF, 0)
 
@@ -172,9 +178,9 @@ class TestSketchTrimDimensions(unittest.TestCase):
         self.Doc.recompute()
         self.assertIsNotNone(_find_line(sk, (28, 0)), "index binding lost")
 
-    # T6 + T14 (one test) fixed: E's only survivor is the origin; moved there every reference is < 0, so it is released and the
-    # diagnosis is unchanged (a reference dimension, since a driving one would be redundant before the trim).
-    def testT6AllFixedReleased(self):
+    # T6 + T14 (one test) E is on the origin only: that tie goes (Onshape's row T4), and the dimension on E stays, on a
+    # point (a reference dimension, since a driving one would be redundant before the trim).
+    def testT6TieToOriginReleased(self):
         sk = self.sk
         L0 = _line(sk, (-30, 0), (0, 0))
         Vv = _line(sk, (-10, -5), (-10, 15))
@@ -186,13 +192,14 @@ class TestSketchTrimDimensions(unittest.TestCase):
         sk.renameConstraint(i, "ref")
         self.L0 = L0
         self._trim((-5, 0))
-        self.assertEqual(_named(sk, "ref"), (None, None))
+        _, c = _named(sk, "ref")
+        self.assertIsNotNone(c, "ref released")
+        self.assertIsInstance(sk.Geometry[c.First], Part.Point)
+        self.assertFalse(any(c.Type == "Coincident" and -1 in (c.First, c.Second) for c in sk.Constraints))
         self.assertEqual(sk.solve(), 0)
         self.assertEqual(list(sk.RedundantConstraints), [])
         self.assertEqual(list(sk.ConflictingConstraints), [])
-        # nothing at E followed the origin, so 4b adds no carrier tie (reviews r1/r2: a joint with nothing on it
-        # ties nothing); L0 keeps the DoF it has today
-        self.assertEqual(sk.DoF, 1)
+        self.assertEqual(sk.DoF, 2)  # L0's height, and the point along L0
 
     # T7 undo: the trim undoes exactly.
     def testT7Undo(self):
@@ -234,7 +241,7 @@ class TestSketchTrimDimensions(unittest.TestCase):
         self.assertIn((l1, 1), _refs(c))
         self.assertNotIn((-1, 1), _refs(c))
 
-    # T10 edge dimension DistanceX(L0 start, L0 end) at a corner: the other reference is on the trimmed curve: released.
+    # T10 edge dimension DistanceX(L0 start, L0 end): the cut line's own length is released (Onshape's row T3).
     def testT10EdgeDimensionReleased(self):
         sk = self._corner(cx=False)
         i = sk.addConstraint(C("DistanceX", self.L0, 1, self.L0, 2, 30.0))
@@ -242,15 +249,16 @@ class TestSketchTrimDimensions(unittest.TestCase):
         self._trim()
         self.assertEqual(_named(sk, "edge"), (None, None))
 
-    # T11 Symmetric with a point at E: released (as delConstraintOnPoint does).
-    def testT11SymmetricReleased(self):
+    # T11 Symmetric with a point at E: it follows L1's start (rule G).
+    def testT11SymmetricFollows(self):
         sk = self._corner(cx=False)
         P = sk.addGeometry(Part.Point(V(-30, 0, 0)))
         i = sk.addConstraint(C("Symmetric", self.L0, 2, P, 1, -1, 1))
         sk.renameConstraint(i, "sym")
         self._trim()
-        self.assertEqual(_named(sk, "sym"), (None, None))
-        self.assertFalse(any(c.Type == "Symmetric" for c in sk.Constraints))
+        _, c = _named(sk, "sym")
+        self.assertIsNotNone(c, "sym released")
+        self.assertIn((_find_line(sk, (30, 0)), 1), _refs(c))
 
     # T12 PointOnObject of E on a third curve W: moved to S, and S stays on W after an edit.
     def testT12PointOnObjectRetargeted(self):
@@ -311,16 +319,19 @@ class TestSketchTrimDimensions(unittest.TestCase):
               and abs(g.StartPoint.x - 30) < 1e-7 and abs(g.EndPoint.x - 30) < 1e-7][0]
         self.assertIn((l1, 1), _refs(c))
 
-    # T16 a fillet corner (end-to-end Tangent, no Coincident): rule 1 counts only Coincidents, so the end has no
-    # survivor and the dimension is released, as today (pinned; the PR states it).
-    def testT16TangentCornerReleased(self):
+    # T16 a fillet corner (end-to-end Tangent, no Coincident): the tangency joins the ends, so the arc's end is a
+    # survivor: the dimension follows it, and it stays on L0's line, tangent to it (rule G).
+    def testT16TangentCornerFollows(self):
         import math
         sk = self._base()
         A = sk.addGeometry(Part.ArcOfCircle(Part.Circle(V(30, 5, 0), V(0, 0, 1), 5), -math.pi / 2, 0))
         sk.addConstraint([C("Tangent", self.L0, 2, A, 1), C("Radius", A, 5.0)])
         self._trim()
-        self.assertEqual(_named(sk, "cx"), (None, None))
-        self.assertFalse(any(c.Type == "PointOnObject" and c.First == A for c in sk.Constraints))
+        _, c = _named(sk, "cx")
+        self.assertIsNotNone(c, "cx released")
+        self.assertIn((A, 1), _refs(c))
+        self.assertTrue(self._on(A, 1, self.L0))
+        self.assertTrue(any(c.Type == "Tangent" and A in (c.First, c.Second) for c in sk.Constraints))
 
     # T17 (review pr4a-r1, F1) an end-to-end Angle at the corner is carried to the piece by the existing path,
     # not by rule 2: it stays, the dimension still follows L1's start, and the sketch stays solved. (That it is
