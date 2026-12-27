@@ -2645,6 +2645,62 @@ bool sameSectionsUpToOrder(std::string_view a, std::string_view b, bool top)
     return true;
 }
 
+/* True if \a name is the face \a old after its sketch region gained boundary edges (ops#1455,
+ * design N). A profile face is named after all the edges only it uses (LOW with NDU), so one more
+ * edge gives another name that shares no node with the old one. It is the same region if every
+ * edge of the old name is still among the new one's: no other region can hold any of them. A
+ * region that lost an edge isn't told: a hole whose outer loop was deleted would pass for it.
+ * A face made from the region (a prism's far cap links it) has grown when what it links has.
+ */
+bool isGrownRegion(std::string_view name, std::string_view old)
+{
+    const std::string ownName = ownSectionsOf(name);
+    const std::string ownOld = ownSectionsOf(old);
+    const auto sections = NameAncestry::splitSections(ownName);
+    const auto oldSections = NameAncestry::splitSections(ownOld);
+    if (sections.empty() || sections.size() != oldSections.size()) {
+        return false;
+    }
+    bool grown = false;
+    for (std::size_t i = 0; i < sections.size(); ++i) {
+        if (sections[i] == oldSections[i]) {
+            continue;
+        }
+        const DecodedMappedSection made = decodeSection(sections[i]);
+        const DecodedMappedSection was = decodeSection(oldSections[i]);
+        DecodedMappedSection top = made;
+        DecodedMappedSection oldTop = was;
+        top.linkedNames.clear();
+        oldTop.linkedNames.clear();
+        if (!(top == oldTop) || was.linkedNames.empty()) {
+            return false;
+        }
+        const std::set<std::string> links(made.linkedNames.begin(), made.linkedNames.end());
+        const bool region = was.hasMapperFlag(MAPPER_FLAG_LOWER)
+            && was.hasMapperFlag(MAPPER_FLAG_NON_DUPLICATE);
+        if (region) {
+            const std::set<std::string> oldLinks(was.linkedNames.begin(), was.linkedNames.end());
+            if (links.size() <= oldLinks.size()
+                || !std::includes(links.begin(), links.end(), oldLinks.begin(), oldLinks.end())) {
+                return false;
+            }
+        }
+        else {
+            if (made.linkedNames.size() != was.linkedNames.size()) {
+                return false;
+            }
+            for (std::size_t j = 0; j < was.linkedNames.size(); ++j) {
+                if (made.linkedNames[j] != was.linkedNames[j]
+                    && !isGrownRegion(made.linkedNames[j], was.linkedNames[j])) {
+                    return false;
+                }
+            }
+        }
+        grown = true;
+    }
+    return grown;
+}
+
 /* True if \a name is keyed by its order among elements made alike (ops#503 class D, the
  * record's lone count): a section carries ORD, a duplicate counter (the field, or written over
  * the op code), or a role, or is a counter section (isCounterSection()) with a non-zero Index.
@@ -7425,6 +7481,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // generator`). A face renamed through MOD is still held: the net fires only where a
         // face's lineage broke (a renamed cap, a redrawn profile). Off without a face pool, as
         // HG's test of a face is.
+        // A region that only gained edges (ops#1455, isGrownRegion()) is held for an edge under
+        // its new name, which the survivors' own making sections link: the edge between the same
+        // body face and that region's cap stays, and the far cap's is dropped as not made from it.
         if (!generators.empty() && !all.empty() && patternInstances(oldName).empty()) {
             struct Held
             {
@@ -7441,6 +7500,37 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
                 const char type = decodeSection(sections.back()).elementType;
                 const auto holders = holdersOf(generator, type);
+                if (holders.empty() && type == 'F' && state.type == 'E'
+                    && input.pool.count("Face")) {
+                    std::set<std::string> grown;
+                    for (int k : all) {
+                        for (const auto& name : pool.elements[k].names) {
+                            const auto own = NameAncestry::splitSections(name);
+                            if (own.empty()) {
+                                continue;
+                            }
+                            const DecodedMappedSection making = decodeSection(own.front());
+                            if (!making.hasMapperFlag(MAPPER_FLAG_GENERATED)) {
+                                continue;
+                            }
+                            for (const auto& link : making.linkedNames) {
+                                if (!link.empty() && link != Data::EMPTY_VALUE
+                                    && isGrownRegion(link, generator)) {
+                                    grown.insert(link);
+                                }
+                            }
+                        }
+                    }
+                    if (grown.size() == 1) {
+                        const auto holdsGrown = holdersOf(*grown.begin(), type);
+                        held.push_back({&generator,
+                                        type,
+                                        grown,
+                                        holdsGrown.empty() ? std::string("Face")
+                                                           : holdsGrown.front()->index});
+                        continue;
+                    }
+                }
                 if (holders.empty()) {
                     if (type == 'F' && input.pool.count("Face")) {
                         bool dropped = false;

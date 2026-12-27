@@ -13343,6 +13343,94 @@ TEST(SolveOwner, faceGeneratorHeldByADescendantKeepsTheSurvivor)
     EXPECT_EQ(outcome.tier, 1);
 }
 
+namespace
+{
+
+// A pad's start cap (the profile face itself) meets a body face in an edge, the far cap (one
+// section linking the profile) in its twin (ops#1455, design N)
+struct RegionPad
+{
+    std::string body = generated({sketchEdge(1, 7)}, 9, "XTR", 'F');
+
+    static std::string region(const std::vector<int>& edges)
+    {
+        std::vector<std::string> names;
+        for (int e : edges) {
+            names.push_back(sketchEdge(e));
+        }
+        return section({}, names, 5, "MKR", 0, 'F', {"LOW", "NDU"});
+    }
+    static std::string far(const std::string& profile)
+    {
+        return section({}, {profile}, 6, "XTR", 0, 'F', {"PRJ"});
+    }
+    std::string edgeOn(const std::string& cap, int index = 0) const
+    {
+        return generated({body, cap}, 6, "FUS", 'E', index);
+    }
+    SolveInput input(const std::string& old, const std::vector<std::string>& edges) const
+    {
+        SolveInput input;
+        input.diagonal = 60;
+        input.pool["Face"] = {element("Face1", {body})};
+        for (std::size_t i = 0; i < edges.size(); ++i) {
+            input.pool["Edge"].push_back(element("Edge" + std::to_string(i + 1), {edges[i]}));
+        }
+        input.entries = {missing(old, "Edge")};
+        return input;
+    }
+};
+
+}  // namespace
+
+TEST(SolveOwner, regionGainedAnEdgeKeepsItsCapsEdge)
+{
+    // The region's face has one more edge, so another name, and no face holds the old one: the
+    // face-generator net dropped every survivor, the right edge with them. The survivor made from
+    // the same region, grown, is the element: by name, for either cap, its twin never.
+    RegionPad p;
+    const auto grown = RegionPad::region({1, 2, 3, 4, 9});
+    const auto start = p.edgeOn(grown);
+    const auto end = p.edgeOn(RegionPad::far(grown));
+    const auto old = RegionPad::region({1, 2, 3, 4});
+
+    auto outcome = Data::solveOwner(p.input(p.edgeOn(old), {end, start}))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_EQ(outcome.element, "Edge2");
+    EXPECT_EQ(outcome.tier, 1);
+
+    outcome = Data::solveOwner(p.input(p.edgeOn(RegionPad::far(old)), {end, start}))[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_EQ(outcome.element, "Edge1");
+    EXPECT_EQ(outcome.tier, 1);
+}
+
+TEST(SolveOwner, regionThatLostAnEdgeIsNotTheSame)
+{
+    // An edge gone (redrawn, or an outer loop deleted that leaves its hole as the region), or
+    // another region altogether: dropped, as before
+    RegionPad p;
+    const auto old = p.edgeOn(RegionPad::region({1, 2, 3, 4}));
+    for (const auto& now : {std::vector<int> {1, 2, 3, 9, 10},
+                            std::vector<int> {1, 2, 3},
+                            std::vector<int> {5, 6, 7, 8, 9}}) {
+        auto outcome = Data::solveOwner(p.input(old, {p.edgeOn(RegionPad::region(now))}))[0];
+        EXPECT_EQ(outcome.status, SolveStatus::Broken) << outcome.evidence;
+    }
+}
+
+TEST(SolveOwner, regionGrownIntoTwoEdgesIsNeverOneSilently)
+{
+    // A slot through the pick leaves the cap two edges with the body face: both stay candidates
+    RegionPad p;
+    const auto grown = RegionPad::region({1, 2, 3, 4, 9, 10, 11, 12});
+    auto outcome = Data::solveOwner(p.input(p.edgeOn(RegionPad::region({1, 2, 3, 4})),
+                                            {p.edgeOn(grown, 0), p.edgeOn(grown, 1)}))[0];
+    EXPECT_TRUE(outcome.status == SolveStatus::Broken || !outcome.guessKind.empty()
+                || outcome.elements.size() == 2U)
+        << outcome.evidence;
+}
+
 TEST(NameAncestry, twinNames)
 {
     // The twin test (ops#503 D1): names equal up to an order key
