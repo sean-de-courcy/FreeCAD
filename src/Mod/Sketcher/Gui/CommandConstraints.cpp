@@ -8220,7 +8220,9 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
             //     return;
             // }
 
-            if (isLineSegment(*geo1)) {
+            // FreeCAD-CH (ops#1455 round 2): two lines keep the pick order (the turned start's
+            // side follows it, as Onshape's does); a line and a curve put the line second
+            if (isLineSegment(*geo1) && !isLineSegment(*geo2)) {
                 std::swap(GeoId1, GeoId2);
             }
 
@@ -8419,7 +8421,9 @@ void CmdSketcherConstrainPerpendicular::applyConstraint(std::vector<SelIdPair>& 
             //     return;
             // }
 
-            if (isLineSegment(*geo1)) {
+            // FreeCAD-CH (ops#1455 round 2): two lines keep the pick order (the turned start's
+            // side follows it, as Onshape's does); a line and a curve put the line second
+            if (isLineSegment(*geo1) && !isLineSegment(*geo2)) {
                 std::swap(GeoId1, GeoId2);
             }
 

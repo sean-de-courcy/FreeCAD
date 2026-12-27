@@ -76,6 +76,7 @@ from SketcherTests.TestSketchRound4Gui import (  # FreeCAD-CH, ops#640 (sketch r
 )
 from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH, ops#640 (round 5)
 from SketcherTests.TestSketchEditModifiedGui import TestSketchEditModifiedGui  # FreeCAD-CH, ops#1395
+from SketcherTests.TestSketchSaddleStartGui import TestSketchSaddleStartGui  # FreeCAD-CH, ops#1455
 
 # Use the module so that code checkers don't complain (flake8)
 (

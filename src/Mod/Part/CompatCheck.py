@@ -326,6 +326,15 @@ RESULT_CHANGES = [
         "solution exists, is no longer solved around with a warning: it keeps every constraint "
         "and follows the edit (fork PR 818)",
     },
+    {
+        "release": 19,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "text": "two lines drawn at exactly the wrong right angle for their Parallel or Perpendicular "
+        "are turned to the side Onshape takes and keep their lengths, and a line held to a Pad's or "
+        "Pocket's edge that turned exactly 90 or 270 degrees follows it instead of staying as drawn "
+        "with a warning, except on the sides of a rectangle drawn as a loop (fork PR 817)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
