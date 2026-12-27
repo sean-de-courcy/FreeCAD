@@ -768,6 +768,7 @@ names it.
 | `fix/i1455-quiet-picks` | fix | ops#1455 | - | `cand/train9` `a333d467ec` | (fork PR 842) | never (fork fix; a wrong or repeated pick, and a cut, say nothing loud) |
 | `fix/i1523-edge-through-zero` | fix | ops#1523 | - | `cand/train9` `a333d467ec` | (fork PR 843) | never (fork fix; a line with an Angle keeps its length when a changed dimension would turn it round) |
 | `cand/train10` | infra | ops#1303 | - | `cand/train9` `a333d467ec` (fork PR 830) | - | never (train 10: 823, 825, 826, 827, 829, 837, 838, 839, 841, 842, 843) |
+| `fix/i1460-orphan-alias` | fix | ops#1506 | - | `cand/train10` `6968c97033` | (fork PR ?) | never (fork fix; a face a boolean leaves without history gets its source's name as a second name, which only the solver's lookup by source reads; replaces fork PR 777; saved names unchanged) |
 
 ## Fork-only commits in carried topics
 

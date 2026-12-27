@@ -1,0 +1,142 @@
+{
+ "approved": "",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "OrphanChainInOut (edge, top, topB)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanChainInOut (front)",
+   "integration": "guessed",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanChainThickOffOn (edge, front, top)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanInsideToCorner (edge)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanInsideToCorner (front)",
+   "integration": "guessed",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchInside (edge, front)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchOffBoxes (edge, front, top)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchOffRefined (edge, front, top)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchOff (edge, front, top)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchOnBoxes (edge, top)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchOnBoxes (front)",
+   "integration": "guessed",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchOnRefined (edge, top)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchOnRefined (front)",
+   "integration": "guessed",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchOn (edge, top)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchOn (front)",
+   "integration": "guessed",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanNotchToB (edge, front, top, topB)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanOffToSplit (front, top)",
+   "integration": "broken",
+   "here": "equivalent"
+  },
+  {
+   "case": "OrphanPocketComposed (side_pos)",
+   "integration": "guessed",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanRelistedThicker (edge, front, top)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanThenNotchOff (front, top)",
+   "integration": "broken",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanThenNotchOn (front)",
+   "integration": "guessed",
+   "here": "correct"
+  },
+  {
+   "case": "OrphanThenNotchOn (top)",
+   "integration": "broken",
+   "here": "correct"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1506",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1506",
+  "objectTypes": [
+   "Part::Chamfer",
+   "Part::Fillet",
+   "PartDesign::Chamfer",
+   "PartDesign::CoordinateSystem",
+   "PartDesign::Fillet",
+   "PartDesign::Groove",
+   "PartDesign::Line",
+   "PartDesign::Pad",
+   "PartDesign::Plane",
+   "PartDesign::Pocket",
+   "PartDesign::Point",
+   "PartDesign::Revolution",
+   "Sketcher::SketchObject"
+  ],
+  "release": "the first release after fork-2.4.1 with this PR",
+  "text": "A boolean can return a trimmed face without saying which face it came from; the face then has a name made from its edges, and a reference to it broke or was guessed as soon as an edit gave the history back or took it away. The face now also carries its source face's name as a second name. Only a reference that is broken or guessed after the solver's normal pass looks at it: it resolves when exactly one element fits. A saved name never changes. The second names and, in a reference's record, the source's name are written when the file is saved; an older file gets them at its next recompute, so its references can use them from the edit after that."
+ },
+ "releaseNote": "References to faces that a cut or a join renamed for no visible reason (and to those faces' edges) now stay on their face instead of breaking or being guessed.",
+ "why": "ops#1506, ops#1460; design notes/orphan-alias-1506.md in the ops repo. Replaces fork PR 777, which gave the face its source's name as its only name and so renamed saved elements. Here no saved name changes. An element whose reference resolved before this change resolves to the same element, since the new step runs only on what the normal pass left broken or guessed."
+}
