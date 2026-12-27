@@ -152,6 +152,8 @@ set(PartDesign_TestScripts
     PartDesignTests/TestBooleanSpeed.py
     PartDesignTests/TestLoneCrossingMoved.py
     PartDesignTests/TestCutEdgeRejoined.py
+    PartDesignTests/TestRegionGrownPick.py
+    PartDesignTests/TestPieceBorderMoved.py
     PartDesignTests/TestImportReferences.py
     PartDesignTests/TestStudioPatterns.py
     PartDesignTests/TestDerivedFiles.py

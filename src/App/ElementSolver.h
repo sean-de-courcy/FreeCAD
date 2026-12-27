@@ -965,6 +965,13 @@ struct AppExport SolveInput
         /// The fingerprint saved with the reference, before this update; invalid if none (tiers
         /// 2 and 3 then don't run for it, and an exact entry doesn't continue).
         ElementFingerprint fingerprint;
+        /// Of a reference that holds a guess, the fingerprint of the element first referenced
+        /// (its record's), before the picks since; invalid if none. A border moved in steps is
+        /// tested against it as one move is (ops#1455, design C).
+        ElementFingerprint firstFingerprint;
+        /// The reference holds a guess, but the element first referenced can't be told: its record
+        /// has no usable fingerprint, or one taken in another frame. No such border is guessed.
+        bool firstUnknown = false;
         /// Equivalent: whether the consumer would get the same result from either of two
         /// elements of the target (index names, e.g. `Face7`). Unset: no two are equivalent.
         std::function<bool(const std::string&, const std::string&)> equivalent;

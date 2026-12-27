@@ -544,6 +544,38 @@ RESULT_CHANGES = [
         "failed after the part its cut gave back was left out: every Boolean of that round runs "
         "again with a fuzzy value of 1e-5 or 1e-4 mm (fork PR %%PR%%)",
     },
+    {
+        "release": 20,
+        "issue": "ops#1455",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "Part::Sweep",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("RegionGrownPick",),
+        "text": "a reference to an edge between a body's face and a pad's cap keeps that edge when "
+        "the pad's sketch region gains an edge (a line split in two), where it broke or was found "
+        "by its place with a warning (fork PR 828)",
+    },
+    {
+        "release": 20,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("PieceBorderMoved",),
+        "text": "a sketch's reference to one piece of an edge that a cut left in pieces keeps the "
+        "piece, with a warning, when the border to the next piece moves into it, where it broke "
+        "(fork PR 830)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
