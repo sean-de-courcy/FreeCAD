@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-"""FreeCAD-CH (ops#1455): the window's constraint tools move the line Onshape moves, whether the lines
-are picked with the tool or selected before it. An act that adds several constraints solves as before.
+"""FreeCAD-CH (ops#1455): the window's constraint tools move the entity Onshape moves, whether
+the entities are picked with the tool or selected before it. An act that adds several constraints
+solves as before.
 The motions themselves are tested in TestSketchNewcomer; here, that each tool asks for them.
 
 Designed geometry: line 0 from (0, 5) to (20, 5) (off the axis, which a
 click would find as well), line 1 from (0, 10) to (12, 26), 20 long, at 3-4-5."""
 
+import math
+
 import FreeCAD
 import FreeCADGui
 import Part
-import Sketcher
 
 from SketcherTests.GuiTestCase import QtCore, SketcherGuiTestCase
 
@@ -36,14 +38,24 @@ class TestSketchNewcomerGui(SketcherGuiTestCase):
         self.doc = FreeCAD.newDocument("SketchNewcomerGui")
         self.sketch = None
 
+    @staticmethod
+    def geometry(shape):
+        """A line by its two ends, a circle by its centre and radius, a point by its place."""
+        a, b = shape
+        if isinstance(a, tuple) and isinstance(b, tuple):
+            return Part.LineSegment(V(*a, 0), V(*b, 0))
+        if isinstance(a, tuple):
+            return Part.Circle(V(*a, 0), V(0, 0, 1), b)
+        return Part.Point(V(a, b, 0))
+
     def edit(self, lines):
-        """A new sketch of these lines, open in the window."""
+        """A new sketch of these lines, circles and points, open in the window."""
         if self.sketch:
             FreeCADGui.ActiveDocument.resetEdit()
             self.flush_gui(50)
         self.sketch = self.doc.addObject("Sketcher::SketchObject", "Sketch")
-        for a, b in lines:
-            self.sketch.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)))
+        for shape in lines:
+            self.sketch.addGeometry(self.geometry(shape))
         self.doc.recompute()
         FreeCADGui.getMainWindow().show()
         FreeCADGui.ActiveDocument.setEdit(self.sketch.Name)
@@ -65,24 +77,39 @@ class TestSketchNewcomerGui(SketcherGuiTestCase):
             guess += error
         return self.viewport_to_qpoint(self.view, self.viewport, self.view.getPointOnScreen(guess))
 
+    def element(self, geo):
+        """The name a pick of this entity has."""
+        vertices = 0
+        for i, g in enumerate(self.sketch.Geometry):
+            vertices += 1
+            if i == geo:
+                break
+            vertices += isinstance(g, Part.LineSegment)
+        point = isinstance(self.sketch.Geometry[geo], Part.Point)
+        return "Vertex{}".format(vertices) if point else "Edge{}".format(geo + 1)
+
+    def spot(self, geo):
+        """On a line a third along (clear of its midpoint), on a circle at 60 degrees, a point."""
+        g = self.sketch.Geometry[geo]
+        if isinstance(g, Part.Point):
+            return V(g.X, g.Y, 0)
+        if isinstance(g, Part.Circle):
+            return g.value(math.pi / 3)
+        return g.StartPoint + (g.EndPoint - g.StartPoint) / 3
+
     def preselected(self, command, geos):
         FreeCADGui.Selection.clearSelection()
         for geo in geos:
-            FreeCADGui.Selection.addSelection(
-                self.doc.Name, self.sketch.Name, "Edge{}".format(geo + 1)
-            )
+            FreeCADGui.Selection.addSelection(self.doc.Name, self.sketch.Name, self.element(geo))
         self.flush_gui(50)
         FreeCADGui.runCommand(command)
         self.flush_gui(100)
 
     def picked(self, command, geos):
-        """The tool first, then a click on each line, a third along it (clear of its midpoint)."""
+        """The tool first, then a click on each entity."""
         FreeCADGui.Selection.clearSelection()
         self.flush_gui(50)
-        spots = []
-        for geo in geos:
-            a, b = self.sketch.getPoint(geo, 1), self.sketch.getPoint(geo, 2)
-            spots.append(a + (b - a) / 3)
+        spots = [self.spot(geo) for geo in geos]
         FreeCADGui.runCommand(command)
         self.flush_gui(100)
         for spot in spots:
@@ -96,8 +123,13 @@ class TestSketchNewcomerGui(SketcherGuiTestCase):
     def places(self, sketch=None):
         places = []
         for g in (sketch or self.sketch).Geometry:
-            ends = (g.StartPoint.x, g.StartPoint.y, g.EndPoint.x, g.EndPoint.y)
-            places.append(tuple(round(c, 6) + 0.0 for c in ends))
+            if isinstance(g, Part.Point):
+                place = (g.X, g.Y)
+            elif isinstance(g, Part.Circle):
+                place = (g.Center.x, g.Center.y, g.Radius)
+            else:
+                place = (g.StartPoint.x, g.StartPoint.y, g.EndPoint.x, g.EndPoint.y)
+            places.append(tuple(round(c, 6) + 0.0 for c in place))
         return places
 
     def check(self, command, kind, geos, expected, lines=LINES):
@@ -139,15 +171,50 @@ class TestSketchNewcomerGui(SketcherGuiTestCase):
             (((0, 5), (10, 5)), LINES[1]),
         )
 
+    def test_circles_and_points(self):
+        line, held = LINES[0], (0, 5, 20, 5)
+        circles, tangent = (((0, 20), 3), ((20, 20), 6)), (line, ((10, 20), 5))
+        coincident = "Sketcher_ConstrainCoincidentUnified"
+        # picked so that the plain solve would move the other point, or circle
+        for command, kind, geos, shapes, expected in (
+            ("Sketcher_ConstrainEqual", "Equal", [1, 0], circles, [(0, 20, 3), (20, 20, 3)]),
+            ("Sketcher_ConstrainTangent", "Tangent", [0, 1], tangent, [held, (10, 10, 5)]),
+            (coincident, "Coincident", [1, 0], ((3, 8), (13, 11)), [(3, 8), (3, 8)]),
+            (coincident, "PointOnObject", [0, 1], ((8, 20), line), [(8, 5), held]),
+        ):
+            self.check(command, kind, geos, expected, shapes)
+
+    def as_by_script(self, shapes):
+        """The same constraints, one by one from a script, over the same drawing."""
+        script = self.doc.addObject("Sketcher::SketchObject", "Script")
+        for shape in shapes:
+            script.addGeometry(self.geometry(shape))
+        for constraint in self.sketch.Constraints:
+            script.addConstraint(constraint)
+        return self.places(script)
+
     def test_several_constraints_in_one_act_solve_as_before(self):
         lines = LINES + (((0, 30), (20, 33)),)
-        self.edit(lines)
-        self.preselected("Sketcher_ConstrainParallel", [0, 1, 2])
-        self.assertEqual([c.Type for c in self.sketch.Constraints], ["Parallel"] * 2)
-        script = self.doc.addObject("Sketcher::SketchObject", "Script")
-        for a, b in lines:
-            script.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)))
-        script.addConstraint(Sketcher.Constraint("Parallel", 0, 1))
-        script.addConstraint(Sketcher.Constraint("Parallel", 1, 2))
-        self.assertEqual(self.places(), self.places(script))
-        self.assertNotEqual(self.places()[0], (0, 5, 20, 5), "Expected the motion shared")
+        points = ((13, 11), (3, 8), (16, 20))  # placed, the first would go to the second
+        by_point = LINES + ((14, 16),)  # three picks: the point is put on both lines first
+        for how, command, geos, shapes, several in (
+            (self.preselected, "Sketcher_ConstrainParallel", [0, 1, 2], lines, ["Parallel"] * 2),
+            (
+                self.preselected,
+                "Sketcher_ConstrainCoincidentUnified",
+                [0, 1, 2],
+                points,
+                ["Coincident"] * 2,
+            ),
+            (self.picked, "Sketcher_ConstrainPerpendicular", [2, 0, 1], by_point, None),
+        ):
+            with self.subTest(command=command, how=how.__name__):
+                self.edit(shapes)
+                drawn = self.places()
+                how(command, geos)
+                kinds = [c.Type for c in self.sketch.Constraints]
+                if several:
+                    self.assertEqual(kinds, several)
+                self.assertGreater(len(kinds), 1)
+                self.assertEqual(self.places(), self.as_by_script(shapes))
+                self.assertNotEqual(self.places(), drawn)

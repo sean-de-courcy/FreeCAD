@@ -50,8 +50,10 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "ExternalGeometryFacade.h"
@@ -1269,13 +1271,21 @@ bool SketchObject::retryFromTurnedStart(std::vector<int> tags, bool keepLengths)
 
 namespace
 {
-// a line as Onshape leaves it once a constraint is added
-struct PlacedLine
+// An entity as Onshape leaves it once a constraint is added: the value of each parameter it is put
+// at, as Sketch::placeHolding() takes them
+using Pose = std::map<std::tuple<int, PointPos, int>, double>;
+
+Pose posedPoint(int geoId, PointPos pos, const Base::Vector3d& at)
 {
-    int geoId;
-    Base::Vector3d start;
-    Base::Vector3d end;
-};
+    return {{{geoId, pos, 0}, at.x}, {{geoId, pos, 1}, at.y}};
+}
+
+Pose posedLine(int geoId, const Base::Vector3d& start, const Base::Vector3d& end)
+{
+    Pose pose = posedPoint(geoId, PointPos::start, start);
+    pose.merge(posedPoint(geoId, PointPos::end, end));
+    return pose;
+}
 
 // whether a driving dimension gives the line \a geoId its length
 bool hasALengthDimension(const std::vector<Constraint*>& constraints, int geoId)
@@ -1287,10 +1297,123 @@ bool hasALengthDimension(const std::vector<Constraint*>& constraints, int geoId)
     });
 }
 
-// Where Onshape puts the line that constraint \a c, just added, moves (onshape-facts; the table is
+// whether a driving dimension gives the circle \a geoId its size
+bool hasASizeDimension(const std::vector<Constraint*>& constraints, int geoId)
+{
+    return std::ranges::any_of(constraints, [geoId](const Constraint* c) {
+        return c->isDriving && c->isActive && c->First == geoId
+            && (c->Type == Sketcher::Radius || c->Type == Sketcher::Diameter);
+    });
+}
+
+// newcomerPoses() for a constraint on a free point or a circle; none for any other
+std::vector<Pose> pointAndCirclePoses(
+    const SketchObject& sketch,
+    const Sketch& solver,
+    const std::vector<Constraint*>& constraints,
+    const Constraint& c
+)
+{
+    constexpr double shortest = 1e-7;
+
+    if (c.Third != GeoEnum::GeoUndef || c.First < 0 || c.Second < 0 || c.First == c.Second) {
+        return {};
+    }
+    const Part::Geometry* first = sketch.getGeometry(c.First);
+    const Part::Geometry* second = sketch.getGeometry(c.Second);
+    if (!first || !second) {
+        return {};
+    }
+    // as drawn, which is where the solver was set up
+    auto radius = [&](int circle) {
+        return static_cast<const Part::GeomCircle*>(sketch.getGeometry(circle))->getRadius();
+    };
+    // how far a point is from the line, produced both ways
+    struct Square
+    {
+        Base::Vector3d normal;
+        double distance;  // signed, along the normal, from the line to the point
+    };
+    auto squareTo = [&](int line, const Base::Vector3d& point) -> std::optional<Square> {
+        const Base::Vector3d start = solver.getPoint(line, PointPos::start);
+        const Base::Vector3d run = solver.getPoint(line, PointPos::end) - start;
+        const double length = run.Length();
+        if (!(length > shortest)) {
+            return std::nullopt;
+        }
+        const Base::Vector3d normal(-run.y / length, run.x / length, 0.0);
+        return Square {normal, (point - start) * normal};
+    };
+
+    if (c.Type == Coincident) {
+        // of two free points the right-hand one goes to the other, in either pick order (GS9)
+        if (!first->is<Part::GeomPoint>() || !second->is<Part::GeomPoint>()) {
+            return {};
+        }
+        const Base::Vector3d one = solver.getPoint(c.First, c.FirstPos);
+        const Base::Vector3d two = solver.getPoint(c.Second, c.SecondPos);
+        if (!(std::abs(one.x - two.x) > shortest)) {
+            return {};
+        }
+        return {one.x > two.x ? posedPoint(c.First, c.FirstPos, two)
+                              : posedPoint(c.Second, c.SecondPos, one)};
+    }
+    if (c.Type == PointOnObject) {
+        // a free point drops square onto the line (SF-B4)
+        if (!first->is<Part::GeomPoint>() || !second->is<Part::GeomLineSegment>()) {
+            return {};
+        }
+        const Base::Vector3d point = solver.getPoint(c.First, c.FirstPos);
+        const auto square = squareTo(c.Second, point);
+        if (!square) {
+            return {};
+        }
+        return {posedPoint(c.First, c.FirstPos, point - square->normal * square->distance)};
+    }
+    if (c.FirstPos != PointPos::none || c.SecondPos != PointPos::none) {
+        return {};
+    }
+    if (c.Type == Equal) {
+        // the later circle takes the other's radius, its centre stays (GS9)
+        if (!first->is<Part::GeomCircle>() || !second->is<Part::GeomCircle>()) {
+            return {};
+        }
+        return {{{{std::max(c.First, c.Second), PointPos::none, 0},
+                  radius(std::min(c.First, c.Second))}}};
+    }
+    if (c.Type == Tangent) {
+        // A later circle shifts square to the line until it touches, its radius kept (GS9). Where a
+        // dimension gives the circle its size and its centre is held, the line shifts instead, its
+        // direction and length kept (SF-B5). No fact covers a line made after the circle
+        const int circle = std::max(c.First, c.Second);
+        const int line = std::min(c.First, c.Second);
+        if (!sketch.getGeometry(circle)->is<Part::GeomCircle>()
+            || !sketch.getGeometry(line)->is<Part::GeomLineSegment>()) {
+            return {};
+        }
+        const Base::Vector3d centre = solver.getPoint(circle, PointPos::mid);
+        const auto square = squareTo(line, centre);
+        // with the centre on the line, the side to go to is not known
+        if (!square || !(std::abs(square->distance) > shortest)) {
+            return {};
+        }
+        const Base::Vector3d shift = square->normal
+            * (std::copysign(radius(circle), square->distance) - square->distance);
+        std::vector<Pose> poses {posedPoint(circle, PointPos::mid, centre + shift)};
+        if (hasASizeDimension(constraints, circle)) {
+            poses.push_back(posedLine(line,
+                                      solver.getPoint(line, PointPos::start) - shift,
+                                      solver.getPoint(line, PointPos::end) - shift));
+        }
+        return poses;
+    }
+    return {};
+}
+
+// Where Onshape puts the entity that constraint \a c, just added, moves (onshape-facts; the table is
 // in notes/sketcher-constraint-ladder-1455.md, section 5). The first pose that solves the sketch is
 // taken. None for a constraint no fact covers, and where the pose is not defined: today's solve.
-std::vector<PlacedLine> newcomerPoses(
+std::vector<Pose> newcomerPoses(
     const SketchObject& sketch,
     const Sketch& solver,
     const std::vector<Constraint*>& constraints,
@@ -1305,6 +1428,9 @@ std::vector<PlacedLine> newcomerPoses(
 
     const bool one = c.Type == Horizontal || c.Type == Vertical;
     const bool two = c.Type == Parallel || c.Type == Perpendicular || c.Type == Equal;
+    if (c.Type == Coincident || c.Type == PointOnObject || c.Type == Tangent) {
+        return pointAndCirclePoses(sketch, solver, constraints, c);
+    }
     if (!(one || two) || c.FirstPos != PointPos::none || c.SecondPos != PointPos::none
         || c.Third != GeoEnum::GeoUndef || c.First < 0
         || (one ? c.Second != GeoEnum::GeoUndef : c.Second < 0 || c.Second == c.First)) {
@@ -1312,15 +1438,14 @@ std::vector<PlacedLine> newcomerPoses(
     }
     struct Drawn
     {
-        PlacedLine line;
+        int geoId;
+        Base::Vector3d start;
         Base::Vector3d direction;
         double length;
     };
     auto drawn = [&](int geoId) {
-        Drawn d {{geoId, solver.getPoint(geoId, PointPos::start), solver.getPoint(geoId, PointPos::end)},
-                 Base::Vector3d(),
-                 0.0};
-        d.direction = d.line.end - d.line.start;
+        Drawn d {geoId, solver.getPoint(geoId, PointPos::start), Base::Vector3d(), 0.0};
+        d.direction = solver.getPoint(geoId, PointPos::end) - d.start;
         d.length = d.direction.Length();
         if (d.length > shortest) {
             d.direction /= d.length;
@@ -1332,7 +1457,7 @@ std::vector<PlacedLine> newcomerPoses(
         return geo && geo->is<Part::GeomLineSegment>();
     };
     if (!isLine(c.First) || (two && !isLine(c.Second))) {
-        return {};
+        return pointAndCirclePoses(sketch, solver, constraints, c);
     }
 
     if (one) {
@@ -1345,7 +1470,7 @@ std::vector<PlacedLine> newcomerPoses(
         const double reach = std::copysign(mover.length, along);
         const Base::Vector3d run = c.Type == Horizontal ? Base::Vector3d(reach, 0.0, 0.0)
                                                         : Base::Vector3d(0.0, reach, 0.0);
-        return {{c.First, mover.line.start, mover.line.start + run}};
+        return {posedLine(c.First, mover.start, mover.start + run)};
     }
 
     const Drawn older = drawn(std::min(c.First, c.Second));
@@ -1359,12 +1484,10 @@ std::vector<PlacedLine> newcomerPoses(
         const Drawn& longer = older.length >= later.length ? older : later;
         const Drawn& shorter = older.length >= later.length ? later : older;
         auto resized = [](const Drawn& mover, double length) {
-            return PlacedLine {mover.line.geoId,
-                               mover.line.start,
-                               mover.line.start + mover.direction * length};
+            return posedLine(mover.geoId, mover.start, mover.start + mover.direction * length);
         };
-        std::vector<PlacedLine> poses {resized(longer, shorter.length)};
-        if (hasALengthDimension(constraints, longer.line.geoId)) {
+        std::vector<Pose> poses {resized(longer, shorter.length)};
+        if (hasALengthDimension(constraints, longer.geoId)) {
             poses.push_back(resized(shorter, longer.length));
         }
         return poses;
@@ -1378,16 +1501,16 @@ std::vector<PlacedLine> newcomerPoses(
         if (!(std::abs(cosine) > angular)) {
             return {};
         }
-        return {{later.line.geoId,
-                 later.line.start,
-                 later.line.start + older.direction * std::copysign(later.length, cosine)}};
+        return {posedLine(later.geoId,
+                          later.start,
+                          later.start + older.direction * std::copysign(later.length, cosine))};
     }
     // Perpendicular: rigidly about the crossing of the two lines' extensions
     if (!(std::abs(sine) > angular)) {
         return {};
     }
     // where the crossing is on the later line, measured along it from its start
-    const Base::Vector3d apart = later.line.start - older.line.start;
+    const Base::Vector3d apart = later.start - older.start;
     const double toCrossing =
         -(older.direction.x * apart.y - older.direction.y * apart.x) / sine;
     // Lines drawn nearly parallel cross far off, and turning about there carries the line off the
@@ -1395,11 +1518,11 @@ std::vector<PlacedLine> newcomerPoses(
     if (std::abs(toCrossing) > 2.0 * (older.length + later.length + apart.Length())) {
         return {};
     }
-    const Base::Vector3d crossing = later.line.start + later.direction * toCrossing;
+    const Base::Vector3d crossing = later.start + later.direction * toCrossing;
     const double side = std::copysign(1.0, sine);
     const Base::Vector3d turned(-older.direction.y * side, older.direction.x * side, 0.0);
     const Base::Vector3d start = crossing - turned * toCrossing;
-    return {{later.line.geoId, start, start + turned * later.length}};
+    return {posedLine(later.geoId, start, start + turned * later.length)};
 }
 }  // namespace
 
@@ -1416,8 +1539,7 @@ bool SketchObject::placeNewcomer(const std::vector<Constraint*>& constraints, in
     if (!added->isDriving || !added->isActive) {
         return false;
     }
-    const std::vector<PlacedLine> poses =
-        newcomerPoses(*this, solvedSketch, constraints, *added);
+    const std::vector<Pose> poses = newcomerPoses(*this, solvedSketch, constraints, *added);
     if (poses.empty()) {
         return false;
     }
@@ -1450,13 +1572,8 @@ bool SketchObject::placeNewcomer(const std::vector<Constraint*>& constraints, in
         return false;
     }
 
-    return std::ranges::any_of(poses, [&](const PlacedLine& line) {
-        return solvedSketch.placeHolding({{{line.geoId, PointPos::start, 0}, line.start.x},
-                                          {{line.geoId, PointPos::start, 1}, line.start.y},
-                                          {{line.geoId, PointPos::end, 0}, line.end.x},
-                                          {{line.geoId, PointPos::end, 1}, line.end.y}},
-                                         allowedErrors)
-            == GCS::Success;
+    return std::ranges::any_of(poses, [&](const Pose& pose) {
+        return solvedSketch.placeHolding(pose, allowedErrors) == GCS::Success;
     });
 }
 
