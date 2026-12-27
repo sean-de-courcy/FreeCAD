@@ -188,6 +188,41 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
         self.assertTrue(any("not applied" in rows.item(n - 1).text() for n in conflicting),
                         [rows.item(i).text() for i in range(rows.count())])
 
+    def status_link(self):
+        return self.widget(QtWidgets.QLabel, "labelStatusLink").text()
+
+    def testConflictLinkNamesWhatWasLeftOutFirst(self):
+        """The link says which constraint was not applied, then how many more are in the conflict;
+        what it names is what the list marks "not applied". The rectangle is 40
+        wide and its top is then dimensioned 44: that one is left out. (Not a rule: see the next
+        test.)"""
+        self.sketch.delConstraint(self.rectangle())
+        self.sketch.addConstraint(Sketcher.Constraint("Distance", 0, 40.0))
+        top = self.sketch.addConstraint(Sketcher.Constraint("Distance", 2, 44.0)) + 1
+        self.enter()
+        others = len(set(self.sketch.ConflictingConstraints) - {top})
+        self.assertGreater(others, 1)
+        self.assertEqual(self.status_link(), f"({top} not applied; {others} more in conflict)")
+        rows = self.open_constraint_list()
+        marked = [i + 1 for i in range(rows.count()) if "not applied" in rows.item(i).text()]
+        self.assertEqual(marked, [top])
+        self.click_link(self.widget(QtWidgets.QLabel, "labelStatusLink"))
+        self.assertEqual(self.selected_constraints(), sorted(self.sketch.ConflictingConstraints))
+
+    def testAnEditCanLeaveOutTheOlderConstraintToo(self):
+        """A line 10 long with a second, contradicting Distance 12: the 12 is left out. The older
+        one edited to 11: now neither holds as drawn, both are left out, and the link names both"""
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        older = self.sketch.addConstraint(Sketcher.Constraint("Distance", line, 10.0))
+        newer = self.sketch.addConstraint(Sketcher.Constraint("Distance", line, 12.0))
+        self.enter()
+        self.assertEqual(self.status_link(), f"({newer + 1} not applied; 1 more in conflict)")
+        self.sketch.setDatum(older, FreeCAD.Units.Quantity("11 mm"))
+        self.sketch.solve()
+        self.flush_gui(150)
+        self.assertAlmostEqual(self.sketch.Geometry[line].length(), 10.0, places=6)
+        self.assertEqual(self.status_link(), f"({older + 1}, {newer + 1} not applied)")
+
     def testConflictLinkBringsTheConflictIntoView(self):
         """C2 off screen: with the camera moved away, the link fits the view to the conflict's
         geometry; with it on screen, the camera stays"""

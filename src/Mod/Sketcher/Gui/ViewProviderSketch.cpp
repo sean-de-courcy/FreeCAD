@@ -5145,6 +5145,27 @@ void ViewProviderSketch::UpdateSolverInformation()
     // solved): Onshape's banner text (PL1d)
     const bool solvedAround = getSketchObject()->getLastSolvedAroundConflict();
     const QString couldNotSolve = tr("Sketch could not be solved.") + QLatin1String(" ");
+    // FreeCAD-CH (ops#1455): under Onshape's keymap a conflict has this one title, and its link
+    // names what the solve left out before it counts the rest of the group. It says "not applied",
+    // not "the last one added": after an edit the solve can leave out an older constraint
+    const bool onshape = Gui::ForkKeymap::isOnshape();
+    auto conflictText = [&](const std::vector<int>& group) {
+        std::vector<int> leftOut;
+        if (onshape && solvedAround) {
+            for (int index : getSketchObject()->getLastNotApplied()) {
+                leftOut.push_back(index + 1);
+            }
+        }
+        if (leftOut.empty()) {
+            return QStringLiteral("(%1)").arg(intListHelper(group));
+        }
+        const int others = static_cast<int>(std::ranges::count_if(group, [&](int number) {
+            return std::ranges::find(leftOut, number) == leftOut.end();
+        }));
+        const QString named = tr("%1 not applied").arg(intListHelper(leftOut));
+        return QStringLiteral("(%1)").arg(
+            others > 0 ? tr("%1; %2 more in conflict").arg(named).arg(others) : named);
+    };
 
     if (getSketchObject()->Geometry.getSize() == 0 &&
         getSketchObject()->ExternalGeo.getSize() <= 2) { // X- and Y-Axis
@@ -5162,9 +5183,10 @@ void ViewProviderSketch::UpdateSolverInformation()
     else if (dofs < 0 || hasConflicts) {// over-constrained sketch
         signalSetUp(
             QStringLiteral("conflicting_constraints"),
-            solvedAround ? couldNotSolve : tr("Over-constrained:") + QLatin1String(" "),
+            solvedAround || onshape ? couldNotSolve
+                                    : tr("Over-constrained:") + QLatin1String(" "),
             QStringLiteral("#conflicting"),
-            QStringLiteral("(%1)").arg(intListHelper(getSketchObject()->getLastConflicting())));
+            conflictText(getSketchObject()->getLastConflicting()));
     }
     else if (hasMalformed) {// malformed constraints
         signalSetUp(QStringLiteral("malformed_constraints"),
@@ -5179,16 +5201,17 @@ void ViewProviderSketch::UpdateSolverInformation()
              && !(Gui::ForkKeymap::isOnshape() && !solvedAround && solverMarks().quietRepeats)) {
         signalSetUp(
             QStringLiteral("redundant_constraints"),
-            solvedAround ? couldNotSolve : tr("Redundant constraints:") + QLatin1String(" "),
+            solvedAround || onshape ? couldNotSolve
+                                    : tr("Redundant constraints:") + QLatin1String(" "),
             QStringLiteral("#redundant"),
-            QStringLiteral("(%1)").arg(intListHelper(getSketchObject()->getLastRedundant())));
+            conflictText(getSketchObject()->getLastRedundant()));
     }
     else if (hasPartiallyRedundant) {
         signalSetUp(QStringLiteral("partially_redundant_constraints"),
-                    tr("Partially redundant:") + QLatin1String(" "),
+                    solvedAround ? couldNotSolve
+                                 : tr("Partially redundant:") + QLatin1String(" "),
                     QStringLiteral("#partiallyredundant"),
-                    QStringLiteral("(%1)").arg(
-                        intListHelper(getSketchObject()->getLastPartiallyRedundant())));
+                    conflictText(getSketchObject()->getLastPartiallyRedundant()));
     }
     else if (getSketchObject()->getLastSolverStatus() != 0) {
         signalSetUp(QStringLiteral("solver_failed"),

@@ -33,6 +33,7 @@
 #include <Gui/Application.h>
 #include <Gui/BitmapFactory.h>
 #include <Gui/ForkKeymap.h>
+#include <Gui/Selection/Selection.h>
 #include <Gui/Command.h>
 #include <Gui/CommandT.h>
 #include <Gui/Widgets.h>
@@ -276,8 +277,24 @@ void TaskSketcherMessages::updateToolTip(const QString& link)
 
 void TaskSketcherMessages::onLabelStatusLinkClicked(const QString& str)
 {
+    // FreeCAD-CH (ops#1455): the link's text names what was not applied first, which need not be in
+    // the list its command selects: selected with it
+    auto selectNotApplied = [this]() {
+        const auto* obj = sketchView->getSketchObject();
+        if (!Gui::ForkKeymap::isOnshape() || !obj->getLastSolvedAroundConflict()) {
+            return;
+        }
+        for (int index : obj->getLastNotApplied()) {
+            Gui::Selection().addSelection(
+                obj->getDocument()->getName(),
+                obj->getNameInDocument(),
+                Sketcher::PropertyConstraintList::getConstraintName(index).c_str()
+            );
+        }
+    };
     if (str == QStringLiteral("#conflicting")) {
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_SelectConflictingConstraints");
+        selectNotApplied();
         // FreeCAD-CH (ops#1455 PR 4, 3a): the conflict in view when it is off screen
         if (Gui::ForkKeymap::isOnshape()) {
             sketchView->fitViewToConstraints(sketchView->solverMarks().conflicting);
@@ -285,6 +302,7 @@ void TaskSketcherMessages::onLabelStatusLinkClicked(const QString& str)
     }
     else if (str == QStringLiteral("#redundant")) {
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_SelectRedundantConstraints");
+        selectNotApplied();
         // FreeCAD-CH (ops#1455 PR 4, 3a): a repeat that does not hold, solved around, is the
         // conflict (its link is this one)
         if (Gui::ForkKeymap::isOnshape() && sketchView->getSketchObject()->getLastSolvedAroundConflict()) {
@@ -306,6 +324,7 @@ void TaskSketcherMessages::onLabelStatusLinkClicked(const QString& str)
     }
     else if (str == QStringLiteral("#partiallyredundant")) {
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_SelectPartiallyRedundantConstraints");
+        selectNotApplied();
     }
 }
 
