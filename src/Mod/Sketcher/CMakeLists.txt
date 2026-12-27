@@ -88,6 +88,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchOnshapeGui.py
           SketcherTests/TestSketchHelpersGui.py
           SketcherTests/TestSketchOnshapeToolsGui.py
+          SketcherTests/TestSketchQuietPicksGui.py
           SketcherTests/TestSketchRound3Gui.py
           SketcherTests/TestSketchRound4Gui.py
           SketcherTests/TestSketchSaddleStartGui.py
