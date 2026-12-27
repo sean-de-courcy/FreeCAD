@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 """FreeCAD-CH (ops#1455): a constraint the user has just added moves the entity Onshape moves, by
-Onshape's motion for its type, and holds the rest (notes/onshape-facts.md SF-B1 to SF-B3, GS9;
+Onshape's motion for its type, and holds the rest (notes/onshape-facts.md SF-B1 to SF-B5, GS9;
 notes/sketcher-constraint-ladder-1455.md). The same constraint from a script, and every other solve,
 is as before. Designed geometry: the expected places are worked out from the drawn lines."""
 
@@ -31,14 +31,31 @@ class TestSketchNewcomer(unittest.TestCase):
     def line(self, a, b, sketch=None):
         return (sketch or self.sk).addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)), False)
 
+    def circle(self, centre, radius, sketch=None):
+        circle = Part.Circle(V(*centre, 0), V(0, 0, 1), radius)
+        return (sketch or self.sk).addGeometry(circle, False)
+
+    def point(self, at, sketch=None):
+        return (sketch or self.sk).addGeometry(Part.Point(V(*at, 0)), False)
+
     @staticmethod
     def places(sketch):
-        """Every line's four coordinates, as they are."""
-        return [
-            (g.StartPoint.x, g.StartPoint.y, g.EndPoint.x, g.EndPoint.y)
-            for g in sketch.Geometry
-            if g.TypeId == "Part::GeomLineSegment"
-        ]
+        """Each line's ends, circle's centre and radius and point's place, as they are."""
+        places = []
+        for g in sketch.Geometry:
+            if g.TypeId == "Part::GeomLineSegment":
+                places.append((g.StartPoint.x, g.StartPoint.y, g.EndPoint.x, g.EndPoint.y))
+            elif g.TypeId == "Part::GeomCircle":
+                places.append((g.Center.x, g.Center.y, g.Radius))
+            elif g.TypeId == "Part::GeomPoint":
+                places.append((g.X, g.Y))
+        return places
+
+    def assertPlace(self, geo, expected, tolerance=SOLVED):
+        place = self.places(self.sk)[geo]
+        self.assertEqual(len(place), len(expected))
+        off = max(abs(a - b) for a, b in zip(place, expected))
+        self.assertLess(off, tolerance, "{} at {}, expected {}".format(geo, place, expected))
 
     def assertLine(self, geo, a, b, tolerance=SOLVED):
         g = self.sk.Geometry[geo]
@@ -131,6 +148,119 @@ class TestSketchNewcomer(unittest.TestCase):
         self.sk.addConstraintAsUser(C("Equal", longer, shorter))
         self.assertLine(longer, (0, 0), (20, 0), EXACT)
         self.assertLine(shorter, (0, 10), (12, 26))
+
+    # circles and points
+
+    def testEqualCirclesChangeTheLaterOne(self):
+        # GS9: the later one, larger or smaller, in either pick order; its centre stays
+        for radii in ((3, 6), (6, 3)):
+            for swap in (False, True):
+                older = self.circle((0, 0), radii[0])
+                later = self.circle((20, 0), radii[1])
+                pair = (later, older) if swap else (older, later)
+                self.sk.addConstraintAsUser(C("Equal", *pair))
+                self.assertPlace(older, (0, 0, radii[0]), EXACT)
+                self.assertPlace(later, (20, 0, radii[0]))
+
+    def testTangentShiftsTheLaterCircleSquareToTheLine(self):
+        # GS9; the line at 3-4-5, the centre 10 from it on one side, then on the other
+        for side in (1, -1):
+            line = self.line((0, 0), (40, 30))
+            circle = self.circle((20 - 6 * side, 15 + 8 * side), 4)
+            pair = (line, circle) if side > 0 else (circle, line)
+            self.sk.addConstraintAsUser(C("Tangent", *pair))
+            self.assertPlace(line, (0, 0, 40, 30), EXACT)
+            self.assertPlace(circle, (20 - 2.4 * side, 15 + 3.2 * side, 4))
+
+    def testTangentShiftsACircleThatCutsTheLine(self):
+        # the centre 1 from the line: it goes out to the radius on its own side
+        line = self.line((0, 0), (30, 0))
+        circle = self.circle((15, 1), 5)
+        self.sk.addConstraintAsUser(C("Tangent", line, circle))
+        self.assertPlace(line, (0, 0, 30, 0), EXACT)
+        self.assertPlace(circle, (15, 5, 5))
+
+    def testTangentShiftsTheLineToAHeldCircleWithADiameter(self):
+        # SF-B5: the line at 3-4-5, 10 from the origin's circle of radius 4, shifts 6. The foot is off
+        # the line's middle: at the middle the plain solve doesn't turn the line either
+        line = self.line((-14, 2), (10, 20))
+        circle = self.circle((0, 0), 4)
+        self.sk.addConstraint([C("Coincident", circle, 3, -1, 1), C("Diameter", circle, 8.0)])
+        self.sk.addConstraintAsUser(C("Tangent", line, circle))
+        self.assertPlace(circle, (0, 0, 4), EXACT)
+        self.assertPlace(line, (-14 + 3.6, 2 - 4.8, 10 + 3.6, 20 - 4.8))
+
+    def testCoincidentMovesTheRightHandPoint(self):
+        # GS9: in either pick order, whichever was made first
+        for left_first in (True, False):
+            for swap in (False, True):
+                left, right = (0, 0), (10, 3)
+                one = self.point(left if left_first else right)
+                two = self.point(right if left_first else left)
+                pair = (two, one) if swap else (one, two)
+                self.sk.addConstraintAsUser(C("Coincident", pair[0], 1, pair[1], 1))
+                self.assertPlace(one, left)
+                self.assertPlace(two, left)
+
+    def testAPointDropsSquareOntoTheLine(self):
+        # SF-B4; the second one beyond the line's end, onto the line produced
+        for along in (20, 60):
+            line = self.line((0, 0), (40, 30))
+            foot = (0.8 * along, 0.6 * along)
+            point = self.point((foot[0] - 3, foot[1] + 4))
+            self.sk.addConstraintAsUser(C("PointOnObject", point, 1, line))
+            self.assertPlace(line, (0, 0, 40, 30), EXACT)
+            self.assertPlace(point, foot)
+
+    def testCirclesAndPointsNoFactCoversAreAsBefore(self):
+        def held(sketch):  # the later circle has the size, so it can't take the other's
+            self.circle((0, 0), 3, sketch)
+            self.circle((20, 0), 6, sketch)
+            sketch.addConstraint(C("Radius", 1, 6.0))
+
+        def tied(sketch):  # held, but no dimension gives the circle its size: the line has no pose
+            self.line((0, 0), (30, 2), sketch)
+            self.circle((15, 9), 5, sketch)
+            sketch.addConstraint([C("DistanceX", 1, 3, 15.0), C("DistanceY", 1, 3, 9.0)])
+
+        def later_line(sketch):
+            self.circle((15, 8), 5, sketch)
+            self.line((0, 0), (30, 2), sketch)
+
+        def centred(sketch):  # neither side is the nearer
+            self.line((0, 0), (30, 0), sketch)
+            self.circle((15, 0), 5, sketch)
+
+        def blocked(sketch):
+            two_circles(sketch)
+            sketch.addConstraint(C("Block", 1))
+
+        def two_circles(sketch):
+            self.circle((0, 0), 3, sketch)
+            self.circle((20, 0), 6, sketch)
+
+        def above(sketch):  # neither point is the right-hand one
+            self.point((5, 0), sketch)
+            self.point((5, 8), sketch)
+
+        def ends(sketch):
+            self.line((0, 0), (20, 0), sketch)
+            self.line((25, 3), (40, 20), sketch)
+
+        for build, constraint in (
+            (held, ("Equal", 0, 1)),
+            (blocked, ("Equal", 0, 1)),
+            (tied, ("Tangent", 0, 1)),
+            (later_line, ("Tangent", 0, 1)),
+            (centred, ("Tangent", 0, 1)),
+            (two_circles, ("Tangent", 0, 1)),
+            (above, ("Coincident", 0, 1, 1, 1)),
+            (ends, ("Coincident", 0, 2, 1, 1)),
+            (ends, ("PointOnObject", 1, 1, 0)),
+        ):
+            with self.subTest(build=build.__name__, constraint=constraint):
+                self.sk = self.doc.addObject("Sketcher::SketchObject", "User")
+                self.assertAsFromAScript(build, constraint, moves=build is not centred)
 
     # what a placed line brings along
 

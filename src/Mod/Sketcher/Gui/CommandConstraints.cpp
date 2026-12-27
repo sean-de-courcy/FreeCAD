@@ -2331,9 +2331,10 @@ protected:
             if ((cmd->allowedSelSequences).at(token).at(seqIndex) & selectionType) {
                 if (seqIndex == (cmd->allowedSelSequences).at(token).size() - 1) {
                     {
-                        // FreeCAD-CH (ops#1455): the picks make one constraint, the user's
+                        // FreeCAD-CH (ops#1455): one or two picks make one constraint, the user's;
+                        // three (two curves by way of a point) can make several
                         const Sketcher::SketchObject::NewcomerScope userAct(
-                            *sketchgui->getSketchObject());
+                            *sketchgui->getSketchObject(), selSeq.size() < 3);
                         cmd->applyConstraint(selSeq, token);
                     }
 
@@ -5868,6 +5869,8 @@ void CmdSketcherConstrainCoincidentUnified::onActivated(CoincicenceType type)
 void CmdSketcherConstrainCoincidentUnified::activatedPointOnObject(SketchObject* obj, std::vector<SelIdPair> points, std::vector<SelIdPair> curves)
 {
     openCommand(QT_TRANSLATE_NOOP("Command", "Add point on object constraint"));
+    const Sketcher::SketchObject::NewcomerScope userAct(*obj,
+                                                        points.size() == 1 && curves.size() == 1);
     int cnt = 0;
     for (std::size_t iPnt = 0; iPnt < points.size(); iPnt++) {
         for (std::size_t iCrv = 0; iCrv < curves.size(); iCrv++) {
@@ -5962,6 +5965,7 @@ void CmdSketcherConstrainCoincidentUnified::activatedCoincident(SketchObject* ob
     // undo command open
     bool constraintsAdded = false;
     openCommand(QT_TRANSLATE_NOOP("Command", "Add coincident constraint"));
+    const Sketcher::SketchObject::NewcomerScope userAct(*obj, vecOfSelIdToUse.size() == 2);
 
     for (std::size_t i = 1; i < vecOfSelIdToUse.size(); i++) {
         int GeoId2 = vecOfSelIdToUse[i].GeoId;
@@ -9249,6 +9253,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
             }
 
             openCommand(QT_TRANSLATE_NOOP("Command", "Add tangent constraint"));
+            const Sketcher::SketchObject::NewcomerScope userAct(*Obj);
             Gui::cmdAppObjectArgs(selection[0].getObject(),
                                   "addConstraint(Sketcher.Constraint('Tangent',%d,%d))",
                                   GeoId1,

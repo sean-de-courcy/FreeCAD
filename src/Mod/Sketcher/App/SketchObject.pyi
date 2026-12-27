@@ -256,9 +256,10 @@ class SketchObject(Part2DObject):
         """
         Add one constraint to the sketch as the sketch window's constraint tools do, and solve it.
 
-        A horizontal, vertical, parallel, perpendicular or equal constraint on lines moves one line
-        where the sketch allows it, and leaves the rest where it is. addConstraint() shares the
-        motion among all that is free.
+        A horizontal, vertical, parallel, perpendicular or equal constraint on lines, an equal one on
+        circles, a tangent one on a line and a circle, and a coincident or point on object one on a
+        point move one entity where the sketch allows it, and leave the rest where it is.
+        addConstraint() shares the motion among all that is free.
 
         addConstraintAsUser(constraint:Constraint) -> int
 
