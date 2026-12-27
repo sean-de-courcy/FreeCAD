@@ -764,6 +764,7 @@ names it.
 | `feat/i1455-newcomer-lines` | feat | ops#1455 | - | `feat/i1455-slice1` `e9dc276a94` | (fork PR 829) | never (fork feature; a constraint added by hand to lines moves the line Onshape moves) |
 | `feat/i1455-newcomer-circles` | feat | ops#1455 | - | `feat/i1455-newcomer-lines` `b7d96121e6` | (fork PR 837) | never (fork feature; a constraint added by hand to circles and points moves the one Onshape moves) |
 | `feat/i1455-newcomer-angle` | feat | ops#1455 | - | `feat/i1455-newcomer-circles` `709040a326` | (fork PR 838) | never (fork feature; the first value of a new angle turns the later line about the crossing) |
+| `fix/i1303-contract-measure-speed` | fix | ops#1303 | - | `cand/train9` `a333d467ec` | (fork PR 841) | never (fork speed fix; the contract's measure is the fork's own) |
 
 ## Fork-only commits in carried topics
 
