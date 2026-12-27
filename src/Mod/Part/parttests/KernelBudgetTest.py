@@ -93,8 +93,9 @@ class KernelBudgetTest(unittest.TestCase):
             FreeCAD.closeDocument(doc.Name)
         # The abandoned workers end on their own (the fillet in about 1.6 s): none may be left. On a
         # machine run at full load by other programs (a run queue of 50) a worker gets about 5% of a
-        # core, and took over 120 s on the clock (ops#743)
-        deadline = time.time() + 400
+        # core, and took over 120 s on the clock (ops#743). The longest computes for 70 s after its
+        # stop (testAStoppedFilletEndsItsWorker): 1500 s let it end at that share too
+        deadline = time.time() + 1500
         while (
             Part.kernelBudget()["abandonedRunning"] > self.runningBefore
             and time.time() < deadline
@@ -195,8 +196,9 @@ class KernelBudgetTest(unittest.TestCase):
         # ops#1496: the round under ops#640's lip with the model's origin at (100/3, 0, 0), where
         # the route under the overhang's Booleans take minutes on every try. Stopped at its limit,
         # its abandoned worker ran every remaining try and route to its end (about 20 min); now the
-        # route reads the cancel and the worker ends (54 s on the desktop under load). tearDown
-        # waits for it, up to 400 s
+        # route reads the cancel and the worker ends (70 s of computing; 236 s on the clock on the
+        # desktop under full load). tearDown waits for it. Where the round is built within the limit (macOS), nothing is
+        # left to stop, and the test checks that the round is the right one
         from parttests.FilletFallbackTest import RoundUnderALipTest
 
         lip = RoundUnderALipTest()
@@ -215,9 +217,27 @@ class KernelBudgetTest(unittest.TestCase):
         )
         fillet.Radius = lip.R
         self.setLimit(5)
+        start = time.process_time()
         doc.recompute()
-        self.assertFalse(fillet.isValid())
+        computed = time.process_time() - start
+        if fillet.isValid():
+            # Built within the limit, not past a limit that did not fire: nothing was abandoned, and
+            # the whole recompute (its uncounted checks too) computed for less than twice the limit
+            self.assertEqual(Part.kernelBudget()["abandonedTotal"], self.totalBefore)
+            self.assertLess(computed, 10)
+            self.checkRoundUnderTheLip(shape, fillet.Shape)
+            return
         self.assertIn("took longer than 5 s", fillet.getStatusString())
+
+    def checkRoundUnderTheLip(self, base, result):
+        """What RoundUnderALipTest asks of the round of the lip's two edges, at any origin: one
+        valid solid of small tolerances that adds nothing to the base and removes what the round
+        removes at the origin"""
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        self.assertLessEqual(max(x.Tolerance for x in result.Vertexes + result.Edges), 1e-2)
+        self.assertLess(result.cut(base).Volume, 1e-3)
+        self.assertAlmostEqual(base.Volume - result.Volume, 16.665, delta=2e-3)
 
     def tool(self, doc):
         prof = doc.addObject("Part::Feature", "Profile")

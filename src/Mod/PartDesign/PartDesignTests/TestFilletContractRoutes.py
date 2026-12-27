@@ -246,5 +246,70 @@ class TestFilletContractReport(unittest.TestCase):
         self.assertEqual([v[0] for v in verdicts], ["verdict"], verdicts)
 
 
+
+class TestFilletContractManyWires(unittest.TestCase):
+    """ops#1303, ops#1471: the verdict ran OCCT's whole check on the result again, which is quadratic
+    in the wires or edges of one face and has no limit: a fillet of 80 s on a base of 22,000 faces
+    took over 20 min. The feature's own check has just passed that shape, so the verdict reuses it.
+    Counted, not timed (a wall time fails by chance on a loaded machine): the measure counts whether
+    it reused the check or ran one. The seconds go to the log as a record."""
+
+    def setUp(self):
+        if os.environ.get("FREECAD_CH_FILLET_CONTRACT_ENFORCE") == "0":
+            self.skipTest("the contract is switched off")
+        if os.environ.get("FREECAD_CH_FILLET_CONTRACT"):
+            self.skipTest("the report run measures every route's shape too")
+        self.doc = App.newDocument("PartDesignTestFilletContractManyWires")
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def roundOneCorner(self, wires):
+        """The prism of the wires, 5 high, with its edge at x = y = 0 rounded r 0.5"""
+        wires = [Part.makePolygon([V(x, y, 0) for x, y in q + q[:1]]) for q in wires]
+        plate = self.doc.addObject("Part::Feature", "Plate")
+        plate.Shape = Part.Face(Part.Plane(), wires).extrude(V(0, 0, 5))
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = plate
+        self.doc.recompute()
+        base = body.BaseFeature.Shape
+        self.assertTrue(base.isValid())
+        edges = [
+            "Edge%d" % i
+            for i, e in enumerate(base.Edges, 1)
+            if all(abs(v.X) < 1e-7 and abs(v.Y) < 1e-7 for v in e.Vertexes)
+        ]
+        self.assertEqual(len(edges), 1)
+        fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (body.BaseFeature, edges)
+        fillet.Radius = 0.5
+        Part.stepTimes(True)
+        self.doc.recompute()
+        steps = Part.stepTimes(True)
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        self.assertAlmostEqual(base.Volume - fillet.Shape.Volume, 5 * 0.25 * A1, delta=1e-5)
+        App.Console.PrintLog("fillet contract, many wires or edges: %s\n" % steps)
+        counts = {name: step[1] for name, step in steps.items()}
+        self.assertEqual(counts.get("contract.wholeReused", 0), 1, counts)
+        self.assertEqual(counts.get("contract.wholeCheck", 0), 0, counts)
+        return base
+
+    def testAFaceOfManyWires(self):
+        # A plate with 400 square holes in a grid
+        wires = [[(0, 0), (44, 0), (44, 44), (0, 44)]]
+        for i in range(400):
+            x, y = 3 + 2 * (i % 20), 3 + 2 * (i // 20)
+            turn = [0.3 - math.pi / 2 * k for k in range(4)]
+            wires.append([(x + 0.6 * math.cos(a), y + 0.6 * math.sin(a)) for a in turn])
+        base = self.roundOneCorner(wires)
+        self.assertEqual(max(len(f.Wires) for f in base.Faces), 401)
+
+    def testAFaceOfManyEdges(self):
+        # A prism whose caps have a zigzag of 1000 edges along one side
+        zigzag = [(500 - 0.5 * i, 20 + 0.3 * (i % 2)) for i in range(1001)]
+        base = self.roundOneCorner([[(0, 0), (500, 0)] + zigzag])
+        self.assertGreaterEqual(max(len(f.Edges) for f in base.Faces), 1000)
+
+
 if __name__ == "__main__":
     unittest.main()

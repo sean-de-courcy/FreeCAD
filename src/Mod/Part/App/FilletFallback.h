@@ -865,7 +865,9 @@ PartExport std::string wrongWay(
 );
 
 /** The dress-up contract's measures of \a result, report-only (notes/fillet-contract-design.md, ops#1303):
- * tab-separated, never throws. Validity by the narrowed and the whole check and their agreement;
+ * tab-separated, never throws. Validity by the narrowed check (KernelBudget::checkValidChanged()) and
+ * the whole one (KernelBudget::checkValid(), not a bare BRepCheck_Analyzer: that is quadratic in the
+ * wires or edges of a face, and took over 20 min on a base of 22,000 faces, ops#1303) and their agreement;
  * solids; contour edges, closed or open with its ends; dV and how it was integrated; the expected
  * change (the section's area along its centroid's path, signed), dV over it, and the open
  * contour's excess per end over size^3; the sign. For a constant-radius fillet: faces owned / with
@@ -876,7 +878,9 @@ PartExport std::string wrongWay(
  * fillet; a chamfer's 0 equal distances, 1 two distances, 2 distance and angle (\a size2 in degrees).
  * \a distances: by equal distances, each edge's distance as the maker was given it (a chain's
  * setbacks), in \a edges' order; empty or 0: \a size1. A chamfer's rail stations are measured against
- * their nearest contour edge in the owner's tangent chain.
+ * their nearest contour edge in the owner's tangent chain. \a wholeChecked: the caller has checked all
+ * of \a result and found it valid, so the whole check isn't run again (its column repeats the narrowed
+ * one's).
  */
 PartExport std::string contractMeasure(
     const TopoDS_Shape& result,
@@ -886,7 +890,8 @@ PartExport std::string contractMeasure(
     double size1,
     double size2,
     int chamferMode,
-    const std::vector<double>& distances = {}
+    const std::vector<double>& distances = {},
+    bool wholeChecked = false
 );
 
 /// The dress-up contract's tolerances (notes/fillet-contract-design.md sections 2, 7 and 13): the rail
@@ -910,7 +915,7 @@ PartExport std::vector<std::string> contractVerdict(const std::string& measures,
 /** The verdict on \a result, the shape a fillet feature gets (after Part::checkDressUp()'s repair,
  * c909: a repaired result passes only if the same measure reads it at the floor), measured against
  * the input and contour that the outermost constant-radius makeElementFillet() on this thread left,
- * which it consumes. Empty when it meets the definition, when nothing was left (variable radius, a
+ * which it consumes. \a result must have passed checkDressUp(): it is not checked whole again. Empty when it meets the definition, when nothing was left (variable radius, a
  * chamfer, a shape not built by makeElementFillet) or when the measure could not run; else the
  * feature's error. Never throws. With FREECAD_CH_FILLET_CONTRACT set, a "verdict" line is appended.
  */

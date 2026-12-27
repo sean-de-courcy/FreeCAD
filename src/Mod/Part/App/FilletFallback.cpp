@@ -28608,7 +28608,8 @@ std::string contractMeasure(
     double size1,
     double size2,
     int chamferMode,
-    const std::vector<double>& distances
+    const std::vector<double>& distances,
+    bool wholeChecked
 )
 {
     std::ostringstream out;
@@ -28626,9 +28627,20 @@ std::string contractMeasure(
         return text;
     };
     try {
-        // 1. Validity, the narrowed check against the whole one
+        // 1. Validity, the narrowed check against the whole one: the kernel's, which takes a face of
+        // many wires or edges by parts (a bare BRepCheck_Analyzer is quadratic in them, with no
+        // limit), and not at all where the feature's own check has just passed the shape
         const bool narrow = KernelBudget::checkValidChanged(result, base);
-        const bool full = BRepCheck_Analyzer(result).IsValid();
+        bool full = narrow;
+        {
+            // Counted for the tests: which of the two each measure took
+            const KernelBudget::StepTimer step(
+                wholeChecked ? "contract.wholeReused" : "contract.wholeCheck"
+            );
+            if (!wholeChecked) {
+                full = KernelBudget::checkValid(result);
+            }
+        }
         out << (narrow ? "valid" : "invalid") << '\t' << (full ? "valid" : "invalid") << '\t'
             << (narrow == full ? "agree" : "DISAGREE") << '\t' << countSolids(result);
 

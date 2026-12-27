@@ -153,7 +153,7 @@ from PartDesignTests.TestFillet import TestFilletToldApartPieces  # FreeCAD-CH, 
 from PartDesignTests.TestFillet import TestFilletOverAnEarlierRound  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFilletPropagation import TestFilletPropagation  # FreeCAD-CH, ops#655
 from PartDesignTests.TestFilletLensEnd import TestFilletLensEnd  # FreeCAD-CH, ops#1471
-from PartDesignTests.TestFilletContractRoutes import TestFilletContractRoutes, TestFilletContractReport  # FreeCAD-CH, ops#1303
+from PartDesignTests.TestFilletContractRoutes import TestFilletContractRoutes, TestFilletContractReport, TestFilletContractManyWires  # FreeCAD-CH, ops#1303
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD-CH, ops#1040
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCAD-CH, ops#1040 K2
 from PartDesignTests.TestFilletVertexEnds import TestFilletEndsPastTheEndFace  # FreeCAD-CH, ops#898 L, P
