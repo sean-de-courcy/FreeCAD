@@ -54,6 +54,12 @@ public:
   */
   void putNextEntry(const std::string& entryName);
 
+  // FreeCAD-CH (ops#1303)
+  /** Writes one whole entry from bytes deflated elsewhere (see
+      ZipOutputStreambuf::putRawEntry()). Sets badbit if that fails. */
+  void putRawEntry( const std::string& entryName, uint32 crc, uint32 size,
+		    const std::string& deflated ) ;
+
   /** Sets the global comment for the Zip archive. */
   void setComment( const std::string& comment ) ;
 

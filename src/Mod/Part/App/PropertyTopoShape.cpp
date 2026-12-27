@@ -1204,6 +1204,27 @@ void PropertyPartShape::SaveDocFile(Base::Writer& writer) const
     }
 }
 
+Base::DocFileMode PropertyPartShape::docFileMode(const std::string& fileName) const
+{
+    // The text form reads a preference, can go through a temporary file and logs (loadFromStream())
+    return Base::FileInfo(fileName).hasExtension("bin") ? Base::DocFileMode::Parallel
+                                                        : Base::DocFileMode::Barrier;
+}
+
+std::function<void(std::ostream&)> PropertyPartShape::docFileSaver() const
+{
+    // As SaveDocFile() with "BinaryBrep", which Save() named the file for
+    TopoDS_Shape myShape = _Shape.getShape();
+    if (myShape.IsNull()) {
+        return {};
+    }
+    return [myShape](std::ostream& stream) {
+        TopoShape shape;
+        shape.setShape(myShape);
+        shape.exportBinary(stream);
+    };
+}
+
 void PropertyPartShape::RestoreDocFile(Base::Reader& reader)
 {
 

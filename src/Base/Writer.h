@@ -179,6 +179,12 @@ public:
     /// name for underlying file saves
     std::string ObjectName;
 
+    /// The writer of the whole file: this one, unless it only holds one member of another's file
+    virtual const Writer* fileWriter() const
+    {
+        return this;
+    }
+
 protected:
     struct FileEntry
     {
@@ -241,6 +247,7 @@ public:
     void setLevel(int level)
     {
         ZipStream.setLevel(level);
+        compressionLevel = level;
     }
     void putNextEntry(const char* filename, const char* objName = nullptr) override;
 
@@ -250,7 +257,11 @@ public:
     ZipWriter& operator=(ZipWriter&&) = delete;
 
 private:
+    void writeFile(const FileEntry& entry);
+    void writeFilesOnWorkers(unsigned threads, bool verify);
+
     zipios::ZipOutputStream ZipStream;
+    int compressionLevel {6};  // zipios' own default
 };
 
 /** The StringWriter class

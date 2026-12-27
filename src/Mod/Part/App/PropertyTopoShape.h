@@ -24,7 +24,10 @@
 
 #pragma once
 
+#include <functional>
+#include <iosfwd>
 #include <map>
+#include <string>
 #include <vector>
 
 #include <App/PropertyGeo.h>
@@ -93,6 +96,8 @@ public:
 
     void SaveDocFile(Base::Writer& writer) const override;
     void RestoreDocFile(Base::Reader& reader) override;
+    Base::DocFileMode docFileMode(const std::string& fileName) const override;
+    std::function<void(std::ostream&)> docFileSaver() const override;
 
     App::Property* Copy() const override;
     void Paste(const App::Property& from) override;

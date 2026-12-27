@@ -23,8 +23,12 @@
  ***************************************************************************/
 
 
+#include <deque>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <set>
+#include <sstream>
 #include <vector>
 #include <string>
 
@@ -35,6 +39,8 @@
 #include "Writer.h"
 #include "Base64.h"
 #include "Base64Filter.h"
+#include "Console.h"
+#include "DocFileWorkers.h"
 #include "Exception.h"
 #include "FileInfo.h"
 #include "Persistence.h"
@@ -366,18 +372,249 @@ void ZipWriter::putNextEntry(const char* file, const char* obj)
     Writer::checkErrNo();
 }
 
+namespace
+{
+
+/// The writer an Ordered file is made with: its text stays in memory
+class MemberWriter: public Writer
+{
+public:
+    MemberWriter(const Writer& parent, const std::string& fileName)
+        : parent(parent)
+    {
+        StrStream.copyfmt(parent.Stream());
+        setModes(parent.getModes());
+        setFileVersion(parent.getFileVersion());
+        setForceXML(parent.isForceXML());
+        ObjectName = fileName;
+    }
+
+    std::ostream& Stream() override
+    {
+        return StrStream;
+    }
+    const std::ostream& Stream() const override
+    {
+        return StrStream;
+    }
+    const Writer* fileWriter() const override
+    {
+        return parent.fileWriter();
+    }
+    void writeFiles() override
+    {
+        throw Base::RuntimeError("A member file cannot hold others");
+    }
+    std::string takeText()
+    {
+        if (!FileList.empty()) {
+            writeFiles();
+        }
+        return std::move(StrStream).str();
+    }
+
+private:
+    const Writer& parent;
+    std::ostringstream StrStream;
+};
+
+/// One member's entry in the zip
+struct DeflatedMember
+{
+    std::string bytes;
+    zipios::uint32 crc = 0;
+    zipios::uint32 size = 0;
+
+    bool operator==(const DeflatedMember&) const = default;
+};
+
+using MemberSaver = std::function<void(std::ostream&)>;
+
+/// Makes what the zip stream would have written for \a save: the same buffer class at the same
+/// level, fed by a stream of the same format
+DeflatedMember deflateMember(const MemberSaver& save, int level, const std::ios& format)
+{
+    std::ostringstream sink;
+    DeflatedMember result;
+    {
+        zipios::DeflateOutputStreambuf deflater(sink.rdbuf());
+        if (!deflater.init(level)) {
+            throw Base::RuntimeError("Deflation failed");
+        }
+        std::ostream stream(&deflater);
+        stream.copyfmt(format);
+        save(stream);
+        if (!stream || !deflater.closeStream()) {
+            throw Base::RuntimeError("Deflation failed");
+        }
+        result.crc = deflater.getCrc32();
+        result.size = deflater.getCount();
+    }
+    result.bytes = std::move(sink).str();
+    return result;
+}
+
+/// A member on its way through the workers
+struct PendingMember
+{
+    MemberSaver save;
+    std::unique_ptr<std::ios> format;
+    DeflatedMember result;
+    std::size_t textSize = 0;
+    bool compare = false;
+};
+
+}  // namespace
+
+void ZipWriter::writeFile(const FileEntry& entry)
+{
+    putNextEntry(entry.FileName.c_str());
+    indent = 0;
+    indBuf[0] = 0;
+    entry.Object->SaveDocFile(*this);
+}
+
 void ZipWriter::writeFiles()
 {
+    const auto setting = DocFileWorkers::setting();
+    if (setting.threads != 0) {
+        std::size_t parallel = 0;
+        for (const auto& entry : FileList) {
+            if (entry.Object->docFileMode(entry.FileName) == DocFileMode::Parallel
+                && ++parallel == DocFileWorkers::MinMembers) {
+                writeFilesOnWorkers(setting.threads, setting.verify);
+                return;
+            }
+        }
+    }
+
     // use a while loop because it is possible that while
     // processing the files new ones can be added
     size_t index = 0;
     while (index < FileList.size()) {
         FileEntry entry = FileList[index];
-        putNextEntry(entry.FileName.c_str());
-        indent = 0;
-        indBuf[0] = 0;
-        entry.Object->SaveDocFile(*this);
+        writeFile(entry);
         index++;
+    }
+}
+
+void ZipWriter::writeFilesOnWorkers(unsigned threads, bool verify)
+{
+    struct Pending
+    {
+        FileEntry entry;
+        std::shared_ptr<PendingMember> member;  // none: an empty file
+        DocFileWorkers::JobPtr job;
+    };
+    // Outlives the workers, so that what the jobs hold is destroyed on this thread
+    std::deque<Pending> pending;
+    DocFileWorkers workers(threads);
+    std::optional<DeflatedMember> emptyMember;
+
+    auto put = [this](const std::string& name, const DeflatedMember& member) {
+        Writer::putNextEntry(name.c_str());
+        ZipStream.putRawEntry(name, member.crc, member.size, member.bytes);
+        Writer::checkErrNo();
+    };
+    auto writeFront = [&] {
+        Pending front = std::move(pending.front());
+        pending.pop_front();
+        if (!front.member) {
+            if (!emptyMember) {
+                emptyMember = deflateMember([](std::ostream&) {}, compressionLevel, ZipStream);
+            }
+            put(front.entry.FileName, *emptyMember);
+            return;
+        }
+        if (!workers.wait(*front.job)) {
+            // With today's serial code, which reports what is wrong
+            writeFile(front.entry);
+            return;
+        }
+        const auto& member = *front.member;
+        if (member.compare
+            && deflateMember(member.save, compressionLevel, *member.format) != member.result) {
+            Base::Console().error(
+                "Saving on worker threads: %s differs\n",
+                front.entry.FileName.c_str()
+            );
+        }
+        put(front.entry.FileName, member.result);
+    };
+    auto tooMuchPending = [&] {
+        if (pending.size() > DocFileWorkers::MaxPending) {
+            return true;
+        }
+        std::size_t bytes = 0;
+        for (const auto& it : pending) {
+            if (it.member) {
+                bytes += it.member->textSize;
+                if (workers.isDone(*it.job)) {
+                    bytes += it.member->result.bytes.size();
+                }
+            }
+        }
+        return bytes > DocFileWorkers::MaxPendingBytes;
+    };
+
+    // The files can become more meanwhile (a Barrier's)
+    for (std::size_t index = 0; index < FileList.size(); ++index) {
+        const FileEntry entry = FileList[index];
+        const DocFileMode mode = entry.Object->docFileMode(entry.FileName);
+        if (mode == DocFileMode::Barrier) {
+            while (!pending.empty()) {
+                writeFront();
+            }
+            writeFile(entry);
+            continue;
+        }
+
+        Pending next {entry, nullptr, nullptr};
+        MemberSaver save;
+        std::size_t textSize = 0;
+        if (mode == DocFileMode::Parallel) {
+            save = entry.Object->docFileSaver();
+        }
+        else {
+            MemberWriter writer(*this, entry.FileName);
+            entry.Object->SaveDocFile(writer);
+            for (const auto& error : writer.getErrors()) {
+                addError(error);
+            }
+            auto text = std::make_shared<const std::string>(writer.takeText());
+            textSize = text->size();
+            if (textSize != 0) {
+                save = [text](std::ostream& stream) {
+                    stream.write(text->data(), static_cast<std::streamsize>(text->size()));
+                };
+            }
+        }
+        if (save) {
+            next.member = std::make_shared<PendingMember>();
+            auto& member = *next.member;
+            member.save = std::move(save);
+            member.format = std::make_unique<std::ios>(nullptr);
+            member.format->copyfmt(ZipStream);
+            member.textSize = textSize;
+            member.compare = verify && mode == DocFileMode::Parallel;
+        }
+        // Kept before a worker can use it
+        pending.push_back(std::move(next));
+        if (pending.back().member) {
+            auto& member = *pending.back().member;
+            pending.back().job = workers.submit([&member, level = compressionLevel] {
+                member.result = deflateMember(member.save, level, *member.format);
+            });
+        }
+
+        while (!pending.empty()
+               && (tooMuchPending() || !pending.front().job
+                   || workers.isDone(*pending.front().job))) {
+            writeFront();
+        }
+    }
+    while (!pending.empty()) {
+        writeFront();
     }
 }
 
