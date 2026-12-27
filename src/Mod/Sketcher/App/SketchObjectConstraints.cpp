@@ -621,9 +621,51 @@ bool isSketchElement(const Data::DecodedMappedName& name, char type)
         && std::isdigit(static_cast<unsigned char>(ids.front()[1])) != 0;
 }
 
+// Whether the line is a side of a rectangle drawn head to tail, as FreeCAD's rectangle tools draw it,
+// its corners sharp or rounded. Onshape's corner and centre rectangles are no loop: opposite sides run
+// the same way, from the first click towards the opposite one (O3i). So two of the four sides run
+// against Onshape's, and which two depends on clicks that FreeCAD does not keep
+bool sideOfLoopedRectangle(const SketchObject& sketch, const Part::GeomLineSegment* side)
+{
+    auto meet = [](const Base::Vector3d& a, const Base::Vector3d& b) {
+        return (a - b).Length() < 1e-6;
+    };
+    const std::vector<Part::Geometry*>& geometry = sketch.getInternalGeometry();
+    // whether that many more sides, each square to the one before, lead back to the side
+    std::function<bool(const Part::GeomLineSegment*, int)> closes =
+        [&](const Part::GeomLineSegment* line, int more) {
+            std::vector<Base::Vector3d> corners {line->getEndPoint()};
+            for (const Part::Geometry* geo : geometry) {
+                if (const auto* arc = freecad_cast<const Part::GeomArcOfCircle*>(geo)) {
+                    if (meet(arc->getStartPoint(), line->getEndPoint())) {
+                        corners.push_back(arc->getEndPoint());
+                    }
+                    else if (meet(arc->getEndPoint(), line->getEndPoint())) {
+                        corners.push_back(arc->getStartPoint());
+                    }
+                }
+            }
+            const Base::Vector3d along = line->getEndPoint() - line->getStartPoint();
+            return std::any_of(geometry.begin(), geometry.end(), [&](const Part::Geometry* geo) {
+                const auto* next = freecad_cast<const Part::GeomLineSegment*>(geo);
+                if (!next || (next == side) != (more == 1)
+                    || std::none_of(corners.begin(), corners.end(), [&](const Base::Vector3d& corner) {
+                           return meet(next->getStartPoint(), corner);
+                       })) {
+                    return false;
+                }
+                const Base::Vector3d turned = next->getEndPoint() - next->getStartPoint();
+                return std::abs(along * turned) < 1e-6 * along.Length() * turned.Length()
+                    && (more == 1 || closes(next, more - 1));
+            });
+        };
+    return closes(side, 4);
+}
+
 // Whether an edge with this direction, in its feature's space, runs as the sketch line it is named
-// after. The name alone does not tell: a refine that merges the line's edge with its mirror image
-// keeps the name on an edge that can run the other way
+// after, in both programs. The name alone does not tell: a refine that merges the line's edge with its
+// mirror image keeps the name on an edge that can run the other way, and a rectangle's sides are
+// drawn another way in Onshape
 bool runsAsSketchLine(const App::DocumentObject* object,
                       const Data::DecodedMappedSection& section,
                       const Base::Vector3d& direction)
@@ -641,7 +683,8 @@ bool runsAsSketchLine(const App::DocumentObject* object,
         Base::Vector3d drawn;
         sketch->Placement.getValue().getRotation().multVec(line->getEndPoint() - line->getStartPoint(),
                                                            drawn);
-        return drawn * direction > (1.0 - 1e-6) * drawn.Length() * direction.Length();
+        return drawn * direction > (1.0 - 1e-6) * drawn.Length() * direction.Length()
+            && !sideOfLoopedRectangle(*sketch, line);
     }
     return false;
 }
@@ -650,7 +693,8 @@ bool runsAsSketchLine(const App::DocumentObject* object,
 
 // The rules are measured (notes/sketcher-saddle-start-2-1455.md, O3e to O3g): an edge that is a
 // sketch line, or its copy on the far cap of an extrude, runs as the line does in both programs; an
-// edge an extrude sweeps from a sketch corner runs along the extrude here and against it in Onshape.
+// edge an extrude sweeps from a sketch corner runs along the extrude here and against it in Onshape. A
+// side of a rectangle drawn head to tail is not known (O3i).
 // The edge's name tells which it is. Whatever was not read in both programs is 0.
 int SketchObject::externalEdgeSense(int geoId) const
 {
@@ -741,7 +785,7 @@ int SketchObject::externalEdgeSense(int geoId) const
                 return 0;
             }
             if (sketch == source) {
-                return storedAsEdge;
+                return runsAsSketchLine(sketch, first, own) ? storedAsEdge : 0;
             }
             // the near cap of a loft, a sweep or a revolve has the same name: every feature built on
             // the sketch must be a plain prism

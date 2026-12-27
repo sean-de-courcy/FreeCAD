@@ -317,7 +317,7 @@ RESULT_CHANGES = [
         "text": "two lines drawn at exactly the wrong right angle for their Parallel or Perpendicular "
         "are turned to the side Onshape takes and keep their lengths, and a line held to a Pad's or "
         "Pocket's edge that turned exactly 90 or 270 degrees follows it instead of staying as drawn "
-        "with a warning (fork PR 817)",
+        "with a warning, except on the sides of a rectangle drawn as a loop (fork PR 817)",
     },
 ]
 

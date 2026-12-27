@@ -175,14 +175,25 @@ class TestSketchSaddleStart(unittest.TestCase):
     # the profile's line (0,0)-(10,0), its copy on the far cap and the edge swept from its start all lie
     # in the sketch, and the Pad's turn about the origin turns them in it.
 
-    def _pad(self, line=((0, 0), (10, 0)), cls="PartDesign::Pad", **options):
+    @staticmethod
+    def _rectangle(sketch, x0, x1, y1=10, loop=False):
+        """Four lines from (x0, 0) to (x1, y1): opposite sides run the same way, as in Onshape's
+        rectangles, or head to tail, as FreeCAD's tools draw them (O3i)"""
+        corners = [(x0, 0), (x1, 0), (x1, y1), (x0, y1)]
+        for i in range(4):
+            a, b = corners[i], corners[(i + 1) % 4]
+            if i > 1 and not loop:
+                a, b = b, a
+            sketch.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)))
+
+    def _pad(self, line=((0, 0), (10, 0)), cls="PartDesign::Pad", draw=None, **options):
         body = self.doc.addObject("PartDesign::Body", "Body")
         profile = body.newObject("Sketcher::SketchObject", "Profile")
         (x0, _), (x1, _) = line
-        corners = [(x0, 0), (x1, 0), (x1, 10), (x0, 10)]
-        for i in range(4):
-            a, b = corners[i], corners[(i + 1) % 4]
-            profile.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)))
+        if draw:
+            draw(profile)
+        else:
+            self._rectangle(profile, x0, x1)
         pad = body.newObject(cls, "Pad")
         pad.Profile = profile
         pad.Length = 10
@@ -440,10 +451,7 @@ class TestSketchSaddleStart(unittest.TestCase):
             profiles = []
             for z in (0, 10):
                 profile = body.newObject("Sketcher::SketchObject", "Section")
-                corners = [(0, 0), (10, 0), (10, 10), (0, 10)]
-                for i in range(4):
-                    a, b = corners[i], corners[(i + 1) % 4]
-                    profile.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)))
+                self._rectangle(profile, 0, 10)
                 profile.Placement = App.Placement(V(0, 0, z), App.Rotation())
                 profiles.append(profile)
             made = body.newObject("PartDesign::AdditiveLoft", "Loft")
@@ -515,6 +523,64 @@ class TestSketchSaddleStart(unittest.TestCase):
                 p, q = (a.x, a.y), (a.x + across.x, a.y + across.y)
                 self._hold(sk, p, q, 1, 1, C("Parallel", 0, -3))
                 self._solvedAround(sk, (p, q))
+
+    # T26d (O3i): a rectangle drawn head to tail, as FreeCAD's tools draw it, either way round and its
+    # corners rounded or not: which of its sides run as Onshape's is not known. The same lines with one
+    # more corner are a drawn outline: known
+    @staticmethod
+    def _outline(points, rounded=0):
+        def draw(profile):
+            count = len(points)
+            for i in range(count):
+                a, b = V(*points[i], 0), V(*points[(i + 1) % count], 0)
+                c = V(*points[(i + 2) % count], 0)
+                u, w = (b - a).normalize() * rounded, (c - b).normalize() * rounded
+                profile.addGeometry(Part.LineSegment(a + u, b - u))
+                if rounded:
+                    middle = b - u + w + (u - w) * math.sqrt(0.5)
+                    profile.addGeometry(Part.Arc(b - u, middle, b + w))
+
+        return draw
+
+    def testT26dLoopedRectangle(self):
+        loop = [(0, 0), (10, 0), (10, 10), (0, 10)]
+        cases = (
+            ("loop", loop, 0, (0, 0), (10, 0), 0),
+            ("clockwise", loop[::-1], 0, (0, 0), (10, 0), 0),
+            ("rounded", loop, 2, (2, 0), (8, 0), 0),
+            ("rounded, clockwise", loop[::-1], 2, (2, 0), (8, 0), 0),
+            ("L", [(0, 0), (10, 0), (10, 10), (5, 10), (5, 5), (0, 5)], 0, (0, 0), (10, 0), 1),
+        )
+        for name, points, rounded, start, stop, sense in cases:
+            for source in ("cap", "copy", "sketch"):
+                with self.subTest(profile=name, source=source):
+                    profile, pad = self._pad(draw=self._outline(points, rounded))
+                    z = 10 if source == "copy" else 0
+                    sk = self._onXZ(
+                        profile if source == "sketch" else pad, (start[0], z), (stop[0], z)
+                    )
+                    edge = sk.ExternalGeo[2]
+                    a, u = edge.StartPoint, edge.EndPoint - edge.StartPoint
+                    p, q = (a.x, a.y), (a.x - u.y, a.y + u.x)
+                    self._hold(sk, p, q, 1, 1, C("Parallel", 0, -3))
+                    if sense:
+                        self._accepted(sk)
+                        self._assertLines(sk, (p, (a.x + u.x, a.y + u.y)))
+                    else:
+                        self._solvedAround(sk, (p, q))
+        # turned with the Pad: as drawn, with the warning. An edge swept from a corner is known still
+        for deg in (90, 270):
+            with self.subTest(turn=deg):
+                profile, pad = self._pad(draw=self._outline(loop))
+                sk = self._onXZ(pad, (0, 0), (10, 0))
+                self._hold(sk, (0, 0), (10, 0), 1, 1, C("Parallel", 0, -3))
+                self._turnPad(profile, deg)
+                self._solvedAround(sk, ((0, 0), (10, 0)))
+        _, pad = self._pad(draw=self._outline(loop))
+        sk = self._onXZ(pad, (0, 0), (0, 10))
+        self._hold(sk, (0, 0), (10, 0), 1, 1, C("Parallel", 0, -3))
+        self._accepted(sk)
+        self._assertLines(sk, ((0, 0), (0, -10)))
 
     # T26c: a line held to an edge that is known and to one that is not: not turned
     def testT26cKnownBesideUnknown(self):
