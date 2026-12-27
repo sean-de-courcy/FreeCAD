@@ -491,6 +491,16 @@ AppExport bool elementTwinCentroid(
  */
 AppExport int elementCodeSiblings(const GeoFeature* geo, const char* element);
 
+/** The second name of \a element of \a geo's shape (Data::ElementMap::addAlias(), ops#1506), plain, as
+ * the record keeps it (ElementFingerprint's source): the name of the source element it is the one
+ * image of. Empty without one, when it is one of several pieces (MAPPER_FLAG_ORPHAN_PIECE) and
+ * when another element holds the name, or has it as its second name too. Of several, the least.
+ */
+AppExport std::string elementSourceName(const GeoFeature* geo, const char* element);
+
+/// Whether the second name \a alias says its element is one of several pieces of its source.
+AppExport bool isPieceAlias(const std::string& alias);
+
 /** The faces of \a geo's shape at each end of the edge \a element (`Edge7`), from its
  * outline's start (`pointsAlong()`) to its end: per end, the faces holding that vertex and not the edge (index names, ops#1472). False for
  * another element type, an edge without two distinct ends, or when it can't be told. Part sets it;

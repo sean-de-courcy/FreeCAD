@@ -499,14 +499,19 @@ std::string ElementFingerprint::toString() const
     // Version 10 for a twin edge's record with its end faces (ops#1472): version 9's fields, then
     // the ends
     const bool withEnds = type == 'E' && validEnds(ends);
-    const bool withFrame = frame.has_value() || !sources.empty() || codeSiblings >= 1 || withEnds;
+    // Version 11 for a record of an element with a second name (ops#1506): version 10's fields, then
+    // the name
+    const bool withSource = !source.empty() && source.size() <= MaxSource;
+    const bool withFrame
+        = frame.has_value() || !sources.empty() || codeSiblings >= 1 || withEnds || withSource;
     // Version 9 for a record of an element with code siblings (ops#1334): version 8's fields, then
     // the count
-    const bool withCodes = codeSiblings >= 1 || withEnds;
+    const bool withCodes = codeSiblings >= 1 || withEnds || withSource;
     // Version 7 for any element with sides or marks (ops#526 D2), a vertex included
     const bool withSides = !sides.empty() || !marks.empty() || marksPartial || withFrame;
     std::string text = std::to_string(
-        withEnds         ? VersionWithEnds
+        withSource       ? VersionWithSource
+            : withEnds   ? VersionWithEnds
             : withCodes  ? VersionWithCodeSiblings
             : withFrame  ? VersionWithFrame
             : withSides  ? VersionWithSides
@@ -682,6 +687,26 @@ std::string ElementFingerprint::toString() const
                 }
             }
         }
+        if (withSource) {
+            // Version 11: the second name, the ends `_` where there are none (ops#1506)
+            if (!withEnds) {
+                text += fieldDelimiter;
+                text += emptyField;
+            }
+            text += fieldDelimiter;
+            text += 's';
+            for (char c : source) {
+                if (c == '%') {
+                    text += "%25";
+                }
+                else if (c == fieldDelimiter) {
+                    text += "%7C";
+                }
+                else {
+                    text += c;
+                }
+            }
+        }
         return text;
     }
     if (location) {
@@ -714,10 +739,18 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
     const bool withUpTo = fields.size() == fieldCount + 6
         && fields[0] == std::to_string(VersionWithUpTo) && (fields[1] == "F" || fields[1] == "E");
     // Version 10: version 9's fields, the count or `_`, and a twin edge's ends (ops#1472)
-    const bool withEnds = fields.size() == fieldCount + 12
-        && fields[0] == std::to_string(VersionWithEnds) && fields[1] == "E";
+    // Version 11: version 10's fields, any of the last two `_`, and the second name (ops#1506)
+    const bool withSource = fields.size() == fieldCount + 13
+        && fields[0] == std::to_string(VersionWithSource)
+        && (fields[1] == "F" || fields[1] == "E" || fields[1] == "V");
+    const bool withEnds = (withSource && fields[1] == "E" && fields[18] != emptyField)
+        || (fields.size() == fieldCount + 12 && fields[0] == std::to_string(VersionWithEnds)
+            && fields[1] == "E");
+    if (withSource && !withEnds && fields[18] != emptyField) {
+        return {};
+    }
     // Version 9: version 8's fields and the count of code siblings (ops#1334)
-    const bool withCodes = withEnds
+    const bool withCodes = withEnds || withSource
         || (fields.size() == fieldCount + 11 && fields[0] == std::to_string(VersionWithCodeSiblings)
             && (fields[1] == "F" || fields[1] == "E" || fields[1] == "V"));
     // Version 8: version 7's fields and the frame (ops#557)
@@ -867,7 +900,7 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
             }
         }
         // Version 9: `c<count>`, 1 or more (ops#1334)
-        if (withCodes && !(withEnds && fields[17] == emptyField)) {
+        if (withCodes && !((withEnds || withSource) && fields[17] == emptyField)) {
             const std::string_view field = fields[17];
             int count = 0;
             if (field.size() < 2 || field.size() > 6 || field[0] != 'c'
@@ -909,6 +942,32 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
                 result.ends.push_back(std::move(end));
             }
             if (!validEnds(result.ends)) {
+                return {};
+            }
+        }
+        // Version 11: `s<name>` (ops#1506)
+        if (withSource) {
+            const std::string_view field = fields[19];
+            if (field.size() < 2 || field[0] != 's') {
+                return {};
+            }
+            for (std::size_t i = 1; i < field.size(); ++i) {
+                if (field[i] != '%') {
+                    result.source += field[i];
+                }
+                else if (field.substr(i, 3) == "%25") {
+                    result.source += '%';
+                    i += 2;
+                }
+                else if (field.substr(i, 3) == "%7C") {
+                    result.source += fieldDelimiter;
+                    i += 2;
+                }
+                else {
+                    return {};
+                }
+            }
+            if (result.source.size() > MaxSource) {
                 return {};
             }
         }
