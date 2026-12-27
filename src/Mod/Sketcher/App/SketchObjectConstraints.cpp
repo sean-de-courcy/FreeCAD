@@ -2514,6 +2514,9 @@ int SketchObject::setDatumsDriving(bool isdriving)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
     std::vector<Constraint*> newVals(vals);
@@ -2546,6 +2549,9 @@ int SketchObject::moveDatumsToEnd()
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
 
@@ -2970,6 +2976,9 @@ int SketchObject::addConstraints(const std::vector<Constraint*>& ConstraintList)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
 
@@ -2999,6 +3008,9 @@ int SketchObject::addCopyOfConstraints(const SketchObject& orig)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
 
@@ -3281,6 +3293,9 @@ int SketchObject::addConstraint(std::unique_ptr<Constraint> constraint)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
 
@@ -3380,6 +3395,9 @@ int SketchObject::delConstraintOnPoint(int geoId, PointPos posId, bool onlyCoinc
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
     std::vector<Constraint*> newVals;
@@ -3517,6 +3535,9 @@ int SketchObject::transferConstraints(
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
     std::vector<Constraint*> newVals(vals);
@@ -4483,6 +4504,9 @@ int SketchObject::removeAxesAlignment(const std::vector<int>& geoIdList)
     }
 
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& currentConstraints = this->Constraints.getValues();
     std::vector<Constraint*> newConstraints;
@@ -5064,6 +5088,14 @@ void SketchObject::validateConstraints()
     else if (!Constraints.scanGeometry(geometry)) {
         Constraints.acceptGeometry(geometry);
     }
+    // FreeCAD-CH (ops#1525): the flag of an index past the geometry outlived the constraint
+    // removed, so the others still read as none and the next edit deleted them. An open left them
+    // unprepared, too
+    const bool withheld = Constraints.isWithheld();
+    Constraints.checkConstraintIndices(getHighestCurveIndex(), -getExternalGeometryCount());
+    if (withheld && !Constraints.isWithheld()) {
+        prepareReleasedConstraints();
+    }
 }
 
 std::string SketchObject::validateExpression(const App::ObjectIdentifier& path,
@@ -5304,6 +5336,9 @@ int SketchObject::changeConstraintsLocking(bool bLock)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return 0;
+    }
 
     int cntSuccess = 0;
     int cntToBeAffected = 0;//==cntSuccess+cntFail
@@ -5346,6 +5381,9 @@ int SketchObject::port_reversedExternalArcs(bool justAnalyze)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return 0;
+    }
 
     int cntToBeAffected = 0;
     const std::vector<Constraint*>& vals = this->Constraints.getValues();

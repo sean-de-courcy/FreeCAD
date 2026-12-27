@@ -143,6 +143,11 @@ int SketchObject::delGeometries(InputIt first, InputIt last, DeleteOptions optio
         }
     }
 
+    // FreeCAD-CH (ops#1525): before the first deletion, and before the list is read below
+    if (!sGeoIds.empty() && refusesEditOfConstraints()) {
+        return -1;
+    }
+
     // Handle negative GeoIds by calling delExternal
     if (!negativeGeoIds.empty()) {
         int result = delExternal(negativeGeoIds);
@@ -230,6 +235,9 @@ std::vector<int> SketchObject::chooseFilletsEdges(const std::vector<int>& GeoIdL
 
 int SketchObject::fillet(int GeoId, PointPos PosId, double radius, bool trim, bool createCorner, bool chamfer)
 {
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
     if (GeoId < 0 || GeoId > getHighestCurveIndex()) {
         Base::Console().error("Invalid GeoId: %d\n", GeoId);
         return -1;
@@ -631,6 +639,9 @@ static bool followFilletCorner(
 int SketchObject::fillet(int GeoId1, int GeoId2, const Base::Vector3d& refPnt1,
                          const Base::Vector3d& refPnt2, double radius, bool trim, bool createCorner, bool chamfer)
 {
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
     if (GeoId1 < 0 || GeoId1 > getHighestCurveIndex() || GeoId2 < 0 || GeoId2 > getHighestCurveIndex()) {
         return -1;
     }
@@ -1080,6 +1091,9 @@ double SketchObject::seekExtendBoundary(
 
 int SketchObject::extendToBoundary(int GeoId, double increment, PointPos endpoint)
 {
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
     int boundaryGeoId;
     PointPos boundaryPos;
     const double bounded = seekExtendBoundary(GeoId, endpoint, increment, boundaryGeoId, boundaryPos);
@@ -2061,6 +2075,9 @@ static void retargetDeletedEnds(
 
 int SketchObject::trim(int GeoId, const Base::Vector3d& point, bool includeSketchAxes)
 {
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
     if (!isGeoIdAllowedForTrim(this, GeoId)) {
         return -1;
     }
@@ -2359,6 +2376,9 @@ int SketchObject::split(int GeoId, const Base::Vector3d& point)
     // No need to check input data validity as this is an sketchobject managed operation
 
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     if (GeoId < 0 || GeoId > getHighestCurveIndex()) {
         return -1;
@@ -2571,6 +2591,9 @@ int SketchObject::split(int GeoId, const Base::Vector3d& point)
 int SketchObject::split(int GeoId, const Base::Vector3d& point1, const Base::Vector3d& point2)
 {
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     if (GeoId < 0 || GeoId > getHighestCurveIndex()) {
         return -1;
@@ -2682,6 +2705,9 @@ int SketchObject::join(
     // No need to check input data validity as this is an sketchobject managed operation
 
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     if (Sketcher::PointPos::start != posId1 && Sketcher::PointPos::end != posId1
         && Sketcher::PointPos::start != posId2 && Sketcher::PointPos::end != posId2) {
@@ -2877,6 +2903,9 @@ int SketchObject::addSymmetric(
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& constrvals = this->Constraints.getValues();
     std::vector<Constraint*> newconstrVals(constrvals);
@@ -3661,6 +3690,9 @@ int SketchObject::addCopy(
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Part::Geometry*>& geovals = getInternalGeometry();
     std::vector<Part::Geometry*> newgeoVals(geovals);
@@ -4220,6 +4252,9 @@ bool SketchObject::convertToNURBS(int GeoId)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return false;
+    }
 
     if (GeoId > getHighestCurveIndex()
         || (GeoId < 0 && -GeoId > static_cast<int>(ExternalGeo.getSize())) || GeoId == -1
@@ -4305,6 +4340,9 @@ bool SketchObject::increaseBSplineDegree(int GeoId, int degreeincrement /*= 1*/)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return false;
+    }
 
     if (GeoId < 0 || GeoId > getHighestCurveIndex()) {
         return false;
@@ -4349,6 +4387,9 @@ bool SketchObject::decreaseBSplineDegree(int GeoId, int degreedecrement /*= 1*/)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return false;
+    }
 
     if (GeoId < 0 || GeoId > getHighestCurveIndex())
         return false;
@@ -4403,6 +4444,9 @@ bool SketchObject::modifyBSplineKnotMultiplicity(int GeoId, int knotIndex, int m
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return false;
+    }
 
     if (GeoId < 0 || GeoId > getHighestCurveIndex()) {
         THROWMT(
@@ -4580,6 +4624,9 @@ bool SketchObject::insertBSplineKnot(int GeoId, double param, int multiplicity)
     // TODO: Check if this is still valid: no need to check input data validity as this is an
     // sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return false;
+    }
 
     // handling unacceptable cases
     if (GeoId < 0 || GeoId > getHighestCurveIndex()) {
