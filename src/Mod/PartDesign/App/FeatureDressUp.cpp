@@ -101,8 +101,10 @@
 #include <Base/Writer.h>
 #include "Mod/Part/App/FilletFallback.h"
 #include "Mod/Part/App/TopoShapeMapper.h"
+#include "Mod/Part/App/Tools.h"
 #include "Mod/Part/App/TopoShapeOpCode.h"
 #include "Body.h"
+#include "StudioOwner.h"
 
 FC_LOG_LEVEL_INIT("PartDesign", true, true)
 
@@ -798,8 +800,57 @@ void DressUp::getAddSubShape(Part::TopoShape& addShape, Part::TopoShape& subShap
     }
 }
 
+/// The preview of a studio dress-up from its steps' shapes (below; ops#1456)
+void studioDressUpPreviewFromSteps(DressUp* owner);
+
+namespace
+{
+/// The ID of the transaction \a doc has open, 0 when none is
+int openTransactionOf(const App::Document* doc)
+{
+    return doc && doc->hasPendingTransaction() ? doc->getTransactionID(true) : 0;
+}
+}  // namespace
+
+void DressUp::startStudioPreview()
+{
+    if (!runsAsStudioOwner(this)) {
+        return;
+    }
+    studioPreview = true;
+    studioPreviewKept = studioPreviewKept && studioPreviewKeptIn != 0
+        && studioPreviewKeptIn == openTransactionOf(getDocument());
+    // Parts may have moved or changed since the last dialog, with nothing of this one touched
+    invalidatePreview();
+}
+
+void DressUp::endStudioPreview()
+{
+    studioPreview = false;
+}
+
+void DressUp::keepStudioPreview(const TopoDS_Shape& faces)
+{
+    PreviewShape.setValue(faces);
+    studioPreviewKept = true;
+    studioPreviewKeptIn = openTransactionOf(getDocument());
+}
+
 void DressUp::updatePreviewShape()
 {
+    // FreeCAD-CH ops#1456: a studio dress-up has no shape of its own (it was shown, empty)
+    if (runsAsStudioOwner(this)) {
+        if (studioPreview && studioPreviewKept) {
+            // Its last compute made it, with no step computed since: drawn again, now that the
+            // compute is over and its error state is known
+            PreviewShape.touch();
+        }
+        else {
+            studioDressUpPreviewFromSteps(this);
+        }
+        return;
+    }
+
     auto shape = Shape.getShape();
     auto baseFeature = freecad_cast<Feature*>(BaseFeature.getValue());
 
@@ -1379,10 +1430,71 @@ std::vector<StudioDressUpPick> studioDressUpPicks(const DressUp* owner)
     return out;
 }
 
+namespace
+{
+/// The preview of a studio dress-up (ops#1456): the faces it makes on its parts, in its own frame
+class StudioDressUpPreview
+{
+public:
+    explicit StudioDressUpPreview(const DressUp* owner)
+        : toOwner(owner->Placement.getValue().inverse())
+        , tag(owner->getID())
+    {
+        BRep_Builder().MakeCompound(faces);
+    }
+
+    /// Adds the faces of \a result the dress-up made; \a result is in \a part's frame, moved by \a at
+    void add(const Body* part, Part::TopoShape result, const Base::Placement& at = {})
+    {
+        // The names carry the owner's tag (Feature::namingTag()); a step's Shape has the step's own
+        result.Tag = tag;
+        const TopLoc_Location move
+            = Part::Tools::fromPlacement(toOwner * part->Placement.getValue() * at);
+        const int count = result.isNull() ? 0 : static_cast<int>(result.countSubShapes(TopAbs_FACE));
+        for (int i = 1; i <= count; ++i) {
+            Data::MappedName name = result.getMappedName(Data::IndexedName::fromConst("Face", i));
+            if (result.isElementGenerated(name)) {
+                BRep_Builder().Add(faces, result.getSubShape(TopAbs_FACE, i).Moved(move));
+                any = true;
+            }
+        }
+    }
+
+    TopoDS_Shape shape() const
+    {
+        return any ? TopoDS_Shape(faces) : TopoDS_Shape();
+    }
+
+private:
+    Base::Placement toOwner;
+    long tag;
+    TopoDS_Compound faces;
+    bool any = false;
+};
+}  // namespace
+
+void studioDressUpPreviewFromSteps(DressUp* owner)
+{
+    StudioDressUpPreview preview(owner);
+    const auto failed = stringsOf(owner, "StudioFailedParts");
+    if (!owner->isError()) {
+        for (auto part : studioScopeOf(owner)) {
+            auto step = freecad_cast<DressUp*>(StudioList::stepOf(owner, part));
+            // A part it failed on, or holds no pick of, passes its base through: nothing made
+            if (step && !step->isError()
+                && std::ranges::find(failed, studioPartId(part)) == failed.end()) {
+                preview.add(part, step->Shape.getShape());
+            }
+        }
+    }
+    owner->PreviewShape.setValue(preview.shape());
+}
+
 /// The owner's compute, in place of the dress-up's (declared where used)
 PartDesignExport App::DocumentObjectExecReturn* studioDressUpOwnerRun(DressUp* owner)
 {
     owner->Shape.setValue(Part::TopoShape());
+    StudioDressUpPreview preview(owner);
     const auto picks = studioDressUpPicks(owner);
     const std::string kind = owner->isDerivedFrom<Chamfer>() ? "chamfer" : "fillet";
     std::vector<std::string> notes;
@@ -1460,6 +1572,7 @@ PartDesignExport App::DocumentObjectExecReturn* studioDressUpOwnerRun(DressUp* o
             failed.push_back(studioPartId(part));
             continue;
         }
+        const Base::Placement basePlacement = shape.getPlacement();
         shape.locate(TopLoc_Location());
         const auto edges = allEdges ? shape.getSubTopoShapes(TopAbs_EDGE)
                                     : step->getContinuousEdges(shape);
@@ -1502,11 +1615,17 @@ PartDesignExport App::DocumentObjectExecReturn* studioDressUpOwnerRun(DressUp* o
         }
         else {
             ++done;
+            if (owner->studioPreviewOpen()) {
+                preview.add(part, tryResult, basePlacement);
+            }
             // ops#951 (review pr503-r1 T2): the step takes this shape and runs no finish()
             if (!namingNote.empty()) {
                 notes.push_back(std::string("'") + part->Label.getValue() + "': " + namingNote);
             }
         }
+    }
+    if (owner->studioPreviewOpen()) {
+        owner->keepStudioPreview(preview.shape());
     }
     auto prop = stringList(owner, "StudioFailedParts", "The parts whose step passes its base through (ops#654 P8a)");
     if (prop->getValues() != failed) {
