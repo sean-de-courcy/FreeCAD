@@ -3992,6 +3992,101 @@ TEST(Continuation, runPastBreaks)
     EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken);
 }
 
+// ops#1455, design C: the border between two pieces of one edge moved into the referenced piece.
+// The next piece now reaches into the old extent and runs on past it, as in runPastBreaks, but the
+// piece with the name still holds the old centre (x = 10).
+TEST(Continuation, borderMovedKeepsTheNamedPiece)
+{
+    Notch notch;
+    auto solve = [&](Data::SolvePolicy policy,
+                     const ElementFingerprint& hit,
+                     const ElementFingerprint& next,
+                     const std::function<void(SolveInput&)>& change = {}) {
+        auto input = notch.input(policy);
+        input.guess = true;
+        input.entries[0].equivalent = [](const std::string&, const std::string&) { return true; };
+        auto fps = notch.fingerprints;
+        fps["Edge1"] = hit;
+        fps["Edge2"] = next;
+        measure(input, fps, nullptr);
+        if (change) {
+            change(input);
+        }
+        return Data::solveOwner(input)[0];
+    };
+    using Data::SolvePolicy;
+
+    auto outcome = solve(SolvePolicy::One, lineX(0, 12), lineX(14, 26));
+    EXPECT_EQ(outcome.status, SolveStatus::Guessed);
+    EXPECT_EQ(outcome.element, "Edge1");
+    EXPECT_EQ(outcome.guessKind, "piece");
+    EXPECT_EQ(outcome.candidates, (std::vector<std::string> {"Edge1", "Edge2"}));
+    EXPECT_EQ(outcome.evidence,
+              "guess: the piece at the saved centre, of 2 pieces, continued past the old edge by "
+              "Edge2");
+    //   the pieces share their end point
+    outcome = solve(SolvePolicy::One, lineX(0, 12), lineX(12, 26));
+    EXPECT_EQ(outcome.status, SolveStatus::Guessed);
+    EXPECT_EQ(outcome.element, "Edge1");
+
+    struct Case
+    {
+        const char* what;
+        SolvePolicy policy;
+        ElementFingerprint hit, next;
+        std::function<void(SolveInput&)> change;
+    };
+    const std::vector<Case> broken {
+        {"Expand", SolvePolicy::Expand, lineX(0, 12), lineX(14, 26), {}},
+        {"Equivalent", SolvePolicy::Equivalent, lineX(0, 12), lineX(14, 26), {}},
+        {"the centre in the next piece", SolvePolicy::One, lineX(0, 5), lineX(7, 26), {}},
+        {"the centre on the border", SolvePolicy::One, lineX(0, 10), lineX(10, 26), {}},
+        {"the pieces overlap", SolvePolicy::One, lineX(0, 12), lineX(11, 26), {}},
+        {"a list holder's reference",
+         SolvePolicy::One,
+         lineX(0, 12),
+         lineX(14, 26),
+         [](SolveInput& input) { input.entries[0].listHolder = true; }},
+        {"no guessing",
+         SolvePolicy::One,
+         lineX(0, 12),
+         lineX(14, 26),
+         [](SolveInput& input) { input.guess = false; }},
+        //   the second step of a border moved twice: first 0..30, now saved as 0..20
+        {"the first centre is lost",
+         SolvePolicy::One,
+         lineX(0, 12),
+         lineX(14, 40),
+         [](SolveInput& input) { input.entries[0].firstFingerprint = lineX(0, 30); }},
+        {"the first element can't be told",
+         SolvePolicy::One,
+         lineX(0, 12),
+         lineX(14, 26),
+         [](SolveInput& input) { input.entries[0].firstUnknown = true; }},
+        {"the first record is of another place",
+         SolvePolicy::One,
+         lineX(0, 12),
+         lineX(14, 26),
+         [](SolveInput& input) { input.entries[0].firstFingerprint = lineX(3, 21); }},
+        //   beside it an edge that isn't listed (not on a shared face), from the centre on
+        {"the centre on the piece's end",
+         SolvePolicy::One,
+         lineX(0, 10),
+         lineX(14, 26),
+         {}},
+    };
+    for (const auto& c : broken) {
+        outcome = solve(c.policy, c.hit, c.next, c.change);
+        EXPECT_EQ(outcome.status, SolveStatus::Broken) << c.what << ": " << describe(outcome);
+        EXPECT_EQ(outcome.evidence, "continued past the old edge by Edge2") << c.what;
+    }
+    //   the first centre still held
+    outcome = solve(SolvePolicy::One, lineX(0, 16), lineX(18, 40), [](SolveInput& input) {
+        input.entries[0].firstFingerprint = lineX(0, 30);
+    });
+    EXPECT_EQ(outcome.status, SolveStatus::Guessed);
+}
+
 TEST(Continuation, overlappingPiecesBreak)
 {
     Notch notch;

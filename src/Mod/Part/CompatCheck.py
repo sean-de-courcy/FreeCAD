@@ -539,6 +539,15 @@ RESULT_CHANGES = [
         "the pad's sketch region gains an edge (a line split in two), where it broke or was found "
         "by its place with a warning (fork PR 828)",
     },
+    {
+        "release": 20,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("PieceBorderMoved",),
+        "text": "a sketch's reference to one piece of an edge that a cut left in pieces keeps the "
+        "piece, with a warning, when the border to the next piece moves into it, where it broke "
+        "(fork PR 830)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

@@ -6007,6 +6007,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             };
             std::vector<std::pair<int, std::pair<double, double>>> continued;  // position, range
             std::vector<int> pastEnd;
+            std::vector<std::pair<double, double>> pastRanges;
             std::vector<int> skipped;  // another maker's, within the old extent, on a shared face
             std::string sharedFace;
             for (std::size_t k = 0; k < pool.elements.size(); ++k) {
@@ -6048,6 +6049,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
                 else {
                     pastEnd.push_back(static_cast<int>(k));
+                    pastRanges.push_back(*range);
                 }
             }
             if (continued.empty() && pastEnd.empty()) {
@@ -6089,7 +6091,43 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         evidence += ", " + pool.elements[pastEnd[p]].index;
                     }
                 }
-                breakWith(listed, evidence);
+                // The border between two pieces of one edge moved into the referenced one (ops#1455,
+                // design C): the piece that kept the name still holds the centre, alone among all
+                // the pieces, so it is the guess, as G3's is below. A piece that runs past the old
+                // edge is never picked: with the centre in a gap or in that piece, the named one may
+                // be the smaller part of a cut edge, and it breaks. So does a centre on the border:
+                // the piece beside it may not be listed (another maker's, or held).
+                auto centreInside = [&](const ElementFingerprint& old) {
+                    const auto was = OldExtent::of(old, eps, input.tolerances, &now);
+                    const auto range = was ? was->interval(now) : std::nullopt;
+                    return range && !was->cyclic && range->first < was->length / 2 - eps
+                        && range->second > was->length / 2 + eps;
+                };
+                bool named = false;
+                if (!pastEnd.empty() && entry.policy == SolvePolicy::One && !entry.listHolder
+                    && !entry.firstUnknown && centreInside(entry.fingerprint)) {
+                    ranges.insert(ranges.end(), pastRanges.begin(), pastRanges.end());
+                    named = !extent->overlapping(ranges)
+                        && pieceHoldingCentre(entry, pool, listed) == hitPosition;
+                    if (named && entry.firstFingerprint.isValid()) {
+                        SolveInput::Entry first = entry;
+                        first.fingerprint = entry.firstFingerprint;
+                        // The piece held is one of the element first referenced, or that record
+                        // is of another place (the part moved since)
+                        const auto was =
+                            OldExtent::of(entry.firstFingerprint, eps, input.tolerances, &now);
+                        const auto held = was ? was->interval(entry.fingerprint) : std::nullopt;
+                        named = held && was->within(*held) && centreInside(entry.firstFingerprint)
+                            && pieceHoldingCentre(first, pool, listed) == hitPosition;
+                    }
+                }
+                if (named) {
+                    outcome = guessedPiece(entry, pool, listed, hitPosition, hitPosition);
+                    outcome.evidence += ", " + evidence;
+                }
+                else {
+                    breakWith(listed, evidence);
+                }
             }
             else if (entry.policy == SolvePolicy::Expand) {
                 std::sort(positions.begin(), positions.end());
@@ -10413,6 +10451,8 @@ std::vector<SolveOutcome> solveOwner(const SolveInput& input)
             // The element where it was (10.2 (1)), or a piece of it (10.9 F2): judged by the
             // mapped record, which finds it unmoved, or within the old element
             local.entries[i].fingerprint = judge.mapped;
+            // (the first record isn't mapped: its frame isn't known)
+            local.entries[i].firstUnknown = entry.firstUnknown || entry.firstFingerprint.isValid();
             local.entries[i].frame.reset();
             if (!hitAt && !equivalent) {
                 judged.emplace(i, std::move(judge));

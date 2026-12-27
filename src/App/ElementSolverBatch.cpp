@@ -3604,6 +3604,15 @@ bool solveElementReferences(DocumentObject* feature,
                 item.listHolder = true;
             }
             item.fingerprint = recordOf(*entry, entry->oldRecord(), tolerances.angle);
+            if (!entry->guess.origFingerprint.empty()) {
+                item.firstFingerprint = recordOf(
+                    *entry,
+                    Data::ElementFingerprint::fromString(entry->guess.origFingerprint),
+                    tolerances.angle);
+            }
+            // (a rigid move takes the last record along, not one of before an earlier move)
+            item.firstUnknown = !entry->guess.empty()
+                && (!item.firstFingerprint.isValid() || entry->rigid.has_value());
             item.frame = entry->frame;
             if (entry->turned) {
                 // Where it was: the stored record mapped by T, beside the followed one
