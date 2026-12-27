@@ -4145,6 +4145,7 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                         std::vector<Data::MappedName> {}
                     ));
                     auto names = getElementMappedNames(piece.element);
+                    const auto secondNames = getElementAliases(piece.element);
                     ensureElementMap()->erase(piece.element);
                     for (auto& [name, sids] : names) {
                         ensureElementMap()->setElementName(
@@ -4153,6 +4154,9 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                             masterTag,
                             &sids
                         );
+                    }
+                    for (const Data::MappedName& secondName : secondNames) {
+                        addElementAlias(piece.element, secondName);
                     }
                 }
             }
@@ -18110,6 +18114,8 @@ void MapperOrphanFaces::matchOrphanEdges(
         if (orphans.empty()) {
             return;
         }
+        // The result edges' boxes, each computed once, at its first use
+        std::vector<std::optional<Bnd_Box>> edgeBoxes(resultEdges.Extent() + 1);
         // Per unclaimed result edge, the orphans it can be the image of
         std::map<int, std::vector<size_t>> owners;
         for (size_t o = 0; o < orphans.size(); ++o) {
@@ -18160,9 +18166,11 @@ void MapperOrphanFaces::matchOrphanEdges(
                 if (BRep_Tool::Degenerated(edge) || BRep_Tool::Curve(edge, f, l).IsNull()) {
                     continue;
                 }
-                Bnd_Box edgeBox;
-                BRepBndLib::Add(edge, edgeBox);
-                if (box.IsOut(edgeBox)) {
+                std::optional<Bnd_Box>& edgeBox = edgeBoxes[at];
+                if (!edgeBox) {
+                    BRepBndLib::Add(edge, edgeBox.emplace());
+                }
+                if (box.IsOut(*edgeBox)) {
                     continue;
                 }
                 split = liesOnEdge(edge, source, box);

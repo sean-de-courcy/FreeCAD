@@ -1806,6 +1806,10 @@ TEST_F(ElementMapTest, aliasesAreKeptBesideTheNamesV2)
     //   a map without aliases is written as before
     EXPECT_EQ(savedPlain.str().find("AliasCount"), std::string::npos);
     EXPECT_NE(saved.str().find("AliasCount 1"), std::string::npos);
+    //   an element erased by its index loses them with its names: a new name isn't the old source's
+    map->erase(face2);
+    EXPECT_TRUE(map->findAliases(face2).empty());
+    EXPECT_TRUE(map->aliasedElements().empty());
 }
 
 TEST_F(ElementMapTest, savedReferencesAreIndicesAndRestoreAsTheyWereV2)

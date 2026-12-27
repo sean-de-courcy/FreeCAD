@@ -166,6 +166,12 @@ for _name in ("NotchSplits", "NotchOff", "NotchOn"):
     _make(_Slabs, "OrphanThen" + _name, "Then a second cut: " + _name, REFS=("top", "front"),
           then=(34, 24, -2, 7, 7, 12), pick=(30, 15), notch=_start, edit=_edit(**_change))
 
+# The picked end of A cut away: what is left of its top, or broken; never B's or C's top
+AWAY = (15, -1, -2, 30, 40, 10)
+for _name, _start in (("CornerToAway", CORNER), ("OffToAway", OFF), ("SplitToAway", SPLIT)):
+    _make(_Slabs, "Orphan" + _name, "The end of A at the pick is cut away: " + _name, REFS=("top", "topB"),
+          notch=_start, edit=_edit(notch=AWAY, pick=(5, 28), loose=True))
+
 # A box fused in flush with A's top, over its back wall: the pieces of A's top merge back in the refine
 FLUSH = (10, 20, 0, 12, 20, 5)
 for _name, _start, _change in (("RefinedMerge", OFF, dict(notch=FLUSH)),

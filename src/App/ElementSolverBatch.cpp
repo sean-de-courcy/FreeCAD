@@ -1213,7 +1213,11 @@ std::vector<AliasedElement> aliasesOf(GeoFeature* geo, const std::string& type)
  * - One element with that name (OCCT's history is back) or that second name (the history went) is an
  *   exact entry's element: the solver's place check (ops#105) judges it.
  * - Otherwise, elements whose second names are pieces of it are a tracked split's pieces: the entry
- *   is solved with the source's name for its old one, those second names among the pool's names.
+ *   is solved with the source's name for its old one, those second names among the pool's names, and
+ *   takes no element but such pieces. For the record's second name, names that are pieces of it count
+ *   too: OCCT's history is back, on a split face.
+ *
+ * What the first solve resolved keeps its element, so no other reference takes it.
  *
  * An outcome is replaced only by one that finds an element with evidence (no guess): whatever the
  * saved name gives with evidence stands, and what breaks or is guessed without a hit here does so as
@@ -1232,6 +1236,7 @@ void solveBySource(
     std::optional<Data::SolveInput> second;
     std::vector<std::size_t> changed;
     std::set<std::string> widened;
+    std::map<std::size_t, std::set<std::string>> allowed;  // by entry: the pieces it may be
     for (std::size_t i = 0; i < outcomes.size() && i < input.entries.size(); ++i) {
         const auto& entry = input.entries[i];
         if (entry.exact || !(outcomes[i].status == Data::SolveStatus::Broken || guessed(outcomes[i]))) {
@@ -1254,24 +1259,44 @@ void solveBySource(
                     hits.insert(element.index);
                 }
             }
-            bool pieces = false;
+            std::set<std::string> pieces;
+            const auto addPiece = [&](const std::string& index, const std::vector<std::string>& names) {
+                if (std::any_of(names.begin(), names.end(), [&](const std::string& name) {
+                        return Data::NameAncestry::isPieceOf(name, source);
+                    })) {
+                    pieces.insert(index);
+                }
+            };
             for (const AliasedElement& element : aliases(entry.type)) {
                 if (holds(element.whole, source)) {
                     hits.insert(element.index);
                 }
-                pieces = pieces
-                    || std::any_of(element.pieces.begin(), element.pieces.end(), [&](const auto& name) {
-                              return Data::NameAncestry::isPieceOf(name, source);
-                          });
+                addPiece(element.index, element.pieces);
+            }
+            // The saved name's own pieces the first solve has seen
+            if (hits.empty() && source != entry.oldName) {
+                for (const auto& element : pool->second) {
+                    addPiece(element.index, element.names);
+                }
             }
             for (const std::string& index : entry.excluded) {
                 hits.erase(index);
+                pieces.erase(index);
             }
-            if (hits.size() > 1 || (hits.empty() && !pieces)) {
+            if (hits.size() > 1 || (hits.empty() && pieces.empty())) {
                 continue;
             }
             if (!second) {
                 second = input;
+                for (std::size_t k = 0; k < outcomes.size() && k < second->entries.size(); ++k) {
+                    auto& other = second->entries[k];
+                    if (!other.exact && outcomes[k].status == Data::SolveStatus::Resolved
+                        && !guessed(outcomes[k]) && outcomes[k].elements.empty()) {
+                        other.exact = true;
+                        other.exactElement = outcomes[k].element;
+                        other.exactName = outcomes[k].name;
+                    }
+                }
             }
             auto& again = second->entries[i];
             again.nameMatches.clear();
@@ -1284,6 +1309,7 @@ void solveBySource(
             }
             else {
                 again.oldName = source;
+                allowed[i] = pieces;
                 if (widened.insert(entry.type).second) {
                     for (const AliasedElement& element : aliases(entry.type)) {
                         for (auto& target : second->pool[entry.type]) {
@@ -1325,6 +1351,13 @@ void solveBySource(
         }
         else if (outcome.status != Data::SolveStatus::Resolved || outcome.collapsed || guessed(outcome)) {
             continue;
+        }
+        if (const auto it = allowed.find(i); it != allowed.end()) {
+            const auto isPiece = [&](const std::string& index) { return it->second.count(index) > 0; };
+            if (!isPiece(outcome.element)
+                || !std::all_of(outcome.elements.begin(), outcome.elements.end(), isPiece)) {
+                continue;
+            }
         }
         outcome.name = ownName(outcome.element);
         for (std::size_t p = 0; p < outcome.elements.size(); ++p) {
@@ -4842,25 +4875,27 @@ std::string elementSourceName(const GeoFeature* geo, const char* element)
     if (!indexed) {
         return {};
     }
+    const std::vector<Data::MappedName> second = data->getElementAliases(indexed);
+    if (second.empty()) {
+        return {};
+    }
+    // Two elements with one second name (two copies of a shape in a compound): it says neither
+    std::vector<Data::MappedName> others;
+    for (const Data::IndexedName& other : data->getAliasedElements()) {
+        if (other != indexed) {
+            const auto names = data->getElementAliases(other);
+            others.insert(others.end(), names.begin(), names.end());
+        }
+    }
     std::string least;
-    for (const Data::MappedName& alias : data->getElementAliases(indexed)) {
+    for (const Data::MappedName& alias : second) {
         const std::string plain = plainName(alias.toString());
         if ((!least.empty() && plain >= least) || plain.size() > Data::ElementFingerprint::MaxSource
-            || isPieceAlias(plain) || data->getIndexedName(alias)) {
+            || isPieceAlias(plain) || data->getIndexedName(alias)
+            || std::find(others.begin(), others.end(), alias) != others.end()) {
             continue;
         }
-        // Two elements with one second name (two copies of a shape in a compound): it says neither
-        const auto aliased = data->getAliasedElements();
-        const bool shared = std::any_of(aliased.begin(), aliased.end(), [&](const Data::IndexedName& other) {
-            if (other == indexed) {
-                return false;
-            }
-            const auto others = data->getElementAliases(other);
-            return std::find(others.begin(), others.end(), alias) != others.end();
-        });
-        if (!shared) {
-            least = plain;
-        }
+        least = plain;
     }
     return least;
 }

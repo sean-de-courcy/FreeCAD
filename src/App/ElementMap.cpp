@@ -1297,6 +1297,8 @@ void ElementMap::erase(const IndexedName& idx)
         this->mappedNames.erase(nameRef->name);
     }
     ref.clear();
+    // Its second names came with the erased ones (ops#1506)
+    aliasNames.erase(idx);
     forgetTakenCounts();
 }
 
