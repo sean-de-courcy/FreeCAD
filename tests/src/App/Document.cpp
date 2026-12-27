@@ -27,6 +27,7 @@
 #include "App/MergeDocuments.h"
 #include "App/MappedName.h"
 #include "App/NameTable.h"
+#include "App/PropertyLinks.h"
 #include "App/PropertyStandard.h"
 #include "App/RecomputeContinuation.h"
 #include "App/StringHasher.h"
@@ -1284,6 +1285,46 @@ TEST_F(RecomputeContinuationTest, recomputeFeatureCallsAfterFailure)
     EXPECT_FALSE(valid);
     EXPECT_TRUE(member->isError());
     EXPECT_EQ(rule().afterFailures["Member"], 1);
+}
+
+// A saved file lists what an object depends on in the order of creation (ops#1303): links from
+// expressions come in the order of the objects' addresses, which another run changes
+TEST(DocumentDependencies, areSavedInCreationOrder)
+{
+    // Arrange
+    tests::initApplication();
+    auto* doc = App::GetApplication().newDocument("Dependencies", "testUser");
+    std::vector<App::DocumentObject*> targets;
+    for (int i = 0; i < 5; ++i) {
+        targets.push_back(doc->addObject<App::FeatureTest>(("Target" + std::to_string(i)).c_str()));
+    }
+    auto* user = doc->addObject<App::FeatureTest>("User");
+    auto* links = static_cast<App::PropertyLinkList*>(
+        user->addDynamicProperty("App::PropertyLinkList", "Links")
+    );
+    links->setValues({targets.rbegin(), targets.rend()});
+    const std::string path = App::Application::getTempFileName() + ".FCStd";
+
+    // Act
+    const bool saved = doc->saveCopy(path.c_str());
+    std::string xml;
+    {
+        zipios::ZipInputStream zip(path);
+        xml.assign(std::istreambuf_iterator<char>(zip), std::istreambuf_iterator<char>());
+    }
+
+    // Assert
+    ASSERT_TRUE(saved);
+    auto at = xml.find("<ObjectDeps Name=\"User\"");
+    ASSERT_NE(at, std::string::npos);
+    for (int i = 0; i < 5; ++i) {
+        const auto next = xml.find("<Dep Name=\"Target" + std::to_string(i) + "\"/>", at);
+        ASSERT_NE(next, std::string::npos) << i;
+        at = next;
+    }
+
+    App::GetApplication().closeDocument(doc->getName());
+    std::filesystem::remove(path);
 }
 
 // NOLINTEND(readability-magic-numbers)
