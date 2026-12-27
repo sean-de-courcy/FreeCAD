@@ -2,7 +2,7 @@
 """Review cases of fork PR 386 round 3 (ops#504 E2, invariant I-S10): a piece kept alone by a
 rewrite, and the original its later split or guess inherits."""
 
-from PartDesignTests.Scenarios.harness import BROKEN, Filleted, Scenario, X, edge, pieces
+from PartDesignTests.Scenarios.harness import Filleted, Scenario, Warned, X, edge, pieces
 from PartDesignTests.Scenarios import models as m
 
 
@@ -14,8 +14,8 @@ class TrimmedPieceSplitAgainThenMerged(Scenario):
     trim     the person keeps the left piece alone (`fillet.Base = (rib, [x 0..14])`)
     split2   the second rib moves to y -3..3 too: the kept piece splits again (x 0..4, x 8..14)
     merge    both ribs move back: the front top edge is whole again
-    The person removed the right piece, so the whole edge is not what the fillet holds: it
-    breaks. It never fillets the whole edge, which would cover x 14..30 the person dropped."""
+    The piece the person kept stands for the whole edge, warned (ops#1455; Onshape's fillet on one
+    piece does the same)."""
 
     area = "rewrite"
     CLASSES = ("E",)
@@ -59,7 +59,7 @@ class TrimmedPieceSplitAgainThenMerged(Scenario):
             return self.front(lambda x: x < 14)
         if self.stepName == "split2":
             return pieces(self.front(lambda x: x < 14))
-        return BROKEN
+        return Warned(self.front())
 
     def split1(self, doc):
         m.moveRectangle(doc.Rib1Sketch, 14, -3, 18, 3)
@@ -85,8 +85,8 @@ class TrimmedRightPieceEarlyThenSplitJoinedMerged(Scenario):
     trim     the person keeps the right piece (x 24..30) alone, right after the split
     flicker  the first rib moves to y -3..3 and, in the same step list, back (two recomputes)
     merge    the second rib moves back: the front top edge is whole again
-    The person removed the left piece, so the whole edge is not what the fillet holds: it breaks
-    (or keeps the right piece x 24..30 only, if that piece is still an element)."""
+    The piece the person kept stands for the whole edge, warned (ops#1455; Onshape's fillet on one
+    piece does the same)."""
 
     area = "rewrite"
     CLASSES = ("E",)
@@ -128,7 +128,7 @@ class TrimmedRightPieceEarlyThenSplitJoinedMerged(Scenario):
             return pieces(self.front())
         if self.stepName in ("trim", "away", "back"):
             return self.front(lambda x: x > 22)
-        return BROKEN
+        return Warned(self.front())
 
     def split(self, doc):
         m.moveRectangle(doc.RibSketch2, 20, -3, 24, 3)
