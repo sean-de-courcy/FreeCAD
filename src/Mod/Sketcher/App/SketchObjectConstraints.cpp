@@ -2056,7 +2056,17 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             "\"%1\" has partially redundant constraint(s)."
         ).arg(ref);
 
-        Base::Console().warning(this->getFullLabel(), "%s\n", msg.toUtf8().constData());
+        // FreeCAD-CH (ops#1455): to the log while what the solver left out holds; the panel says it
+        const bool holds = err == 0
+            && std::ranges::all_of(lastPartiallyRedundant, [this](int tag) {
+                   return std::abs(solvedSketch.calculateConstraintError(tag)) < 1e-7;
+               });
+        if (holds) {
+            Base::Console().log(this->getFullLabel(), "%s\n", msg.toUtf8().constData());
+        }
+        else {
+            Base::Console().warning(this->getFullLabel(), "%s\n", msg.toUtf8().constData());
+        }
     }
 
     lastSolveTime = solvedSketch.getSolveTime();

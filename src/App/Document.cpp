@@ -6008,6 +6008,7 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
     }
     if (!failedNow.empty()) {
         if (!testStatus(Status::IgnoreErrorOnRecompute)) {
+            std::set<const DocumentObject*> reportedNow;
             for (auto it : topoSortedObjects) {
                 if (it->isError() && failedNow.contains(it)) {
                     const char* text = getErrorDescription(it);
@@ -6017,6 +6018,25 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                             continue;
                         }
                         printed->second = text;
+                        // FreeCAD-CH (ops#1455): one fault, one message. An object that failed
+                        // only because it links to a failed one, whose own error this
+                        // recompute has just reported (topological order: before this one), goes
+                        // to the log; the tree marks both
+                        reportedNow.insert(it);
+                        const std::string own(text);
+                        const auto inputs = it->getOutList();
+                        const bool followsFrom = std::ranges::any_of(inputs, [&](auto input) {
+                            if (!input->isError() || !reportedNow.contains(input)) {
+                                return false;
+                            }
+                            const std::string label(input->Label.getValue());
+                            return own == "'" + label + "' has an error"
+                                || own.ends_with(" links to '" + label + "', which has an error");
+                        });
+                        if (followsFrom) {
+                            FC_LOG(it->getFullName() << ": " << own);
+                            continue;
+                        }
                         Base::Console().error("%s: %s\n", it->Label.getValue(), text);
                     }
                 }
