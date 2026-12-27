@@ -7198,16 +7198,23 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             std::vector<int> allowedIndex;
             for (std::size_t k = 0; k < pool.elements.size(); ++k) {
                 const auto& names = pool.elements[k].names;
-                if (allowed[k] && std::any_of(names.begin(), names.end(), [&](const auto& n) {
-                        return NameAncestry::isPieceOf(n, oldName)
-                            || NameAncestry::isUnjoinedPieceOf(n, oldName)
-                            || NameAncestry::isSplitUnjoinedPieceOf(n, oldName)
-                            || NameAncestry::isRejoinOf(n, oldName);
-                    }) || (allowed[k]
-                           && cutPieceRejoin(pool,
-                                             static_cast<int>(k),
-                                             oldName,
-                                             savedFingerprint(members)))) {
+                if (allowed[k]
+                    && (std::any_of(
+                            names.begin(),
+                            names.end(),
+                            [&](const auto& n) {
+                                return NameAncestry::isPieceOf(n, oldName)
+                                    || NameAncestry::isUnjoinedPieceOf(n, oldName)
+                                    || NameAncestry::isSplitUnjoinedPieceOf(n, oldName)
+                                    || NameAncestry::isRejoinOf(n, oldName);
+                            }
+                        )
+                        || cutPieceRejoin(
+                            pool,
+                            static_cast<int>(k),
+                            oldName,
+                            savedFingerprint(members)
+                        ))) {
                     all.insert(static_cast<int>(k));
                 }
                 else {
