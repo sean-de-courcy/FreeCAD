@@ -213,6 +213,50 @@ class TestNewStepTipGui(StudioDialog, unittest.TestCase):
         self.assertEqual(self.body("A").Tip.Name, first.Name)
         self.assertEqual(self.shownInA(), [])
 
+    def newExtrudeOutOfA(self, name, leave, ok):
+        """A new Extrude, opened on Add into A, taken out of A in its dialog, closed."""
+        self.runCommand("PartDesign_Pad", self.sketchInA(name, OVER_A), active="A")
+        for step in leave:
+            if step == "A to B":
+                self.tickPart("B", True)
+                self.tickPart("A", False)
+            else:
+                self.choose(step)
+        self.close(ok)
+        pump(0.3)
+
+    def tickPart(self, part, on):
+        label = next(t for t, _ in self.ticks() if t == part or t.endswith(" " + part))
+        self.tick(label, on)
+
+    # A to B first: once an OK has made new parts, the next Extrude's dialog may open on New
+    LEAVES = (("A to B",), ("New",), ("New", "Add", "New"))
+
+    def testAnExtrudeTakenOutOfAHiddenPartKeepsItHidden(self):
+        """Extrude 1 OK, the user hides A; Extrude 2 opens on A, where its step shows, and leaves A
+        in its dialog: A shows nothing again, after Cancel and after OK (ops#1457, review)."""
+        first = self.step(self.extrudeInA("Sk1"))
+        self.hideA()
+        # Cancel first: it leaves the model as it was
+        for ok in (False, True):
+            for i, leave in enumerate(self.LEAVES):
+                with self.subTest(leave=leave, ok=ok):
+                    self.newExtrudeOutOfA("Sk2%d%d" % (ok, i), leave, ok)
+                    self.assertEqual(self.body("A").Tip.Name, first.Name)
+                    self.assertEqual(self.shownInA(), [])
+                    self.assertEqual(self.drawnSolids(), [])
+
+    def testAnExtrudeTakenOutOfAShownPartLeavesItShown(self):
+        """The same with A shown: its Tip is drawn again, alone."""
+        first = self.step(self.extrudeInA("Sk1"))
+        for ok in (False, True):
+            for i, leave in enumerate(self.LEAVES):
+                with self.subTest(leave=leave, ok=ok):
+                    self.newExtrudeOutOfA("Sk2%d%d" % (ok, i), leave, ok)
+                    self.assertEqual(self.body("A").Tip.Name, first.Name)
+                    self.assertEqual(self.shownInA(), [first.Name])
+                    self.assertEqual(self.drawnSolids(), [(first.Name, 20.0)])
+
     def drawnSolids(self):
         """A's solid features whose faces are drawn, with their top (z), from the scene."""
         return [
@@ -250,6 +294,125 @@ class TestNewStepTipGui(StudioDialog, unittest.TestCase):
         self.setBar(-1)
         self.assertEqual(self.body("A").Tip.Name, second.Name)
         self.assertEqual(self.shownInA(), [])
+
+
+class TestShownAfterDeleteGui(StudioDialog, unittest.TestCase):
+    """The part is drawn as its remaining features make it after a studio feature's delete, and its
+    eye says so (ops#1457): the step that left was the part's shown feature, and none took its
+    place.
+
+    Designed model: newStudio's boxes A, B, C (10 mm each way), a Fillet or Chamfer of 1 mm on A's
+    front top edge; Extrudes on 6 x 6 sketches on A's top."""
+
+    def setUp(self):
+        self.openStudio(*newStudio("ShownAfterDeleteGui"))
+
+    def dressUp(self, kind, point=(5, 0, 10), name="F"):
+        from PartDesignTests.TestStudioDressUp import makeDressUp, pickAt
+
+        a = self.body("A")
+        self.doc.openTransaction("New " + kind)
+        owner = makeDressUp(self.doc, self.studio, name, [pickAt(a, App.Vector(*point))], 1, kind)
+        self.doc.commitTransaction()
+        pump(0.3)
+        self.assertTrue(owner.isValid(), owner.getStatusString())
+        return owner
+
+    def extrude(self, command, name):
+        owner = self.runCommand(command, self.sketchInA(name, OVER_A), active="A")
+        self.close(ok=True)
+        return owner
+
+    def delete(self, *owners):
+        """Delete on the rows of the feature list (chshell's list calls this)."""
+        import PartDesignGui
+
+        self.assertTrue(PartDesignGui.deleteRows(self.doc, list(owners)))
+        pump(0.3)
+
+    def shown(self):
+        return [
+            m.Name
+            for m in self.body("A").Group
+            if m.isDerivedFrom("PartDesign::Feature") and m.ViewObject.Visibility
+        ]
+
+    def eye(self):
+        """A's eye in the Parts list: 1 shown, 2 hidden."""
+        import PartDesignGui
+
+        [row] = [r for r in PartDesignGui.partRows(self.doc, self.studio) if r["name"] == "A"]
+        return row["eye"]
+
+    def assertShowsItsTip(self):
+        a = self.body("A")
+        self.assertEqual(self.eye(), 1)
+        self.assertEqual(self.shown(), [a.Tip.Name])
+        self.assertTrue(drawn(a.Tip), "the eye says shown and nothing is drawn")
+
+    def checkDelete(self, owner, volume):
+        """Delete, undo, redo: the part is drawn after each, one feature of it, its Tip."""
+        self.assertShowsItsTip()
+        before = self.volume("A")
+        self.delete(owner)
+        self.assertVolumes(A=volume)
+        self.assertShowsItsTip()
+        self.doc.undo()
+        pump(0.3)
+        self.assertVolumes(A=before)
+        self.assertShowsItsTip()
+        self.doc.redo()
+        pump(0.3)
+        self.assertVolumes(A=volume)
+        self.assertShowsItsTip()
+
+    def testFillet(self):
+        self.checkDelete(self.dressUp("Fillet"), 1000)
+
+    def testChamfer(self):
+        self.checkDelete(self.dressUp("Chamfer"), 1000)
+
+    def testExtrudeAndItsRemove(self):
+        """A second Extrude, and an Extrude that removes, deleted from the end of the list."""
+        self.checkDelete(self.extrude("PartDesign_Pad", "Sk1"), 1000)
+        self.checkDelete(self.extrude("PartDesign_Pocket", "Sk2"), 1000)
+
+    def testMiddleOfTheList(self):
+        """The first of two dress-ups deleted: the second stays the drawn one."""
+        first = self.dressUp("Fillet")
+        self.dressUp("Chamfer", (5, 10, 10), "G")
+        self.checkDelete(first, 1000 - 5)
+
+    def testAFilletMadeInItsDialog(self):
+        """As the user does it (the report): the command, OK, then Delete."""
+        from PartDesignTests.TestStudio import edgeAt
+
+        pad = self.body("APad")
+        Gui.Selection.clearSelection()
+        Gui.Selection.addSelection(self.doc.Name, pad.Name, edgeAt(pad, (0, 0, 10), (10, 0, 10)))
+        Gui.runCommand("PartDesign_Fillet")
+        self.waitForPanel()
+        owner = Gui.getDocument(self.doc.Name).getInEdit().Object
+        self.close(ok=True)
+        self.checkDelete(owner, 1000)
+
+    def testAHiddenPartStaysHidden(self):
+        """The part's eye off, or its shown feature hidden (ops#637): the delete shows nothing."""
+        owner = self.dressUp("Fillet")
+        self.body("A").ViewObject.Visibility = False
+        pump(0.2)
+        self.delete(owner)
+        self.assertEqual(self.eye(), 2)
+        self.assertFalse(drawn(self.body("A").Tip))
+        self.body("A").ViewObject.Visibility = True
+        pump(0.2)
+        owner = self.dressUp("Fillet", name="F2")
+        for member in self.body("A").Group:
+            if member.isDerivedFrom("PartDesign::Feature"):
+                member.ViewObject.Visibility = False
+        pump(0.2)
+        self.delete(owner)
+        self.assertEqual(self.shown(), [])
 
 
 if __name__ == "__main__":
