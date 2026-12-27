@@ -7470,6 +7470,142 @@ TEST(SolveOwner, orderedTwinLinePiecesJoinedAgainIsARejoin)
 namespace
 {
 
+// ops#1455, L3: a pocket's floor arc (radius 10 about (0, 0, 20)) that a cut had left in pieces,
+// each a modification of the arc's own name, whole again after the cut moved away. The reference
+// was saved on the piece 20..60.
+const std::string floorArc = section({}, {sketchEdge(1)}, 7, "XTR", 0, 'E', {"PRJ"});
+
+std::string pieceOfFloorArc(int wall)
+{
+    return floorArc + "|"
+        + section({},
+                  {section({}, {sketchEdge(wall)}, 8, "XTR", 0, 'F', {"GEN"})},
+                  9,
+                  "CUT",
+                  0,
+                  'E',
+                  {"MOD"});
+}
+
+// Edge1 holds \a name and is \a now; Edge3 is another edge
+SolveInput cutPieceJoined(const ElementFingerprint& now, const std::string& name = floorArc)
+{
+    SolveInput input;
+    input.diagonal = 35.0;
+    input.guess = true;
+    input.pool["Edge"] = {element("Edge1", {name}), element("Edge3", {sketchEdge(4, 9)})};
+    input.entries = {missing(pieceOfFloorArc(2), "Edge")};
+    input.entries[0].fingerprint = arcOf(10, 20, 60, Base::Vector3d(0, 0, 20));
+    measure(input, {{"Edge1", now}, {"Edge3", arcOf(10, 0, 360, Base::Vector3d(0, 0, 10))}}, nullptr);
+    return input;
+}
+
+void expectNoCutPieceRejoin(const SolveInput& input)
+{
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_NE(outcome.guessKind, "rejoin") << describe(outcome);
+    EXPECT_NE(outcome.status, SolveStatus::Resolved) << describe(outcome);
+}
+
+}  // namespace
+
+TEST(SolveOwner, cutPiecesJoinedAgainIsARejoin)
+{
+    const Base::Vector3d centre(0, 0, 20);
+    //   an arc over the saved piece, and a whole circle
+    for (const auto& now : {arcOf(10, 0, 180, centre), arcOf(10, 0, 360, centre)}) {
+        auto input = cutPieceJoined(now);
+        auto outcome = Data::solveOwner(input)[0];
+        EXPECT_EQ(outcome.status, SolveStatus::Guessed) << describe(outcome);
+        EXPECT_EQ(outcome.guessKind, "rejoin");
+        EXPECT_EQ(outcome.element, "Edge1");
+        //   without guesses, the edge plainly
+        input.guess = false;
+        outcome = Data::solveOwner(input)[0];
+        EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+        EXPECT_EQ(outcome.element, "Edge1");
+    }
+    //   two references, each to a piece of its own: both are the one edge now
+    auto input = cutPieceJoined(arcOf(10, 0, 180, centre));
+    input.entries.push_back(missing(pieceOfFloorArc(3), "Edge"));
+    input.entries[1].fingerprint = arcOf(10, 70, 160, centre);
+    input.entries[1].position = 1;
+    for (const auto& outcome : Data::solveOwner(input)) {
+        EXPECT_EQ(outcome.status, SolveStatus::Guessed) << describe(outcome);
+        EXPECT_EQ(outcome.element, "Edge1");
+    }
+}
+
+TEST(SolveOwner, cutPiecesJoinedOnAMovedCurve)
+{
+    // The curve moved in the same edit: only where it still runs through the saved piece's middle
+    // (10 at 40 degrees), and only as a guess
+    const double angle = 40.0 * std::numbers::pi / 180.0;
+    const Base::Vector3d toMiddle(std::cos(angle), std::sin(angle), 0);
+    const Base::Vector3d centre(0, 0, 20);
+    //   radius 12, its centre 2 back along the bisector
+    const auto through = arcOf(12, 0, 180, centre - toMiddle * 2.0);
+    auto input = cutPieceJoined(through);
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Guessed) << describe(outcome);
+    EXPECT_EQ(outcome.guessKind, "rejoin");
+    EXPECT_EQ(outcome.element, "Edge1");
+    input.guess = false;
+    expectNoCutPieceRejoin(input);
+    //   the same circle, but its arc has lost the piece's end, or is elsewhere; a circle moved,
+    //   grown, or lifted off the middle
+    expectNoCutPieceRejoin(cutPieceJoined(arcOf(12, 30, 180, centre - toMiddle * 2.0)));
+    expectNoCutPieceRejoin(cutPieceJoined(arcOf(12, 90, 270, centre - toMiddle * 2.0)));
+    expectNoCutPieceRejoin(cutPieceJoined(arcOf(10, 0, 180, Base::Vector3d(3, 0, 20))));
+    expectNoCutPieceRejoin(cutPieceJoined(arcOf(12, 0, 180, centre)));
+    expectNoCutPieceRejoin(cutPieceJoined(arcOf(10, 0, 180, Base::Vector3d(0, 0, 19))));
+}
+
+TEST(SolveOwner, cutPieceWithoutItsStretchIsNoRejoin)
+{
+    const Base::Vector3d centre(0, 0, 20);
+    //   what is left of the edge doesn't hold the piece: beside it, over a part of it (with its
+    //   middle, 40, or without), or no longer
+    expectNoCutPieceRejoin(cutPieceJoined(arcOf(10, 70, 180, centre)));
+    expectNoCutPieceRejoin(cutPieceJoined(arcOf(10, 30, 180, centre)));
+    expectNoCutPieceRejoin(cutPieceJoined(arcOf(10, 45, 180, centre)));
+    expectNoCutPieceRejoin(cutPieceJoined(arcOf(10, 20, 60, centre)));
+}
+
+TEST(SolveOwner, cutPieceBesideAnotherHolderIsNoRejoin)
+{
+    // Another piece of the edge, or a twin of it, is still there: the edge is not whole
+    const Base::Vector3d centre(0, 0, 20);
+    const auto now = arcOf(10, 0, 100, centre);
+    const std::string twin = Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                                  std::vector<std::string> {sketchEdge(1)},
+                                                                  std::string("7"),
+                                                                  "XTR",
+                                                                  std::string("0"),
+                                                                  'E',
+                                                                  std::string("1"),
+                                                                  std::vector<std::string> {"PRJ"},
+                                                                  std::vector<std::string> {});
+    for (const auto& other :
+         {pieceOfFloorArc(3), twin, floorArc}) {
+        auto input = cutPieceJoined(now);
+        input.pool["Edge"].push_back(element("Edge5", {other}));
+        measure(input,
+                {{"Edge1", now},
+                 {"Edge3", arcOf(10, 0, 360, Base::Vector3d(0, 0, 10))},
+                 {"Edge5", arcOf(10, 120, 180, centre)}},
+                nullptr);
+        const auto outcome = Data::solveOwner(input)[0];
+        EXPECT_NE(outcome.guessKind, "rejoin") << other << ": " << describe(outcome);
+    }
+    //   another edge's name: no piece of it
+    expectNoCutPieceRejoin(
+        cutPieceJoined(now, section({}, {sketchEdge(6)}, 7, "XTR", 0, 'E', {"PRJ"})));
+}
+
+namespace
+{
+
 // PR 340 round 4: twins of one far cap (the ORD flag), told apart by the duplicate counter
 // `count (count - 1) / 2 + place`, each at its place now; the reference was saved on the twin
 // with counter \a savedCounter at \a saved, and its name now holds the twin with that counter.

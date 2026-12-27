@@ -8,7 +8,6 @@ index records) with count changes, lone pieces and a redraw."""
 from PartDesignTests.Scenarios.harness import (
     Broken,
     Filleted,
-    PartialWarned,
     Scenario,
     Warned,
     X,
@@ -134,8 +133,8 @@ class R5PiecesPlusBackThenMerge(R5Base):
 
 class R5LonePieceAndBackThenMerge(R5Base):
     """split, trim (the right piece and the back edge, the same count as the pieces were),
-    merge: the person asked for the right piece only: its reference breaks (the whole edge among
-    the candidates) and the fillet runs on the back edge with the warning."""
+    merge: the right piece stands for the whole edge, warned (ops#1455; Onshape's fillet on one
+    piece does the same), and the fillet runs on it and the back edge."""
 
     steps = ("split", "trim", "merge")
 
@@ -158,7 +157,7 @@ class R5LonePieceAndBackThenMerge(R5Base):
                     ),
                 )
             )
-        return PartialWarned(self.back())
+        return Warned(pieces(self.wholePlusBack()))
 
     def trim(self, doc):
         self.setRefs(doc, self.namesOf(doc, self.right(), self.back()))

@@ -1,0 +1,125 @@
+{
+ "approved": "pending: the coordinator's decision on the PR",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testMiddlePiece",
+   "integration": "broken (no top agreement)",
+   "here": "resolved to the whole edge, warned (record `rejoin`)"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testLowEndPiece",
+   "integration": "broken (no top agreement)",
+   "here": "resolved to the whole edge, warned (record `rejoin`)"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testHighEndPiece",
+   "integration": "broken (no top agreement)",
+   "here": "resolved to the whole edge, warned (record `rejoin`)"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testLowerHalf",
+   "integration": "broken (no top agreement)",
+   "here": "resolved to the whole edge, warned (record `rejoin`)"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testUpperHalf",
+   "integration": "broken (no top agreement)",
+   "here": "resolved to the whole edge, warned (record `rejoin`)"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testStraightEdge",
+   "integration": "broken (no top agreement)",
+   "here": "resolved to the whole edge, warned (record `rejoin`)"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testTwoPiecesInOneSketch",
+   "integration": "broken (no top agreement)",
+   "here": "both references resolved to the one whole edge, warned"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testFilletOnAPieceTakesTheWholeEdge",
+   "integration": "the fillet failed (its edge broken)",
+   "here": "the fillet of the whole edge, as Onshape's"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testThenTheCircleMoves",
+   "integration": "broken throughout",
+   "here": "warned after the cut moves clear, and follows the circle then (Onshape's result)"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testSlotsBackGiveThePieceAgain",
+   "integration": "broken, then exact again",
+   "here": "warned, then exactly the old piece: no record, no warning"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testUndoAndRedo",
+   "integration": "broken, exact at the undo, broken at the redo",
+   "here": "warned, exact at the undo, warned at the redo"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testSaveAndReopen",
+   "integration": "broken, the same after reopening",
+   "here": "warned, the same after reopening"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testCircleThroughThePiecesMiddleInTheSameEdit",
+   "integration": "broken (no top agreement)",
+   "here": "resolved, warned: the moved circle still runs through the saved piece's middle"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testCircleMovedAwayInTheSameEditBreaks",
+   "integration": "broken (no top agreement)",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testThePiecesOwnStretchGoneBreaks",
+   "integration": "broken",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testStillInPiecesIsUnchanged",
+   "integration": "right",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestNamingSolver.TestNamingSolver.testMultiMatchExpansionJoinsWhenMergedAfterTheSolverIsTurnedOn",
+   "integration": "both references broken, the fillet failed",
+   "here": "the fillet of the whole edge, warned (record `rejoin`)"
+  },
+  {
+   "case": "TestNamingSolver.TestNamingSolver.testSetterEndsTheGuessOfAPieceKeptAlone",
+   "integration": "the fillet failed (its edge broken)",
+   "here": "the fillet of the whole edge, warned (record `rejoin`)"
+  },
+  {
+   "case": "TestNamingSolver.TestNamingSolver.testSetterEndsTheExpandedRecordOfAPieceKeptAlone",
+   "integration": "the fillet failed (its edge broken)",
+   "here": "the fillet of the whole edge, warned (record `rejoin`)"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testASlotOverThePiecesEndBreaks",
+   "integration": "broken",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestCutEdgeRejoined.TestCutEdgeRejoined.testCircleThroughTheMiddleWithAnEndGoneBreaks",
+   "integration": "broken",
+   "here": "unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1455",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1455",
+  "objectTypes": [
+   "Sketcher::SketchObject, PartDesign::Fillet, PartDesign::Chamfer and any other owner of an edge reference to a piece of an edge that a cut had left in pieces"
+  ],
+  "release": "the first release after the fix/i1455-l3-cut-rejoin PR merges",
+  "text": "A reference to one piece of an edge that a cut had left in pieces now resolves to the whole edge, with a warning (record kind `rejoin`), when an edit takes the cut away and the edge is in one piece again: on the saved line or circle over the whole saved piece, or, when the curve moved in the same edit, still through the saved piece's middle. Before, it broke (\"no top agreement\"), its sketch was computed on the frozen piece and a dress-up on it failed. A file saved while such a reference was broken resolves it when it is opened. The reference takes its own piece again when the cut comes back."
+ },
+ "releaseNote": "A sketch, fillet or chamfer on one piece of an edge that a cut had split now follows the whole edge (warned) when the cut is moved away, as in Onshape, instead of losing the reference.",
+ "why": "ops#1455, L3 (notes/sketcher-b2-break-causes-1455.md in the ops repo): a fourth rejoin detector, cutPieceRejoin, in Data::solveOwner (src/App/ElementSolver.cpp): the old name is a piece (isPieceOf) of the name the edge holds, no other element holds a piece or a twin of it, it is longer than the saved piece, and the geometry agrees. Edges only. It applies only where the names gave no evidence before. Onshape: ora28 rows E, Eend, C (ops#1455 comment 8107091221)."
+}
