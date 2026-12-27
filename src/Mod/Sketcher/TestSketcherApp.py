@@ -74,6 +74,9 @@ from SketcherTests.TestSketchSaddleStart import TestSketchSaddleStart  # FreeCAD
 from SketcherTests.TestSketchRedundancy import TestSketchRedundancy  # FreeCAD-CH, ops#1453
 from SketcherTests.TestSketchFalseConflict import TestSketchFalseConflict  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchMovedReference import TestSketchMovedReference  # FreeCAD-CH, ops#1512
+from SketcherTests.TestSketchMovedReference import (  # FreeCAD-CH, ops#1512
+    TestSolidOnAMovedReference,
+)
 from SketcherTests.TestSketchRepeats import TestSketchRepeats  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTwinCorner import TestSketchTwinCorner  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTrimDimensions import TestSketchTrimDimensions  # FreeCAD-CH, ops#1455 4a

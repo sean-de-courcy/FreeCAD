@@ -242,6 +242,94 @@ class TestSketchMovedReference(unittest.TestCase):
             self.lift(10)
             self.assertAt(g, 120, 30 + H)
 
+    def testUsedCircleLiftedPastACircle(self):
+        used = self.doc.addObject("Sketcher::SketchObject", "Used")
+        used.addGeometry(Part.Circle(V(*A, 0), V(0, 0, 1), 3))
+        used.addConstraint(
+            [
+                C("Radius", 0, 3.0),
+                C("DistanceX", -1, 1, 0, 3, A[0]),
+                C("DistanceY", -1, 1, 0, 3, A[1]),
+            ]
+        )
+        self.sketch = self.doc.addObject("Sketcher::SketchObject", "Around")
+        self.doc.recompute()
+        self.sketch.addExternal("Used", "Edge1")
+        g = self.circle(
+            120,
+            20 + H,
+            lambda g: [C("DistanceX", -1, 1, g, 3, 120.0), C("Distance", g, 3, -3, 3, R)],
+        )
+        self.doc.recompute()
+        for by in (10, 0):
+            with self.subTest(by=by):
+                used.setDatum(2, A[1] + by)
+                self.doc.recompute()
+                self.assertAt(g, 120, 20 + by + H)
+
+    def vee(self, tip):
+        """two lines of 25 from the used edge's ends to one tip; the tip is point 2 of the first"""
+        t = V(*tip, 0)
+        lines = [Part.LineSegment(V(*A, 0), t), Part.LineSegment(t, V(*B, 0))]
+        g = self.sketch.addGeometry(lines)[0]
+        self.sketch.addConstraint(
+            [
+                C("Coincident", g, 1, -3, 1),
+                C("Coincident", g + 1, 2, -3, 2),
+                C("Coincident", g, 2, g + 1, 1),
+                C("Distance", g, 1, g, 2, 25.0),
+                C("Distance", g + 1, 1, g + 1, 2, 25.0),
+            ]
+        )
+        return g
+
+    def testTipOverALiftedEdge(self):
+        g = self.vee((120, 35))
+        self.doc.recompute()
+        for by in (20, 0):
+            with self.subTest(by=by):
+                self.lift(by)
+                self.assertAt(g, 120, 35 + by, 2)
+
+    def testTipsOnBothSidesOfAGrowingEdge(self):
+        above = self.vee((120, 35))
+        below = self.vee((120, 5))
+        self.doc.recompute()
+        self.move(A, (149.999, B[1]))
+        self.move(A, B)
+        self.assertAt(above, 120, 35, 2)
+        self.assertAt(below, 120, 5, 2)
+
+    def testSymmetricPairLifted(self):
+        g = self.at_distance()
+        other = self.circle(120, 20 - H, lambda c: [C("Symmetric", g, 3, c, 3, -3)])
+        self.doc.recompute()
+        self.lift(10)
+        self.assertAt(g, 120, 30 + H)
+        self.assertAt(other, 120, 30 - H)
+
+    def testArcsBulgingBothWaysLifted(self):
+        a = math.atan2(15, 20)
+        arcs = []
+        for y, start, end in ((5, a, math.pi - a), (35, math.pi + a, 2 * math.pi - a)):
+            circle = Part.Circle(V(120, y, 0), V(0, 0, 1), 25)
+            arcs.append(self.sketch.addGeometry(Part.ArcOfCircle(circle, start, end)))
+        up, down = arcs
+        self.sketch.addConstraint(
+            [
+                C("Coincident", up, 1, -3, 2),
+                C("Coincident", up, 2, -3, 1),
+                C("Coincident", down, 1, -3, 1),
+                C("Coincident", down, 2, -3, 2),
+                C("Radius", up, 25.0),
+                C("Radius", down, 25.0),
+            ]
+        )
+        self.doc.recompute()
+        self.lift(20)
+        self.assertAt(up, 120, 25)
+        self.assertAt(down, 120, 55)
+
     # ---- the figure must not change, or must change side ----
 
     def testPlacedFromTheOrigin(self):
@@ -335,3 +423,110 @@ class TestSketchMovedReference(unittest.TestCase):
         self.assertAlmostEqual((centre - V(100, 30, 0)).Length, R, 5)
         self.assertEqual(self.sketch.DoF, 1)
         self.assertLess((centre - V(120, 20 + H, 0)).Length, 1.0)
+
+
+def dimensionedLine(sketch):
+    """the line A-B held at both ends; datums 1 and 3 are its heights"""
+    sketch.addGeometry(Part.LineSegment(V(*A, 0), V(*B, 0)))
+    sketch.addConstraint(
+        [
+            C("DistanceX", -1, 1, 0, 1, A[0]),
+            C("DistanceY", -1, 1, 0, 1, A[1]),
+            C("DistanceX", -1, 1, 0, 2, B[0]),
+            C("DistanceY", -1, 1, 0, 2, B[1]),
+        ]
+    )
+
+
+class TestSolidOnAMovedReference(unittest.TestCase):
+    def setUp(self):
+        self.doc = App.newDocument("MovedReferenceSolid")
+        self.body = self.doc.addObject("PartDesign::Body", "Body")
+        self.plate = self.newSketch("Plate")
+        corners = [V(80, 0, 0), V(160, 0, 0), V(160, 60, 0), V(80, 60, 0)]
+        self.plate.addGeometry(
+            [Part.LineSegment(corners[i], corners[(i + 1) % 4]) for i in range(4)]
+        )
+        # datums 0 to 3: the front left corner's x and y, then the back right corner's
+        self.plate.addConstraint(
+            [
+                C("DistanceX", -1, 1, 0, 1, 80.0),
+                C("DistanceY", -1, 1, 0, 1, 0.0),
+                C("DistanceX", -1, 1, 1, 2, 160.0),
+                C("DistanceY", -1, 1, 1, 2, 60.0),
+            ]
+            + [C("Coincident", i, 2, (i + 1) % 4, 1) for i in range(4)]
+            + [C("Horizontal", 0), C("Vertical", 1), C("Horizontal", 2), C("Vertical", 3)]
+        )
+        self.pad = self.body.newObject("PartDesign::Pad", "Pad")
+        self.pad.Profile = self.plate
+        self.pad.Length = 5
+        self.doc.recompute()
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def newSketch(self, name):
+        return self.body.newObject("Sketcher::SketchObject", name)
+
+    def pocket(self, sketch):
+        pocket = self.body.newObject("PartDesign::Pocket", "Pocket")
+        pocket.Profile = sketch
+        pocket.Type = "ThroughAll"
+        pocket.SideType = "Symmetric"
+        self.doc.recompute()
+        return pocket
+
+    def assertHole(self, pocket, x, y):
+        self.assertTrue(pocket.isValid())
+        self.assertNotIn("Warning", pocket.State)
+        holes = [f for f in pocket.Shape.Faces if isinstance(f.Surface, Part.Cylinder)]
+        self.assertEqual(len(holes), 1)
+        self.assertAlmostEqual(holes[0].Surface.Center.x, x, 5)
+        self.assertAlmostEqual(holes[0].Surface.Center.y, y, 5)
+
+    def testHoleStaysAboveALiftedEdge(self):
+        line = self.newSketch("Line")
+        dimensionedLine(line)
+        self.doc.recompute()
+        sketch = self.newSketch("Hole")
+        sketch.addExternal("Line", "Edge1")
+        g = sketch.addGeometry(Part.Circle(V(120, 20 + H, 0), V(0, 0, 1), 1))
+        sketch.addConstraint(
+            [
+                C("Radius", g, 1.0),
+                C("DistanceX", -1, 1, g, 3, 120.0),
+                C("Distance", g, 3, -3, 1, R),
+            ]
+        )
+        pocket = self.pocket(sketch)
+        self.assertHole(pocket, 120, 20 + H)
+        for index in (1, 3):
+            line.setDatum(index, 30.0)
+        self.doc.recompute()
+        self.assertHole(pocket, 120, 30 + H)
+
+    def testHoleHeldToThePlatesOwnCorner(self):
+        def front(edge):
+            return all(abs(v.Y) < 1e-6 and abs(v.Z) < 1e-6 for v in edge.Vertexes)
+
+        names = [f"Edge{i}" for i, e in enumerate(self.pad.Shape.Edges, 1) if front(e)]
+        self.assertEqual(len(names), 1)
+        sketch = self.newSketch("Hole")
+        sketch.addExternal("Pad", names[0])
+        self.doc.recompute()
+        corner = [p for p in (1, 2) if abs(sketch.getPoint(-3, p).x - 80) < 1e-6]
+        self.assertEqual(len(corner), 1)
+        g = sketch.addGeometry(Part.Circle(V(100, H, 0), V(0, 0, 1), 1))
+        sketch.addConstraint(
+            [
+                C("Radius", g, 1.0),
+                C("DistanceX", -1, 1, g, 3, 100.0),
+                C("Distance", g, 3, -3, corner[0], R),
+            ]
+        )
+        pocket = self.pocket(sketch)
+        self.assertHole(pocket, 100, H)
+        self.plate.setDatum(1, 10.0)
+        self.doc.recompute()
+        self.assertHole(pocket, 100, 10 + H)
