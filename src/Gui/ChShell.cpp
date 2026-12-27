@@ -86,6 +86,14 @@ std::vector<std::string>& contextCommands()
     return names;
 }
 
+/** The commands that no menu or toolbar lists and whose only other place is a widget the shell
+ * hides, where their keys are dead: Std_Recompute's action is on the classic tree (ops#1518) */
+std::vector<std::string>& unlistedCommands()
+{
+    static std::vector<std::string> names {"Std_Recompute"};
+    return names;
+}
+
 /// The holder's actions by the command that added them
 std::map<std::string, std::vector<QPointer<QAction>>>& heldActions()
 {
@@ -93,7 +101,7 @@ std::map<std::string, std::vector<QPointer<QAction>>>& heldActions()
     return actions;
 }
 
-/** Makes the holder carry the two lists' commands. Only the difference is touched: taking
+/** Makes the holder carry the lists' commands. Only the difference is touched: taking
  * every action off and adding some four hundred again cost about 35 ms at each change of
  * context or workbench (a tab switch, entering and leaving a sketch). */
 void fillHolder()
@@ -115,7 +123,7 @@ void fillHolder()
     }
     auto& manager = Application::Instance->commandManager();
     std::set<std::string> wanted;
-    for (const auto* names : {&workbenchCommands(), &contextCommands()}) {
+    for (const auto* names : {&workbenchCommands(), &contextCommands(), &unlistedCommands()}) {
         for (const auto& name : *names) {
             if (manager.getCommandByName(name.c_str())) {
                 wanted.insert(name);

@@ -675,6 +675,36 @@ class TestForkKeymapGui(unittest.TestCase):
             checked, len(ONSHAPE) // 2, "too few of the table's commands have actions"
         )
 
+    def testNoKeySitsOnHiddenWidgetsOnly(self):
+        """A key works only while a shown widget carries its command's action; one that only the
+        classic tree carries, which the shell hides, does nothing (Ctrl+Shift+R, ops#1518). A menu
+        counts when it hangs from a shown widget"""
+        window = Gui.getMainWindow()
+
+        def reaches(action, seen=()):
+            for at in action.associatedObjects():
+                if isinstance(at, QtWidgets.QMenu):
+                    above = at.menuAction()
+                    if above not in seen and above.isVisible() and reaches(above, seen + (above,)):
+                        return True
+                elif isinstance(at, QtWidgets.QWidget) and at.isVisible() and at.window() is window:
+                    return True
+            return False
+
+        window.show()
+        pump(0.1)
+        keyed, dead = [], []
+        for name in Gui.Command.listAll():
+            if not name.startswith(("Std_", "PartDesign_")):
+                continue
+            actions = [a for a in Gui.Command.get(name).getAction() or [] if not a.shortcut().isEmpty()]
+            if actions:
+                keyed.append(name)
+                if not any(reaches(action) for action in actions):
+                    dead.append(name)
+        self.assertIn("Std_Save", keyed)
+        self.assertEqual(dead, [])
+
     def testSubActionsLoseTheirChords(self):
         """The draw styles' V, 1..7 and the workbenches' W, 1..9 are cleared (V and W are Onshape
         keys)."""
