@@ -745,7 +745,8 @@ names it.
 | `fix/i1455-retry-after-failed-solve` | fix | ops#1455 | - | `fix/i1455-twin-corner-retry` `0675dd95d7` | (fork PR 818, via fork PR 822) | never (fork fix; the retry by equation also runs after a first solve that failed) |
 | `fix/i1455-saddle-direction` | fix | ops#1455, ops#1486 | - | `fix/i1455-external-saddle-guard` `95ea4f5ae6` | (fork PR 817, via fork PR 822) | never (fork fix; a line drawn at the exact wrong right angle turns to Onshape's side, and follows a Pad's or Pocket's edge) |
 | `fix/i1303-open-reference-update` | fix | ops#1303 | - | `integration` `29c95f85fa` | (fork PR 816, via fork PR 822) | never (fork speed fix; one twin index, box and record parse per reference solve) |
-| `cand/train8` | infra | ops#1303 | - | `integration` `41b32109ab` | (fork PR 822) | never (train 8: 810, 779, 780, 808, 814, 816, 818, 817) |
+| `cand/train8` | infra | ops#1303 | - | `integration` `41b32109ab` | `8165f145a7` (fork PR 822), 2026-12-27 | never (train 8: 810, 779, 780, 808, 814, 816, 818, 817) |
+| `infra/1455-kept-piece-cases` | test | ops#1455 | - | `integration` `41b32109ab` | (fork PR 821) | never (fork tests: six cases expect the whole edge for a kept piece once the edge is one again) |
 
 ## Fork-only commits in carried topics
 
