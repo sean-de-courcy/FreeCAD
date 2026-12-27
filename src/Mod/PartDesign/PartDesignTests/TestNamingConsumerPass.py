@@ -38,6 +38,7 @@ import re
 import shutil
 
 import FreeCAD as App
+import Sketcher
 
 from PartDesignTests.Scenarios import models
 from PartDesignTests.TestNamingGate import (
@@ -944,6 +945,95 @@ class TestOpenReferenceScope(ConsumerPassTestBase):
         # Assert
         self.assertEqual(closed, open_)
 
+
+
+class TestOpenReferenceCost(ConsumerPassTestBase):
+    """The end of an open reads the names of a target once per element type, not once per
+    property into it, and writes no record of an unchanged file (ops#1303,
+    notes/open-reference-update-1303.md). Current files, solver on (V2s)."""
+
+    CONFIG = "V2s"
+    HOLES = 4  # by HOLES: a plate's grid of round holes, no two of one radius
+    SKETCHES = 6  # on the plate's top, each with one hole's rim: 2 properties into the Pad each
+
+    def centre(self, k):
+        return 10.0 * (k // self.HOLES + 1), 10.0 * (k % self.HOLES + 1)
+
+    def plate(self):
+        doc = self.newDocument(self.CONFIG)
+        body = models.body(doc)
+        side = 10.0 * (self.HOLES + 1)
+        holes = [
+            models.circle(*self.centre(k), 2 + 0.05 * k) for k in range(self.HOLES * self.HOLES)
+        ]
+        profile = models.sketch(doc, "Plate", models.rectangle(0, 0, side, side) + holes, body)
+        profile.addConstraint(Sketcher.Constraint("Radius", 4, 2.0))  # the first hole's
+        pad = models.pad(body, profile, 5, name="Plated")
+        doc.recompute()
+        top = next(
+            i
+            for i, f in enumerate(pad.Shape.Faces, 1)
+            if len(f.Wires) > 1 and abs(f.CenterOfMass.z - 5) < 1e-7
+        )
+        for k in range(self.SKETCHES):
+            sketch = body.newObject("Sketcher::SketchObject", "S%d" % k)
+            sketch.AttachmentSupport = (pad, ["Face%d" % top])
+            sketch.MapMode = "FlatFace"
+            sketch.addExternal(pad.Name, "Edge%d" % self.rim(pad, k))
+        doc.recompute()
+        self.assertTrue(all(o.isValid() for o in doc.Objects), "the setup")
+        return doc
+
+    def rim(self, pad, k):
+        """The index of the top rim of hole `k`, by its place."""
+        x, y = self.centre(k)
+        return next(
+            i
+            for i, e in enumerate(pad.Shape.Edges, 1)
+            if len(e.Vertexes) == 1
+            and (e.Curve.Center - App.Vector(x, y, 5)).Length < 1e-7
+        )
+
+    def assertOnRims(self, doc):
+        pad = doc.getObject("Plated")
+        for k in range(self.SKETCHES):
+            (target, subs), *others = doc.getObject("S%d" % k).ExternalGeometry
+            self.assertEqual((target.Name, others), (pad.Name, []))
+            self.assertEqual(tuple(subs), ("Edge%d" % self.rim(pad, k),))
+
+    def testNamesReadOncePerType(self):
+        # Arrange
+        path = self.save(self.plate(), "Plate")
+
+        # Act
+        doc = self.open(path)
+
+        # Assert
+        update = App.getOpenReferenceUpdate()
+        self.assertGreaterEqual(update["taken"], 2 * self.SKETCHES, "the setup")
+        self.assertEqual(update["twinBuilds"], 2, "Edge and Face")
+        self.assertEqual(update["written"], 0)
+        self.assertOnRims(doc)
+
+    def testEditKeepsTheRims(self):
+        """An edit of a hole: the solve of the plate made again reads its names once per type,
+        and every sketch keeps the rim it was given."""
+        # Arrange
+        doc = self.open(self.save(self.plate(), "Plate"))
+        before = App.getOpenReferenceUpdate()["twinBuildsInAll"]
+
+        # Act
+        doc.getObject("Plate").setDatum(0, App.Units.Quantity("3.5 mm"))
+        doc.recompute()
+
+        # Assert
+        x, y = self.centre(0)
+        rim = doc.getObject("Plated").Shape.Edges[self.rim(doc.getObject("Plated"), 0) - 1]
+        self.assertAlmostEqual(rim.Curve.Radius, 3.5, msg="the setup")
+        self.assertOnRims(doc)
+        # the solve's two, and at most one per sketch, whose own refresh runs outside a solve
+        builds = App.getOpenReferenceUpdate()["twinBuildsInAll"] - before
+        self.assertLessEqual(builds, 2 + self.SKETCHES)
 
 
 def _addConfigTests():

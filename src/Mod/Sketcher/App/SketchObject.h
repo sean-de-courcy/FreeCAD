@@ -1330,10 +1330,19 @@ protected:
     /// FreeCAD-CH (ops#1455, saddle start): a conflict named by a line-line Parallel drawn exactly
     /// perpendicular (or a Perpendicular drawn exactly parallel) is retried from a start with one
     /// of its lines turned a right angle; true, with the state set, when a turn solves the sketch
-    bool retryFromTurnedStart();
+    bool retryFromTurnedStart(std::vector<int> tags, bool keepLengths = false);
+    /// FreeCAD-CH (ops#1455, saddle start round 2): how Onshape runs the edge behind an external line,
+    /// against the line as stored: +1 the same way, -1 the other way, 0 not known
+    int externalEdgeSense(int geoId) const;
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
     /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run
-    int solveLadder();
+    int solveLadder(const std::vector<Constraint*>& constraints);
+    /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was
+    /// closed as drawn and whose mirrored twin is tied, solve again with that corner tied in the
+    /// solver only. True: the solver holds the closed solution of the sketch's own constraints.
+    /// False: nothing opened (`kept` empty), or refused (`kept`: the solution just found, internal
+    /// then external geometry, for the caller to write; the solver is set up at it)
+    bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept);
 
     // retrieves whether a geometry blocked state corresponds to this constraint
     // returns true of the constraint is of Block type, false otherwise
@@ -1535,10 +1544,6 @@ private:
     bool lastSolvedAroundConflict {false};
     std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
     bool lastSolveAccepted {false};   // FreeCAD-CH (ops#1455 PR 4)
-    /// FreeCAD-CH (ops#1455, saddle start): each external line's end points before the last
-    /// rebuild, by geometry Id, so a solve can tell which way its source turned; transient,
-    /// cleared after execute()'s solve
-    std::map<long, std::pair<Base::Vector3d, Base::Vector3d>> previousExternalLines;
     void keepSolveVerdictHonest();     // FreeCAD-CH (ops#1455 PR 4)
     /// FreeCAD-CH (ops#658): the driving datums the written geometry was last solved with, by
     /// constraint index, each with what it constrains (type, then geometry and position of its

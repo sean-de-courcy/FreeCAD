@@ -31,6 +31,8 @@ struct OpenReferenceUpdate
 {
     std::size_t taken = 0;    ///< (producer, property) pairs updated
     std::size_t skipped = 0;  ///< pairs left out of the open's scope
+    std::size_t written = 0;  ///< records whose text the update changed (ops#1303)
+    std::size_t twinBuilds = 0;  ///< twinIndexBuildCountForTesting()'s rise during it
     std::vector<std::string> documents;  ///< the documents owning a pair taken, sorted
 };
 

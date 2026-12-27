@@ -1302,6 +1302,36 @@ class TestCompatCorpus(unittest.TestCase):
                     )
         return ran
 
+    def testDesignedChangesAreRegistered(self):
+        """Every designed record (`designed/<name>.delta.json`) of a `compat-change` with a text for
+        the upgrade check has a `CompatCheck.RESULT_CHANGES` entry that names it in "records", with
+        its issue; every name there is such a record. Fork-2.4.1 left without nine PRs' entries, so
+        its upgrade check called their changes "not explained by a listed change" (ops#1303)."""
+        folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "designed")
+        records = {}
+        for fileName in sorted(os.listdir(folder)):
+            if fileName.endswith(".delta.json"):
+                with open(os.path.join(folder, fileName), encoding="utf-8") as fh:
+                    delta = json.load(fh)
+                registry = delta.get("registry") or {}
+                if delta["label"] == "compat-change" and registry.get("text"):
+                    records[fileName[: -len(".delta.json")]] = registry["issue"]
+        self.assertTrue(records, f"no designed record in {folder}")
+        named = {}
+        for change in CompatCheck.RESULT_CHANGES:
+            for name in change.get("records", ()):
+                named.setdefault(name, []).append(change["issue"])
+        for name in sorted(set(records) | set(named)):
+            with self.subTest(record=name):
+                self.assertIn(name, records, "RESULT_CHANGES names a record that isn't there")
+                self.assertIn(
+                    name,
+                    named,
+                    "add its entry to RESULT_CHANGES in src/Mod/Part/CompatCheck.py, with "
+                    f'"records": ("{name}",)',
+                )
+                self.assertEqual(named[name], [records[name]])
+
     def testGenerationsAreIntact(self):
         """Every gen<k> folder has a MANIFEST; its files are exactly the ones of its models, byte
         for byte (3.5): a committed file or record is never edited, and no model drops out. Each

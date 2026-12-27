@@ -82,6 +82,8 @@ from parttests.FilletFallbackTest import (
     CornerWithACircleTest,
     BlendEndTrimTest,
     CurvedEndTrimTest,
+    CurvedEndOnwardTest,  # ops#1471 F047
+    CurvedEndRoundOnwardTest,  # ops#1471 F047
     CurvedWallEndTest,
     CuspTest,
     CuspRefusalTest,

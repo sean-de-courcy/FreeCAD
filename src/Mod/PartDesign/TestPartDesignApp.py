@@ -152,6 +152,7 @@ from PartDesignTests.TestFillet import TestFilletSplitEdge  # FreeCAD-CH, ops#14
 from PartDesignTests.TestFillet import TestFilletToldApartPieces  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFillet import TestFilletOverAnEarlierRound  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFilletPropagation import TestFilletPropagation  # FreeCAD-CH, ops#655
+from PartDesignTests.TestFilletLensEnd import TestFilletLensEnd  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFilletContractRoutes import TestFilletContractRoutes, TestFilletContractReport, TestFilletContractManyWires  # FreeCAD-CH, ops#1303
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD-CH, ops#1040
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCAD-CH, ops#1040 K2
@@ -207,6 +208,7 @@ from PartDesignTests.TestNamingConsumerPass import (  # FreeCAD-CH, ops#116
     TestNamingConsumerPass,
     TestNamingConsumerPassSolver,
     TestOpenReferenceScope,  # FreeCAD-CH, ops#1463
+    TestOpenReferenceCost,  # FreeCAD-CH, ops#1303
 )
 from PartDesignTests.TestFailurePassThrough import (  # FreeCAD-CH, ops#126
     TestFailurePassThroughV2,

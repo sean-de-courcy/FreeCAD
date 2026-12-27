@@ -33,6 +33,7 @@ import re
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 import FreeCAD as App
@@ -232,8 +233,12 @@ class CompatCheckTest(unittest.TestCase):
     def testResultChangeIsReportedAndCopied(self):
         """The stand-in change: "differ" with the cut, the fillet and the tool listed, the cut's
         volume down by pi; the copy is the file's bytes; LEGACY.txt and Meta are written; the next
-        open reports one line and is not recomputed (ops#1449), its results as saved."""
+        open reports one line and is not recomputed (ops#1449), its results as saved. With no
+        listed change: the real ones for a Part::Fillet would explain it."""
         # Arrange
+        listed = mock.patch.object(CompatCheck, "RESULT_CHANGES", [])
+        listed.start()
+        self.addCleanup(listed.stop)
         path = self._saved()
         with open(path, "rb") as fh:
             original = fh.read()
@@ -286,11 +291,13 @@ class CompatCheckTest(unittest.TestCase):
     def testRegistryEntriesAreWellFormed(self):
         """Each RESULT_CHANGES entry names a release this build knows (RELEASE_TAGS, at most this
         build's), an ops issue, object types as TypeIds and a text: a misspelt type or a release
-        typed as its tag would never match."""
+        typed as its tag would never match. "records" is optional (which records need an entry:
+        TestCompatCorpus.testDesignedChangesAreRegistered)."""
         build = App.getForkRelease()
         for change in CompatCheck.RESULT_CHANGES:
             with self.subTest(issue=change.get("issue")):
-                self.assertEqual(set(change), {"release", "issue", "types", "text"})
+                self.assertEqual(set(change) - {"records"}, {"release", "issue", "types", "text"})
+                self.assertIsInstance(change.get("records", ()), tuple)
                 self.assertIsInstance(change["release"], int)
                 self.assertIn(change["release"], CompatCheck.RELEASE_TAGS)
                 self.assertLessEqual(change["release"], build)
@@ -335,7 +342,8 @@ class CompatCheckTest(unittest.TestCase):
         """A file saved by fork-2.3.0 (release 17) whose Part::Fillet computes differently: the
         report gives fork-2.4.0's (release 18) texts for the fillet and its cut, the band touch's
         among them (fork PR 769), and no fork-2.3.0 text; the same file saved by release 18 gets
-        no fork-2.4.0 text (those changes were already in it)."""
+        no fork-2.4.0 text (those changes were already in it; the later releases' texts are
+        testOlderFilletDifferenceIsExplainedAfter2_4)."""
         # Arrange
         def moveTool(doc):
             doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
@@ -363,15 +371,51 @@ class CompatCheckTest(unittest.TestCase):
         self.assertRegex(log, r"  Fillet: ")
         self.assertNotIn("not explained by a listed change", log)
         self.assertTrue(expected)
-        self.assertEqual(len(explained), len(expected), explained)
-        for text in explained:
+        self.assertEqual([t for t in explained if t.startswith("fork-2.3.0: ")], [], explained)
+        own = [t for t in explained if t.startswith("fork-2.4.0: ")]
+        self.assertEqual(len(own), len(expected), explained)
+        for text in own:
             self.assertRegex(text, r"^fork-2\.4\.0: .*\(ops#[0-9]+\)$")
-        self.assertEqual(sorted(t.rsplit("(", 1)[1][:-1] for t in explained), sorted(expected))
+        self.assertEqual(sorted(t.rsplit("(", 1)[1][:-1] for t in own), sorted(expected))
         band = [t for t in explained if "(fork PR 769) (ops#1471)" in t]
         self.assertEqual(len(band), 1, explained)
         self.assertRegex(band[0], r"^fork-2\.4\.0: a fillet or chamfer whose band edge touches ")
         self.assertIn("computes differently", log2)
         self.assertEqual([t for t in explained2 if t.startswith("fork-2.4.0: ")], [], explained2)
+
+    def testOlderFilletDifferenceIsExplainedAfter2_4(self):
+        """A file saved by fork-2.4.0 (release 18) whose Part::Fillet computes differently: the
+        report gives fork-2.4.1's (release 19) texts for a Part::Fillet, the round over an earlier
+        round's among them (fork PR 781), and no older text; the same file saved by release 19
+        gets none and says so."""
+        # Arrange
+        def moveTool(doc):
+            doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
+            doc.getObject("Tool").Height = 3
+
+        old = self._saved(name="CompatCheckOld", release=18)
+        new = self._saved(name="CompatCheckNew", release=19)
+        CompatCheck.beforeRecompute = moveTool
+
+        # Act
+        doc, log = self._open(old)
+        explained = CompatCheck.reports[doc.Name].get("explained")
+        App.closeDocument(doc.Name)
+        doc2, log2 = self._open(new)
+        explained2 = CompatCheck.reports[doc2.Name].get("explained")
+
+        # Assert
+        self.assertIn("computes differently", log)
+        self.assertRegex(log, r"  Fillet: ")
+        self.assertNotIn("not explained by a listed change", log)
+        own = [t for t in explained if t.startswith("fork-2.4.1: ")]
+        self.assertEqual(
+            [re.search(r"fork PR ([0-9]+)\)", t)[1] for t in own], ["672", "774", "781"], explained
+        )
+        older = [t for t in explained if t.startswith(("fork-2.3.0: ", "fork-2.4.0: "))]
+        self.assertEqual(older, [], explained)
+        self.assertIn("computes differently", log2)
+        self.assertEqual([t for t in explained2 if t.startswith("fork-2.4.1: ")], [], explained2)
 
     def testSavedTouchedIsNotCompared(self):
         """An object saved touched, and what depends on it, are not compared: the tool moved

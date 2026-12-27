@@ -1,0 +1,32 @@
+{
+ "approved": "c909 2026-12-22 (ops#1254 7939465811)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "Part_tests_run FilletFallbackTest.outsideRoundDropsTheSolidsOfACutThatHoldTheRound",
+   "integration": "absent",
+   "here": "right",
+   "note": "the new predicate on designed shapes: a cube rounded r 2 on one edge, its cut 10 (4 - pi) kept; that cut with a second solid inside the round (most of the piece, a block, a 1e-3 sheet) drops it and keeps 10 (4 - pi); a solid beside the round is kept"
+  },
+  {
+   "case": "parttests.FilletFallbackTest.ScoopRimUnderALipTest.testStripUnderHalfTheRadius",
+   "integration": "right",
+   "here": "right",
+   "note": "a guard: the designed scoop-rim case under a lip (ops#1053) builds as before; about 60 variants of it (rotations, tilts, translations, tolerance raises, one edge or both) built on the fix's build without reaching the new branch, so no designed model of the route itself"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1254",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1254",
+  "objectTypes": [
+   "PartDesign Fillet and Part Fillet that fail today where the round under an overhang's cut of what the round removes comes back as more than one solid, one of them inside the round (OCCT misclassifying near-coincident faces)"
+  ],
+  "release": "the first release after this fork PR merges",
+  "text": "A fillet along a free-form edge that ends under an overhang, which failed by numerical chance in OCCT's Boolean (more than one solid for what the round removes), now builds."
+ },
+ "releaseNote": "A fillet along a curved edge ending under an overhang that failed with 'Resulting shape is invalid' on some platforms now builds.",
+ "why": "fork PR (ops#1254, notes/finger-grip-fillet-live-1254.md) changes constructUnderOverhangWith's volume balance (src/Mod/Part/App/FilletFallback.cpp): where it fails and the cut of the piece by its round has more than one solid, the solids that hold material of the round (FilletFallback::outsideRound, by materialIn) are left out and the rest must balance; this runs only on the first try and only where the fuzzy tries are asked for, and such a result is marked newRule and fuzzy. A tool of one solid, one with nothing left out, or a rest that doesn't balance refuses as before (the plain refusal), and a Boolean refusal after a drop gets no further tries. Only results that refuse today change."
+}

@@ -5,6 +5,7 @@
 #include <FCConfig.h>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -94,6 +95,23 @@ struct AppExport SolverEntry
             ? guess.held[static_cast<std::size_t>(heldLevel)].fingerprint
             : guess.origFingerprint;
     }
+    /// \a oldFingerprint parsed, at the first call: pass 1 writes the text, the solve only reads it
+    /// (ops#1303: the solve parsed each record three times).
+    const Data::ElementFingerprint& oldRecord() const
+    {
+        if (!oldParsed) {
+            oldParsed = Data::ElementFingerprint::fromString(oldFingerprint);
+        }
+        return *oldParsed;
+    }
+    /// probeFingerprint() parsed, once for the level it was read for
+    const Data::ElementFingerprint& probeRecord() const
+    {
+        if (!probeParsed || probeParsed->first != heldLevel) {
+            probeParsed.emplace(heldLevel, Data::ElementFingerprint::fromString(probeFingerprint()));
+        }
+        return probeParsed->second;
+    }
     /// The target's frame moved since the reference's record was taken (ops#557): the motion
     /// that takes the record to the element's old global place in the target's current frame,
     /// P_now.inverse() * P_saved. Empty when the record has no frame or the frame is the same.
@@ -114,6 +132,10 @@ struct AppExport SolverEntry
     /// The turn's motion M in body coordinates (T without sources), for the evidence.
     Base::Placement turnMotion;
     bool turnFollowed = true;
+
+    /// oldRecord()'s and probeRecord()'s parses
+    mutable std::optional<Data::ElementFingerprint> oldParsed;
+    mutable std::optional<std::pair<int, Data::ElementFingerprint>> probeParsed;
 };
 
 /// What pass 1 gathers for one update of one feature.
@@ -419,6 +441,10 @@ AppExport std::string twinKeyForTesting(const std::string& name, bool plain);
 /// its twin key; two twins (Data::isTwinName()) have the same one, or one of them has none.
 AppExport std::optional<std::size_t> twinDigestForTesting(const std::string& name);
 
+/// For tests: how many times this process read a shape's names of a type into a twin index
+/// (elementTwinCentroid(), ops#1303)
+AppExport std::size_t twinIndexBuildCountForTesting();
+
 /** While one lives on this thread, elementTwinCentroid() keeps each target shape's names of a type
  * indexed by their twin key, made at its first call, so that N references assigned at once read
  * the target's names once instead of once per reference (ops#640: TestScaling's edge picks grew
@@ -431,6 +457,23 @@ public:
     ~TwinIndexScope();
     TwinIndexScope(const TwinIndexScope&) = delete;
     TwinIndexScope& operator=(const TwinIndexScope&) = delete;
+};
+
+/** For tests: while one lives, \a target is the target of a running solve on this thread, as
+ * solveElementReferences() makes it: elementTwinCentroid() keeps the target's twin indexes on it
+ * until a property of the target changes (ops#1303).
+ */
+class AppExport RunningSolveForTesting
+{
+public:
+    explicit RunningSolveForTesting(const GeoFeature* target);
+    ~RunningSolveForTesting();
+    RunningSolveForTesting(const RunningSolveForTesting&) = delete;
+    RunningSolveForTesting& operator=(const RunningSolveForTesting&) = delete;
+
+private:
+    struct Private;
+    std::unique_ptr<Private> d;
 };
 
 AppExport bool elementTwinCentroid(
