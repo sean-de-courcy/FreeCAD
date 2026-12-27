@@ -337,7 +337,8 @@ class CompatCheckTest(unittest.TestCase):
         """A file saved by fork-2.3.0 (release 17) whose Part::Fillet computes differently: the
         report gives fork-2.4.0's (release 18) texts for the fillet and its cut, the band touch's
         among them (fork PR 769), and no fork-2.3.0 text; the same file saved by release 18 gets
-        no fork-2.4.0 text (those changes were already in it)."""
+        no fork-2.4.0 text (those changes were already in it; the later releases' texts are
+        testOlderFilletDifferenceIsExplainedAfter2_4)."""
         # Arrange
         def moveTool(doc):
             doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
@@ -365,10 +366,12 @@ class CompatCheckTest(unittest.TestCase):
         self.assertRegex(log, r"  Fillet: ")
         self.assertNotIn("not explained by a listed change", log)
         self.assertTrue(expected)
-        self.assertEqual(len(explained), len(expected), explained)
-        for text in explained:
+        self.assertEqual([t for t in explained if t.startswith("fork-2.3.0: ")], [], explained)
+        own = [t for t in explained if t.startswith("fork-2.4.0: ")]
+        self.assertEqual(len(own), len(expected), explained)
+        for text in own:
             self.assertRegex(text, r"^fork-2\.4\.0: .*\(ops#[0-9]+\)$")
-        self.assertEqual(sorted(t.rsplit("(", 1)[1][:-1] for t in explained), sorted(expected))
+        self.assertEqual(sorted(t.rsplit("(", 1)[1][:-1] for t in own), sorted(expected))
         band = [t for t in explained if "(fork PR 769) (ops#1471)" in t]
         self.assertEqual(len(band), 1, explained)
         self.assertRegex(band[0], r"^fork-2\.4\.0: a fillet or chamfer whose band edge touches ")

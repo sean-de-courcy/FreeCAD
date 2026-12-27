@@ -316,9 +316,13 @@ RESULT_CHANGES = [
             "Part::Fillet",
             "PartDesign::Chamfer",
             "PartDesign::Fillet",
+            "PartDesign::Groove",
+            "PartDesign::Line",
             "PartDesign::Pad",
             "PartDesign::Plane",
             "PartDesign::Pocket",
+            "PartDesign::Point",
+            "PartDesign::Revolution",
             "Sketcher::SketchObject",
         ),
         "records": ("SiblingPicks",),
@@ -329,7 +333,7 @@ RESULT_CHANGES = [
     {
         "release": 19,
         "issue": "ops#1381",
-        "types": ("App::FeaturePython", "App::Link"),
+        "types": ("App::FeaturePython",),
         "text": "a joint picked on a face's circle or edge keeps that edge when the part's faces "
         "and edges renumber; a joint saved before returns to the edge it was picked on, and its "
         "part moves there (fork PR 750)",
@@ -355,8 +359,8 @@ RESULT_CHANGES = [
             "PartDesign::Pocket",
             "Sketcher::SketchObject",
         ),
-        "text": "under a forced naming migration, a fillet that its rebuilt shape shows "
-        "unchanged keeps the references to its corners and rounds, where they were reported "
+        "text": "when an older file's element names are updated at its open, references to the "
+        "corners and rounds of a fillet that didn't change are kept, where they were reported "
         "broken (fork PR 774)",
     },
     {
@@ -390,9 +394,10 @@ RESULT_CHANGES = [
         "release": 19,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
-        "text": "two lines held Parallel (or Perpendicular) but drawn at exactly the other right "
-        "angle are turned and solved, where the constraint was left out with a warning and the "
-        "lines stayed as drawn (fork PR 782)",
+        "text": "two of a sketch's own lines held Parallel (or Perpendicular) but drawn at exactly "
+        "the other right angle are turned and solved, where the constraint was left out with a "
+        "warning and the lines stayed as drawn; a sketch with such a pair that has a projected "
+        "line is not changed (fork PRs 782 and 811)",
     },
     {
         "release": 19,
@@ -416,6 +421,7 @@ RESULT_CHANGES = [
         "release": 19,
         "issue": "ops#1497",
         "types": (
+            "PartDesign::CoordinateSystem",
             "PartDesign::Line",
             "PartDesign::Plane",
             "PartDesign::Point",
