@@ -605,6 +605,52 @@ class TestNamingSolver(unittest.TestCase):
         self.assertEqual(report[0]["candidates"], [index])
         self.assertEqual(report[0]["evidence"], "index carry, fingerprint differs")
 
+    def testRetryAfterTheVersionChangeInACallOfItsOwn(self):
+        """ops#1491 (notes\\dressup-alone-old-base-1491.md 9.5 and 9.6, test 18): the version
+        change alone, in a call of its own. testReverseUpdateBreaksWhenTheStoredIndexIsGone's
+        file under the retry's Auto: pad.recompute() updates the fillet's reference in reverse
+        and breaks it; then fillet.recompute(), a call of its own in which nothing ran before the
+        fillet, retries after the file's Profile is recomputed (the Pad's second run is a forward
+        update). The fillet's report equals that of a copy given the same first call and then
+        recomputed whole, and the reference stays broken."""
+        # Arrange
+        params = App.ParamGet("User parameter:BaseApp/Preferences/Document")
+        saved = params.GetInt("RetryOnFileInputs", -1)
+        params.SetInt("RetryOnFileInputs", 2)
+        self.addCleanup(
+            lambda: params.RemInt("RetryOnFileInputs")
+            if saved < 0
+            else params.SetInt("RetryOnFileInputs", saved)
+        )
+        self.keepBrokenOnOpen()
+        doc, (index,), _ = self.openWithStaleNames([(20, 0, 0)], ["Edge99"])
+        whole = os.path.join(os.path.dirname(doc.FileName), "Whole.FCStd")
+        shutil.copyfile(doc.FileName, whole)
+        ref = App.openDocument(whole)
+        self.documents.append(ref.Name)
+        self.assertTrue(doc.Profile.ResultFromFile)
+
+        # Act
+        reports = []
+        for d in (doc, ref):
+            d.Pad._ElementMapVersion = "stale"
+            d.Pad.recompute()
+            self.assertEqual([e["status"] for e in App.getReferenceReport(d.Fillet)], ["broken"])
+        doc.Fillet.recompute()
+        for o in ref.Objects:
+            o.touch()
+        ref.recompute()
+
+        # Assert
+        self.assertFalse(doc.Profile.ResultFromFile)  # the retry ran
+        for d in (doc, ref):
+            self.assertFalse(d.Fillet.isValid())
+            self.assertEqual(d.Fillet.Base[1], ["?Edge99"])
+            report = App.getReferenceReport(d.Fillet)
+            self.assertEqual([e["status"] for e in report], ["broken"])
+            reports.append(repr(report).replace(d.Name, "<doc>"))
+        self.assertEqual(reports[0], reports[1])
+
     @unittest.skipUnless(dump.OLD_FILE_TESTS, dump.OLD_FILE_SKIP)
     def testSolverOffChangesNothing(self):
         """The report and the recompute check need the switch: the same broken fillet in a V2

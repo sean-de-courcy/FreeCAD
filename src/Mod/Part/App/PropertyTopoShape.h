@@ -128,9 +128,30 @@ public:
         return _NextElementId;
     }
 
+    /** FreeCAD-CH (ops#1491): whether this value's geometry (its TShape) is the one the file
+     * gave. Set at the end of a document's restore (not an import or a paste); dropped by a write
+     * that brings another TShape (a write that keeps it, such as names or a placement, keeps it);
+     * copied by Copy() and Paste(), so an undo that brings the file's shape back brings it back.
+     * Not saved.
+     */
+    bool isFromFile() const
+    {
+        return _fromFile;
+    }
+    void clearFromFile()
+    {
+        _fromFile = false;
+    }
+
     friend class Feature;
 
+protected:
+    void aboutToSetValue() override;
+    void hasSetValue() override;
+
 private:
+    /// Marks the value as the file's while its owner's document restores (not imports)
+    void markFromFileIfRestoring();
     void saveToFile(Base::Writer& writer) const;
     void loadFromFile(Base::Reader& reader);
     void loadFromStream(Base::Reader& reader);
@@ -143,6 +164,9 @@ private:
     mutable int _HasherIndex = 0;
     mutable bool _SaveHasher = false;
     long _NextElementId = 0;
+    bool _fromFile = false;
+    /// The TShape before the write in progress (aboutToSetValue() to hasSetValue()); compared only
+    const void* _tshapeBefore = nullptr;
 };
 
 struct PartExport ShapeHistory

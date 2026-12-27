@@ -158,6 +158,7 @@ from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCA
 from PartDesignTests.TestFilletVertexEnds import TestFilletEndsPastTheEndFace  # FreeCAD-CH, ops#898 L, P
 from PartDesignTests.TestFilletTouch import TestFilletTouch  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFilletTouch import TestTouchCutRefusal, TestTouchDeclinedRunWarns  # FreeCAD-CH, ops#1485
+from PartDesignTests.TestFileInputRetry import TestFileInputRetry  # FreeCAD-CH, ops#1491
 from PartDesignTests.TestFilletFailureText import (  # FreeCAD-CH, ops#640 F2, ops#701
     TestFilletFailureText,
     TestMultiPartWarning,

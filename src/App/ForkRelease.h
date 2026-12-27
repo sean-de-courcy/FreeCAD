@@ -66,7 +66,9 @@ AppExport bool takeNewerFormatNotice(const Document* doc);
  * ops repo), set by `CompatCheck.py`, never saved. `LegacyCopy`: the document shows a file as an
  * older release saved it (a legacy copy, or "Reopen as saved"); Document::save() refuses to write
  * it in place. `NoLegacyCopy`: the file computes differently in this build and no copy of it as
- * it was could be made; the GUI asks before a save in place. Each holds its message and the file
+ * it was could be made; the GUI asks before a save in place. `ResultsCurrent` (ops#1491): the
+ * check's cache vouches for every result the file holds (Document::fileResultsCurrent()).
+ * Each holds its message and the file
  * it was set for, and holds only while the document has that file; a save to it clears both.
  * An empty \a message clears the flag.
  */

@@ -60,6 +60,9 @@ class DocumentObject(ExtensionContainer):
     MustExecute: Final[bool] = False
     """Check if the object must be recomputed"""
 
+    ResultFromFile: Final[bool] = False
+    """Whether the object's result is still the one read from the file (FreeCAD-CH, ops#1491)"""
+
     ID: Final[int] = 0
     """The unique identifier (among its document) of this object"""
 
@@ -160,6 +163,14 @@ class DocumentObject(ExtensionContainer):
     def recompute(self, recursive: bool = False, /) -> None:
         """
         Recomputes this object
+        """
+        ...
+
+    def recomputeWithFileInputs(self) -> bool:
+        """
+        Recomputes the inputs of this object whose results are still the ones read from the
+        file, then this object and what lies between (FreeCAD-CH, ops#1491). Returns whether
+        this object is valid after it.
         """
         ...
 

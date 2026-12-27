@@ -9,6 +9,9 @@ makes it, under a caption of the form."""
 
 from ..forms import block, more, row, spec
 
+# "Recompute Object", in view only while the feature refuses on shapes read from the file (ops#1491)
+RETRY = block("?recomputeObjectButton")
+
 PREVIEW = (
     # the dialog hides it for a dress-up; placed so that a dialog that shows it has it
     block("showTransparentPreviewCheckBox"),
@@ -16,6 +19,7 @@ PREVIEW = (
 
 spec(
     "PartDesignGui__TaskFilletParameters",
+    RETRY,
     block("fieldBase"),
     block("?studioPicks", label="=Edges, faces"),
     # instead of picking: it disables the list above, so it sits right under it
@@ -29,6 +33,7 @@ spec(
 
 spec(
     "PartDesignGui__TaskChamferParameters",
+    RETRY,
     block("fieldBase"),
     block("?studioPicks", label="=Edges, faces"),
     block("checkBoxUseAllEdges"),
@@ -47,6 +52,7 @@ spec(
 
 spec(
     "PartDesignGui__TaskThicknessParameters",
+    RETRY,
     block("fieldBase"),
     row("PartDesignGui__TaskThicknessParameters/label", "Value", "flip:checkReverse"),
     more(
@@ -63,6 +69,7 @@ spec(
 
 spec(
     "PartDesignGui__TaskDraftParameters",
+    RETRY,
     # the dialog's own order (what its users and its tests know): the faces to draft, the
     # neutral plane, the angle with its arrow
     block("fieldBase"),

@@ -149,6 +149,21 @@ short Feature::mustExecute() const
     return GeoFeature::mustExecute();
 }
 
+bool Feature::isResultFromFile() const
+{
+    return Shape.isFromFile();
+}
+
+void Feature::resultRecomputed()
+{
+    Shape.clearFromFile();
+}
+
+bool Feature::retriesOnFileInputs() const
+{
+    return !lastRunBudgetStopped() && App::GeoFeature::retriesOnFileInputs();
+}
+
 App::DocumentObjectExecReturn* Feature::recompute()
 {
     try {
@@ -156,10 +171,12 @@ App::DocumentObjectExecReturn* Feature::recompute()
         // No time limit here: it is PartDesign features' (PartDesign::Feature::recompute opens
         // the outer, limited Scope), not other workbenches' objects' (the ruling of 11-11)
         KernelBudget::Scope budget(false);
+        budgetStopped = false;
         auto ret = App::GeoFeature::recompute();
         // A call the limit or Esc stopped fails the feature, whatever its code made of it: a
         // script's feature that catches the error would pass a partial result (kernel-4)
         if (const std::string fired = budget.fired(); !fired.empty()) {
+            budgetStopped = true;
             delete ret;
             ret = new App::DocumentObjectExecReturn(fired, this);
         }

@@ -29,6 +29,7 @@
 #endif
 
 #include <map>
+#include <set>
 #include <string>
 #include <memory>
 #include <vector>
@@ -110,6 +111,20 @@ struct DocumentP
     int bookedTransaction {0};
 
     std::string programVersion;
+    // FreeCAD-CH (ops#1491): the file's results are this build's (Document::fileResultsCurrent())
+    bool fileResultsCurrent {false};
+    // Refusals held until their file inputs are recomputed (Document::_recomputeFeature()),
+    // with whether their text is printed and the sentence it takes when booked; a later run of
+    // the object drops its entry
+    struct HeldRefusal
+    {
+        std::unique_ptr<App::DocumentObjectExecReturn> ret;
+        bool print {false};
+        std::string ask;
+    };
+    std::map<const App::DocumentObject*, HeldRefusal> pendingRefusal;
+    // The features recomputeFeature() is retrying alone (no second retry inside)
+    std::set<const App::DocumentObject*> retryingAlone;
     mutable HasherMap hashers;
     std::multimap<const App::DocumentObject*, std::unique_ptr<App::DocumentObjectExecReturn>>
         _RecomputeLog;
@@ -149,6 +164,9 @@ struct DocumentP
             delete returnCode;
             return;
         }
+        // A failure booked for an object replaces a refusal held for its retry (ops#1491): one it
+        // is judged by without running again (an input in error, or blocked) is the outcome
+        pendingRefusal.erase(returnCode->Which);
         _RecomputeLog.emplace(returnCode->Which,
                               std::unique_ptr<DocumentObjectExecReturn>(returnCode));
         returnCode->Which->setStatus(ObjectStatus::Error, true);

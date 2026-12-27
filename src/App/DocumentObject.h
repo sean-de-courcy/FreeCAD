@@ -448,6 +448,24 @@ public:
         return StatusBits.test(ObjectStatus::Freeze);
     }
 
+    /** @name File inputs (FreeCAD-CH, ops#1491)
+     * A feature that refuses on inputs whose results are still the ones read from the file is
+     * retried after those inputs are recomputed (Document::fileInputsOf()).
+     */
+    //@{
+    /// Whether this object's result is still the one read from the file (not saved)
+    virtual bool isResultFromFile() const
+    {
+        return false;
+    }
+    /// Called after a successful recompute: the result is this build's from now on
+    virtual void resultRecomputed()
+    {}
+    /// Whether a refusal of this object's last run is retried after its file inputs are
+    /// recomputed. By default only when the scope is widened to every feature (a parameter)
+    virtual bool retriesOnFileInputs() const;
+    //@}
+
     /// Get the status bits.
     unsigned long getStatus() const
     {
