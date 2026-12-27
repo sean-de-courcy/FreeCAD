@@ -245,6 +245,37 @@ public:
     int addConstraint(const Constraint* constraint);
     /// add constraint
     int addConstraint(std::unique_ptr<Constraint> constraint);
+    /** FreeCAD-CH (ops#1455): the user adds one constraint. While it is open, the solve right after
+     * the first addConstraint() moves the entity Onshape moves (placeNewcomer()). It is for an act
+     * that adds one constraint: with several, all but the first would be solved as before, so such a
+     * site passes \a one false and nothing changes. Everything that opens none (a recompute, a script,
+     * an importer, the drawing tools, undo) solves as before.
+     */
+    class NewcomerScope
+    {
+    public:
+        explicit NewcomerScope(SketchObject& sketchObject, bool one = true)
+            : sketch(one ? &sketchObject : nullptr)
+        {
+            if (sketch && sketch->newcomerScopes++ == 0) {
+                sketch->newcomerAdds = 0;
+                sketch->pendingNewcomer = -1;
+            }
+        }
+        ~NewcomerScope()
+        {
+            if (sketch && --sketch->newcomerScopes == 0) {
+                sketch->pendingNewcomer = -1;
+            }
+        }
+        NewcomerScope(const NewcomerScope&) = delete;
+        NewcomerScope(NewcomerScope&&) = delete;
+        NewcomerScope& operator=(const NewcomerScope&) = delete;
+        NewcomerScope& operator=(NewcomerScope&&) = delete;
+
+    private:
+        SketchObject* sketch;
+    };
     /// delete constraint
     int delConstraint(int ConstrId, DeleteOptions options = DeleteOption::UpdateGeometry);
     /** deletes a group of constraints at once, if norecomputes is active, the default behaviour is
@@ -1335,14 +1366,19 @@ protected:
     /// against the line as stored: +1 the same way, -1 the other way, 0 not known
     int externalEdgeSense(int geoId) const;
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
-    /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run
-    int solveLadder(const std::vector<Constraint*>& constraints);
+    /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run.
+    /// \a newcomer: the index of the constraint the user has just added, or -1
+    int solveLadder(const std::vector<Constraint*>& constraints, int newcomer = -1);
+    /// FreeCAD-CH (ops#1455): puts the entity a just added constraint moves where Onshape puts it;
+    /// true when that solved the sketch, false with the solver as it was
+    bool placeNewcomer(const std::vector<Constraint*>& constraints, int newcomer);
     /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was
     /// closed as drawn and whose mirrored twin is tied, solve again with that corner tied in the
     /// solver only. True: the solver holds the closed solution of the sketch's own constraints.
     /// False: nothing opened (`kept` empty), or refused (`kept`: the solution just found, internal
     /// then external geometry, for the caller to write; the solver is set up at it)
-    bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept);
+    /// \a newcomer as for solveLadder()
+    bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept, int newcomer);
 
     // retrieves whether a geometry blocked state corresponds to this constraint
     // returns true of the constraint is of Block type, false otherwise
@@ -1550,6 +1586,10 @@ private:
     /// three elements; another constraint at that index has no entry): where a continuation
     /// starts when a changed datum doesn't solve at once
     std::vector<std::pair<std::array<int, 7>, double>> lastSolvedDatums;
+    // FreeCAD-CH (ops#1455): NewcomerScope's state. Never saved
+    int newcomerScopes {0};    // how many are open, one in another
+    int newcomerAdds {0};      // the constraints added since the outer one opened
+    int pendingNewcomer {-1};  // the constraint the next solve() takes as the user's, or -1
 
     std::vector<int> lastConflicting;
     std::vector<int> lastRedundant;

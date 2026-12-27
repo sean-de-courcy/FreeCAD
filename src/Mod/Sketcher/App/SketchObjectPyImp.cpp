@@ -450,6 +450,16 @@ PyObject* SketchObjectPy::addConstraint(PyObject* args)
     throw Py::TypeError(error);
 }
 
+PyObject* SketchObjectPy::addConstraintAsUser(PyObject* args)
+{
+    PyObject* constraint {};
+    if (!PyArg_ParseTuple(args, "O!", &(Sketcher::ConstraintPy::Type), &constraint)) {
+        return nullptr;
+    }
+    const SketchObject::NewcomerScope userAct(*getSketchObjectPtr());
+    return addConstraint(args);
+}
+
 PyObject* SketchObjectPy::delConstraint(PyObject* args)
 {
     int Index;

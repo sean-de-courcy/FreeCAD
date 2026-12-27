@@ -34,6 +34,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchTrimSplit.py
     SketcherTests/TestSketchConflicts.py
     SketcherTests/TestSketchLadder.py
+    SketcherTests/TestSketchNewcomer.py
     SketcherTests/TestSketchSaddleStart.py
     SketcherTests/TestSketchRedundancy.py
     SketcherTests/TestSketchFalseConflict.py
@@ -91,6 +92,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchCancelGui.py
           SketcherTests/TestSketchEditModifiedGui.py
           SketcherTests/TestSketchReleaseGui.py
+          SketcherTests/TestSketchNewcomerGui.py
           SketcherTests/TestSketchDxfGui.py
     )
 endif(BUILD_GUI)
