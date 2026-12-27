@@ -38,6 +38,12 @@
    "here": "right",
    "integration": "broken",
    "note": "the round's faces keep their names across save, restore and recompute at d 2e-6 and 5e-5 (integration cannot build them); a d edit is not tested (ops#1502, the pocket's own arc name, the same on integration)"
+  },
+  {
+   "case": "TestFilletLensEnd.TestFilletLensEnd.testWavyWallUnderALip",
+   "here": "right",
+   "integration": "right",
+   "note": "a guard: a round under an overhang along a wavy free-form wall; the merge's area check first refused it for OCCT's default integration error (3e-4 in area), and measures adaptively before it refuses"
   }
  ],
  "format": 1,
@@ -52,5 +58,5 @@
   "text": "A fillet on an arc whose circle bulges past a wall by a hair (as an edit of a clearance makes) failed in PartDesign, or in Part built a round ended on that wall. The wall it only grazes is no longer taken as the round's overhang where another plane at that end is: the round ends on that plane, as Onshape's does, through OCCT's round or, when OCCT's end refuses, the ball's own round under the overhang. Past 1e-2 rad, or where the grazed wall is the only plane there, today's result stands."
  },
  "releaseNote": "A fillet on an arc that ends a hair past a wall it grazes now builds, ending on the face above as Onshape's does, instead of failing.",
- "why": "fork PR (ops#1471 F081 lens, notes/fillet-lens-span-cut-1471-f081.md) changes FilletFallback's under-overhang route (src/Mod/Part/App/FilletFallback.cpp): grazed planes skipped at chain ends when another plane counts, the overhang point projected onto its plane, a unify area check, and the spandrel tool as the ladder's last try. Part-level results that build today move (testPartLevel). Tier F on c166beaf81: 0 regressed, 0 improved, 0 changed; the contract trace has no build turned into a refusal."
+ "why": "fork PR (ops#1471 F081 lens, notes/fillet-lens-span-cut-1471-f081.md) changes FilletFallback's under-overhang route (src/Mod/Part/App/FilletFallback.cpp): grazed planes skipped at chain ends when another plane counts, the overhang point projected onto its plane, a unify area check, and the spandrel tool as the ladder's last try. Part-level results that build today move (testPartLevel). Tier F on c166beaf81: 0 regressed, 0 improved, 0 changed; the contract trace has no build turned into a refusal. That corpus has no round along a free-form wall: there the area check refused right results, and since then it measures adaptively before it refuses (testWavyWallUnderALip)."
 }

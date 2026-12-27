@@ -52,6 +52,52 @@ def tori(shape):
     return sorted(f.Area for f in shape.Faces if isinstance(f.Surface, Part.Toroid))
 
 
+# A block with one rounded corner (a cylinder of radius CORNER tangent to two walls) and a scoop
+# with a wavy free-form wall cut across that corner under a lip: the scoop's flat ceiling at z
+# CEILING faces down. The scoop's rim on the cylinder is one edge; both its ends lie on the
+# ceiling, a tenth of the round's radius short of a wall, so that OCCT's round fails on the whole
+# block and the route under an overhang builds it. The wavy wall gives the ceiling an edge of many
+# spans, on which OCCT's default integration is 3e-4 off in area
+CORNER = 10.0
+CEILING = 20.0
+WAVY_R = 0.6
+CORNER_AXIS = V(30, 30, 0)
+OUTWARD = V(1, 1, 0) * (1 / math.sqrt(2))
+ACROSS = V(-1, 1, 0) * (1 / math.sqrt(2))
+
+
+def wavyScoop():
+    """The block and the scoop's wall face"""
+    corner = CORNER_AXIS + OUTWARD * CORNER
+    profile = Part.Wire(
+        [
+            Part.makePolygon([V(0, 0, 0), V(40, 0, 0), V(40, 30, 0)]),
+            Part.Arc(V(40, 30, 0), corner, V(30, 40, 0)).toShape(),
+            Part.makePolygon([V(30, 40, 0), V(0, 40, 0), V(0, 0, 0)]),
+        ]
+    )
+    block = Part.Face(profile).extrude(V(0, 0, CEILING + 2))
+    angle = math.pi / 4 - 0.1 * WAVY_R / CORNER
+    half = CORNER * math.sin(angle)
+    bend = 0.75 / half
+    start = CORNER * math.cos(angle) - bend * half**2
+    close = (CORNER - start - 0.09 * 12) / 12**2
+
+    def point(i, j):
+        across = -12 + 24 * i / 36
+        z = 4 + 18 * j / 6
+        down = CEILING - z
+        out = start + bend * across**2 + 0.09 * down + close * down**2
+        out += 0.15 * math.sin(2 * math.pi * i / 6)
+        return CORNER_AXIS + OUTWARD * out + ACROSS * across + V(0, 0, z)
+
+    surface = Part.BSplineSurface()
+    surface.interpolate([[point(i, j) for j in range(7)] for i in range(37)])
+    wall = surface.toShape()
+    below = Part.makeBox(200, 200, CEILING - 4, V(-50, -50, 4))
+    return block.cut(wall.extrude(OUTWARD * 40).common(below)), wall
+
+
 class TestFilletLensEnd(unittest.TestCase):
     def setUp(self):
         self.doc = models.newDocument("PartDesignTestFilletLensEnd")
@@ -262,6 +308,56 @@ class TestFilletLensEnd(unittest.TestCase):
         self.assertEqual(len(found), 2)
         return sorted(found)
 
+    def testWavyWallUnderALip(self):
+        """A right round under an overhang whose ceiling has an edge of many spans is not refused
+        for a change of area that only OCCT's default integration sees"""
+        block, wall = wavyScoop()
+
+        def isRim(edge):
+            kinds = [f.Surface for f in block.Faces if any(e.isSame(edge) for e in f.Edges)]
+            return any(isinstance(k, Part.Cylinder) for k in kinds) and any(
+                isinstance(k, Part.BSplineSurface) for k in kinds
+            )
+
+        rim = [e for e in block.Edges if isRim(e)]
+        self.assertEqual(len(rim), 1)
+        result = block.makeFillet(WAVY_R, rim)
+        self.assertTrue(result.isValid())
+        self.assertEqual(len(result.Solids), 1)
+        # (the volume of the round built before the area check came, not an independent value)
+        self.assertAlmostEqual(block.Volume - result.Volume, 1.9739, delta=5e-3)
+        ceilings = [
+            f
+            for f in result.Faces
+            if isinstance(f.Surface, Part.Plane) and abs(f.CenterOfMass.z - CEILING) < 1e-6
+        ]
+        self.assertEqual(len(ceilings), 1, "the round's caps are part of the ceiling")
+        # The round's own faces: every point is a ball's radius from a centre that lies that
+        # radius inside the block's rounded side and off the scoop's wall
+        points = 0
+        for face in result.Faces:
+            if isinstance(face.Surface, (Part.Plane, Part.Cylinder)):
+                continue
+            u0, u1, v0, v1 = face.ParameterRange
+            for i in range(1, 8):
+                for j in range(1, 4):
+                    u, v = u0 + (u1 - u0) * i / 8, v0 + (v1 - v0) * j / 4
+                    point = face.valueAt(u, v)
+                    if not face.isPartOfDomain(u, v):
+                        continue
+                    if wall.distToShape(Part.Vertex(point))[0] < 1e-4:
+                        continue
+                    centre = point - face.normalAt(u, v) * WAVY_R
+                    # (past the corner's end the ball lies on the flat wall)
+                    x, y = centre.x - CORNER_AXIS.x, centre.y - CORNER_AXIS.y
+                    out = math.hypot(x, y) if min(x, y) > 0 else max(x, y)
+                    self.assertAlmostEqual(out, CORNER - WAVY_R, delta=1e-3)
+                    self.assertAlmostEqual(
+                        wall.distToShape(Part.Vertex(centre))[0], WAVY_R, delta=1e-3
+                    )
+                    points += 1
+        self.assertGreater(points, 10)
+
     def testNamesKept(self):
         """The round's faces keep their names across a save and restore and a recompute, on OCCT's
         round (d 2e-6) and on the ball's own (d 5e-5, where OCCT's end vertex grows). (An edit of d
@@ -296,4 +392,3 @@ class TestFilletLensEnd(unittest.TestCase):
             os.remove(path)
             self.doc = App.newDocument("PartDesignTestFilletLensEnd")
             self.body = models.body(self.doc)
-

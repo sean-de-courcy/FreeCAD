@@ -23722,30 +23722,41 @@ TopoDS_Shape constructUnderOverhangWith(
         // ops#1471 F081 lens: the merge must keep the merged faces' area. Where a vertex of the
         // round's end has a grown tolerance (3.8e-3 at an arc's end on the overhang's plane), the
         // merged face's trim does not match its own wire, 7.5e-3 too much area
-        double areaBefore = 0.0;
-        double areaAfter = 0.0;
+        TopTools_IndexedMapOfShape faces;
         TopTools_IndexedMapOfShape merged;
         for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
             const auto& images = unify.History()->Modified(it.Current());
             if (images.IsEmpty()) {
                 continue;
             }
-            GProp_GProps props;
-            BRepGProp::SurfaceProperties(it.Current(), props);
-            areaBefore += props.Mass();
+            faces.Add(it.Current());
             for (const auto& image : images) {
                 merged.Add(image);
             }
         }
-        for (int i = 1; i <= merged.Extent(); ++i) {
-            GProp_GProps props;
-            BRepGProp::SurfaceProperties(merged(i), props);
-            areaAfter += props.Mass();
+        const auto total = [](const TopTools_IndexedMapOfShape& of, bool adaptive) {
+            double area = 0.0;
+            for (int i = 1; i <= of.Extent(); ++i) {
+                area += MassProperties::area(of(i), adaptive);
+            }
+            return area;
+        };
+        double areaBefore = total(faces, false);
+        double areaChange = total(merged, false) - areaBefore;
+        const auto changed = [&](double relative) {
+            return std::abs(areaChange) > relative * areaBefore + 1e-9;
+        };
+        if (changed(1e-6)) {
+            // OCCT's fixed Gauss points misjudge a face bounded by a B-spline of many spans (3e-4
+            // on an overhang along a wavy wall, whose merge was right). The adaptive measure is
+            // good to about 1e-5 (MassProperties.h)
+            areaBefore = total(faces, true);
+            areaChange = total(merged, true) - areaBefore;
         }
-        if (std::abs(areaAfter - areaBefore) > 1e-6 * areaBefore + 1e-9) {
+        if (changed(1e-5)) {
             refuseBoolean(
                 "merging a round's cap into the face over it changed the face's area by "
-                + describe(areaAfter - areaBefore)
+                + describe(areaChange)
             );
         }
         shape = unify.Shape();
