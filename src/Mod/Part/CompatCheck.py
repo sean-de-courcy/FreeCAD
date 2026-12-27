@@ -542,6 +542,11 @@ beforeRecompute = None
 # cached
 OWN_REASONS = ("saved touched", "frozen")
 
+# PropertyComplexGeoData::afterRestore()'s reason (PropertyGeo.cpp: the same text) for a shape this
+# build couldn't read from the file: not the file's own state, so its object is named as not checked,
+# as one that couldn't be read (ops#1527)
+RESTORE_FAILED = "its shape failed to restore"
+
 # The cache's verdict for a file found the same but for some objects it couldn't compare, which
 # the entry's "partial" lists (ops#1449): its next open checks only those, and not even them when
 # they are all left out again (an expression run at the restore, a link stamp still there, a
@@ -1103,6 +1108,7 @@ def restored(checked, migrated):
                 # leaves it out now (ops#1517, ops#1520)
                 left = set(notCompared) | state["barClosure"]
                 unread = {n: why for n, why in unread.items() if n not in left}
+                unread.update({n: w for n, w in notCompared.items() if w == RESTORE_FAILED})
                 if unread:
                     _warnUnread(doc, unread)
                     _warn(  # the GUI's notification shows this line alone
@@ -1368,15 +1374,21 @@ def _finishOne(doc, state):
         limitedClosure |= _withDependants(doc, [objName], notCompared, f"{why}: {LIMIT_REASON}")
     if limitedClosure:
         state["cacheable"] = False
-    # What was read of these is gone, so nothing is known of their result: named as not checked, and
-    # the file is kept at the first save, as for an object that couldn't be read (ops#1527)
-    for objName in changedInPlace:
-        if objName not in notCompared:
-            unread.setdefault(objName, "its saved shape changed while the file was opened")
-    held = stillTouched(doc, notCompared, state.get("invalidBefore", ()))
+    # Nothing is known of the saved result of these: what was read is gone, or the shape could not be
+    # read from the file. Named as not checked, and the file is kept at the first save, as for an
+    # object that couldn't be read (ops#1527)
+    lost = {
+        n: "its saved shape changed while the file was opened"
+        for n in changedInPlace
+        if n not in notCompared
+    }
+    for objName in [n for n, why in notCompared.items() if why == RESTORE_FAILED]:
+        lost[objName] = notCompared.pop(objName)
+    held = stillTouched(doc, set(notCompared) | set(lost), state.get("invalidBefore", ()))
     if held:
         notCompared.update(held)
         state["cacheable"] = False
+    unread.update(lost)
     # An object that couldn't be read costs its own comparison, not the document's; what depends on
     # it has results of its own, which are compared (ops#1520)
     unread = {n: why for n, why in unread.items() if n not in notCompared}
@@ -1430,7 +1442,8 @@ def _finishOne(doc, state):
         else:
             _carriedThrough(state["path"])
             _report(doc.Name, verdict="same", notCompared=notCompared)
-            _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same", doc.Name)
+            but = ", but for the objects not compared" if notCompared else ""
+            _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same{but}", doc.Name)
         # The build that compared every object but the ones left out: none, when another build of
         # this release compared the rest at an earlier open (ops#1520)
         build = _build()

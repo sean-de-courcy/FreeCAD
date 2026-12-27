@@ -1547,7 +1547,7 @@ class CompatCheckTest(unittest.TestCase):
             self.assertIn("Late", cached["partial"])
         # And it says so, and a save keeps the file (ops#1517)
         self.assertEqual(report["verdict"], CompatCheck.SAME_IN_PART)
-        self.assertNotRegex(log, r"(?m): same$")
+        self.assertNotRegex(log, r"(?m): same(, but for the objects not compared)?$")
         self._assertSaveKeepsTheFile(doc, path)
 
     def testTimeLimitStopInALinkedFileIsNotChecked(self):
@@ -1770,24 +1770,38 @@ class CompatCheckTest(unittest.TestCase):
 
     def testDigestLeavesOutWhatDrawingChanges(self):
         """Meshing a shape read from a file, as drawing it does, clears the Checked flag its text
-        holds of each face; the digest stays the same, in C++ and in Python (ops#1527). A line of
-        seven digits that are not all flags is left alone."""
+        holds of each face; the digest stays the same, in C++ and in Python (ops#1527). So for
+        curved, free-form and moved faces. A line of seven digits that are not all flags is left
+        alone."""
         # Arrange
         import Part
 
-        solid = Part.makeBox(10, 6, 4).cut(Part.makeCylinder(1, 4, App.Vector(5, 3, 0)))
-        read = Part.Shape()
-        read.importBrepFromString(solid.exportBrepToString())
-        text = read.exportBrepToString()
-        before = (Part.shapeDigests([read])[0], CompatRecord.shapeDigest(read))
+        box = Part.makeBox(10, 6, 4)
+        cut = box.cut(Part.makeCylinder(1, 4, App.Vector(5, 3, 0)))
+        moved = cut.copy()
+        moved.Placement = App.Placement(App.Vector(1, 2, 3), App.Rotation(App.Vector(1, 1, 0), 30))
+        solids = {
+            "cut": cut,
+            "sphere": Part.makeSphere(3),
+            "fillet": box.makeFillet(1, box.Edges),
+            "free-form": box.toNurbs(),
+            "moved": Part.makeCompound([moved, box]),
+        }
+        for name, solid in solids.items():
+            with self.subTest(name):
+                read = Part.Shape()
+                read.importBrepFromString(solid.exportBrepToString())
+                text = read.exportBrepToString()
+                before = (Part.shapeDigests([read])[0], CompatRecord.shapeDigest(read))
 
-        # Act
-        read.tessellate(0.1)
+                # Act
+                read.tessellate(0.1)
 
-        # Assert
-        self.assertNotEqual(read.exportBrepToString(), text, "the flags did not change")
-        self.assertEqual(before[0], before[1])
-        self.assertEqual((Part.shapeDigests([read])[0], CompatRecord.shapeDigest(read)), before)
+                # Assert
+                self.assertNotEqual(read.exportBrepToString(), text, "no flag changed")
+                self.assertEqual(before[0], before[1])
+                after = (Part.shapeDigests([read])[0], CompatRecord.shapeDigest(read))
+                self.assertEqual(after, before)
         lines = "0111000\n1010100\n0121000\n01110001"
         self.assertEqual(
             CompatRecord._STATE_FLAGS.sub("000", lines), "0001000\n0000100\n0121000\n01110001"
@@ -1813,9 +1827,59 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual(report["verdict"], CompatCheck.SAME_IN_PART, log)
         self.assertEqual(list(report["notCompared"]), ["Fillet"])
         self.assertIn("Fillet not checked: it could not be read (its saved shape changed", log)
-        self.assertNotIn(": same\n", log + "\n")
+        self.assertNotRegex(log, r"(?m): same(, but for the objects not compared)?$")
         entry = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
         self.assertEqual(entry["partial"], ["Fillet"])
+        self.assertTrue(CompatCheck.notCarriedThrough(path))
+        App.closeDocument(doc.Name)
+        with mock.patch.object(CompatCheck, "_measure", changed):
+            doc, log = self._open(path)
+        self.assertIn("Fillet not checked", log)
+        self._assertSaveKeepsTheFile(doc, path)
+
+    def testAShapeChangedDuringTheOpenAndNotRecomputedIsNotSame(self):
+        """An object whose saved shape changed after it was read is named also when the recompute
+        left it touched: what holds it says nothing of the lost result (ops#1527)."""
+        # Arrange
+        path = self._saved()
+        measure = CompatCheck._measure
+
+        def changed(*args):
+            App.ActiveDocument.Fillet.touch()
+            return measure(*args)[0], ["Fillet"]
+
+        # Act
+        with mock.patch.object(CompatCheck, "_measure", changed):
+            doc, log = self._open(path)
+
+        # Assert
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], CompatCheck.SAME_IN_PART, log)
+        self.assertIn("Fillet not checked", log)
+
+    def testAShapeThatFailedToRestoreIsNotSame(self):
+        """A shape this build couldn't read from the file is named as not checked, the verdict is
+        not "same", and the first save keeps the file as it was (ops#1527)."""
+        # Arrange: the box's reason as PropertyComplexGeoData::afterRestore records it
+        path = self._saved()
+        touches = App.getRestoreTouches
+
+        def failed(doc):
+            return {**touches(doc), "Box": "its shape failed to restore"}
+
+        # Act
+        with mock.patch.object(App, "getRestoreTouches", failed):
+            doc, log = self._open(path)
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(report["verdict"], CompatCheck.SAME_IN_PART, log)
+        self.assertIn("Box not checked: it could not be read (its shape failed", log)
+        self.assertIn("Cut", report["notCompared"])
+        self.assertTrue(CompatCheck.notCarriedThrough(path))
+        App.closeDocument(doc.Name)
+        with mock.patch.object(App, "getRestoreTouches", failed):
+            doc, log = self._open(path)
+        self.assertIn("Box not checked", log, "named at the next open too")
         self.assertTrue(CompatCheck.notCarriedThrough(path))
         self._assertSaveKeepsTheFile(doc, path)
 
