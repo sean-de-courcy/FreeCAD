@@ -235,6 +235,9 @@ int SketchObject::delGeometry(int GeoId, DeleteOptions options)
 
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Part::Geometry*>& vals = getInternalGeometry();
     if (GeoId >= int(vals.size())) {
@@ -402,6 +405,9 @@ int SketchObject::delGeometriesExclusiveList(const std::vector<int>& GeoIds, Del
 
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Part::Geometry*>& vals = getInternalGeometry();
     if (sGeoIds.front() < 0 || sGeoIds.back() >= int(vals.size())) {
@@ -1157,6 +1163,9 @@ int SketchObject::exposeInternalGeometryForType<Part::GeomBSplineCurve>(const in
 
 int SketchObject::exposeInternalGeometry(int GeoId)
 {
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
     if (GeoId < 0 || GeoId > getHighestCurveIndex())
         return -1;
 
@@ -1183,6 +1192,9 @@ int SketchObject::exposeInternalGeometry(int GeoId)
 
 int SketchObject::deleteUnusedInternalGeometry(int GeoId, bool delgeoid)
 {
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
     if (GeoId < 0 || GeoId > getHighestCurveIndex())
         return -1;
 

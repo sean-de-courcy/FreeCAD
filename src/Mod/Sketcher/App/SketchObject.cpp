@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <map>
 #include <string_view>
 
 #include <BRep_Tool.hxx>
@@ -1512,7 +1513,8 @@ void SketchObject::onGeometryChanged()
     if (!invalidinput) {
         acceptGeometry();
     }
-    else {
+    else if (!doc || !doc->testStatus(App::Document::Restoring)) {
+        // (an open names the sketches in one line, reportWithheldConstraints(): ops#1525)
         Base::Console().error(
             this->getFullLabel() + " SketchObject::onChanged ",
             QT_TRANSLATE_NOOP("Notifications", "Unmanaged change of Constraint "
@@ -1556,7 +1558,8 @@ void SketchObject::onConstraintsChanged()
             acceptGeometry();
         }
     }
-    else {
+    else if (!doc || !doc->testStatus(App::Document::Restoring)) {
+        // (an open names the sketches in one line, reportWithheldConstraints(): ops#1525)
         Base::Console().error(
             this->getFullLabel() + " SketchObject::onChanged ",
             QT_TRANSLATE_NOOP("Notifications", "Unmanaged change of Constraint "
@@ -1884,6 +1887,11 @@ void SketchObject::onUndoRedoFinished()
 
 void SketchObject::synchroniseGeometryState()
 {
+    if (Constraints.isWithheld()) {
+        // FreeCAD-CH (ops#1525): read as none, they would take the block and the internal
+        // alignment off every geometry
+        return;
+    }
     const std::vector<Part::Geometry*>& vals = getInternalGeometry();
 
     for (size_t i = 0; i < vals.size(); i++) {
@@ -1910,10 +1918,61 @@ void SketchObject::synchroniseGeometryState()
     }
 }
 
+namespace
+{
+
+// FreeCAD-CH (ops#1525): the sketches whose constraints an open withholds, by document: named in
+// one line when its restore ends
+std::map<std::string, std::vector<std::string>> withheldAtOpen;
+
+void warnOfWithheldConstraints(const std::string& document, const std::vector<std::string>& sketches)
+{
+    std::string list;
+    for (const auto& sketch : sketches) {
+        list += (list.empty() ? "" : ", ") + sketch;
+    }
+    Base::Console().userWarning(
+        document,
+        "Constraints on missing geometry in %s: kept, but none of the sketch's constraints apply "
+        "until it is repaired (Validate Sketch)\n",
+        list.c_str()
+    );
+}
+
+void reportWithheldConstraints(const SketchObject* sketch)
+{
+    const auto* doc = sketch->getDocument();
+    const std::string label = sketch->Label.getStrValue();
+    if (!doc->testStatus(App::Document::Restoring) || doc->testStatus(App::Document::Importing)) {
+        warnOfWithheldConstraints(doc->getName(), {label});  // no end of a restore follows
+        return;
+    }
+    static auto started = App::GetApplication().signalStartRestoreDocument.connect(
+        [](const App::Document& restoring) { withheldAtOpen.erase(restoring.getName()); }
+    );
+    static auto finished = App::GetApplication().signalFinishRestoreDocument.connect(
+        [](const App::Document& restored) {
+            auto it = withheldAtOpen.find(restored.getName());
+            if (it != withheldAtOpen.end()) {
+                warnOfWithheldConstraints(it->first, it->second);
+                withheldAtOpen.erase(it);
+            }
+        }
+    );
+    (void)started;
+    (void)finished;
+    withheldAtOpen[doc->getName()].push_back(label);
+}
+
+}  // namespace
+
 void SketchObject::onDocumentRestored()
 {
     try {
         onSketchRestore();
+        if (Constraints.isWithheld()) {
+            reportWithheldConstraints(this);
+        }
         geoLastId = std::max<long>(geoLastId, _GeoLastId.getValue());
         // FreeCAD-CH (ops#1455 option B): the links whose saved lineage still holds
         armExternalLineage();
@@ -2126,12 +2185,49 @@ void SketchObject::migrateConstraintOrientations()
     // Migrate point-line and circle-line distance and tangency from unsigned to signed. Documents
     // written before signed constraints existed carry no orientation at all, so the side each
     // constraint was solved on has to be read back out of the geometry stored in the file.
+    if (Constraints.isWithheld()) {
+        // FreeCAD-CH (ops#1525): they read as none, and writing that back deleted them all at an
+        // open. They stay as saved, until the sketch is repaired
+        return;
+    }
     auto constraints = Constraints.getValues();
     for (auto& constr : constraints) {
         setOrientation(constr, false);
     }
 
     Constraints.setValues(std::move(constraints));
+}
+
+bool SketchObject::refusesEditOfConstraints()
+{
+    if (!Constraints.isWithheld()) {
+        return false;
+    }
+    Constraints.checkConstraintIndices(getHighestCurveIndex(), -getExternalGeometryCount());
+    if (!Constraints.isWithheld()) {
+        // geometry added since has the index that was missing: all of them apply again, and the
+        // one that named it now sits on that geometry
+        Base::StateLocker lock(managedoperation, true);
+        prepareReleasedConstraints();
+        Base::Console().warning(
+            this->getFullLabel(),
+            QT_TRANSLATE_NOOP("Notifications", "The sketch's constraints apply again: the geometry "
+                              "that one of them was missing is there now. Check that constraint.")
+                "\n");
+        return false;
+    }
+    Base::Console().error(
+        this->getFullLabel(),
+        QT_TRANSLATE_NOOP("Notifications", "The sketch is not changed: a constraint is on geometry "
+                          "that is missing. Repair the sketch with Validate Sketch first.") "\n");
+    return true;
+}
+
+void SketchObject::prepareReleasedConstraints()
+{
+    migrateConstraintOrientations();
+    synchroniseGeometryState();
+    solverNeedsUpdate = true;
 }
 
 void SketchObject::migrateSketch()
@@ -2200,6 +2296,10 @@ void SketchObject::migrateSketch()
 
             g->deleteExtension(Part::GeometryMigrationExtension::getClassTypeId());
         }
+    }
+
+    if (Constraints.isWithheld()) {
+        return;  // FreeCAD-CH (ops#1525): below, the list read is written back
     }
 
     /* parabola axis as internal geometry */

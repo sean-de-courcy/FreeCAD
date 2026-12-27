@@ -1331,6 +1331,14 @@ protected:
     /// Must be called once the external geometry of the sketch is available.
     void migrateConstraintOrientations();
 
+    /// FreeCAD-CH (ops#1525): true, with a message, when the constraints are withheld (one of them
+    /// names geometry the sketch doesn't have, so they all read as none). An edit that writes the
+    /// list back must stop then, before it changes anything. The flag can be stale: checked again
+    bool refusesEditOfConstraints();
+
+    /// FreeCAD-CH (ops#1525): what an open left out for constraints that were withheld then
+    void prepareReleasedConstraints();
+
     static void appendConstraintsMsg(
         const std::vector<int>& vector,
         const std::string& singularmsg,

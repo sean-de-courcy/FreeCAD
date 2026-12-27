@@ -189,6 +189,9 @@ int SketchObject::addCircularPattern(
     double angle
 )
 {
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        throw Base::ValueError("Pattern: a constraint of the sketch is on geometry that is missing");
+    }
     checkSeeds(*this, seeds);
     if (count < 1) {
         throw Base::ValueError("Pattern: the count must be at least 1");
@@ -244,6 +247,9 @@ int SketchObject::addLinearPattern(
     const Base::Vector3d& direction2
 )
 {
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        throw Base::ValueError("Pattern: a constraint of the sketch is on geometry that is missing");
+    }
     checkSeeds(*this, seeds);
     if (count1 < 1 || count2 < 1) {
         throw Base::ValueError("Pattern: the counts must be at least 1");

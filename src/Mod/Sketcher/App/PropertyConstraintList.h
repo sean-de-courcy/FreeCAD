@@ -140,6 +140,13 @@ public:
         return invalidGeometry;
     }
 
+    /// FreeCAD-CH (ops#1525): true while getValues() reads as empty though there are constraints.
+    /// What was read then must not be written back: it would delete them all
+    bool isWithheld() const
+    {
+        return (invalidGeometry || invalidIndices) && !_lValueList.empty();
+    }
+
 
     const Constraint* getConstraint(const App::ObjectIdentifier& path) const;
     void setPathValue(const App::ObjectIdentifier& path, const boost::any& value) override;
