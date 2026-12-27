@@ -106,6 +106,9 @@ public:
     int execInPlace(bool hasNext = false, bool hasPrevious = false);
     /// Whether the dialog's OK commits the transaction (the default) or leaves it to the caller.
     void setCommitOnAccept(bool commit);
+    /// FreeCAD-CH (ops#1455): the value asked for is the first of a dimension just placed
+    /// (SketchObject::FirstDatumScope); by default it is an edit.
+    void setFirstDatum(bool first);
     bool isSuccess();
 
 protected:
@@ -119,6 +122,7 @@ private:
     std::unique_ptr<Ui_InsertDatum> ui_ins_datum;
     int transactionID;
     bool commitOnAccept {true};
+    bool firstDatum {false};
 
     /// The value field: the dialog's or the popup's.
     Gui::PrefQuantitySpinBox* valueEdit {nullptr};

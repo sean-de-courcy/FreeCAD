@@ -1284,6 +1284,12 @@ PyObject* SketchObjectPy::getDatum(PyObject* args) const
     return new Base::QuantityPy(new Base::Quantity(datum));
 }
 
+PyObject* SketchObjectPy::setDatumAsUser(PyObject* args)
+{
+    const SketchObject::FirstDatumScope userAct(*getSketchObjectPtr());
+    return setDatum(args);
+}
+
 PyObject* SketchObjectPy::setDriving(PyObject* args)
 {
     PyObject* driving;

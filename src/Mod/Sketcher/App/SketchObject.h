@@ -291,6 +291,32 @@ public:
     private:
         SketchObject* sketch;
     };
+    /** FreeCAD-CH (ops#1455): the user gives a dimension just placed its first value. While it is
+     * open, the solve of the next setDatum() takes that dimension as one just added, as in a
+     * NewcomerScope. A later edit of the value opens none (\a first false) and solves as before.
+     */
+    class FirstDatumScope
+    {
+    public:
+        explicit FirstDatumScope(SketchObject& sketchObject, bool first = true)
+            : sketch(sketchObject)
+            , outer(sketchObject.firstDatum)
+        {
+            sketch.firstDatum = first;
+        }
+        ~FirstDatumScope()
+        {
+            sketch.firstDatum = outer;
+        }
+        FirstDatumScope(const FirstDatumScope&) = delete;
+        FirstDatumScope(FirstDatumScope&&) = delete;
+        FirstDatumScope& operator=(const FirstDatumScope&) = delete;
+        FirstDatumScope& operator=(FirstDatumScope&&) = delete;
+
+    private:
+        SketchObject& sketch;
+        bool outer;
+    };
     /// delete constraint
     int delConstraint(int ConstrId, DeleteOptions options = DeleteOption::UpdateGeometry);
     /** deletes a group of constraints at once, if norecomputes is active, the default behaviour is
@@ -1613,6 +1639,7 @@ private:
     int newcomerScopes {0};    // how many are open, one in another
     int newcomerAdds {0};      // the constraints added since the outer one opened
     int pendingNewcomer {-1};  // the constraint the next solve() takes as the user's, or -1
+    bool firstDatum {false};   // FirstDatumScope: the next setDatum() is the user's first value
 
     std::vector<int> lastConflicting;
     std::vector<int> lastRedundant;
