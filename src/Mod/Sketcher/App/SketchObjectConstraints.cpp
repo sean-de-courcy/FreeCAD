@@ -1969,7 +1969,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                      solvedSketch.setUpSketch(getCompleteGeometry(),
                                               Constraints.getValues(),
                                               getExternalGeometryCount());
-                     lastSolverStatus = solveLadder();
+                     lastSolverStatus = solveLadder(Constraints.getValues());
                      if (lastSolverStatus != 0) {
                          lastSolverStatus = solvedSketch.solve();
                      }
