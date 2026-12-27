@@ -22,6 +22,7 @@
 #include <App/NameTable.h>
 #include <Base/Exception.h>
 #include <Mod/Part/App/FilletFallback.h>
+#include <Mod/Part/App/StepTimes.h>
 #include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/MassProperties.h>
 #include <Mod/Part/App/TopoShape.h>
@@ -6167,6 +6168,82 @@ TEST_F(FilletFallbackTest, contractVerdictOnABoxEdge)
     TopoShape chamfered;
     chamfered.makeElementChamfer(base, edges, Part::ChamferType::equalDistance, 2, 2);
     EXPECT_EQ(FF::contractUnmet(result.getShape()), "");
+}
+
+// The hang of ops#1471: where the caller has checked the whole result, contractMeasure() doesn't check
+// it again. Without that an invalid solid away from the round, whose faces the narrowed check skips
+// (the base has them too), is told as a disagreement.
+TEST_F(FilletFallbackTest, contractMeasureWholeChecked)
+{
+    TopoShape base(box(30, 20, 10), 1L);
+    std::vector<TopoShape> edges {edgeBetween(base, {0, 0, 10}, {30, 0, 10})};
+    TopoShape result;
+    result.makeElementFillet(base, edges, 2, 2);
+    ASSERT_FALSE(result.isNull());
+    const std::vector<TopoDS_Shape> contour {edges.front().getShape()};
+    BRep_Builder builder;
+    const auto validity = [&](const TopoDS_Shape& other, bool wholeChecked) {
+        const auto with = [&](const TopoDS_Shape& solid) {
+            TopoDS_Compound both;
+            builder.MakeCompound(both);
+            builder.Add(both, solid);
+            builder.Add(both, other);
+            return both;
+        };
+        const std::string line = FF::contractMeasure(
+            with(result.getShape()),
+            with(base.getShape()),
+            contour,
+            true,
+            2,
+            2,
+            -1,
+            {},
+            wholeChecked
+        );
+        return line.substr(0, line.find('\t', line.find('\t', line.find('\t') + 1) + 1));
+    };
+    const TopoDS_Shape good = BRepPrimAPI_MakeBox(gp_Pnt(100, 0, 0), 5, 5, 5).Shape();
+    EXPECT_EQ(validity(good, false), "valid\tvalid\tagree");
+    EXPECT_EQ(validity(good, true), "valid\tvalid\tagree");
+    // A corner moved off its edges' ends
+    const TopoDS_Shape bad = BRepPrimAPI_MakeBox(gp_Pnt(200, 0, 0), 5, 5, 5).Shape();
+    const TopoDS_Vertex corner = TopoDS::Vertex(TopExp_Explorer(bad, TopAbs_VERTEX).Current());
+    const gp_Pnt at = BRep_Tool::Pnt(corner);
+    builder.UpdateVertex(corner, gp_Pnt(at.X(), at.Y(), at.Z() + 0.5), 1e-7);
+    EXPECT_EQ(validity(bad, false), "valid\tinvalid\tDISAGREE");
+    EXPECT_EQ(validity(bad, true), "valid\tvalid\tagree");
+}
+
+// The verdict reuses the caller's check only for the very shape it is given: where it measures the
+// solids alone (a loose edge beside them left out), that is another shape, and it is checked.
+TEST_F(FilletFallbackTest, contractUnmetChecksWhatItWasNotGiven)
+{
+    TopoShape base(box(30, 20, 10), 1L);
+    std::vector<TopoShape> edges {edgeBetween(base, {0, 0, 10}, {30, 0, 10})};
+    const auto calls = [] {
+        long reused = 0;
+        long checked = 0;
+        for (const auto& step : Part::KernelBudget::stepTimes(true)) {
+            reused += step.name == "contract.wholeReused" ? step.calls : 0;
+            checked += step.name == "contract.wholeCheck" ? step.calls : 0;
+        }
+        return std::pair {reused, checked};
+    };
+    TopoShape result;
+    result.makeElementFillet(base, edges, 2, 2);
+    calls();
+    EXPECT_EQ(FF::contractUnmet(result.getShape()), "");
+    EXPECT_EQ(calls(), (std::pair {1L, 0L}));
+    result.makeElementFillet(base, edges, 2, 2);
+    BRep_Builder builder;
+    TopoDS_Compound withEdge;
+    builder.MakeCompound(withEdge);
+    builder.Add(withEdge, result.getShape());
+    builder.Add(withEdge, BRepBuilderAPI_MakeEdge(gp_Pnt(100, 0, 0), gp_Pnt(110, 0, 0)).Edge());
+    calls();
+    EXPECT_EQ(FF::contractUnmet(withEdge), "");
+    EXPECT_EQ(calls(), (std::pair {0L, 1L}));
 }
 
 // The verdict's rules on lines as contractMeasure() writes them (fields in its order)
