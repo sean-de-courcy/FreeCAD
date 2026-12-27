@@ -6754,6 +6754,89 @@ class KinkedContourTest(unittest.TestCase):
                 expected = sides * 2.0 * 0.02 - sides * math.tan(math.pi / sides) * 0.008 / 3
                 self.assertAlmostEqual(shape.Volume - chamfered.Volume, expected, delta=1e-6)
 
+    @staticmethod
+    def flushWall(bend):
+        """A plate 40 x 30 x 4 with a wall 10 high on it, whose round end (R 2) stands flush on the
+        plate's end x = 20 and whose +y side turns by bend degrees at x = 14 (> 0: the wall is convex
+        there). The shape, and its foot's edges on that side: the +y arc, which meets the plate's
+        border tangentially at (20, 2), and the lines"""
+        V = FreeCAD.Vector
+        low = 4 - 4 * math.tan(math.radians(bend))
+        arc = Part.Arc(V(18, 0), V(20, 2), V(18, 4)).toShape()
+        corner = Part.Arc(V(18, 0), V(18 + math.sqrt(2), 2 - math.sqrt(2)), V(20, 2)).toShape()
+        plate = Part.Wire(
+            [corner] + Part.makePolygon([V(20, 2), V(20, 30), V(-20, 30), V(-20, 0), V(18, 0)]).Edges
+        )
+        side = [V(18, 4), V(14, 4), V(10, low)] if bend else [V(18, 4), V(10, 4)]
+        wall = Part.Wire([arc] + Part.makePolygon(side + [V(10, 0), V(18, 0)]).Edges)
+        shape = Part.Face(plate).extrude(V(0, 0, 4)).fuse(Part.Face(wall).extrude(V(0, 0, 14)))
+        shape = shape.removeSplitter()
+        foot = [
+            e
+            for e in shape.Edges
+            if all(abs(v.Z - 4) < 1e-6 for v in e.Vertexes)
+            and 10.1 < e.CenterOfMass.x < 19.9
+            and 3 < e.CenterOfMass.y < 5
+        ]
+        return shape, foot
+
+    @staticmethod
+    def flushAdded(bend, r):
+        """What a round r of flushWall()'s foot adds: the section (r x r less the quarter disc)
+        turned about the arc's axis and cut at the plate's end x = 20, and carried along the lines,
+        mitred at the bend and cut at the wall's end x = 10"""
+        area, moment = r * r * (1 - math.pi / 4), r**3 * (5 / 6 - math.pi / 4)
+        turned = graded_integral(
+            lambda d: (r - math.sqrt(max(0.0, d * (2 * r - d)))) * (2 + d) * math.asin(2 / (2 + d)),
+            0.0,
+            r,
+            at_b=False,
+        )
+        b = math.radians(bend)
+        return turned + 4 * area * (1 + 1 / math.cos(b)) + moment * (2 * math.tan(b / 2) - math.tan(b))
+
+    def testAFootFlushOnTheBorderBuildsOverASlightCorner(self):
+        # ops#1471: without the bend the round builds (with the wider scope, where OCCT fails); with
+        # it the kink's route asked the plain request alone and refused "an end face parallel to the
+        # edge"
+        for bend in (0.0, 2.0, -2.0, 5.0, 0.8):
+            with self.subTest(bend=bend):
+                shape, foot = self.flushWall(bend)
+                self.assertTrue(shape.isValid())
+                self.assertEqual(len(foot), 3 if bend else 2)
+                result = shape.makeFillet(0.5, foot)
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Solids), 1)
+                self.assertAlmostEqual(
+                    result.Volume - shape.Volume, self.flushAdded(bend, 0.5), delta=1e-5
+                )
+
+    def testAnArcEndingAtTheCornerIsStillRefused(self):
+        # ops#1471: the arc and its tangent line on the other side picked, the line past the slight
+        # corner not: the wider scope would run the round on to that line's wall, an end not known
+        # from Onshape
+        V = FreeCAD.Vector
+        for turn in (2.0, -2.0, 5.0):
+            with self.subTest(turn=turn):
+                low = 4 - 8 * math.tan(math.radians(turn))
+                arc = Part.Arc(V(18, 0), V(20, 2), V(18, 4)).toShape()
+                rest = Part.makePolygon([V(18, 4), V(10, low), V(10, 0), V(18, 0)]).Edges
+                wall = Part.Face(Part.Wire([arc] + rest)).extrude(V(0, 0, 14))
+                shape = Part.makeBox(60, 60, 4, V(-20, -30, 0)).fuse(wall).removeSplitter()
+                foot = [
+                    e
+                    for e in shape.Edges
+                    if isinstance(e.Curve, Part.Circle) and abs(e.CenterOfMass.z - 4) < 1e-6
+                ]
+                self.assertEqual(len(foot), 1)
+                with self.assertRaisesRegex(Exception, "slight corner.*does not contain its axis"):
+                    shape.makeFillet(0.5, foot)
+                shape, foot = self.flushWall(turn)
+                foot = [e for e in foot if e.CenterOfMass.x > 14.5]
+                self.assertEqual(len(foot), 2)
+                with self.assertRaisesRegex(Exception, "slight corner.*parallel to the edge$"):
+                    shape.makeFillet(0.5, foot)
+
     def testTwoRadiiOverTheCornerAreRefused(self):
         # Part::Fillet with a radius per edge runs OCCT's maker alone: it fails, never the tooth
         shape, top = bent_block(5.0)

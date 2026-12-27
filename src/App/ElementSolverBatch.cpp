@@ -1164,6 +1164,222 @@ std::vector<Data::SolveInput::Element> poolOf(GeoFeature* geo,
     return pool;
 }
 
+std::string resolutionName(const std::vector<std::string>& names);
+
+// An element of the target with its second names (Data::ElementMap::addAlias(), ops#1506), plain
+struct AliasedElement
+{
+    std::string index;
+    /// The names of sources it is the one image of, and those with a piece's section
+    std::vector<std::string> whole;
+    std::vector<std::string> pieces;
+};
+
+// The target's elements of one type with a second name, none for a sketch's `Internal*` types. A name
+// an element holds is no other's second name.
+std::vector<AliasedElement> aliasesOf(GeoFeature* geo, const std::string& type)
+{
+    std::vector<AliasedElement> result;
+    const PropertyComplexGeoData* prop = geo->getPropertyOfGeometry();
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    if (!data || type.rfind(InternalPrefix, 0) == 0) {
+        return result;
+    }
+    for (const Data::IndexedName& element : data->getAliasedElements()) {
+        if (type != element.getType()) {
+            continue;
+        }
+        AliasedElement item;
+        item.index = element.toString();
+        for (const Data::MappedName& alias : data->getElementAliases(element)) {
+            if (data->getIndexedName(alias)) {
+                continue;
+            }
+            std::string plain = plainName(alias.toString());
+            (isPieceAlias(plain) ? item.pieces : item.whole).push_back(std::move(plain));
+        }
+        if (!item.whole.empty() || !item.pieces.empty()) {
+            result.push_back(std::move(item));
+        }
+    }
+    return result;
+}
+
+/** The lookup by the source's name (ops#1506, `notes/orphan-alias-1506.md` A4), after \a outcomes, the
+ * solver's of \a input: a missing reference that broke or was guessed is solved once more by the
+ * name of the source element its own came from: the name it holds, or its record's second name
+ * (ElementFingerprint::source).
+ *
+ * - One element with that name (OCCT's history is back) or that second name (the history went) is an
+ *   exact entry's element: the solver's place check (ops#105) judges it.
+ * - Otherwise, elements whose second names are pieces of it are a tracked split's pieces: the entry
+ *   is solved with the source's name for its old one, those second names among the pool's names, and
+ *   takes no element but such pieces. For the record's second name, names that are pieces of it count
+ *   too: OCCT's history is back, on a split face.
+ *
+ * What the first solve resolved keeps its element, so no other reference takes it.
+ *
+ * An outcome is replaced only by one that finds an element with evidence (no guess): whatever the
+ * saved name gives with evidence stands, and what breaks or is guessed without a hit here does so as
+ * before. The names written are the elements' own.
+ */
+void solveBySource(
+    const Data::SolveInput& input,
+    std::vector<Data::SolveOutcome>& outcomes,
+    const std::function<const std::vector<AliasedElement>&(const std::string&)>& aliases
+)
+{
+    const auto guessed = [](const Data::SolveOutcome& outcome) {
+        return outcome.status == Data::SolveStatus::Guessed
+            || (outcome.status == Data::SolveStatus::Resolved && (outcome.tier == 2 || outcome.tier == 3));
+    };
+    std::optional<Data::SolveInput> second;
+    std::vector<std::size_t> changed;
+    std::set<std::string> widened;
+    std::map<std::size_t, std::set<std::string>> allowed;  // by entry: the pieces it may be
+    for (std::size_t i = 0; i < outcomes.size() && i < input.entries.size(); ++i) {
+        const auto& entry = input.entries[i];
+        if (entry.exact || !(outcomes[i].status == Data::SolveStatus::Broken || guessed(outcomes[i]))) {
+            continue;
+        }
+        const auto pool = input.pool.find(entry.type);
+        if (pool == input.pool.end()) {
+            continue;
+        }
+        const auto holds = [](const std::vector<std::string>& names, const std::string& name) {
+            return std::find(names.begin(), names.end(), name) != names.end();
+        };
+        for (const std::string& source : {entry.oldName, entry.fingerprint.source}) {
+            if (source.empty()) {
+                continue;
+            }
+            std::set<std::string> hits;
+            for (const auto& element : pool->second) {
+                if (holds(element.names, source)) {
+                    hits.insert(element.index);
+                }
+            }
+            std::set<std::string> pieces;
+            const auto addPiece = [&](const std::string& index, const std::vector<std::string>& names) {
+                if (std::any_of(names.begin(), names.end(), [&](const std::string& name) {
+                        return Data::NameAncestry::isPieceOf(name, source);
+                    })) {
+                    pieces.insert(index);
+                }
+            };
+            for (const AliasedElement& element : aliases(entry.type)) {
+                if (holds(element.whole, source)) {
+                    hits.insert(element.index);
+                }
+                addPiece(element.index, element.pieces);
+            }
+            // The saved name's own pieces the first solve has seen
+            if (hits.empty() && source != entry.oldName) {
+                for (const auto& element : pool->second) {
+                    addPiece(element.index, element.names);
+                }
+            }
+            for (const std::string& index : entry.excluded) {
+                hits.erase(index);
+                pieces.erase(index);
+            }
+            if (hits.size() > 1 || (hits.empty() && pieces.empty())) {
+                continue;
+            }
+            if (!second) {
+                second = input;
+                for (std::size_t k = 0; k < outcomes.size() && k < second->entries.size(); ++k) {
+                    auto& other = second->entries[k];
+                    if (!other.exact && outcomes[k].status == Data::SolveStatus::Resolved
+                        && !guessed(outcomes[k]) && outcomes[k].elements.empty()) {
+                        other.exact = true;
+                        other.exactElement = outcomes[k].element;
+                        other.exactName = outcomes[k].name;
+                    }
+                }
+            }
+            auto& again = second->entries[i];
+            again.nameMatches.clear();
+            if (!hits.empty()) {
+                again.exact = true;
+                again.exactElement = *hits.begin();
+                again.exactName = source;
+                again.oldName.clear();
+                again.storedIndex.clear();
+            }
+            else {
+                again.oldName = source;
+                allowed[i] = pieces;
+                if (widened.insert(entry.type).second) {
+                    for (const AliasedElement& element : aliases(entry.type)) {
+                        for (auto& target : second->pool[entry.type]) {
+                            if (target.index == element.index) {
+                                target.names.insert(
+                                    target.names.end(),
+                                    element.pieces.begin(),
+                                    element.pieces.end()
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            changed.push_back(i);
+            break;
+        }
+    }
+    if (!second) {
+        return;
+    }
+    const auto solved = Data::solveOwner(*second);
+    for (std::size_t i : changed) {
+        Data::SolveOutcome outcome = solved[i];
+        const auto& pool = input.pool.at(input.entries[i].type);
+        // The element's own name, never the second one it was found by
+        const auto ownName = [&pool](const std::string& index) {
+            for (const auto& element : pool) {
+                if (element.index == index) {
+                    return resolutionName(element.names);
+                }
+            }
+            return std::string();
+        };
+        if (outcome.status == Data::SolveStatus::Exact) {
+            outcome.status = Data::SolveStatus::Resolved;
+            outcome.element = second->entries[i].exactElement;
+            outcome.tier = 1;
+        }
+        else if (outcome.status != Data::SolveStatus::Resolved || outcome.collapsed || guessed(outcome)) {
+            continue;
+        }
+        if (const auto it = allowed.find(i); it != allowed.end()) {
+            const auto isPiece = [&](const std::string& index) { return it->second.count(index) > 0; };
+            if (!isPiece(outcome.element)
+                || !std::all_of(outcome.elements.begin(), outcome.elements.end(), isPiece)) {
+                continue;
+            }
+        }
+        outcome.name = ownName(outcome.element);
+        for (std::size_t p = 0; p < outcome.elements.size(); ++p) {
+            outcome.names[p] = ownName(outcome.elements[p]);
+        }
+        for (std::size_t p = 0; p < outcome.candidates.size() && p < outcome.candidateNames.size(); ++p) {
+            outcome.candidateNames[p] = ownName(outcome.candidates[p]);
+        }
+        if (outcome.name.empty()) {
+            continue;
+        }
+        // An expansion's `from` finds the whole element again: the name it held
+        if (!outcome.elements.empty() && input.entries[i].from.empty()) {
+            outcome.from = second->entries[i].oldName;
+        }
+        outcome.evidence = outcome.evidence.empty()
+            ? std::string("by its source element's name")
+            : "by its source element's name: " + outcome.evidence;
+        outcomes[i] = std::move(outcome);
+    }
+}
+
 ParameterGrp::handle solverParameters()
 {
     return App::GetApplication().GetParameterGroupByPath(
@@ -2124,6 +2340,14 @@ bool solveElementReferences(DocumentObject* feature,
         if (it == pools.end()) {
             SolverSiteTimer poolTimer(SolverSite::Pool);
             it = pools.emplace(type, poolOf(geo, type, mapForms)).first;
+        }
+        return it->second;
+    };
+    std::map<std::string, std::vector<AliasedElement>> aliasPools;  // by type (ops#1506)
+    auto aliases = [&](const std::string& type) -> const std::vector<AliasedElement>& {
+        auto it = aliasPools.find(type);
+        if (it == aliasPools.end()) {
+            it = aliasPools.emplace(type, aliasesOf(geo, type)).first;
         }
         return it->second;
     };
@@ -3737,6 +3961,7 @@ bool solveElementReferences(DocumentObject* feature,
 
         std::optional<SolverSiteTimer> ownerTimer(std::in_place, SolverSite::SolveOwner);
         auto outcomes = Data::solveOwner(input);
+        solveBySource(input, outcomes, aliases);
         ownerTimer.reset();
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& entry = *entries[i];
@@ -4635,6 +4860,53 @@ std::set<std::uint64_t> faceNameDigests(const GeoFeature* geo)
         }
     }
     return digests;
+}
+
+bool isPieceAlias(const std::string& alias)
+{
+    if (alias.find(Data::MAPPER_FLAG_ORPHAN_PIECE) == std::string::npos) {
+        return false;
+    }
+    const Data::DecodedMappedName& sections = Data::MappedName(alias).getDecodedMappedName();
+    return std::any_of(sections.begin(), sections.end(), [](const Data::DecodedMappedSection& section) {
+        return section.hasMapperFlag(Data::MAPPER_FLAG_ORPHAN_PIECE);
+    });
+}
+
+std::string elementSourceName(const GeoFeature* geo, const char* element)
+{
+    const PropertyComplexGeoData* prop = geo ? geo->getPropertyOfGeometry() : nullptr;
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    if (!data || !element || !element[0]) {
+        return {};
+    }
+    const Data::IndexedName indexed(element);
+    if (!indexed) {
+        return {};
+    }
+    const std::vector<Data::MappedName> second = data->getElementAliases(indexed);
+    if (second.empty()) {
+        return {};
+    }
+    // Two elements with one second name (two copies of a shape in a compound): it says neither
+    std::vector<Data::MappedName> others;
+    for (const Data::IndexedName& other : data->getAliasedElements()) {
+        if (other != indexed) {
+            const auto names = data->getElementAliases(other);
+            others.insert(others.end(), names.begin(), names.end());
+        }
+    }
+    std::string least;
+    for (const Data::MappedName& alias : second) {
+        const std::string plain = plainName(alias.toString());
+        if ((!least.empty() && plain >= least) || plain.size() > Data::ElementFingerprint::MaxSource
+            || isPieceAlias(plain) || data->getIndexedName(alias)
+            || std::find(others.begin(), others.end(), alias) != others.end()) {
+            continue;
+        }
+        least = plain;
+    }
+    return least;
 }
 
 int elementCodeSiblings(const GeoFeature* geo, const char* element)

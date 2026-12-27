@@ -459,6 +459,29 @@ RESULT_CHANGES = [
     },
     {
         "release": 20,
+        "issue": "ops#1506",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Groove",
+            "PartDesign::Line",
+            "PartDesign::Pad",
+            "PartDesign::Plane",
+            "PartDesign::Pocket",
+            "PartDesign::Point",
+            "PartDesign::Revolution",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("OrphanSourceName",),
+        "text": "a reference to a face, or to an edge of it, that a cut or join gave a new name "
+        "although it is still the source's face (or a piece of it) finds it by the source's "
+        "name, where it broke or was guessed; saved names stay as they are (fork PR ?)",
+    },
+    {
+        "release": 20,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
         "text": "two lines drawn at exactly the wrong right angle for their Parallel or Perpendicular "
@@ -492,6 +515,15 @@ RESULT_CHANGES = [
         "text": "a fillet on an arc whose circle bulges past a wall by a hair, as an edited "
         "clearance makes, ends on the overhang beside that wall, as Onshape's, where it "
         "failed or, in Part, ended on the wall (fork PR 808)",
+    },
+    {
+        "release": 20,
+        "issue": "ops#1471",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("FilletFlushEndOverSlightCorner",),
+        "text": "a fillet at a wall's foot that ends flush on the border of the floor also builds "
+        "where the picked edges bend slightly (under 5.7 degrees), where it was refused "
+        "(\"an end face parallel to the edge\") (fork PR ?)",
     },
     {
         "release": 20,
