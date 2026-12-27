@@ -546,7 +546,7 @@ RESULT_CHANGES = [
         "records": ("PieceBorderMoved",),
         "text": "a sketch's reference to one piece of an edge that a cut left in pieces keeps the "
         "piece, with a warning, when the border to the next piece moves into it, where it broke "
-        "(fork PR 830)",
+        "(fork PR 847)",
     },
 ]
 

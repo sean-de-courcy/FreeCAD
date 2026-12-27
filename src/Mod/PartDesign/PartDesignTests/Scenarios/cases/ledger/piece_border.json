@@ -1,0 +1,8 @@
+{
+"entries": {
+"PieceBorderMovedBack|piece|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "GUESSED", "expected": "guessed", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"PieceBorderMovedInNoGap|piece|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "GUESSED", "expected": "guessed", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"PieceBorderMovedIn|piece|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "GUESSED", "expected": "guessed", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"PieceBorderPastTheCentre|piece|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "BROKEN", "expected": "broken", "found_by": "port", "issue": "ops#1455", "tier": "F"}
+}
+}
