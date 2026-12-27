@@ -57,6 +57,11 @@ PyObject* ViewProviderDocumentObjectPy::update(PyObject* args)
 Py::Object ViewProviderDocumentObjectPy::getObject() const
 {
     App::DocumentObject* obj = getViewProviderDocumentObjectPtr()->getObject();
+    if (!obj) {
+        // FreeCAD-CH (ops#1529): not attached yet, as while a document opens and a Gui
+        // observer reads it in slotChangedObject
+        return Py::None();
+    }
     return Py::Object(obj->getPyObject(), true);  // do not inc'ref twice
 }
 
