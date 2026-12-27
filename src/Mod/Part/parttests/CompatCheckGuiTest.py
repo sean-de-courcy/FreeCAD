@@ -284,6 +284,9 @@ class CompatCheckGuiTest(unittest.TestCase):
         # Arrange
         path = self._saved()
         self._standIn()
+        listed = mock.patch.object(CompatCheck, "RESULT_CHANGES", [])  # a listed fillet change explains it
+        listed.start()
+        self.addCleanup(listed.stop)
         doc = App.openDocument(path)  # App's open: the check runs, no GUI hook
         report = CompatCheck.reports[doc.Name]
         self.assertEqual(report["verdict"], "differ")
