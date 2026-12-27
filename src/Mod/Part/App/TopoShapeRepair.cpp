@@ -1915,12 +1915,35 @@ bool runBoolean(Boolean& boolean, const TopoDS_Shape& object, const TopoDS_Shape
     return boolean.IsDone() && !boolean.HasErrors();
 }
 
+// The adaptive volume of a cut's pieces, or nothing where one of them is more than \a most: the
+// Boolean failed silently (or the cut takes that much)
+std::optional<double> volumeOfPieces(const TopoDS_Shape& pieces, double most)
+{
+    double sum = 0.0;
+    for (TopExp_Explorer it(pieces, TopAbs_SOLID); it.More(); it.Next()) {
+        const double piece = std::abs(MassProperties::volume(it.Current(), true));
+        if (piece > most) {
+            return std::nullopt;
+        }
+        sum += piece;
+    }
+    return sum;
+}
+
 // Where the cut of a result by its base handed back a piece of more than half of the result (a
 // Boolean that failed silently, or a fill that large), whether the volumes show that the result
 // adds nothing: V(result - base) = V(result) - V(base) + V(base - result). False where the cut is
 // plausible, where the volumes can't be measured, and where they show material added: the pieces
 // of the cut are then judged as they are.
-bool addsNothingByVolumes(const TopoDS_Shape& added, const TopoDS_Shape& object, const TopoDS_Shape& tool)
+// The cut the other way can fail as the first did, and hand back most of the base (ops#1471,
+// F045): both are then made again with a fuzzy value. Where the volumes of all their pieces agree,
+// \a again is that cut of the result by the base, whose pieces are to be judged instead
+bool addsNothingByVolumes(
+    const TopoDS_Shape& added,
+    const TopoDS_Shape& object,
+    const TopoDS_Shape& tool,
+    std::unique_ptr<BRepAlgoAPI_Cut>& again
+)
 {
     // By the face counts first, which cost nothing: a cut that handed back the result holds its
     // faces, and what a dress-up really adds has a few. The volumes are integrated adaptively
@@ -1937,29 +1960,37 @@ bool addsNothingByVolumes(const TopoDS_Shape& added, const TopoDS_Shape& object,
         return false;
     }
     const double whole = std::abs(MassProperties::volume(object, true));
-    bool failed = false;
-    for (TopExp_Explorer it(added, TopAbs_SOLID); it.More() && !failed; it.Next()) {
-        failed = std::abs(MassProperties::volume(it.Current())) > whole / 2;
-    }
-    if (!failed) {
+    if (volumeOfPieces(added, whole / 2)) {
         return false;
     }
     BRepAlgoAPI_Cut cut;
     if (!runBoolean(cut, tool, object)) {
         return false;
     }
-    double removed = 0.0;
-    for (TopExp_Explorer it(cut.Shape(), TopAbs_SOLID); it.More(); it.Next()) {
-        const double piece = std::abs(MassProperties::volume(it.Current(), true));
-        if (piece > whole / 2) {
-            return false;
-        }
-        removed += piece;
-    }
+    const double before = std::abs(MassProperties::volume(tool, true));
     // The bound covers the adaptive integration of the whole solids (1e-6 of them) and of the
     // removed slivers (1e-3)
-    const double gained = whole - std::abs(MassProperties::volume(tool, true)) + removed;
-    return std::abs(gained) <= 1e-6 * whole + 1e-3 * removed;
+    if (const auto removed = volumeOfPieces(cut.Shape(), whole / 2)) {
+        return std::abs(whole - before + *removed) <= 1e-6 * whole + 1e-3 * *removed;
+    }
+    for (const double fuzzy : {1e-5, 1e-4}) {
+        BRepAlgoAPI_Cut back;
+        back.SetFuzzyValue(fuzzy);
+        auto forward = std::make_unique<BRepAlgoAPI_Cut>();
+        forward->SetFuzzyValue(fuzzy);
+        if (!runBoolean(back, tool, object) || !runBoolean(*forward, object, tool)) {
+            continue;
+        }
+        const auto removed = volumeOfPieces(back.Shape(), whole / 2);
+        const auto gained = volumeOfPieces(forward->Shape(), whole / 2);
+        if (removed && gained && *removed + *gained > 0.0
+            && std::abs(whole - before + *removed - *gained)
+                <= 1e-6 * whole + 1e-3 * (*removed + *gained)) {
+            again = std::move(forward);
+            return false;
+        }
+    }
+    return false;
 }
 
 // The images of a shape in a Boolean's result: none if it was deleted, the shape itself if it
@@ -2164,17 +2195,19 @@ std::string whatItAdds(const Prepared& prepared, const TopoShape& base, const st
             toolInRegion.reset();
         }
     }
-    BRepAlgoAPI_Cut cut;
-    if (!runBoolean(cut, object, tool)) {
+    BRepAlgoAPI_Cut exact;
+    if (!runBoolean(exact, object, tool)) {
         return "changes faces away from its edges in a way that can't be checked";
     }
     // OCCT's cut of a result and a base that agree almost everywhere can fail silently and hand
     // back the result itself (Case Base #103 on the replica: 1.8e5 mm3 "added" by a round that
     // removes 14.4). Where a piece is more than half of the result, the volumes decide whether
     // the result adds anything
-    if (addsNothingByVolumes(cut.Shape(), object, tool)) {
+    std::unique_ptr<BRepAlgoAPI_Cut> again;
+    if (addsNothingByVolumes(exact.Shape(), object, tool, again)) {
         return {};
     }
+    BRepAlgoAPI_Cut& cut = again ? *again : exact;
     // A concave edge adds material in its corner, on the allowed faces: a piece of it that lies on
     // any other face of the base fills what that face bounded, and so does one that doesn't reach a
     // concave edge, whatever faces it lies on (a smooth recess whose faces the growth allowed, PR 346

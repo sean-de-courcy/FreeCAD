@@ -10039,7 +10039,13 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                                     << (out.constructed ? std::string() : ": " + out.reason));
                             out.constructed = false;
                             out.construction = FilletFallback::Construction();
+                            // (But for what the very last try is asked by, ops#1471)
+                            const bool surplus = out.reason.find(FilletFallback::surplusNote)
+                                != std::string::npos;
                             out.reason = widerReason;
+                            if (surplus) {
+                                out.reason += FilletFallback::surplusNote;
+                            }
                         }
                     }
                 }
@@ -10120,6 +10126,35 @@ bool finishConstruction(TopoShape& result, DressUpOutcome& outcome, const TopoSh
 
 void makeRoundCanonical(TopoShape& round, const TopoShape& base, double radius);
 
+/// Whether OCCT's invalid result stays for the feature's own repair, or no time is left to try another
+bool keepsInvalid(
+    BRepFilletAPI_LocalOperation& invalidMaker,
+    const TopoShape& input,
+    double canonicalRadius
+)
+{
+    // The result's own corrections, then the feature's check, repair many invalid results
+    // (makeRoundCanonical(), Part::checkDressUp()): those stay. Where the corrections refuse,
+    // today's route (buildAcrossRecess() or the error) stands too. Not tried here: PartDesign's
+    // arc run-ons before its check (FeatureFillet.cpp), which act only on a mitre record
+    TopoShape trial(invalidMaker.Shape());
+    try {
+        if (canonicalRadius > 0) {
+            makeRoundCanonical(trial, input, canonicalRadius);
+        }
+        if (Part::checkDressUp(trial, input, Part::LooseParts::drop)) {
+            return true;
+        }
+    }
+    catch (const Standard_Failure&) {
+        return true;
+    }
+    catch (const Base::Exception&) {
+        return true;
+    }
+    return KernelBudget::pastDeadline();
+}
+
 /** FreeCAD-CH ops#1471 R1 (notes/dressup-band-plan-1471.md): the exact construction once more with
  * the touch limit (Request::touchLimit), where every route refused and the dress-up would raise
  * (OCCT failed: invalidMaker null), or would return OCCT's invalid result (invalidMaker its maker)
@@ -10144,29 +10179,8 @@ bool touchLimitBuilds(
     if (!asked.limitAsked || request.varyingAngle) {
         return false;
     }
-    if (invalidMaker) {
-        // The result's own corrections, then the feature's check, repair many invalid results
-        // (makeRoundCanonical(), Part::checkDressUp()): those stay. Where the corrections refuse,
-        // today's route (buildAcrossRecess() or the error) stands too. Not tried here: PartDesign's
-        // arc run-ons before its check (FeatureFillet.cpp), which act only on a mitre record
-        TopoShape trial(invalidMaker->Shape());
-        try {
-            if (canonicalRadius > 0) {
-                makeRoundCanonical(trial, input, canonicalRadius);
-            }
-            if (Part::checkDressUp(trial, input, Part::LooseParts::drop)) {
-                return false;
-            }
-        }
-        catch (const Standard_Failure&) {
-            return false;
-        }
-        catch (const Base::Exception&) {
-            return false;
-        }
-        if (KernelBudget::pastDeadline()) {
-            return false;
-        }
+    if (invalidMaker && keepsInvalid(*invalidMaker, input, canonicalRadius)) {
+        return false;
     }
     bool held = false;
     FilletFallback::Request touch(request);
@@ -10208,6 +10222,66 @@ bool touchLimitBuilds(
                    "tolerance (ops#1471)"
                 << (invalidMaker ? "; the repair warnings above were its trial of OCCT's result" : ""));
     return true;
+}
+
+/** FreeCAD-CH ops#1471: the exact construction a very last time with the rules of
+ * Request::lastTries, where the fillet would raise (OCCT failed: invalidMaker null) or return OCCT's
+ * invalid result (invalidMaker its maker), and a refusal named one of those rules. After every other
+ * route, so nothing that builds without them moves; not for a stage's own fillet, whose refusal
+ * leads to other routes. Its result is named into result; false leaves everything as it was
+ */
+bool lastTriesBuild(
+    TopoShape& result,
+    const TopoShape& input,
+    const std::vector<TopoShape>& inputEdges,
+    const FilletFallback::Request& request,
+    const DressUpOutcome& asked,
+    BRepFilletAPI_LocalOperation* invalidMaker,
+    double canonicalRadius,
+    const char* op
+)
+{
+    if (openDressUps > 1 || asked.constructed || !asked.limitAsked
+        || (asked.reason.find(FilletFallback::cornerTouchNote) == std::string::npos
+            && asked.reason.find(FilletFallback::surplusNote) == std::string::npos)) {
+        return false;
+    }
+    if (invalidMaker
+        && (FilletFallback::runOnsFollow() || keepsInvalid(*invalidMaker, input, canonicalRadius))) {
+        return false;
+    }
+    FilletFallback::Request last(request);
+    last.lastTries = true;
+    // As buildDressUp() asks it where OCCT failed
+    last.limitOnly = !asked.reflexFirst && !asked.ring;
+    last.widerScope = true;
+    last.pastBothFaces = last.pastBothFaces || !invalidMaker;
+    std::vector<TopoDS_Shape> edges;
+    edges.reserve(inputEdges.size());
+    for (const auto& edge : inputEdges) {
+        edges.push_back(edge.getShape());
+    }
+    auto outcome = std::make_shared<DressUpOutcome>();
+    KernelBudget::run(
+        "The fillet",
+        [base = input.getShape(), edges, last, outcome](const Message_ProgressRange& range) {
+            // ops#1496: the constructions read the run's cancel
+            FilletFallback::CancelScope cancel(range);
+            outcome->constructed = FilletFallback::construct(
+                base,
+                edges,
+                last,
+                outcome->construction,
+                &outcome->reason
+            );
+        }
+    );
+    if (!outcome->constructed) {
+        FC_LOG("fillet: the last tries refused too: " << outcome->reason);
+        return false;
+    }
+    FC_LOG("fillet: built by the last tries, after: " << asked.reason);
+    return finishConstruction(result, *outcome, input, op);
 }
 
 /// OCCT's contours, each in its order, as the maker reports them after Add()
@@ -12802,6 +12876,19 @@ TopoShape& TopoShape::makeElementFillet(
                 radius1 == radius2 ? radius1 : 0.0,
                 op,
                 "The fillet"
+            )) {
+            return *this;
+        }
+        if ((outcome->failed || outcome->invalid)
+            && lastTriesBuild(
+                *this,
+                input,
+                inputEdges,
+                request,
+                *outcome,
+                outcome->failed ? nullptr : mkFillet.get(),
+                radius1 == radius2 ? radius1 : 0.0,
+                op
             )) {
             return *this;
         }

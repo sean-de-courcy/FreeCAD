@@ -525,6 +525,25 @@ RESULT_CHANGES = [
         "length and moves what is free, where the edge collapsed to almost nothing or the edit was "
         "refused (ops#1523)",
     },
+    {
+        "release": 20,
+        "issue": "ops#1471",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("LipRoundPastLedgeSeam",),
+        "text": "a fillet on a lip lower than its radius, whose piece past the lip meets the next "
+        "face's edge at their common corner only, builds where it was refused as cut off in front "
+        "of another wall; and a fillet beside a free-form face is no longer refused as filling a "
+        "recess when both cuts that check it failed (fork PR %%PR%%)",
+    },
+    {
+        "release": 20,
+        "issue": "ops#1471",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("OverhangCutSurplus",),
+        "text": "a fillet along a free-form edge that ends under an overhang builds where it still "
+        "failed after the part its cut gave back was left out: every Boolean of that round runs "
+        "again with a fuzzy value of 1e-5 or 1e-4 mm (fork PR %%PR%%)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

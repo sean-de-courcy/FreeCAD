@@ -490,6 +490,20 @@ App::DocumentObjectExecReturn* Fillet::buildShape(
         CrossingsGuard& operator=(const CrossingsGuard&) = delete;
         std::vector<TopoDS_Shape> previous;
     } crossingsGuard(std::move(crossings));
+    // ops#1471: they can make OCCT's invalid result valid, which the last try then leaves to them
+    struct RunOnsGuard
+    {
+        explicit RunOnsGuard(bool follow)
+            : previous(Part::FilletFallback::setRunOnsFollow(follow))
+        {}
+        ~RunOnsGuard()
+        {
+            Part::FilletFallback::setRunOnsFollow(previous);
+        }
+        RunOnsGuard(const RunOnsGuard&) = delete;
+        RunOnsGuard& operator=(const RunOnsGuard&) = delete;
+        const bool previous;
+    } runOnsGuard(!arcRunOns.empty());
     // ops#1374: the map of this call only
     mitred.reset();
     shape = makeTopoShape();
