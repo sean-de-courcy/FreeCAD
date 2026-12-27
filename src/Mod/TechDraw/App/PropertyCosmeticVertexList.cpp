@@ -54,8 +54,7 @@ PropertyCosmeticVertexList::~PropertyCosmeticVertexList()
 
 void PropertyCosmeticVertexList::setSize(int newSize)
 {
-    for (unsigned int i = newSize; i < _lValueList.size(); i++)
-        delete _lValueList[i];
+    // FreeCAD-CH (ops#1521): not deleted here, see CosmeticExtension::clearCosmeticVertexes()
     _lValueList.resize(newSize);
 }
 
