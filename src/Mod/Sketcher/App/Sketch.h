@@ -26,6 +26,7 @@
 
 #include <functional>
 #include <map>
+#include <tuple>
 
 #include <Base/Persistence.h>
 #include <CXX/Objects.hxx>
@@ -87,6 +88,20 @@ public:
     /// FreeCAD-CH (ops#656): sets the whole sketch up again after solveHolding(); with @p solved,
     /// finishes the solve as solve() does. Returns GCS::Success when that finish succeeded.
     int endHolding(bool solved);
+    /** FreeCAD-CH (ops#1455): writes a pose worked out in closed form into the set up sketch and
+     * keeps it only when it is a solution the solver leaves where it is ("place, then check").
+     *
+     * @param pose the value of each parameter of the placed entity, by geometry id, point and index
+     *        in that point (or in the curve's own parameters). Each must be an unknown: a blocked or
+     *        an external one refuses the pose.
+     * @param allowedErrors as for solveHolding().
+     * @return GCS::Success with the solve finished as solve() finishes it; otherwise GCS::Failed with
+     *         the sketch as it was, ready for solve(). It makes no diagnosis: setUpSketch's holds.
+     */
+    int placeHolding(
+        const std::map<std::tuple<int, PointPos, int>, double>& pose,
+        const std::map<int, double>& allowedErrors
+    );
     /// FreeCAD-CH (ops#656): every constraint's error at the current parameters, by tag, one pass
     std::map<int, double> calculateConstraintErrors() const;
     /// resets the solver

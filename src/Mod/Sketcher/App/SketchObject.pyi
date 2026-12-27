@@ -252,6 +252,21 @@ class SketchObject(Part2DObject):
         """
         ...
 
+    def addConstraintAsUser(self, constraint: Constraint, /) -> int:
+        """
+        Add one constraint to the sketch as the sketch window's constraint tools do, and solve it.
+
+        A horizontal, vertical, parallel, perpendicular or equal constraint on lines moves one line
+        where the sketch allows it, and leaves the rest where it is. addConstraint() shares the
+        motion among all that is free.
+
+        addConstraintAsUser(constraint:Constraint) -> int
+
+        Returns:
+            The zero-based index of the newly added constraint.
+        """
+        ...
+
     def delConstraint(self, constraintIndex: int, noSolve: bool, /) -> None:
         """
         Delete a constraint from the sketch.

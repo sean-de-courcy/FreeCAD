@@ -2330,7 +2330,12 @@ protected:
         for (int token : ongoingSequences) {
             if ((cmd->allowedSelSequences).at(token).at(seqIndex) & selectionType) {
                 if (seqIndex == (cmd->allowedSelSequences).at(token).size() - 1) {
-                    cmd->applyConstraint(selSeq, token);
+                    {
+                        // FreeCAD-CH (ops#1455): the picks make one constraint, the user's
+                        const Sketcher::SketchObject::NewcomerScope userAct(
+                            *sketchgui->getSketchObject());
+                        cmd->applyConstraint(selSeq, token);
+                    }
 
                     selSeq.clear();
                     resetOngoingSequences();
@@ -4729,6 +4734,7 @@ void horVerActivated(CmdSketcherConstraint* cmd, std::string type)
         // undo command open
         const char* cmdName = type == "Horizontal" ? "Add horizontal constraint" : type == "Vertical" ? "Add vertical constraint" : "Add horizontal/vertical constraint";
         cmd->openCommand(QT_TRANSLATE_NOOP("Command", cmdName));
+        const Sketcher::SketchObject::NewcomerScope userAct(*Obj, edgegeoids.size() == 1);
         for (auto& geoId : edgegeoids) {
             std::string typeToApply = type;
             if (type == "HorVer") {
@@ -7814,6 +7820,7 @@ void CmdSketcherConstrainParallel::activated(int iMsg)
 
     // undo command open
     openCommand(QT_TRANSLATE_NOOP("Command", "Add parallel constraint"));
+    const Sketcher::SketchObject::NewcomerScope userAct(*Obj, ids.size() == 2);
     for (int i = 0; i < int(ids.size() - 1); i++) {
         Gui::cmdAppObjectArgs(selection[0].getObject(),
                               "addConstraint(Sketcher.Constraint('Parallel',%d,%d))",
@@ -8359,6 +8366,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
             }
 
             openCommand(QT_TRANSLATE_NOOP("Command", "Add perpendicular constraint"));
+            const Sketcher::SketchObject::NewcomerScope userAct(*Obj);
             Gui::cmdAppObjectArgs(selection[0].getObject(),
                                   "addConstraint(Sketcher.Constraint('Perpendicular',%d,%d))",
                                   GeoId1,
@@ -11476,6 +11484,7 @@ void CmdSketcherConstrainEqual::activated(int iMsg)
 
     // undo command open
     openCommand(QT_TRANSLATE_NOOP("Command", "Add equality constraint"));
+    const Sketcher::SketchObject::NewcomerScope userAct(*Obj, ids.size() == 2);
     for (int i = 0; i < int(ids.size() - 1); i++) {
         Gui::cmdAppObjectArgs(selection[0].getObject(),
                               "addConstraint(Sketcher.Constraint('Equal',%d,%d))",

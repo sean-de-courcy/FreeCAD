@@ -5743,6 +5743,107 @@ int Sketch::endHolding(bool solved)
     return ret;
 }
 
+int Sketch::placeHolding(
+    const std::map<std::tuple<int, PointPos, int>, double>& pose,
+    const std::map<int, double>& allowedErrors
+)
+{
+    if (isInitMove || holdingNarrowed) {
+        return GCS::Failed;
+    }
+
+    std::vector<double> before;
+    before.reserve(Parameters.size());
+    std::vector<std::pair<double*, double>> writes;
+    for (double* param : Parameters) {
+        before.push_back(*param);
+        const auto element = param2geoelement.find(param);
+        if (element == param2geoelement.end()) {
+            continue;
+        }
+        if (const auto placed = pose.find(element->second); placed != pose.end()) {
+            writes.emplace_back(param, placed->second);
+        }
+    }
+    if (writes.empty() || writes.size() != pose.size()) {
+        return GCS::Failed;  // a parameter of the entity is not an unknown (blocked, external)
+    }
+
+    captureGroupStates();
+    Base::TimeElapsed start_time;
+
+    for (const auto& [param, value] : writes) {
+        *param = value;
+    }
+    const std::map<int, double> errors = GCSsys.calculateConstraintErrorsByTag();
+    bool holds = std::ranges::all_of(allowedErrors, [&errors](const auto& allowed) {
+        const auto error = errors.find(allowed.first);
+        return error == errors.end() || std::abs(error->second) <= allowed.second;  // NaN refuses
+    });
+
+    // The errors are not enough: some rules carry no tag to read. The solver enforces them all, and
+    // a pose that meets them is one it leaves unmoved. Only its first algorithm: the others are for
+    // a start that is not solved yet
+    constexpr double unmoved = 1e-7;
+    bool written = false;   // the geometry, from the pose
+    bool resolved = false;  // the second solve ran: its fallbacks can leave the system uninitialised
+    if (holds) {
+        std::vector<double> placed;
+        placed.reserve(Parameters.size());
+        for (const double* param : Parameters) {
+            placed.push_back(*param);
+        }
+        GCSsys.startFromCurrent();
+        isFine = true;
+        holds = GCSsys.solve(isFine, GCS::DogLeg) == GCS::Success;
+        if (holds) {
+            GCSsys.applySolution();
+            for (std::size_t i = 0; i < Parameters.size() && holds; ++i) {
+                // a driven dimension's value is no geometry: it is computed anew
+                holds = !param2geoelement.contains(Parameters[i])
+                    || std::abs(*Parameters[i] - placed[i]) <= unmoved;
+            }
+        }
+    }
+    if (holds) {
+        written = true;
+        holds = updateGeometry();
+    }
+    if (holds) {
+        // as endHolding(): what a solve does once it has succeeded
+        updateNonDrivingConstraints();
+        GCSsys.startFromCurrent();
+        if (resolveAfterGeometryUpdated) {
+            resolved = true;
+            std::string solvername;
+            holds = internalSolve(solvername, 1) == GCS::Success;
+        }
+    }
+    if (holds) {
+        applyGroupTransformations();
+    }
+    else {
+        for (std::size_t i = 0; i < Parameters.size(); ++i) {
+            *Parameters[i] = before[i];
+        }
+        if (written) {
+            updateGeometry();
+            updateNonDrivingConstraints();
+        }
+        if (resolved) {
+            GCSsys.initSolution(defaultSolverRedundant);
+        }
+        else {
+            GCSsys.startFromCurrent();
+        }
+    }
+
+    Base::TimeElapsed end_time;
+    SolveTime = Base::TimeElapsed::diffTimeF(start_time, end_time);
+
+    return holds ? GCS::Success : GCS::Failed;
+}
+
 std::map<int, double> Sketch::calculateConstraintErrors() const
 {
     return GCSsys.calculateConstraintErrorsByTag();
