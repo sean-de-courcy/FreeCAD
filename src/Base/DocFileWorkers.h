@@ -16,11 +16,11 @@
 namespace Base
 {
 
-/** Worker threads for the member files of one save (ops#1303, fix 6).
+/** Worker threads for the member files of one save or one open (ops#1303, fixes 6 and 7).
  *
- * ZipWriter::writeFiles() makes one per call and hands it the parts of its work that touch nothing
- * shared: a shape's bytes, and compressing them. Everything else stays on the calling thread, in the
- * order of the files.
+ * ZipWriter::writeFiles() and XMLReader::readFiles() make one per call and hand it the parts of
+ * their work that touch nothing shared: a shape's bytes, compressing them, parsing them. Everything
+ * else stays on the calling thread, in the order of the files.
  *
  * A job reports nothing itself. When it throws, crashes (a structured exception on Windows) or
  * writes to the console, it only counts as failed, and the caller does the member again with the

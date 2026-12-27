@@ -1828,7 +1828,7 @@ public:
 
     void flushElementMap() const override;
 
-    /// The member file of a shape is its element map, written by ComplexGeoData
+    /// The member file of a shape is its element map, read and written by ComplexGeoData
     Base::DocFileMode docFileMode(const std::string& /*fileName*/) const override
     {
         return Base::DocFileMode::Ordered;

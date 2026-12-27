@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-// The members of a document's file saved on worker threads (ops#1303, fix 6): every
-// file, message and order is what the serial code gives.
+// The members of a document's file saved and read on worker threads (ops#1303, fixes 6 and 7):
+// every file, result, message and order is what the serial code gives.
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <vector>
+
+#include <zlib.h>
 
 #include <App/Application.h>
 #include <App/Document.h>
@@ -56,6 +59,13 @@ unsigned long number(const std::string& data, std::size_t at, int count)
     return value;
 }
 
+void append(std::string& data, unsigned long value, int count)
+{
+    for (int i = 0; i < count; ++i) {
+        data += static_cast<char>(value >> (8 * i) & 0xFF);
+    }
+}
+
 Entries readZip(const std::string& path)
 {
     std::ifstream file(path, std::ios::binary);
@@ -76,6 +86,68 @@ Entries readZip(const std::string& path)
         entries.push_back(entry);
     }
     return entries;
+}
+
+void writeZip(const std::string& path, const Entries& entries)
+{
+    std::string data;
+    std::string directory;
+    for (const auto& entry : entries) {
+        std::string common;
+        append(common, 20, 2);
+        append(common, 0, 2);
+        append(common, entry.method, 2);
+        append(common, 0, 4);
+        append(common, entry.crc, 4);
+        append(common, entry.bytes.size(), 4);
+        append(common, entry.size, 4);
+        append(common, entry.name.size(), 2);
+        append(common, 0, 2);
+        append(directory, 0x02014b50, 4);
+        append(directory, 20, 2);
+        directory += common;
+        append(directory, 0, 2);
+        append(directory, 0, 2);
+        append(directory, 0, 2);
+        append(directory, 0, 4);
+        append(directory, data.size(), 4);
+        directory += entry.name;
+        append(data, 0x04034b50, 4);
+        data += common + entry.name + entry.bytes;
+    }
+    const auto start = data.size();
+    data += directory;
+    append(data, 0x06054b50, 4);
+    append(data, 0, 4);
+    append(data, entries.size(), 2);
+    append(data, entries.size(), 2);
+    append(data, directory.size(), 4);
+    append(data, start, 4);
+    append(data, 0, 2);
+    std::ofstream(path, std::ios::binary) << data;
+}
+
+/// The entry with other content, stored without compression
+void store(Entry& entry, const std::string& content)
+{
+    entry.method = 0;
+    entry.size = content.size();
+    entry.crc = crc32(0, reinterpret_cast<const Bytef*>(content.data()), content.size());
+    entry.bytes = content;
+}
+
+std::string inflated(const Entry& entry)
+{
+    std::string text(entry.size, '\0');
+    z_stream stream {};
+    inflateInit2(&stream, -MAX_WBITS);
+    stream.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(entry.bytes.data()));
+    stream.avail_in = entry.bytes.size();
+    stream.next_out = reinterpret_cast<Bytef*>(text.data());
+    stream.avail_out = text.size();
+    inflate(&stream, Z_FINISH);
+    inflateEnd(&stream);
+    return text;
 }
 
 bool isShape(const Entry& entry)
@@ -212,6 +284,16 @@ std::string saveMembers(const std::string& path, const std::vector<Member>& memb
     return {};
 }
 
+/// What an open gave
+struct Opened
+{
+    std::size_t onWorkers = 0;
+    std::string messages;
+    std::vector<std::string> changes;  // the properties changed, in order
+    std::vector<std::string> shapes;   // each object's shape and element map size
+    Entries savedAgain;
+};
+
 }  // namespace
 
 class DocFileWorkersTest: public ::testing::Test, public PartTestHelpers::PartTestHelperClass
@@ -258,6 +340,42 @@ protected:
         return readZip(_path);
     }
 
+    Opened opened(const char* threads)
+    {
+        Opened result;
+        Threads setting(threads);
+        const auto before = Base::docFileWorkerMembersForTesting();
+        App::Document* doc = nullptr;
+        {
+            Messages messages;
+            fastsignals::scoped_connection changed = App::GetApplication().signalChangedObject.connect(
+                [&result](const App::DocumentObject& object, const App::Property& property) {
+                    result.changes.push_back(
+                        std::string(object.getNameInDocument()) + "." + property.getName()
+                    );
+                }
+            );
+            doc = App::GetApplication().openDocument(_path.c_str());
+            result.messages = messages.text();
+        }
+        result.onWorkers = Base::docFileWorkerMembersForTesting() - before;
+        for (auto* object : doc->getObjects()) {
+            std::ostringstream line;
+            line << object->getNameInDocument() << ' ' << object->isTouched() << object->isValid();
+            if (auto* part = freecad_cast<Part::Feature*>(object)) {
+                const auto& shape = part->Shape.getShape();
+                line << ' ' << shape.isNull() << ' ' << shape.getElementMapSize() << ' '
+                     << (!shape.isNull() && shape.getShape().Checked())
+                     << part->Shape.isFromFile();
+            }
+            result.shapes.push_back(line.str());
+        }
+        doc->saveCopy((_path + "2.FCStd").c_str());
+        result.savedAgain = readZip(_path + "2.FCStd");
+        App::GetApplication().closeDocument(doc->getName());
+        return result;
+    }
+
     static void expectSame(const Entries& a, const Entries& b)
     {
         ASSERT_EQ(a.size(), b.size());
@@ -268,6 +386,20 @@ protected:
                 EXPECT_TRUE(a[i] == b[i]) << a[i].name;
             }
         }
+    }
+
+    /// Opens the file with and without workers, and checks that nothing differs
+    Opened openedAlike()
+    {
+        auto serial = opened("0");
+        auto workers = opened("4");
+        EXPECT_EQ(serial.onWorkers, 0U);
+        EXPECT_EQ(serial.messages, workers.messages);
+        EXPECT_EQ(serial.changes, workers.changes);
+        EXPECT_FALSE(serial.changes.empty());
+        EXPECT_EQ(serial.shapes, workers.shapes);
+        expectSame(serial.savedAgain, workers.savedAgain);
+        return workers;
     }
 
     std::size_t shapesWithContent(const Entries& entries) const
@@ -302,9 +434,79 @@ TEST_F(DocFileWorkersTest, saveComparesInVerifyMode)
     EXPECT_EQ(messages.text(), "|");
 }
 
+TEST_F(DocFileWorkersTest, openGivesTheSameDocument)
+{
+    const auto file = saved("0");
+    const auto result = openedAlike();
+    // The empty ones too: a worker reads that they are empty
+    EXPECT_EQ(result.onWorkers, std::ranges::count_if(file, isShape));
+    EXPECT_EQ(result.messages, "|");
+}
+
+TEST_F(DocFileWorkersTest, storedEntriesAreRead)
+{
+    auto file = saved("0");
+    for (auto& entry : file) {
+        store(entry, inflated(entry));
+    }
+    writeZip(_path, file);
+    const auto result = openedAlike();
+    EXPECT_EQ(result.messages, "|");
+}
+
+TEST_F(DocFileWorkersTest, damagedShapesFailAsBefore)
+{
+    using Damage = std::function<void(Entry&)>;
+    const std::vector<std::pair<const char*, Damage>> cases {
+        {"cut", [](Entry& entry) { store(entry, inflated(entry).substr(0, entry.size / 2)); }},
+        {"garbage", [](Entry& entry) { store(entry, std::string(5000, '\x5a')); }},
+        {"cut stream", [](Entry& entry) { entry.bytes.resize(entry.bytes.size() / 2); }},
+        {"wrong stream", [](Entry& entry) { entry.bytes[entry.bytes.size() / 3] ^= 0x55; }},
+    };
+    const auto file = saved("0");
+    for (const auto& [name, damage] : cases) {
+        SCOPED_TRACE(name);
+        auto damaged = file;
+        auto shape = std::ranges::find_if(damaged, [](const Entry& entry) {
+            return isShape(entry) && entry.size > 5000;
+        });
+        ASSERT_NE(shape, damaged.end());
+        damage(*shape);
+        writeZip(_path, damaged);
+        const auto result = openedAlike();
+        EXPECT_NE(result.messages, "|");
+    }
+}
+
+TEST_F(DocFileWorkersTest, missingAndUnknownFilesAreSkippedAsBefore)
+{
+    auto file = saved("0");
+    auto shape = std::ranges::find_if(file, [](const Entry& entry) {
+        return isShape(entry) && entry.size != 0;
+    });
+    ASSERT_NE(shape, file.end());
+    Entry unknown = *shape;
+    unknown.name = "Nobody.Shape.bin";
+    *shape = unknown;
+    writeZip(_path, file);
+    openedAlike();
+}
+
+TEST_F(DocFileWorkersTest, aFileCutShortOpensAsBefore)
+{
+    saved("0");
+    std::string data;
+    {
+        std::ifstream file(_path, std::ios::binary);
+        data.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    }
+    std::ofstream(_path, std::ios::binary) << data.substr(0, data.size() * 2 / 3);
+    openedAlike();
+}
+
 TEST_F(DocFileWorkersTest, otherFilesKeepTheirPlace)
 {
-    // A file only the serial code may write, among the shapes
+    // A file only the serial code may write and read, among the shapes
     const std::string source = _path + "2.FCStd";
     std::ofstream(source, std::ios::binary) << "included";
     _boxes[2]->addDynamicProperty("App::PropertyFileIncluded", "Included");
@@ -312,6 +514,7 @@ TEST_F(DocFileWorkersTest, otherFilesKeepTheirPlace)
         ->setValue(source.c_str());
     const auto serial = saved("0");
     expectSame(serial, saved("4"));
+    openedAlike();
 }
 
 TEST_F(DocFileWorkersTest, textShapesStaySerial)
@@ -325,13 +528,16 @@ TEST_F(DocFileWorkersTest, textShapesStaySerial)
     group->RemoveBool("SaveBinaryBrep");
     EXPECT_EQ(_onWorkers, 0U);
     expectSame(serial, workers);
+    openedAlike();
 }
 
-TEST_F(DocFileWorkersTest, repeatedSavesAgree)
+TEST_F(DocFileWorkersTest, repeatedSavesAndOpensAgree)
 {
     const auto file = saved("0");
+    const auto again = opened("0").savedAgain;
     for (int i = 0; i < 10; ++i) {
         expectSame(file, saved("8"));
+        expectSame(again, opened("8").savedAgain);
     }
 }
 

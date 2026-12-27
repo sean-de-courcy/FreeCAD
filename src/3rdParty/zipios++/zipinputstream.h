@@ -49,6 +49,11 @@ public:
   */
   ConstEntryPointer getNextEntry() ;
 
+  // FreeCAD-CH (ops#1303)
+  /** The current entry's bytes as the archive holds them (see
+      ZipInputStreambuf::readRawEntry()). */
+  void readRawEntry( std::string &bytes, std::size_t extra ) ;
+
   /** Destructor. */
   virtual ~ZipInputStream() ;
 
