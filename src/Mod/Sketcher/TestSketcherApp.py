@@ -73,6 +73,9 @@ from SketcherTests.TestSketchRedundancy import TestSketchRedundancy  # FreeCAD-C
 from SketcherTests.TestSketchFalseConflict import TestSketchFalseConflict  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTrimDimensions import TestSketchTrimDimensions  # FreeCAD-CH, ops#1455 4a
 from SketcherTests.TestSketchTrimOrphan import TestSketchTrimOrphan  # FreeCAD-CH, ops#1455 rule G
+from SketcherTests.TestSketchFilletCornerPoint import (  # FreeCAD-CH, ops#1455 rule G part 4
+    TestSketchFilletCornerPoint,
+)
 from SketcherTests.TestSketchEditSweep import (  # FreeCAD-CH, ops#1455 B1, 4b
     TestSketchEditSweep,
     TestSketchTrimBranch,

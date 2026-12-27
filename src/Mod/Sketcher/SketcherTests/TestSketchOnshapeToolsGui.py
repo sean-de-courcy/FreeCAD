@@ -532,6 +532,98 @@ class TestSketchFilletFieldsGui(SketchToolsTestCase):
         self.flush_gui(150)
         self.assertEqual(self.arcs(), [])
 
+    def cut_the_dimensioned_corner(self, command):
+        """ops#1455, rule G part 4: the corner is dimensioned from the origin and each line has its length;
+        the tool's "keep corner" box is off."""
+        from PySide6 import QtWidgets
+
+        cons = {
+            "x": Sketcher.Constraint("DistanceX", -1, 1, 0, 1, 2.0),
+            "y": Sketcher.Constraint("DistanceY", -1, 1, 1, 1, 2.0),
+            "w": Sketcher.Constraint("Distance", 0, 10.0),
+            "h": Sketcher.Constraint("Distance", 1, 10.0),
+        }
+        self.sketch.addConstraint([Sketcher.Constraint("Horizontal", 0), Sketcher.Constraint("Vertical", 1)])
+        for name, c in cons.items():
+            self.sketch.renameConstraint(self.sketch.addConstraint(c), name)
+        self.doc.recompute()
+        self.assertEqual(self.sketch.solve(), 0)
+        self.assertEqual(self.sketch.DoF, 0)
+        self.start_tool(command)
+        window = FreeCADGui.getMainWindow()
+        boxes = [b for b in window.findChildren(QtWidgets.QCheckBox, "checkBoxTS1") if b.isVisible()]
+        self.assertEqual(len(boxes), 1, "Expected the tool's keep corner box")
+        if boxes[0].isChecked():
+            boxes[0].click()
+        self.flush_gui(100)
+        self.corner_click()
+        if command == "Sketcher_CreateFillet":
+            self.key_click(self.viewport, QtCore.Qt.Key_Return)
+        self.flush_gui(200)
+
+    def corner_points(self):
+        return [
+            (g.X, g.Y, self.sketch.getConstruction(i))
+            for i, g in enumerate(self.sketch.Geometry)
+            if isinstance(g, Part.Point)
+        ]
+
+    def named(self):
+        return {c.Name: i for i, c in enumerate(self.sketch.Constraints) if c.Name}
+
+    def test_an_unkept_corner_stays_as_a_point_with_its_dimensions(self):
+        self.set_param(TOOLS, "Float", "FilletRadius", 3.0)
+        self.cut_the_dimensioned_corner("Sketcher_CreateFillet")
+        self.assertEqual(len(self.arcs()), 1)
+        points = self.corner_points()
+        self.assertEqual(len(points), 1, f"{self.sketch.Geometry}")
+        self.assertLess(math.hypot(points[0][0] - 2, points[0][1] - 2), 1e-6)
+        self.assertTrue(points[0][2], "Expected a construction point")
+        self.assertEqual(set(self.named()), {"x", "y", "w", "h"})
+        self.assertEqual((self.sketch.solve(), self.sketch.DoF), (0, 0))
+        picture = os.environ.get("FC_TEST_FILLET_PICTURE")
+        if picture:
+            self.view.saveImage(picture, 900, 700, "Current")
+        self.sketch.setDatum(self.named()["w"], FreeCAD.Units.Quantity("8 mm"))
+        self.assertEqual(self.sketch.solve(), 0)
+        self.assertEqual(len(self.lines_ending_at(V(5, 2, 0), V(10, 2, 0))), 1, f"{self.sketch.Geometry}")
+        self.sketch.Document.undo()
+        self.flush_gui(200)
+        self.assertEqual(self.corner_points(), [])
+        self.assertEqual(self.arcs(), [])
+        self.assertEqual(len(self.lines_ending_at(V(2, 2, 0), V(12, 2, 0))), 1, f"{self.sketch.Geometry}")
+        self.assertEqual(set(self.named()), {"x", "y", "w", "h"})
+
+    def test_deleting_the_last_dimension_deletes_the_corner_point(self):
+        self.set_param(TOOLS, "Float", "FilletRadius", 3.0)
+        self.cut_the_dimensioned_corner("Sketcher_CreateFillet")
+        self.key_click(self.viewport, QtCore.Qt.Key_Escape)
+        self.flush_gui(200)
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit(), "Esc left the sketch")
+        for name, left in (("x", 1), ("y", 1), ("w", 1), ("h", 0)):
+            FreeCADGui.Selection.clearSelection()
+            FreeCADGui.Selection.addSelection(self.sketch, f"Constraint{self.named()[name] + 1}")
+            FreeCADGui.runCommand("Std_Delete")
+            self.flush_gui(200)
+            self.assertNotIn(name, self.named())
+            self.assertEqual(len(self.corner_points()), left, f"after {name}")
+        self.assertEqual(len(self.arcs()), 1)
+
+    def test_an_uneven_chamfer_of_an_unkept_corner(self):
+        """3 along the first line from the corner (2, 2) and 3 tan 30 along the other; the lengths still reach
+        the corner. Either line may be the first: the corner's vertex is both lines' end."""
+        self.set_param(TOOLS, "Float", "ChamferDistance", 3.0)
+        self.set_param(TOOLS, "Float", "ChamferAngle", 30.0)
+        self.cut_the_dimensioned_corner("Sketcher_CreateChamfer")
+        self.assertEqual(self.arcs(), [])
+        short = 2 + 3 * math.tan(math.radians(30))
+        right, up = (5, short) if self.lines_ending_at(V(5, 2, 0), V(12, 2, 0), 1e-5) else (short, 5)
+        self.assertEqual(len(self.lines_ending_at(V(right, 2, 0), V(2, up, 0), 1e-5)), 1, f"{self.sketch.Geometry}")
+        self.assertEqual(len(self.lines_ending_at(V(right, 2, 0), V(12, 2, 0), 1e-5)), 1, f"{self.sketch.Geometry}")
+        self.assertEqual(len(self.lines_ending_at(V(2, up, 0), V(2, 12, 0), 1e-5)), 1, f"{self.sketch.Geometry}")
+        self.assertEqual(len(self.corner_points()), 1)
+        self.assertEqual(set(self.named()) & {"x", "y", "w", "h"}, {"x", "y", "w", "h"})
+
     def test_an_even_chamfer_has_the_distance_typed(self):
         self.set_param(TOOLS, "Float", "ChamferDistance", 3.0)
         self.set_param(TOOLS, "Float", "ChamferAngle", 45.0)
