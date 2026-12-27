@@ -14133,11 +14133,11 @@ bool neighbours(const TopoDS_Shape& a, const TopoDS_Shape& b)
     return false;
 }
 
-/** How long a stretch of the edge the part of a strip off its face runs along: the edge's
+/** The stretch of the edge that the part of a strip off its face runs along: the edge's
  * common part with it (a Boolean of mixed dimensions keeps the edge's pieces on it). A strip that
  * only grazes the edge at a point (at a vertex where it runs off over another edge) has none
  */
-double lengthAlong(const TopoDS_Edge& edge, const TopoDS_Shape& off)
+TopoDS_Shape partAlong(const TopoDS_Edge& edge, const TopoDS_Shape& off)
 {
     TopTools_ListOfShape arguments;
     arguments.Append(edge);
@@ -14152,8 +14152,15 @@ double lengthAlong(const TopoDS_Edge& edge, const TopoDS_Shape& off)
     if (!common.IsDone() || common.HasErrors()) {
         refuse("finding where a tangent strip runs off its face failed");
     }
+    return common.Shape();
+}
+
+/// The length of that stretch
+double lengthAlong(const TopoDS_Edge& edge, const TopoDS_Shape& off)
+{
+    const TopoDS_Shape along = partAlong(edge, off);
     double length = 0.0;
-    for (TopExp_Explorer it(common.Shape(), TopAbs_EDGE); it.More(); it.Next()) {
+    for (TopExp_Explorer it(along, TopAbs_EDGE); it.More(); it.Next()) {
         length += perimeterOf(it.Current());
     }
     return length;
@@ -16201,6 +16208,159 @@ void joinedRoundFits(
     }
 }
 
+/// How far a piece of a tool runs along a wall's foot
+double runAlong(const TopoDS_Shape& piece, const TopoDS_Edge& foot)
+{
+    double length = 0.0;
+    for (TopExp_Explorer it(piece, TopAbs_SHELL); it.More(); it.Next()) {
+        if (touch(foot, it.Current())) {
+            length = std::max(length, lengthAlong(foot, it.Current()));
+        }
+    }
+    return length;
+}
+
+/** A piece that meets another wall's foot at that foot's corner with its own wall's only, over a
+ * hair (ops#1471, F047). It counted as in front of the other wall, though the other wall's trim
+ * takes what lies there. \a allowed: such a touch is let pass (only under Request::lastTries).
+ * \a met: there was one */
+struct CornerTouch
+{
+    bool allowed = false;
+    bool met = false;
+};
+
+/** The edge along which a wall's foot runs on smoothly, from its end other than \a from, or null. A
+ * foot along two tangent faces (a lip's side and its round corner) is two edges: the next one must
+ * be an edge of the same wall that goes on in the foot's direction, between the wall and a face
+ * that is tangent there to the face across the foot */
+TopoDS_Edge footRunOn(
+    const Context& ctx,
+    const TopoDS_Face& wall,
+    const TopoDS_Edge& foot,
+    const TopoDS_Vertex& from
+)
+{
+    // Away from the vertex, along the edge
+    auto direction = [](const TopoDS_Edge& edge, const TopoDS_Vertex& at) {
+        BRepAdaptor_Curve curve(edge);
+        gp_Pnt point;
+        gp_Vec along;
+        const double here = BRep_Tool::Parameter(at, edge);
+        curve.D1(here, point, along);
+        const double middle = (curve.FirstParameter() + curve.LastParameter()) / 2;
+        return here < middle ? along : along.Reversed();
+    };
+    auto across = [&](const TopoDS_Edge& edge) {
+        for (const auto& face : ctx.list(ctx.edgeFaces, edge)) {
+            if (!face.IsSame(wall)) {
+                return TopoDS::Face(face);
+            }
+        }
+        return TopoDS_Face();
+    };
+    for (TopExp_Explorer end(foot, TopAbs_VERTEX); end.More(); end.Next()) {
+        const TopoDS_Vertex at = TopoDS::Vertex(end.Current());
+        if (at.IsSame(from)) {
+            continue;
+        }
+        for (TopExp_Explorer it(wall, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopoDS_Edge next = TopoDS::Edge(it.Current());
+            TopTools_IndexedMapOfShape ends;
+            TopExp::MapShapes(next, TopAbs_VERTEX, ends);
+            if (next.IsSame(foot) || BRep_Tool::Degenerated(next) || !ends.Contains(at)) {
+                continue;
+            }
+            const gp_Vec here = direction(foot, at);
+            const gp_Vec there = direction(next, at);
+            const TopoDS_Face mine = across(foot);
+            const TopoDS_Face theirs = across(next);
+            if (here.Magnitude() <= gp::Resolution() || there.Magnitude() <= gp::Resolution()
+                || !here.IsOpposite(there, 1e-3) || mine.IsNull() || theirs.IsNull()) {
+                continue;
+            }
+            try {
+                const gp_Pnt point = BRep_Tool::Pnt(at);
+                if (outwardNormalAny(mine, point).IsEqual(outwardNormalAny(theirs, point), 1e-3)) {
+                    return next;
+                }
+            }
+            catch (const Refusal&) {
+                // No normal there: not known to be tangent
+            }
+        }
+    }
+    return {};
+}
+
+/** Whether a piece that runs along \a own meets \a other, the foot of \a wall, only at a vertex
+ * both feet share: over at most \a reach, a thousandth of its run along its own foot and half of
+ * the other foot, all of it at that vertex. The other foot counts with its run-on (footRunOn), and
+ * so does what the piece touches of that. The half keeps a small wall of its own out: most of its
+ * foot is touched, so its surface, not the first wall's, decides there. (The piece's volume can't
+ * tell: a sliver's is below what the foot's tolerance leaves uncertain.) Where OCCT can't
+ * measure it, the answer is no: the callers then decide as they did without this */
+bool touchesAtCorner(
+    const Context& ctx,
+    const TopoDS_Shape& piece,
+    const TopoDS_Face& wall,
+    const TopoDS_Edge& other,
+    const TopoDS_Edge& own,
+    double reach
+)
+{
+    TopTools_IndexedMapOfShape ends;
+    TopExp::MapShapes(own, TopAbs_VERTEX, ends);
+    std::vector<TopoDS_Vertex> shared;
+    for (TopExp_Explorer it(other, TopAbs_VERTEX); it.More(); it.Next()) {
+        if (ends.Contains(it.Current())) {
+            shared.push_back(TopoDS::Vertex(it.Current()));
+        }
+    }
+    if (shared.empty()) {
+        return false;
+    }
+    try {
+        const double reaches = std::min(reach, 1e-3 * runAlong(piece, own));
+        return std::any_of(shared.begin(), shared.end(), [&](const TopoDS_Vertex& at) {
+            std::vector<TopoDS_Edge> feet {other};
+            const TopoDS_Edge next = footRunOn(ctx, wall, other, at);
+            if (!next.IsNull()) {
+                feet.push_back(next);
+            }
+            double length = 0.0;
+            double run = 0.0;
+            double farthest = 0.0;
+            for (const auto& foot : feet) {
+                length += perimeterOf(foot);
+                for (TopExp_Explorer it(piece, TopAbs_SHELL); it.More(); it.Next()) {
+                    if (!touch(foot, it.Current())) {
+                        continue;
+                    }
+                    const TopoDS_Shape along = partAlong(foot, it.Current());
+                    for (TopExp_Explorer part(along, TopAbs_EDGE); part.More(); part.Next()) {
+                        run += perimeterOf(part.Current());
+                        TopExp_Explorer end(part.Current(), TopAbs_VERTEX);
+                        for (; end.More(); end.Next()) {
+                            const gp_Pnt point = BRep_Tool::Pnt(TopoDS::Vertex(end.Current()));
+                            farthest = std::max(farthest, point.Distance(BRep_Tool::Pnt(at)));
+                        }
+                    }
+                }
+            }
+            const double most = std::min(reaches, 0.5 * length);
+            return run <= most && farthest <= most + BRep_Tool::Tolerance(at);
+        });
+    }
+    catch (const Refusal&) {
+        // Not measured, so not known to be a touch at the corner
+        return false;
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+}
+
 /** A cut tool trimmed by a wall that does not run straight back from its strip's face (Case Base
  * #105: a round's strip on the underside runs off over a concave edge into #103's blend). Onshape
  * cuts the round off by the wall there, as by a wall straight back (Q-LEDGE): the wall's face
@@ -16220,6 +16380,8 @@ void joinedRoundFits(
  * chosen): a piece it cuts off may then run along the other walls' feet, in front of them, and
  * where it holds the tool's other strip (the continuation misses the circle) nothing is changed
  * and *deferred is set: the caller tries the next wall.
+ *
+ * corner: a piece that meets another wall's foot at the feet's corner only (CornerTouch).
  *
  * Onshape's wall cuts the round only by its own continuation, run on below the foot until it meets
  * the round's circle (oracle RB7, ops#898): a piece the surface cuts off further on, which holds
@@ -16242,7 +16404,8 @@ bool trimByWall(
     const EdgeData& data,
     const SurfaceWall& at,
     const std::vector<OtherWall>& otherWalls,
-    bool* deferred
+    bool* deferred,
+    CornerTouch& corner
 )
 {
     if (deferred) {
@@ -16256,6 +16419,8 @@ bool trimByWall(
     }
     // On the tool's edge, at the selected edge's middle
     const Section middle = sectionAt(ctx, data, (data.first + data.last) / 2);
+    // A hundredth of the dress-up's size: what a touch at a corner may run along another foot
+    const double cornerReach = 0.01 * std::min(middle.length[0], middle.length[1]);
     const gp_Pnt beside = middle.corner;
     const TopoDS_Vertex onEdge = BRepBuilderAPI_MakeVertex(beside);
     auto holds = [&](const TopoDS_Shape& piece) {
@@ -16423,6 +16588,12 @@ bool trimByWall(
             // | W 11 at r 1.5 is W 11's row, in front of W 6's plane on W 6's stretch)
             for (const auto& other : otherWalls) {
                 if (alongFoot(piece, other.foot) && !(deferred && other.oneFootLine)) {
+                    if (touchesAtCorner(ctx, piece, other.wall, other.foot, at.foot, cornerReach)) {
+                        corner.met = true;
+                        if (corner.allowed) {
+                            continue;
+                        }
+                    }
                     refuse("a wall's surface cuts a dress-up off in front of another wall");
                 }
             }
@@ -16559,7 +16730,8 @@ void trimByTangentWalls(
     const EdgeData& data,
     const std::vector<const SurfaceWall*>& group,
     const std::vector<OtherWall>& otherWalls,
-    std::vector<TopoDS_Face>& merged
+    std::vector<TopoDS_Face>& merged,
+    CornerTouch& corner
 )
 {
     const SurfaceWall& at = *group.front();
@@ -16570,6 +16742,8 @@ void trimByTangentWalls(
         refuse("a tool has no strip on the face it runs off into a wall");
     }
     const Section middle = sectionAt(ctx, data, (data.first + data.last) / 2);
+    // A hundredth of the dress-up's size: what a touch at a corner may run along another foot
+    const double cornerReach = 0.01 * std::min(middle.length[0], middle.length[1]);
     const TopoDS_Vertex onEdge = BRepBuilderAPI_MakeVertex(middle.corner);
     auto holds = [&](const TopoDS_Shape& piece) {
         for (TopExp_Explorer it(piece, TopAbs_SHELL); it.More(); it.Next()) {
@@ -16789,15 +16963,6 @@ void trimByTangentWalls(
         // The cells that go, by the wall along whose foot each runs furthest (else the first it
         // lies behind)
         std::vector<std::vector<TopoDS_Shape>> byWall(group.size());
-        auto footLength = [&](const TopoDS_Shape& piece, const TopoDS_Edge& foot) {
-            double length = 0.0;
-            for (TopExp_Explorer it(piece, TopAbs_SHELL); it.More(); it.Next()) {
-                if (touch(foot, it.Current())) {
-                    length = std::max(length, lengthAlong(foot, it.Current()));
-                }
-            }
-            return length;
-        };
         for (const auto& piece : pieces) {
             if (holds(piece)) {
                 ++holding;
@@ -16810,6 +16975,26 @@ void trimByTangentWalls(
             for (size_t k = 0; k < group.size(); ++k) {
                 if (alongFoot(piece, group[k]->foot)) {
                     owners.push_back(k);
+                }
+            }
+            // Not a wall it only touches at the corner with another of them
+            const std::vector<size_t> touched = owners;
+            for (size_t k : touched) {
+                if (std::any_of(touched.begin(), touched.end(), [&](size_t of) {
+                        return of != k
+                            && touchesAtCorner(
+                                   ctx,
+                                   piece,
+                                   group[k]->wall,
+                                   group[k]->foot,
+                                   group[of]->foot,
+                                   cornerReach
+                            );
+                    })) {
+                    corner.met = true;
+                    if (corner.allowed) {
+                        owners.erase(std::remove(owners.begin(), owners.end(), k), owners.end());
+                    }
                 }
             }
             const bool byFoot = !owners.empty();
@@ -16866,6 +17051,21 @@ void trimByTangentWalls(
             }
             for (const auto& other : otherWalls) {
                 if (alongFoot(piece, other.foot)) {
+                    if (byFoot && std::any_of(owners.begin(), owners.end(), [&](size_t k) {
+                            return touchesAtCorner(
+                                ctx,
+                                piece,
+                                other.wall,
+                                other.foot,
+                                group[k]->foot,
+                                cornerReach
+                            );
+                        })) {
+                        corner.met = true;
+                        if (corner.allowed) {
+                            continue;
+                        }
+                    }
                     refuse("a wall's surface cuts a dress-up off in front of another wall");
                 }
             }
@@ -16874,7 +17074,7 @@ void trimByTangentWalls(
             size_t main = owners.front();
             if (byFoot) {
                 for (size_t k : owners) {
-                    if (footLength(piece, group[k]->foot) > footLength(piece, group[main]->foot)) {
+                    if (runAlong(piece, group[k]->foot) > runAlong(piece, group[main]->foot)) {
                         main = k;
                     }
                 }
@@ -16909,7 +17109,13 @@ void trimByTangentWalls(
             }
             refuse("a wall's surface leaves a dress-up's strip past the wall's foot");
         }
-        if (removed <= 0.0) {
+        const bool noCell = std::all_of(byWall.begin(), byWall.end(), [](const auto& cells) {
+            return cells.empty();
+        });
+        // (A sliver's volume can come out negative: with a cell that goes, no reason under
+        // Request::lastTries)
+        corner.met = corner.met || (removed <= 0.0 && !noCell);
+        if (noCell || (removed <= 0.0 && !corner.allowed)) {
             refuse("tangent walls' surfaces cut nothing off the dress-up that runs into them");
         }
         // The cells go by their own wall's surface alone, where that cuts off the same: split by
@@ -21554,7 +21760,7 @@ TopoDS_Shape constructShape(
     // Into a wall that does not run straight back from the face (it leans, or it is a blend: Case
     // Base #105): each such tool is trimmed by the wall's own surface, run on behind the face.
     // Trims one wall; with chosen (walls on one foot line), returns whether it was deferred
-    auto trimOne = [&](const SurfaceWall& at, bool chosen) {
+    auto trimOne = [&](const SurfaceWall& at, bool chosen, CornerTouch& corner) {
         const auto tool = std::find_if(tools.begin(), tools.end(), [&](const Tool& t) {
             return &t == at.tool;
         });
@@ -21595,7 +21801,7 @@ TopoDS_Shape constructShape(
         }
         bool deferred = false;
         const bool merges
-            = trimByWall(ctx, *tool, *edge, at, otherWalls, chosen ? &deferred : nullptr);
+            = trimByWall(ctx, *tool, *edge, at, otherWalls, chosen ? &deferred : nullptr, corner);
         if (!deferred && merges
             && std::none_of(wallFaces.begin(), wallFaces.end(), [&](const TopoDS_Face& face) {
                    return face.IsSame(at.wall);
@@ -21605,7 +21811,7 @@ TopoDS_Shape constructShape(
         return deferred;
     };
     // Tangent neighbours trimmed together (trimByTangentWalls), with trimOne's checks
-    auto trimGroup = [&](const std::vector<const SurfaceWall*>& group) {
+    auto trimGroup = [&](const std::vector<const SurfaceWall*>& group, CornerTouch& corner) {
         const SurfaceWall& at = *group.front();
         const auto tool = std::find_if(tools.begin(), tools.end(), [&](const Tool& t) {
             return &t == at.tool;
@@ -21641,7 +21847,7 @@ TopoDS_Shape constructShape(
             }
         }
         std::vector<TopoDS_Face> merged;
-        trimByTangentWalls(ctx, *tool, *edge, group, otherWalls, merged);
+        trimByTangentWalls(ctx, *tool, *edge, group, otherWalls, merged, corner);
         for (const auto& face : merged) {
             if (std::none_of(wallFaces.begin(), wallFaces.end(), [&](const TopoDS_Face& known) {
                     return known.IsSame(face);
@@ -21731,35 +21937,58 @@ TopoDS_Shape constructShape(
             const auto tool = std::find_if(tools.begin(), tools.end(), [&](const Tool& t) {
                 return &t == first.tool;
             });
-            if (!anyGroup || tool == tools.end()) {
+            CornerTouch corner;
+            auto trimEach = [&]() {
                 for (const SurfaceWall* at : mine) {
-                    trimOne(*at, false);
+                    trimOne(*at, false, corner);
                 }
+            };
+            if (tool == tools.end()) {
+                trimEach();
                 continue;
             }
+            auto trimTogether = [&]() {
+                for (const auto& group : groups) {
+                    if (group.size() == 1) {
+                        trimOne(*group.front(), false, corner);
+                        continue;
+                    }
+                    trimGroup(group, corner);
+                }
+            };
             const Tool saved = *tool;
             const auto savedWallFaces = wallFaces;
-            try {
-                for (const SurfaceWall* at : mine) {
-                    trimOne(*at, false);
-                }
-                continue;
-            }
-            catch (const Refusal&) {
-                *tool = saved;
-                wallFaces = savedWallFaces;
-                std::exception_ptr refusal = std::current_exception();
+            std::exception_ptr refusal;
+            auto builds = [&](const auto& trim) {
                 try {
-                    for (const auto& group : groups) {
-                        if (group.size() == 1) {
-                            trimOne(*group.front(), false);
-                            continue;
-                        }
-                        trimGroup(group);
-                    }
+                    trim();
+                    return true;
                 }
                 catch (const Refusal&) {
+                    if (!refusal) {
+                        refusal = std::current_exception();
+                    }
+                    *tool = saved;
+                    wallFaces = savedWallFaces;
+                    return false;
+                }
+            };
+            bool done = builds(trimEach) || (anyGroup && builds(trimTogether));
+            if (!done && corner.met && request.lastTries) {
+                // Both again, past a touch at a corner: only here, so that no trim that builds
+                // without it changes
+                corner.allowed = true;
+                done = builds(trimEach) || (anyGroup && builds(trimTogether));
+            }
+            if (!done) {
+                try {
                     std::rethrow_exception(refusal);
+                }
+                catch (Refusal& first) {
+                    if (corner.met) {
+                        first.reason += cornerTouchNote;
+                    }
+                    throw;
                 }
             }
             continue;
@@ -21829,10 +22058,11 @@ TopoDS_Shape constructShape(
             });
         };
         const SurfaceWall* cutter = nullptr;
+        CornerTouch corner;
         for (const Ranked& ranked : ordered) {
             const SurfaceWall* at = ranked.wall;
             if (!cutter) {
-                if (!trimOne(*at, true)) {
+                if (!trimOne(*at, true, corner)) {
                     if (tied(ranked)) {
                         refuse("a dress-up past walls on one foot line, two of them as near its "
                                "edge's middle");
@@ -21842,7 +22072,7 @@ TopoDS_Shape constructShape(
             }
             else {
                 // The edge is cut already: nothing runs past this foot any more
-                trimOne(*at, false);
+                trimOne(*at, false, corner);
             }
         }
         if (!cutter) {
@@ -38829,11 +39059,22 @@ bool contactOnPartOfAnEdge(
 namespace
 {
 thread_local std::vector<TopoDS_Shape> runOnCrossings;  // setRunOnCrossings()
+thread_local bool runOnsFollowing = false;              // setRunOnsFollow()
 }
 
 std::vector<TopoDS_Shape> setRunOnCrossings(std::vector<TopoDS_Shape> vertices)
 {
     return std::exchange(runOnCrossings, std::move(vertices));
+}
+
+bool setRunOnsFollow(bool follow)
+{
+    return std::exchange(runOnsFollowing, follow);
+}
+
+bool runOnsFollow()
+{
+    return runOnsFollowing;
 }
 
 bool kinkedContour(

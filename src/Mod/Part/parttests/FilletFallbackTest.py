@@ -15213,3 +15213,102 @@ class RingMitreTest(unittest.TestCase):
                 base, picks = build()
                 result = base.makeFillet(5.0, picks)
                 self.assertLessEqual(abs(result.Volume - base.Volume - dv), 1e-12 * base.Volume)
+
+
+class LipRoundPastALedgeSeamTest(unittest.TestCase):
+    """ops#1471 (F047): a round r 1 on a lip a little lower than its radius (h), round a corner of
+    radius R, over a ledge falling outward by 3 degrees. The ledge's straight faces run on under the
+    corner by 0.0015, so what the corner's ledge face cuts off the round touches each neighbour's
+    foot over that length only. It was refused ("in front of another wall").
+
+    Expected, by the round's section over the ledge's foot, w(u) = 1 - sqrt(1 - u^2) wide at the
+    height u above the arc's centre, u from 1 - h to 1: with A its area and M its moment about the
+    lip's wall, the two straight sides L - R long lose A each unit and the corner pi/2 (R A - M)"""
+
+    side, drop = 24.0, 4.0
+
+    def outline(self, side, radius, z, seam=0.0):
+        a, c = seam / radius, side - radius
+
+        def on(t):
+            return V(c + radius * math.cos(t), c + radius * math.sin(t), z)
+
+        first, middle, last = on(a), on(math.pi / 4), on(math.pi / 2 - a)
+        corners = [last, V(0, side, z), V(0, 0, z), V(side, 0, z), first]
+        lines = [Part.makeLine(p, q) for p, q in zip(corners, corners[1:])]
+        return Part.Wire([Part.Arc(first, middle, last).toShape()] + lines)
+
+    def lip(self, h, radius, under=0.0015):
+        side, drop = self.side, self.drop
+        low = -h - drop * math.tan(math.radians(3))
+        wide = side + drop, radius + drop
+        seam = under * wide[1] / radius
+        lip = Part.Face(self.outline(side, radius, -h)).extrude(V(0, 0, h))
+        ledge = Part.makeLoft(
+            [self.outline(*wide, low, seam), self.outline(side, radius, -h, under)], True, True
+        )
+        foot = Part.Face(self.outline(*wide, low - 3, seam)).extrude(V(0, 0, 3))
+        body = lip.fuse([ledge, foot]).removeSplitter().Solids[0]
+        self.assertTrue(body.isValid())
+        return body, self.rimOf(body)
+
+    def rimOf(self, body):
+        rim = [
+            e
+            for e in body.Edges
+            if all(abs(v.Point.z) < 1e-7 for v in e.Vertexes)
+            and any(min(v.Point.x, v.Point.y) > 1e-3 for v in e.Vertexes)
+        ]
+        self.assertEqual(len(rim), 3)
+        return rim
+
+    def removed(self, h, radius):
+        def root(u):  # the integral of sqrt(1 - u^2)
+            return (u * math.sqrt(1 - u * u) + math.asin(u)) / 2
+
+        low = 1 - h
+        area = h - (root(1) - root(low))
+        # M = 1/2 int w^2 = 1/2 int (2 - u^2 - 2 sqrt(1 - u^2))
+        moment = (2 * h - (1 - low**3) / 3 - 2 * (root(1) - root(low))) / 2
+        return 2 * (self.side - radius) * area + math.pi / 2 * (radius * area - moment)
+
+    def testBuildsPastTheSeam(self):
+        for h, radius in ((0.978, 11.88), (0.978, 6.0), (0.99, 11.88), (0.99, 6.0)):
+            with self.subTest(h=h, radius=radius):
+                body, rim = self.lip(h, radius)
+                result = body.makeFillet(1.0, rim)
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Solids), 1)
+                self.assertEqual(len(result.Faces), 13)
+                # What the ledge's faces cut off is 7e-6 at h 0.99 and 8e-5 at 0.978
+                self.assertAlmostEqual(
+                    body.Volume - result.Volume,
+                    self.removed(h, radius),
+                    delta=2e-6 if h == 0.99 else 2e-5,
+                )
+
+    def testAStretchOfTheNeighboursFootStillRefuses(self):
+        """The straight faces run on under the corner by 0.0105: over a hundredth of the radius it
+        is no touch at a corner, though it is under a thousandth of the piece's own run"""
+        body, rim = self.lip(0.978, 11.88, 0.0105)
+        with self.assertRaisesRegex(Exception, "in front of another wall"):
+            body.makeFillet(1.0, rim)
+
+    def testASmallWallOfItsOwnStillRefuses(self):
+        """Beside the straight sides the ledge goes down by a step, up to the tangent points. What
+        is left of its straight faces is a wall 0.0015 long at the lip: the piece touches all of its
+        foot, so that wall decides there, and it counts as no touch at a corner"""
+        h, radius, side = 0.978, 11.88, self.side
+        body, _ = self.lip(h, radius)
+        straight = side - radius
+        step = [
+            Part.makeBox(10, straight + 10, 5, V(side, -10, -h - 0.5)),
+            Part.makeBox(straight + 10, 10, 5, V(-10, side, -h - 0.5)),
+        ]
+        body = body.cut(step).removeSplitter().Solids[0]
+        self.assertTrue(body.isValid())
+        short = [e for e in body.Edges if all(abs(v.Point.z + h) < 1e-6 for v in e.Vertexes)]
+        self.assertEqual(sum(e.Length < 0.002 for e in short), 2)
+        # Without the note of a touch at a corner
+        with self.assertRaisesRegex(Exception, r"in front of another wall\)"):
+            body.makeFillet(1.0, self.rimOf(body))

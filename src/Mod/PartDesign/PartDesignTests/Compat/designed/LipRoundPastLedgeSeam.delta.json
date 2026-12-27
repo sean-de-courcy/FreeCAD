@@ -1,0 +1,39 @@
+{
+ "approved": "c909 2026-12-27 (ops#1471: F047 and F045 given to t808; label compat-change)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "parttests.FilletFallbackTest.LipRoundPastALedgeSeamTest.testBuildsPastTheSeam",
+   "integration": "broken",
+   "here": "right",
+   "note": "a round r 1 on a lip 0.978 and 0.99 high round a corner of radius 6 and 11.88, over a ledge falling outward by 3 degrees whose straight faces run on under the corner by 0.0015: four bodies refused (\"in front of another wall\"), now one valid solid of 13 faces whose removal is the closed form's within 2e-5 (2e-6 at 0.99)"
+  },
+  {
+   "case": "parttests.FilletFallbackTest.LipRoundPastALedgeSeamTest.testAStretchOfTheNeighboursFootStillRefuses",
+   "integration": "broken",
+   "here": "broken",
+   "note": "a guard: with the straight faces 0.0105 under the corner the refusal stays"
+  },
+  {
+   "case": "parttests.FilletFallbackTest.LipRoundPastALedgeSeamTest.testASmallWallOfItsOwnStillRefuses",
+   "integration": "broken",
+   "here": "broken",
+   "note": "a guard: the ledge beside the straight sides goes down by a step, so the 0.0015 beyond the tangent point is a wall of its own; the refusal stays"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1471",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1471",
+  "objectTypes": [
+   "PartDesign Fillet and Part Fillet that fail today because the piece a wall's surface cuts off the round touches another wall's foot over at most a thousandth of its length along its own",
+   "PartDesign Fillet beside a free-form face that fails today as filling a recess, because OCCT's cut failed both ways"
+  ],
+  "release": "20",
+  "text": "a fillet on a lip lower than its radius builds where the piece past the lip only meets the next face at their common corner; a fillet beside a free-form face is no longer refused as filling a recess when both cuts that check it failed"
+ },
+ "releaseNote": "Some fillets on narrow lips and beside curved faces, which failed after a small change of a size, now build.",
+ "why": "notes/fillet-sliver-volume-1471-f047.md. A piece cut off a round that meets the next wall's foot only at the corner both feet share (at most a hundredth of the round's size, a thousandth of the piece's own run and half of that wall's foot, which includes its edge that runs on smoothly past a tangent face) no longer refuses. That is asked only by makeElementFillet's very last try (Request::lastTries), where every other route has refused and the fillet would fail. Where both cuts of the filled-recess check failed, they are made again with a fuzzy value of 1e-5, then 1e-4 mm; if the volumes of all their pieces agree, the pieces are judged by the check's usual rules. No designed case reproduces that second failure."
+}

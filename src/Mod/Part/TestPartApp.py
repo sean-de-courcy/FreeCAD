@@ -79,6 +79,7 @@ from parttests.FilletFallbackTest import (
     ShallowRidgeTest,  # ops#999
     SmoothEdgeTest,  # ops#999
     LipCornerOverflowTest,  # ops#1027
+    LipRoundPastALedgeSeamTest,  # ops#1471 F047
     CornerWithACircleTest,
     BlendEndTrimTest,
     CurvedEndTrimTest,
