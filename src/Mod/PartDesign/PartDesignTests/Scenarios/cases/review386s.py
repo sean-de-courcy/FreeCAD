@@ -4,10 +4,9 @@
 import FreeCAD as App
 
 from PartDesignTests.Scenarios.harness import (
-    Broken,
     Filleted,
-    PartialWarned,
     Scenario,
+    Warned,
     X,
     Z,
     edge,
@@ -78,8 +77,8 @@ class RibModel(Scenario):
 class TrimmedPieceMergedBack(RibModel):
     """After the split the person drops the right piece (`fillet.Base = (rib, [left piece])`):
     the fillet is on x 0..8 only. When the rib moves back, no element is x 0..8 of the front edge
-    any more; the whole edge would fillet x 8..20, which the person removed. The right answer is
-    a loud break, with the whole edge among the candidates."""
+    any more: the fillet takes the whole edge, with the warning of a guess, as Onshape's fillet on
+    one piece does (ops#1455, ora28; that the other was dropped by hand first wasn't read there)."""
 
     REFS = ("fillet_edge",)
 
@@ -89,7 +88,7 @@ class TrimmedPieceMergedBack(RibModel):
         if self.stepName == "trim":
             return self.left()
         if self.stepName == "merge":
-            return Broken(self.whole())
+            return Warned(self.whole())
         return self.whole()
 
     def trim(self, doc):
@@ -101,7 +100,7 @@ class TrimmedPieceMergedBack(RibModel):
 class ReplacedPieceMergedBack(RibModel):
     """As TrimmedPieceMergedBack, but the person drops the left piece and picks the block's back
     top edge instead (two entries: the right piece, then the back edge). After the merge the
-    right piece is gone; the whole edge is not what was picked."""
+    right piece stands for the whole edge, warned (ops#1455), beside the back edge."""
 
     REFS = ("fillet_edge",)
 
@@ -125,7 +124,16 @@ class ReplacedPieceMergedBack(RibModel):
                 )
             )
         if self.stepName == "merge":
-            return PartialWarned(self.backEdge())
+            return Warned(
+                pieces(
+                    edge(
+                        "line",
+                        direction=X,
+                        where=lambda e: abs(e.CenterOfMass.z - 10) < 1e-6
+                        and min(abs(e.CenterOfMass.y), abs(e.CenterOfMass.y - 10)) < 1e-6,
+                    )
+                )
+            )
         return self.whole()
 
     def trim(self, doc):

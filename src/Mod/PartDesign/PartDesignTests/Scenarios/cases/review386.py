@@ -8,7 +8,6 @@ element, other property classes and other scales. A pad's profile, a rectangle 0
 import FreeCAD as App
 
 from PartDesignTests.Scenarios.harness import (
-    BROKEN,
     Scenario,
     Settled,
     Warned,
@@ -213,8 +212,8 @@ class PieceKeptThenMergedBack(Scenario):
     the fillet takes both pieces (an expansion, each saved with `from`); `rewrite`, the user
     keeps only the left piece (Base set to it alone, by its index name); `back`, the rib moves
     back inside (y 3..7): the front edge is whole again. The user's one piece is now part of a
-    merged whole: per I-C4 it breaks with the whole as candidate; it is never widened silently to
-    the whole edge (the other piece was removed by the user)."""
+    merged whole and stands for it, never silently (I-C4): warned (ops#1455; Onshape's
+    fillet on one piece takes the whole edge)."""
 
     area = "rewrite"
     CLASSES = ("E",)
@@ -258,7 +257,7 @@ class PieceKeptThenMergedBack(Scenario):
                 return pieces(self.front())
             if self.stepName == "rewrite":
                 return self.leftPiece()
-            return BROKEN
+            return Warned(self.front())
 
         self.ref("kept_piece", fillet, "Base", expect)
 
