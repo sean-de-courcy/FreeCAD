@@ -441,6 +441,7 @@ void ViewProviderBody::afterUndoRedo(const App::Document& doc)
     // ops#1392 B0: an undo or a redo makes no new step
     newStepTip.clear();
     newSteps.clear();
+    shownFeatureGone = false;
     // The step's regeneration may have stopped or repaired the Body (F37)
     updateStoppedDisplay();
     if (!changedShown || !body->Visibility.getValue()) {
@@ -500,6 +501,15 @@ void ViewProviderBody::afterRecompute(const App::Document& /* doc */, const std:
     showNewStepTip();
 }
 
+namespace
+{
+/// The ID of the transaction \a doc has open, 0 when none is
+int openTransactionOf(const App::Document* doc)
+{
+    return doc->hasPendingTransaction() ? doc->getTransactionID(true) : 0;
+}
+}  // namespace
+
 void ViewProviderBody::noteNewSteps()
 {
     // ops#1392 B0 (b0 review 2): the studio steps that join the Body outside a restore, an undo
@@ -520,6 +530,18 @@ void ViewProviderBody::noteNewSteps()
         members.insert(std::move(name));
     }
     std::erase_if(newSteps, [&members](const std::string& name) { return !members.contains(name); });
+    // ops#1457: out of the Body, still in the document (it leaves that next, or goes to another
+    // Body). A feature the user hid (ops#637) isn't one the Body showed
+    for (const auto& name : knownMembers) {
+        auto gone = counts && !members.contains(name) ? doc->getObject(name.c_str()) : nullptr;
+        if (!gone || !gone->isDerivedFrom<PartDesign::Feature>() || !gone->Visibility.getValue()) {
+            continue;
+        }
+        if (name != shownOverNone || shownOverNoneIn == 0
+            || shownOverNoneIn != openTransactionOf(doc)) {
+            shownFeatureGone = true;
+        }
+    }
     knownMembers = std::move(members);
     membersSeen = true;
 }
@@ -540,11 +562,22 @@ void ViewProviderBody::showNewStepTip(bool editEnding)
     }
     // The display is settled: what joined until now is no longer new
     newSteps.clear();
-    if (newStepTip.empty()) {
+    const std::string flagged = std::exchange(newStepTip, std::string());
+    const bool lostShown = std::exchange(shownFeatureGone, false);
+    if (flagged.empty() && !lostShown) {
         return;
     }
-    const std::string flagged = std::exchange(newStepTip, std::string());
     App::DocumentObject* tip = body->Tip.getValue();
+    // ops#1457: the feature the Body showed was deleted and it shows none now: its Tip, the part
+    // as the remaining features make it, as its eye says
+    if (lostShown && tip && tip->isAttachedToDocument() && body->hasObject(tip)
+        && body->Visibility.getValue() && isShow() && !body->isRemoving()
+        && std::ranges::none_of(body->Group.getValues(), [](App::DocumentObject* obj) {
+               return obj && obj->isDerivedFrom<PartDesign::Feature>() && obj->Visibility.getValue();
+           })) {
+        tip->Visibility.setValue(true);
+        return;
+    }
     // Only the new step itself (b0 review 1): a Cancel's abort puts the old Tip back, which may be
     // one the user hid (ops#637)
     if (!tip || !tip->isAttachedToDocument() || flagged != tip->getNameInDocument()
@@ -556,13 +589,17 @@ void ViewProviderBody::showNewStepTip(bool editEnding)
     // older step) shows the old solid, without the new feature (b0chk: after an Extrude's OK into
     // a part with its own Pad, the view drew that Pad's solid). As a finished PartDesign feature
     // hides the one before it, those are hidden
+    bool showedOther = false;
     for (auto obj : body->Group.getValues()) {
         if (obj && obj != tip && obj->isDerivedFrom<PartDesign::Feature>()
             && obj->Visibility.getValue()) {
             obj->Visibility.setValue(false);
+            showedOther = true;
         }
     }
     if (!tip->Visibility.getValue()) {
+        shownOverNone = showedOther ? std::string() : flagged;
+        shownOverNoneIn = openTransactionOf(doc);
         tip->Visibility.setValue(true);
     }
 }
