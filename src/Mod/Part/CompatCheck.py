@@ -324,7 +324,7 @@ RESULT_CHANGES = [
         "types": ("Sketcher::SketchObject",),
         "text": "a sketch with repeated constraints whose solve failed after a larger edit, though a "
         "solution exists, is no longer solved around with a warning: it keeps every constraint "
-        "and follows the edit (fork PR 815)",
+        "and follows the edit (fork PR 818)",
     },
 ]
 
