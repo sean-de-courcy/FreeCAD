@@ -1410,6 +1410,10 @@ static inline bool checkMigration(Part::PropertyGeometryList &prop)
 
 void SketchObject::onChanged(const App::Property* prop)
 {
+    // FreeCAD-CH (ops#1303): the handlers below may set the solver up again
+    if (prop == &Geometry || prop == &ExternalGeo || prop == &Constraints) {
+        solverSetUpIsCurrent = false;
+    }
     if (prop == &Geometry) {
         onGeometryChanged();
     }
@@ -2203,11 +2207,18 @@ void SketchObject::migrateConstraintOrientations()
         return;
     }
     auto constraints = Constraints.getValues();
+    bool changed = false;
     for (auto& constr : constraints) {
+        const auto before = constr->Orientation.toUnderlyingType();
         setOrientation(constr, false);
+        changed = changed || constr->Orientation.toUnderlyingType() != before;
     }
 
-    Constraints.setValues(std::move(constraints));
+    // FreeCAD-CH (ops#1303): the write sets the solver up again, on the same input when no
+    // orientation changed since the set-up that accepting the geometry made
+    if (changed || !solverSetUpIsCurrent) {
+        Constraints.setValues(std::move(constraints));
+    }
 }
 
 bool SketchObject::refusesEditOfConstraints()

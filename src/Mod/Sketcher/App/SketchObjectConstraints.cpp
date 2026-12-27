@@ -2527,6 +2527,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 
     // Reset the initial movement in case of a dragging operation was ongoing on the solver.
     solvedSketch.resetInitMove();
+    solverSetUpIsCurrent = false;  // FreeCAD-CH (ops#1303)
     lastSolvedAroundConflict = false;
     lastNotApplied.clear();
     lastSolveAccepted = false;
@@ -3555,6 +3556,10 @@ int SketchObject::setUpSketch()
         || lastHasPartialRedundancies)
         Constraints.touch();
 
+    ++solverSetUpCount;
+    // after the touch, which clears it. Withheld constraints read as none (ops#1525), so the solver
+    // isn't set up on them, and their release may write nothing
+    solverSetUpIsCurrent = !Constraints.isWithheld();
     return lastDoF;
 }
 
