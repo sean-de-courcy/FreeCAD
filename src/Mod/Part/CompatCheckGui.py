@@ -105,7 +105,7 @@ def afterOpen():
         verdict = report.get("verdict")
         lines = report.get("lines") or []
         if verdict == "differ":
-            _notify(doc, lines[0] if lines else _translate("computes differently in this build"))
+            _notify(doc, _headline(report) or _translate("computes differently in this build"))
             if not _late(doc, report):
                 differ.append((doc, report))
         elif verdict == "differ, warned before":
@@ -141,10 +141,16 @@ def _reopen(name):
     afterOpen()  # the reopened document's own notification
 
 
-def _summaryText(doc, report):
-    """The dialog's text above the table: the first report line, the explanations, the copy."""
+def _headline(report):
+    """What a document that computes differently is told first: not a line about what was left
+    out, which may come before it (ops#1520)."""
     lines = report.get("lines") or []
-    parts = [lines[0] if lines else f"'{doc.Label}' computes differently in this build."]
+    return report.get("headline") or (lines[0] if lines else "")
+
+
+def _summaryText(doc, report):
+    """The dialog's text above the table: the headline, the explanations, the copy."""
+    parts = [_headline(report) or f"'{doc.Label}' computes differently in this build."]
     explained = report.get("explained") or []
     if explained:
         parts.append(_translate("Why:") + "\n" + "\n".join(f"- {t}" for t in explained))

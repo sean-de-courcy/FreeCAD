@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import FreeCAD as App
 import FreeCADGui as Gui
@@ -21,6 +22,7 @@ from PySide6 import QtTest
 
 import CompatCheck
 import CompatCheckGui
+import CompatRecord
 from parttests import CompatCheckTest as compatTests
 from parttests import ForkReleaseGuiTest as forkReleaseGuiTests
 
@@ -307,6 +309,35 @@ class CompatCheckGuiTest(unittest.TestCase):
         dialog.reopenButton.click()
         self.assertEqual(dialog.reopen, doc.Name)
         Gui.Selection.clearSelection()
+
+    def testTheDifferenceIsToldBeforeWhatCouldNotBeRead(self):
+        """An object that can't be read is reported before the difference in another one; the
+        notification and the dialog still start with the difference (ops#1520)."""
+        # Arrange
+        path = self._saved()
+        self._standIn()
+        record = CompatRecord._object
+
+        def read(obj, *args, **kwargs):
+            if obj.Name == "Tool":
+                raise ValueError("by the test")
+            return record(obj, *args, **kwargs)
+
+        with mock.patch.object(CompatRecord, "_object", read):
+            doc = App.openDocument(path)
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(report["verdict"], "differ")
+        self.assertIn("could not be read", report["lines"][0])
+
+        # Act
+        dialog = CompatCheckGui.UpgradeDialog([(doc, report)])
+        with mock.patch.object(CompatCheckGui, "_notify") as notify:
+            with mock.patch.object(CompatCheckGui, "_modalAllowed", return_value=False):
+                CompatCheckGui.afterOpen()
+
+        # Assert
+        self.assertTrue(dialog.text.text().startswith(report["headline"]), dialog.text.text())
+        notify.assert_called_once_with(doc, report["headline"])
 
     def testOneDialogForTheDocumentsOfAnOpen(self):
         """Two documents that compute differently: one dialog with a list of both; picking the

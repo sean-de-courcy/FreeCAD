@@ -516,6 +516,9 @@ OWN_REASONS = ("saved touched", "frozen")
 # roll-back bar still holding them). Not "same", which vouches for every object
 SAME_IN_PART = "same in part"
 
+# How many objects that couldn't be read the report names (ops#1520)
+UNREAD_SHOWN = 8
+
 _state = {}  # document name -> what the hooks found, for one openDocuments call
 
 # The files of an older release opened here whose check has not been carried through (ops#1517), by
@@ -656,8 +659,8 @@ def edited(doc):
         return set()
 
 
-def _record(doc):
-    return _reduced(CompatRecord.record(doc, names=False))
+def _record(doc, failed=None):
+    return _reduced(CompatRecord.record(doc, names=False, failed=failed))
 
 
 # The open's records (ops#1449): measuring every shape twice cost several times the recompute
@@ -669,12 +672,12 @@ def _record(doc):
 # it is computed only then.
 
 
-def _recordHeld(doc, only=None):
+def _recordHeld(doc, only=None, failed=None):
     """`_record(doc)` without its shapes measured: (record, {object name: shape}), each recorded
     object with a shape holding "shape": None until `_measure` fills it. `only`: the objects to
-    record."""
+    record. `failed` (a dict) gets the objects that couldn't be read, and why (ops#1520)."""
     shapes = {}
-    rec = _reduced(CompatRecord.record(doc, names=False, shapes=shapes, only=only))
+    rec = _reduced(CompatRecord.record(doc, names=False, shapes=shapes, only=only, failed=failed))
     return rec, shapes
 
 
@@ -720,11 +723,12 @@ def _boxMoved(before, after):
     return False
 
 
-def _measure(before, beforeShapes, beforeDigests, after, afterShapes):
+def _measure(before, beforeShapes, beforeDigests, after, afterShapes, failed=None):
     """Fills the "shape" entries `_recordHeld` left None: the digest alone, on both sides, where the
     recompute kept it; otherwise each side measured as `_record` does (the recompute's `boxExact`
     only where a box side moved). Returns (the names measured, the names whose saved shape changed
-    in place since the snapshot: not compared, since what was read is gone)."""
+    in place since the snapshot: not compared, since what was read is gone). `failed` (a dict) gets
+    the objects whose shape couldn't be measured, and why; without it that raises (ops#1520)."""
     measured = []
     bobjs, aobjs = before.get("objects", {}), after.get("objects", {})
     afterDigests = _digests({n: s for n, s in afterShapes.items() if beforeDigests.get(n)})
@@ -747,22 +751,36 @@ def _measure(before, beforeShapes, beforeDigests, after, afterShapes):
     )
     changed = [n for n in measured if n in again and again[n] != beforeDigests[n]]
     # Every shape to measure, each distinct one once (a Body's and its Tip's), in one batch
-    jobs = []  # (the entry to fill, the shape)
+    jobs = []  # (the entry to fill, the shape, the object's name)
     for name in measured:
         be, ae = bobjs.get(name), aobjs.get(name)
         if be is not None and name in beforeShapes:
-            jobs.append((be, beforeShapes[name]))
+            jobs.append((be, beforeShapes[name], name))
         if ae is not None and name in afterShapes:
-            jobs.append((ae, afterShapes[name]))
-    for (entry, _shape), shapeEntry in zip(jobs, _shapeEntries([s for _e, s in jobs])):
-        entry["shape"] = shapeEntry
+            jobs.append((ae, afterShapes[name], name))
+    try:
+        for (entry, _s, _n), shapeEntry in zip(jobs, _shapeEntries([s for _e, s, _n in jobs])):
+            entry["shape"] = shapeEntry
+    except Exception:
+        if failed is None:
+            raise
+        for entry, shape, name in jobs:  # one by one: a bad shape costs its own object only
+            try:
+                entry["shape"] = _shapeEntries([shape])[0]
+            except Exception as e:
+                failed.setdefault(name, f"{type(e).__name__}: {e}")
     for name in measured:
         be, ae = bobjs.get(name), aobjs.get(name)
         if ae is not None and name in afterShapes:
             eb = (be or {}).get("shape") or {}
             ab = ae["shape"] or {}
             if isinstance(eb, dict) and isinstance(ab, dict) and _boxMoved(eb.get("box"), ab.get("box")):
-                CompatRecord.boxExactOf(afterShapes[name], ae["shape"])
+                try:
+                    CompatRecord.boxExactOf(afterShapes[name], ae["shape"])
+                except Exception as e:
+                    if failed is None:
+                        raise
+                    failed.setdefault(name, f"{type(e).__name__}: {e}")
     return measured, changed
 
 
@@ -832,7 +850,9 @@ def _build():
     return "" if revision == "Unknown" else revision
 
 
-def _storeCache(key, verdict, copy=None, partial=None, objects=None, complete=None, limited=()):
+def _storeCache(
+    key, verdict, copy=None, partial=None, objects=None, complete=None, limited=(), build=None
+):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
     entry.update(
@@ -855,6 +875,8 @@ def _storeCache(key, verdict, copy=None, partial=None, objects=None, complete=No
         # result the file holds, and a refusal on them may be retried after recomputing them)
         entry["complete"] = bool(complete)
         entry["build"] = _build()
+    elif build:
+        entry["build"] = build  # which compared every object but the "partial" ones
     entries = data["entries"]
     entries[key["path"]] = entry
     if len(entries) > CACHE_LIMIT:
@@ -948,7 +970,9 @@ def snapshot(doc):
                 only = set(cached["partial"])
                 state["limitedBefore"] = set(cached.get("limited") or ())
                 state["partial"] = only
-        state["before"], state["beforeShapes"] = _recordHeld(doc, only=only)
+                state["partialBuild"] = cached.get("build")
+        state["unread"] = {}
+        state["before"], state["beforeShapes"] = _recordHeld(doc, only, state["unread"])
         state["beforeDigests"] = _digests(state["beforeShapes"])
         return CHECK
     except Exception as e:  # never "same" on a failure: not checked
@@ -1038,11 +1062,22 @@ def restored(checked, migrated):
             state["barHeld"], state["barClosure"] = heldByBar(doc)
             state["recomputedDocs"] = recomputed
             partial = state.get("partial")
-            if partial is not None and partial <= set(notCompared) | state["barClosure"]:
+            unread = state.get("unread") or {}
+            if partial is not None and partial <= set(notCompared) | state["barClosure"] | set(unread):
                 # Every object the last check couldn't compare is left out again, and the rest
                 # were compared then: nothing to check, and no recompute for the check. What the
-                # time limit stopped then is still unchecked, whatever leaves it out now (ops#1517)
-                if not state.get("limitedBefore"):
+                # time limit stopped then, or what can't be read, is still unchecked, whatever
+                # leaves it out now (ops#1517, ops#1520)
+                left = set(notCompared) | state["barClosure"]
+                unread = {n: why for n, why in unread.items() if n not in left}
+                if unread:
+                    _warnUnread(doc, unread)
+                    _warn(  # the GUI's notification shows this line alone
+                        f"'{doc.Label}': {len(unread)} objects not checked (could not be read); a "
+                        f"save keeps the file as it was first",
+                        doc.Name,
+                    )
+                if not state.get("limitedBefore") and not unread:
                     _carriedThrough(doc.FileName)
                 continue
             if beforeRecompute is not None:
@@ -1256,12 +1291,29 @@ def _recopy(doc, state):
         _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
 
 
+def _warnUnread(doc, unread):
+    """Names the objects that couldn't be read ({name: why}) in the report (ops#1520)."""
+    _report(doc.Name, unread=unread)
+    for objName, why in sorted(unread.items())[:UNREAD_SHOWN]:
+        obj = doc.getObject(objName)
+        label = obj.Label if obj is not None else objName
+        _warn(f"'{doc.Label}': {label} not checked: it could not be read ({why})", doc.Name)
+    if len(unread) > UNREAD_SHOWN:
+        _warn(f"  and {len(unread) - UNREAD_SHOWN} more that could not be read", doc.Name)
+
+
 def _finishOne(doc, state):
     _solveAssemblies(doc)
     before = state["before"]
-    after, afterShapes = _recordHeld(doc, only=state.get("partial"))
+    unread = dict(state.get("unread", {}))
+    after, afterShapes = _recordHeld(doc, state.get("partial"), unread)
     state["measured"], changedInPlace = _measure(
-        before, state.get("beforeShapes", {}), state.get("beforeDigests", {}), after, afterShapes
+        before,
+        state.get("beforeShapes", {}),
+        state.get("beforeDigests", {}),
+        after,
+        afterShapes,
+        unread,
     )
     # how many shapes the recompute changed (measured): the tests read it
     _report(doc.Name, measured=len(state["measured"]))
@@ -1290,6 +1342,13 @@ def _finishOne(doc, state):
     if held:
         notCompared.update(held)
         state["cacheable"] = False
+    # An object that couldn't be read costs its own comparison, not the document's; what depends on
+    # it has results of its own, which are compared (ops#1520)
+    unread = {n: why for n, why in unread.items() if n not in notCompared}
+    if unread:
+        notCompared.update({n: f"could not be read ({why})" for n, why in unread.items()})
+        state["cacheable"] = False
+        _warnUnread(doc, unread)
     found = compareRecords(before, after, notCompared)
     if limitedClosure:
         _showSavedResults(doc, state, limited, limitedClosure, foreign)
@@ -1300,36 +1359,50 @@ def _finishOne(doc, state):
             set(state.get("notCompared", {}))
             | set(changedInPlace)
             | set(state["measured"])
-            | limitedClosure,
+            | limitedClosure
+            | set(unread),
         )
-    # Still unchecked: what the limit stopped now, or then and is left out now
-    unchecked = limitedClosure | (state.get("limitedBefore", set()) & set(notCompared))
+    # Still unchecked: what the limit stopped or couldn't be read now, or then and is left out now
+    unchecked = limitedClosure | set(unread) | (state.get("limitedBefore", set()) & set(notCompared))
     old = releaseName(state["release"])
     new = buildName()
     for objName, why in sorted(notCompared.items()):
         App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {objName} not compared: {why}\n")
-    if notCompared:
+    if len(notCompared) > len(unread):
         _say(
-            f"'{doc.Label}': {len(notCompared)} objects not compared (inputs changed since saved, "
+            f"'{doc.Label}': {len(notCompared) - len(unread)} objects not compared (inputs changed since saved, "
             f"or not recomputed)",
             doc.Name,
         )
     if not found:
         if unchecked:
             _report(doc.Name, verdict=SAME_IN_PART, notCompared=notCompared)
+            why, before = [], ""
+            if limitedClosure:
+                why.append("the time limit for one feature's geometry")
+                before = f": raise {TIME_LIMIT_MARK} before"
+            if unread:
+                why.append("could not be read")
+            if unchecked - limitedClosure - set(unread):
+                why.append("nor at its last open")
             _warn(
                 f"Checked '{doc.Label}' (saved by {old}) against {new}: same, but for "
-                f"{len(unchecked)} objects not checked (the time limit for one feature's "
-                f"geometry). Closed without saving, it tries them again at its next open: raise "
-                f"{TIME_LIMIT_MARK} before; a save keeps the file as it was first",
+                f"{len(unchecked)} objects not checked ({'; '.join(why)}). Closed without saving, "
+                f"it tries them again at its next open{before}; a save keeps the file as it was "
+                f"first",
                 doc.Name,
             )
         else:
             _carriedThrough(state["path"])
             _report(doc.Name, verdict="same", notCompared=notCompared)
             _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same", doc.Name)
+        # The build that compared every object but the ones left out: none, when another build of
+        # this release compared the rest at an earlier open (ops#1520)
+        build = _build()
+        if state.get("partial") is not None and state.get("partialBuild") != build:
+            build = None
         if state.get("cacheable", True) and not unchecked:
-            _storeCache(state["key"], "same", complete=not notCompared)
+            _storeCache(state["key"], "same", complete=bool(build) and not notCompared)
         else:
             # Not "same" for every object: the ones neither this check nor the last (a check of
             # the objects in "partial") compared are checked at the next open (ops#1449)
@@ -1338,7 +1411,9 @@ def _finishOne(doc, state):
             # What the time limit stopped is checked at the next open even outside "partial"
             uncovered |= unchecked
             if uncovered:
-                _storeCache(state["key"], SAME_IN_PART, partial=uncovered, limited=unchecked)
+                _storeCache(
+                    state["key"], SAME_IN_PART, partial=uncovered, limited=unchecked, build=build
+                )
             else:
                 _storeCache(state["key"], "same")
         _resetModified(doc)
@@ -1356,10 +1431,9 @@ def _finishOne(doc, state):
         copy=copy,
         edits=documentState(doc),
     )
-    _warn(
-        f"'{doc.Label}' (saved by {old}) computes differently in {new}: {len(found)} objects",
-        doc.Name,
-    )
+    headline = f"'{doc.Label}' (saved by {old}) computes differently in {new}: {len(found)} objects"
+    _report(doc.Name, headline=headline)  # the GUI's first sentence: other lines may come before
+    _warn(headline, doc.Name)
     for objName in sorted(found):
         obj = doc.getObject(objName)
         label = obj.Label if obj is not None else objName
@@ -1896,8 +1970,10 @@ def checkDocument(doc):
     every object but frozen ones, recomputes, solves its assemblies, records again and compares.
     Makes no copy, writes no cache and no `Meta`. Returns {"before", "after", "differences":
     {object: lines}, "notCompared": {object: why}, "timeLimited": {object: status}}: what the time
-    limit for one feature's geometry stopped is in "notCompared" too (ops#1493)."""
-    before = _record(doc)
+    limit for one feature's geometry stopped is in "notCompared" too (ops#1493), and so is what
+    couldn't be read (ops#1520)."""
+    unread = {}
+    before = _record(doc, unread)
     notCompared = notComparedOf(doc)
     invalidBefore = invalidNow(doc)
     for obj in doc.Objects:
@@ -1905,10 +1981,12 @@ def checkDocument(doc):
             obj.touch()
     doc.recompute()
     _solveAssemblies(doc)
-    after = _record(doc)
+    after = _record(doc, unread)
     limited = timeLimited(doc, notCompared, invalidBefore)
     _withDependants(doc, limited, notCompared, LIMIT_REASON)
     notCompared.update(stillTouched(doc, notCompared, invalidBefore))
+    for objName, why in unread.items():
+        notCompared.setdefault(objName, f"could not be read ({why})")
     halted = stopped(doc, notCompared)
     if halted:
         notCompared.update({o.Name: "the recompute was stopped" for o in doc.Objects})
