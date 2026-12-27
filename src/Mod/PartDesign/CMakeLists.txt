@@ -385,6 +385,12 @@ set(PartDesign_Compat
     PartDesignTests/Compat/TestCompatRecord.py
 )
 
+# The designed records of result changes, globbed: a new one without its upgrade check entry must
+# reach TestCompatCorpus.testDesignedChangesAreRegistered (ops#1303)
+file(GLOB PartDesign_CompatDesigned RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS
+    PartDesignTests/Compat/designed/*.delta.json
+)
+
 set(PartDesign_CompatGen1
     PartDesignTests/Compat/gen1/MANIFEST
     PartDesignTests/Compat/gen1/AsmEdited.FCStd
@@ -2028,6 +2034,7 @@ add_custom_target(PartDesignScripts ALL SOURCES
     ${PartDesign_CorpusLedger}
     ${PartDesign_NamingGolden}
     ${PartDesign_Compat}
+    ${PartDesign_CompatDesigned}
     ${PartDesign_CompatGen1}
     ${PartDesign_CompatGen1Macos}
     ${PartDesign_CompatGen2}
@@ -2064,6 +2071,7 @@ fc_target_copy_resource(PartDesignScripts
     ${PartDesign_CorpusLedger}
     ${PartDesign_NamingGolden}
     ${PartDesign_Compat}
+    ${PartDesign_CompatDesigned}
     ${PartDesign_CompatGen1}
     ${PartDesign_CompatGen1Macos}
     ${PartDesign_CompatGen2}
@@ -2149,6 +2157,13 @@ INSTALL(
         ${PartDesign_Compat}
     DESTINATION
         Mod/PartDesign/PartDesignTests/Compat
+       )
+
+INSTALL(
+    FILES
+        ${PartDesign_CompatDesigned}
+    DESTINATION
+        Mod/PartDesign/PartDesignTests/Compat/designed
        )
 
 INSTALL(

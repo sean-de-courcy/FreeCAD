@@ -71,11 +71,14 @@ RELEASE_TAGS = {
     17: "fork-2.3.0",
     18: "fork-2.4.0",
     19: "fork-2.4.1",
+    20: "fork-2.4.2",
 }
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
 # `compat-change` PR): {"release": the first release with it, "issue": "ops#n", "types": the object
-# types whose results it changes, "text": what changed, for the user}
+# types whose results it changes, "text": what changed, for the user, "records": the names of the
+# change's PartDesignTests/Compat/designed/<name>.delta.json, if it has any}. TestCompatCorpus's
+# testDesignedChangesAreRegistered fails for a designed record no entry names (ops#1303)
 # The types are those of the objects the PR's delta.json files record as changed, read from the
 # corpus models (a Body is left out: its result is its tip's, and with it every difference in a
 # Body would be explained)
@@ -161,6 +164,7 @@ RESULT_CHANGES = [
             "PartDesign::Pocket",
             "Sketcher::SketchObject",
         ),
+        "records": ("ExpressionEditVeto",),
         "text": "under a naming migration, a reference to a feature that an expression moved "
         "after the open breaks, as on a normal open, instead of binding to whatever now sits at "
         "its old place: pick it again (fork PR 731)",
@@ -169,6 +173,7 @@ RESULT_CHANGES = [
         "release": 18,
         "issue": "ops#1464",
         "types": ("Sketcher::SketchObject",),
+        "records": ("ArcToCircle",),
         "text": "a sketch that projected one arc of a circle, which a refine now fuses into the "
         "whole circle, builds again: the arc continues as the circle; a constraint on the arc's "
         "ends, middle, length or span still breaks the sketch (fork PR 732)",
@@ -185,6 +190,7 @@ RESULT_CHANGES = [
             "PartDesign::Revolution",
             "Sketcher::SketchObject",
         ),
+        "records": ("OrderedTwinRejoin",),
         "text": "an edge reference to one piece of an edge that a refine now joins back into one "
         "resolves, with a warning, to the whole edge, where it was broken (fork PR 736)",
     },
@@ -200,6 +206,7 @@ RESULT_CHANGES = [
             "PartDesign::PolarPattern",
             "PartDesign::Scaled",
         ),
+        "records": ("PiecesAncestry",),
         "text": "a split whose piece lost every name that told it from its siblings (a sketch edit "
         "renamed them) keeps its pieces instead of failing them all; a file saved in the failing "
         "state recomputes into its pieces (fork PR 739)",
@@ -208,6 +215,7 @@ RESULT_CHANGES = [
         "release": 18,
         "issue": "ops#1471",
         "types": ("Part::Chamfer", "Part::Fillet", "PartDesign::Chamfer", "PartDesign::Fillet"),
+        "records": ("FilletTouchSplit",),
         "text": "where a fillet's or chamfer's band edge touches another edge of a planar face "
         "within the modelling tolerance, the result always has the touch's vertex (both edges "
         "split there), so the features after it no longer renumber with last-bit noise; a saved "
@@ -218,6 +226,7 @@ RESULT_CHANGES = [
         "release": 18,
         "issue": "ops#1453",
         "types": ("Sketcher::SketchObject",),
+        "records": ("TangentHeldPoint",),
         "text": "a tangency at a point the two curves already share is no longer counted as "
         "redundant: the sketch's degrees of freedom and redundant list change, and its edits "
         "solve exactly instead of drifting (fork PR 742)",
@@ -234,6 +243,7 @@ RESULT_CHANGES = [
             "PartDesign::Revolution",
             "Sketcher::SketchObject",
         ),
+        "records": ("RimTwinEnds",),
         "text": "an edge reference to one piece of a split edge whose pieces a refine named anew "
         "resolves, with a warning, to the piece at the saved place between the same end faces, "
         "where it was broken (fork PR 745)",
@@ -242,6 +252,7 @@ RESULT_CHANGES = [
         "release": 18,
         "issue": "ops#1471",
         "types": ("Part::Chamfer", "Part::Fillet", "PartDesign::Chamfer", "PartDesign::Fillet"),
+        "records": ("FilletTouchCanonicalNames",),
         "text": "a fillet's or chamfer's touch is cut before the result is named, so the touch's "
         "vertex and edge pieces get one set of names; a feature saved on a half-edge the earlier "
         "repair named there opens Invalid (\"Ambiguous edge reference\"): pick its edge again. "
@@ -258,6 +269,7 @@ RESULT_CHANGES = [
         "release": 18,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
+        "records": ("ExternalSideFromFrame",),
         "text": "a signed distance or tangency to projected geometry keeps its side when the "
         "source only moved (turned past 90 degrees or over, or the sketch turned over), where "
         "it could mirror across the edge or fail to solve; only for links added since the file "
@@ -267,6 +279,7 @@ RESULT_CHANGES = [
         "release": 18,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
+        "records": ("ExternalLineageSaved",),
         "text": "a sketch saves, per trusted projected edge, what it last read of the source "
         "(ExternalLineage), so a signed dimension keeps its side after the file is reopened "
         "too; files saved before keep the earlier rule until the link is added again (fork PR "
@@ -281,6 +294,7 @@ RESULT_CHANGES = [
             "PartDesign::FeaturePython",
             "Sketcher::SketchObject",
         ),
+        "records": ("DatumElementShape",),
         "text": "a datum line read as a shape (an extrusion's direction, a revolution's axis) "
         "gives its own direction; before, the first line read in a session gave its direction "
         "to the later ones until a restart (fork PR 760)",
@@ -289,9 +303,110 @@ RESULT_CHANGES = [
         "release": 18,
         "issue": "ops#1471",
         "types": ("Part::Chamfer", "Part::Fillet", "PartDesign::Chamfer", "PartDesign::Fillet"),
+        "records": ("FilletTouchBand",),
         "text": "a fillet or chamfer whose band edge touches a hole's circle on the same face "
         "within the modelling tolerance builds, in the form of an exact touch, where it failed "
         "(\"Resulting shape is invalid\" or \"not at the limit\") (fork PR 769)",
+    },
+    {
+        "release": 19,
+        "issue": "ops#1355",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::Chamfer",
+            "PartDesign::Fillet",
+            "PartDesign::Groove",
+            "PartDesign::Line",
+            "PartDesign::Pad",
+            "PartDesign::Plane",
+            "PartDesign::Pocket",
+            "PartDesign::Point",
+            "PartDesign::Revolution",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("SiblingPicks",),
+        "text": "a reference to a face or edge whose sketch entity was deleted breaks and lists "
+        "the candidates, as in Onshape, instead of moving to another entity of the same sketch "
+        "that was there before: pick it again (fork PR 672)",
+    },
+    {
+        "release": 19,
+        "issue": "ops#1381",
+        "types": ("App::FeaturePython",),
+        "text": "a joint picked on a face's circle or edge keeps that edge when the part's faces "
+        "and edges renumber; a joint saved before returns to the edge it was picked on, and its "
+        "part moves there (fork PR 750)",
+    },
+    {
+        "release": 19,
+        "issue": "ops#1303",
+        "types": ("PartDesign::AdditivePipe", "PartDesign::SubtractivePipe"),
+        "records": ("PipeSlidProfileBehind",),
+        "text": "a sweep whose profile sits a little before the start of a curved path is "
+        "carried rigidly, as Onshape does, where it failed (fork PR 772)",
+    },
+    {
+        "release": 19,
+        "issue": "ops#1385",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::Chamfer",
+            "PartDesign::Fillet",
+            "PartDesign::Pad",
+            "PartDesign::Plane",
+            "PartDesign::Pocket",
+            "Sketcher::SketchObject",
+        ),
+        "text": "when an older file's element names are updated at its open, references to the "
+        "corners and rounds of a fillet that didn't change are kept, where they were reported "
+        "broken (fork PR 774)",
+    },
+    {
+        "release": 19,
+        "issue": "ops#1303",
+        "types": ("PartDesign::AdditivePipe", "PartDesign::SubtractivePipe"),
+        "records": ("PipeSlidProfileAhead",),
+        "text": "a 'Right corner' sweep whose profile sits a little past the start of a curved "
+        "path builds through the corner, up to Onshape's size limit, where it refused (fork PR "
+        "776)",
+    },
+    {
+        "release": 19,
+        "issue": "ops#1471",
+        "types": ("PartDesign::Chamfer", "PartDesign::Fillet"),
+        "records": ("FilletToldApartPieces",),
+        "text": "a fillet or chamfer on a generated edge that an edit split into pieces told "
+        "apart only by their ends takes every piece, with a warning, where it lost the edge; an "
+        "edge split so and later both moved and made whole again breaks, where it was followed "
+        "(fork PR 781)",
+    },
+    {
+        "release": 19,
+        "issue": "ops#1471",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("FilletOverAnEarlierRound",),
+        "text": "a fillet whose round runs over an earlier round's face, past their tangent "
+        "edge, builds as one fillet on both edges does, where it was refused (fork PR 781)",
+    },
+    {
+        "release": 19,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "text": "two of a sketch's own lines held Parallel (or Perpendicular) but drawn at exactly "
+        "the other right angle are turned and solved, where the constraint was left out with a "
+        "warning and the lines stayed as drawn; a sketch with such a pair that has a projected "
+        "line is not changed (fork PRs 782 and 811)",
+    },
+    {
+        "release": 19,
+        "issue": "ops#1471",
+        "types": ("PartDesign::Fillet",),
+        "records": ("FilletNudgedRunOn",),
+        "text": "a fillet with tangent propagation off on a hollow arc that crosses its straight "
+        "neighbour by a hair runs on along the arc, where it failed (\"Tangent propagation "
+        "off\") (fork PR 786)",
     },
     {
         "release": 19,
@@ -304,6 +419,21 @@ RESULT_CHANGES = [
     },
     {
         "release": 19,
+        "issue": "ops#1497",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("LoneCrossingMoved",),
+        "text": "a reference to the vertex where an edge goes through a face follows that vertex "
+        "when it moved, with a warning, where it broke and its sketch kept the old place; a file "
+        "saved with it broken resolves it when opened (fork PR 805)",
+    },
+    {
+        "release": 19,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
         "text": "a sketch whose repeated constraint (a Coincident that repeats a circle) left a "
@@ -311,7 +441,7 @@ RESULT_CHANGES = [
         "constraint, and an edited dimension moves the geometry (fork PR 807)",
     },
     {
-        "release": 19,
+        "release": 20,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
         "text": "an edit no longer opens a profile corner that met without a constraint when the "
@@ -319,7 +449,7 @@ RESULT_CHANGES = [
         "(fork PR 814)",
     },
     {
-        "release": 19,
+        "release": 20,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
         "text": "a sketch with repeated constraints whose solve failed after a larger edit, though a "
@@ -327,13 +457,40 @@ RESULT_CHANGES = [
         "and follows the edit (fork PR 818)",
     },
     {
-        "release": 19,
+        "release": 20,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
         "text": "two lines drawn at exactly the wrong right angle for their Parallel or Perpendicular "
         "are turned to the side Onshape takes and keep their lengths, and a line held to a Pad's or "
         "Pocket's edge that turned exactly 90 or 270 degrees follows it instead of staying as drawn "
         "with a warning, except on the sides of a rectangle drawn as a loop (fork PR 817)",
+    },
+    {
+        "release": 20,
+        "issue": "ops#1254",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("UnderOverhangRemovalSolids",),
+        "text": "a fillet along a free-form edge that ends under an overhang builds where it "
+        "failed by numerical chance, because the cut that finds what the round removes "
+        "also gave back the part itself (fork PR 810)",
+    },
+    {
+        "release": 20,
+        "issue": "ops#1254",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("UnderOverhangFuzzyRemoval",),
+        "text": "a fillet along a free-form edge that ends under an overhang builds where it "
+        "failed because the exact cut missed part of what the round removes: that cut "
+        "runs again with a fuzzy value of at most 1e-5 mm (fork PR 810)",
+    },
+    {
+        "release": 20,
+        "issue": "ops#1471",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("FilletLensEnd",),
+        "text": "a fillet on an arc whose circle bulges past a wall by a hair, as an edited "
+        "clearance makes, ends on the overhang beside that wall, as Onshape's, where it "
+        "failed or, in Part, ended on the wall (fork PR 808)",
     },
 ]
 
