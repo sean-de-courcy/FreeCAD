@@ -574,8 +574,9 @@ public:
         add_varargs_method(
             "kernelCheckChanged",
             &Module::kernelCheckChanged,
-            "kernelCheckChanged(shape, base) -- kernelCheck of a result made from base, narrowed to "
-            "the faces base doesn't have and their neighbours (a dress-up's check, FreeCAD-CH)."
+            "kernelCheckChanged(shape, base, [facesChecked=False]) -- kernelCheck of a result made "
+            "from base, narrowed to the faces base doesn't have and their neighbours (a dress-up's "
+            "check, FreeCAD-CH). facesChecked: no face at all, only that its solids' shells are closed."
         );
         add_varargs_method(
             "show",
@@ -1298,12 +1299,22 @@ private:
     {
         PyObject* shape = nullptr;
         PyObject* base = nullptr;
-        if (!PyArg_ParseTuple(args.ptr(), "O!O!", &TopoShapePy::Type, &shape, &TopoShapePy::Type, &base)) {
+        PyObject* facesChecked = Py_False;
+        if (!PyArg_ParseTuple(
+                args.ptr(),
+                "O!O!|O!",
+                &TopoShapePy::Type,
+                &shape,
+                &TopoShapePy::Type,
+                &base,
+                &PyBool_Type,
+                &facesChecked
+            )) {
             throw Py::Exception();
         }
         const TopoDS_Shape& value = static_cast<TopoShapePy*>(shape)->getTopoShapePtr()->getShape();
         const TopoDS_Shape& from = static_cast<TopoShapePy*>(base)->getTopoShapePtr()->getShape();
-        return Py::Boolean(KernelBudget::checkValidChanged(value, from));
+        return Py::Boolean(KernelBudget::checkValidChanged(value, from, facesChecked == Py_True));
     }
     Py::Object read(const Py::Tuple& args)
     {

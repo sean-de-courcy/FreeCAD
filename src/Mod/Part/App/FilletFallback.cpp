@@ -41,6 +41,9 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepCheck_Result.hxx>
 #include <BRepClass_FaceClassifier.hxx>
+#include <Extrema_ExtPS.hxx>
+#include <BRepClass_FClassifier.hxx>
+#include <BRepClass_FaceExplorer.hxx>
 #include <BRepLib.hxx>
 #include <BRepLib_CheckCurveOnSurface.hxx>
 #include <BRepMesh_IncrementalMesh.hxx>
@@ -28412,6 +28415,69 @@ bool contractInside(const TopoDS_Face& face, const gp_Pnt& point)
     return classifier.State() == TopAbs_IN;
 }
 
+/** BRepClass_FaceClassifier's answers for one face asked many times (ops#1303): that class reads the
+ * face anew for every point (its bounds and every edge's p-curve), which was most of the measure's
+ * time on a base of many edges. Here the reading is kept, the algorithm is the same */
+class ContractFace
+{
+public:
+    explicit ContractFace(const TopoDS_Face& face)
+        : face(face)
+    {}
+
+    /// BRepClass_FaceClassifier(face, uv, tolerance) is IN
+    bool inside(const gp_Pnt2d& uv, double tolerance)
+    {
+        if (!explorer) {
+            explorer.emplace(face);
+            explorer->SetMaxTolerance(0.1);  // BRepClass_FaceClassifier's default
+            explorer->SetUseBndBox(false);
+        }
+        BRepClass_FClassifier classifier;
+        classifier.Perform(*explorer, uv, tolerance);
+        return classifier.State() == TopAbs_IN;
+    }
+
+    /// contractInside(face, point): its nearest projection on the surface is
+    bool inside(const gp_Pnt& point)
+    {
+        constexpr double tolerance = 1e-6;
+        if (!extrema) {
+            double u0 = 0.0;
+            double u1 = 0.0;
+            double v0 = 0.0;
+            double v1 = 0.0;
+            surface.Initialize(face);
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            extrema.emplace();
+            extrema->Initialize(surface, u0, u1, v0, v1, tolerance, tolerance);
+        }
+        extrema->Perform(point);
+        if (!extrema->IsDone()) {
+            return false;
+        }
+        int nearest = 0;
+        for (int i = 1; i <= extrema->NbExt(); ++i) {
+            if (nearest == 0 || extrema->SquareDistance(i) < extrema->SquareDistance(nearest)) {
+                nearest = i;
+            }
+        }
+        if (nearest == 0) {
+            return false;
+        }
+        double u = 0.0;
+        double v = 0.0;
+        extrema->Point(nearest).Parameter(u, v);
+        return inside(gp_Pnt2d(u, v), tolerance);
+    }
+
+private:
+    TopoDS_Face face;
+    std::optional<BRepClass_FaceExplorer> explorer;
+    BRepAdaptor_Surface surface;
+    std::optional<Extrema_ExtPS> extrema;
+};
+
 /// A point inside the face (not on its boundary): a parameter grid searched from the middle
 gp_Pnt contractInnerPoint(const TopoDS_Face& face)
 {
@@ -28756,32 +28822,48 @@ bool contractDebug()
     return on;
 }
 
-std::vector<gp_Pnt> contractInnerPoints(const TopoDS_Face& face)
+/// The points of a grid that lie inside the face, each made when asked for (the first of them mostly
+/// settles which base face a face is part of); contractInnerPoint() where the grid has none
+class ContractInnerPoints
 {
+public:
+    explicit ContractInnerPoints(const TopoDS_Face& face)
+        : face(face)
+        , classified(face)
+    {}
+
+    /// The point \a index, counted from 0, or null past the last
+    const gp_Pnt* at(std::size_t index)
+    {
+        if (next == 0 && points.empty()) {
+            BRepTools::UVBounds(face, u0, u1, v0, v1);
+            surface.Initialize(face, Standard_True);
+        }
+        for (; points.size() <= index && next < n * n; ++next) {
+            const double u = u0 + (u1 - u0) * (next / n + 0.5) / n;
+            const double v = v0 + (v1 - v0) * (next % n + 0.5) / n;
+            if (classified.inside(gp_Pnt2d(u, v), 1e-9)) {
+                points.push_back(surface.Value(u, v));
+            }
+        }
+        if (points.empty()) {
+            points.push_back(contractInnerPoint(face));
+        }
+        return index < points.size() ? &points[index] : nullptr;
+    }
+
+private:
+    static constexpr int n = 7;
+    TopoDS_Face face;
+    ContractFace classified;
+    BRepAdaptor_Surface surface;
     double u0 = 0.0;
     double u1 = 0.0;
     double v0 = 0.0;
     double v1 = 0.0;
-    BRepTools::UVBounds(face, u0, u1, v0, v1);
-    BRepAdaptor_Surface surface(face, Standard_True);
-    constexpr int n = 7;
+    int next = 0;
     std::vector<gp_Pnt> points;
-    for (int i = 0; i < n; ++i) {
-        for (int j = 0; j < n; ++j) {
-            const double u = u0 + (u1 - u0) * (i + 0.5) / n;
-            const double v = v0 + (v1 - v0) * (j + 0.5) / n;
-            BRepClass_FaceClassifier classifier;
-            classifier.Perform(face, gp_Pnt2d(u, v), 1e-9);
-            if (classifier.State() == TopAbs_IN) {
-                points.push_back(surface.Value(u, v));
-            }
-        }
-    }
-    if (points.empty()) {
-        points.push_back(contractInnerPoint(face));
-    }
-    return points;
-}
+};
 }  // namespace
 
 std::string contractMeasure(
@@ -28814,7 +28896,7 @@ std::string contractMeasure(
         // 1. Validity, the narrowed check against the whole one: the kernel's, which takes a face of
         // many wires or edges by parts (a bare BRepCheck_Analyzer is quadratic in them, with no
         // limit), and not at all where the feature's own check has just passed the shape
-        const bool narrow = KernelBudget::checkValidChanged(result, base);
+        const bool narrow = KernelBudget::checkValidChanged(result, base, wholeChecked);
         bool full = narrow;
         {
             // Counted for the tests: which of the two each measure took
@@ -29327,6 +29409,8 @@ std::string contractMeasure(
         for (int i = 1; i <= baseFaces.Extent(); ++i) {
             baseBoxes[i] = faceBox(baseFaces(i));
         }
+        // The base faces asked for a point, their reading kept from one result face to the next
+        std::map<int, ContractFace> asked;
         auto baseImage = [&](const TopoDS_Face& face) -> TopoDS_Face {
             const int same = baseFaces.FindIndex(face);
             if (same > 0) {
@@ -29339,7 +29423,7 @@ std::string contractMeasure(
             // Any of a grid of inner points (fx 2): a concave round's end face grows by its
             // section, and its middle can leave the base face
             TopoDS_Face found;
-            std::vector<gp_Pnt> inner;
+            ContractInnerPoints inner(face);
             // On a surface sameDomain doesn't compare (a B-spline, a sphere, a torus): OCCT's fillet
             // rebuilds such a wall on a copy of its surface (fx 3, CurvedEndTrimTest's B-spline
             // wall), so every inner point on the base face's surface stands for the same domain
@@ -29365,11 +29449,8 @@ std::string contractMeasure(
                 }
                 surface = Handle(Geom_Surface)::DownCast(surface->Transformed(location.Transformation()));
                 const double tolerance = std::max(1e-6, BRep_Tool::Tolerance(b));
-                if (inner.empty()) {
-                    inner = contractInnerPoints(face);
-                }
-                for (const auto& point : inner) {
-                    GeomAPI_ProjectPointOnSurf projection(point, surface);
+                for (std::size_t k = 0; const gp_Pnt* point = inner.at(k); ++k) {
+                    GeomAPI_ProjectPointOnSurf projection(*point, surface);
                     if (!projection.IsDone() || projection.NbPoints() == 0
                         || projection.LowerDistance() > tolerance) {
                         return false;
@@ -29385,11 +29466,9 @@ std::string contractMeasure(
                 if (!sameDomain(face, b) && !onSurfaceOf(b)) {
                     continue;
                 }
-                if (inner.empty()) {
-                    inner = contractInnerPoints(face);
-                }
-                for (const auto& point : inner) {
-                    if (contractInside(b, point)) {
+                ContractFace& candidate = asked.try_emplace(i, b).first->second;
+                for (std::size_t k = 0; const gp_Pnt* point = inner.at(k); ++k) {
+                    if (candidate.inside(*point)) {
                         found = b;
                         break;
                     }
