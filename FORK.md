@@ -735,7 +735,8 @@ names it.
 | `fix/i1497-lone-crossing-sides` | fix | ops#1497 | - | `integration` `f0197e54a5` | `29c95f85fa` (fork PR 805), 2026-12-26 | never (fork fix; a moved lone crossing keeps its name, warned, when its edge directions are the saved ones) |
 | `fix/i1496-fillet-tolerance` | fix | ops#1496 | - | `integration` `771aa5cb4c` | `518c927d77` (fork PR 806), 2026-12-27 | never (fork fix; the round under an overhang is the fork's own construction: it refuses a result with a blown-up edge or vertex tolerance, and the constructions read the run's cancel; the contract's verdict, also the fork's own, reuses the feature's check) |
 | `fix/i1455-b2-redundancy-by-equation` | fix | ops#1455 | - | `integration` `29c95f85fa` | `fc5c2235bb` (fork PR 807), 2026-12-27 | never (fork fix; a solution that misses the repeats' bar is diagnosed again by equation and solved again) |
-| `fix/i1491-retry-after-recompute` | fix | ops#1491 | - | `integration` `29c95f85fa` | (fork PR 812) | never (fork fix; goes if a dress-up's result stops depending on the last digits of a base read from the file) |
+| `fix/i1491-retry-after-recompute` | fix | ops#1491 | - | `integration` `29c95f85fa` | `1894a03482` (fork PR 812), 2026-12-27 | never (fork fix; goes if a dress-up's result stops depending on the last digits of a base read from the file) |
+| `fix/i1455-external-saddle-guard` | fix | ops#1455 | - | `fix/i1455-b2-redundancy-by-equation` `bdb2cda50f` | (fork PR 811) | never (fork fix; a line held to an external edge at the exact other right angle is solved around with the warning, as in 2.4.0, not turned) |
 
 ## Fork-only commits in carried topics
 
