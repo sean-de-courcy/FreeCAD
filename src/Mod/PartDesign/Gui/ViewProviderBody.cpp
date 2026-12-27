@@ -26,13 +26,17 @@
 #include <algorithm>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <map>
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
+#include <BRepTools.hxx>
 #include <Inventor/actions/SoGetBoundingBoxAction.h>
+#include <Inventor/details/SoLineDetail.h>
+#include <Inventor/details/SoPointDetail.h>
 #include <Inventor/nodes/SoGroup.h>
 #include <Inventor/nodes/SoSeparator.h>
 #include <Inventor/nodes/SoSwitch.h>
@@ -41,6 +45,7 @@
 
 #include <App/Application.h>
 #include <App/Document.h>
+#include <App/ElementNamingUtils.h>
 #include <App/GeoFeature.h>
 #include <App/Origin.h>
 #include <App/Datums.h>
@@ -1736,6 +1741,72 @@ bool ViewProviderBody::canDragObjectToTarget(App::DocumentObject* obj, App::Docu
     }
 
     return ViewProviderPart::canDragObjectToTarget(obj, target);
+}
+
+bool ViewProviderBody::ownShapeDrawn() const
+{
+    SoNode* members = getDisplayMaskMode("Group");
+    return !members || getDefaultMode() != getModeSwitch()->findChild(members);
+}
+
+bool ViewProviderBody::wantsVisual() const
+{
+    return ownShapeDrawn() && ViewProviderPart::wantsVisual();
+}
+
+void ViewProviderBody::meshOwnShape() const
+{
+    auto body = getObject<PartDesign::Body>();
+    if (VisualTouched && body && !body->Shape.getValue().IsNull()) {
+        const_cast<ViewProviderBody*>(this)->updateVisual();
+        if (!ownShapeDrawn()) {
+            // The nodes hold their own copy. A mesh left in the App shape would change its
+            // bounding box, and so what is computed from it, by a mere highlight
+            BRepTools::Clean(body->Shape.getValue(), Standard_True);
+        }
+    }
+}
+
+void ViewProviderBody::setModeSwitch()
+{
+    // Also the way in for callers that set the mode without touching Visibility (a Boolean puts
+    // its tool Bodies back like that)
+    updateOwnShape();
+    ViewProviderPart::setModeSwitch();
+}
+
+void ViewProviderBody::updateOwnShape()
+{
+    if (VisualTouched && pcObject && !isRestoring() && wantsVisual()) {
+        updateVisual();
+    }
+}
+
+std::string ViewProviderBody::getElement(const SoDetail* detail) const
+{
+    // A line detail that carries its edge, and a face detail, need no node
+    if (detail
+        && (detail->isOfType(SoPointDetail::getClassTypeId())
+            || (detail->isOfType(SoLineDetail::getClassTypeId())
+                && static_cast<const SoLineDetail*>(detail)->getPartIndex() < 1))) {
+        meshOwnShape();
+    }
+    return ViewProviderPart::getElement(detail);
+}
+
+SoDetail* ViewProviderBody::getDetail(const char* subelement) const
+{
+    // Only for the Body's own "EdgeN" and "VertexN", mapped or not: every hover over a member asks
+    // here too, with the member's name before a dot
+    if (subelement
+        && (Data::isMappedElement(subelement)
+            || std::string_view(subelement).find('.') == std::string_view::npos)) {
+        const auto type = Part::TopoShape::getElementTypeAndIndex(subelement).first;
+        if (type == "Edge" || type == "Vertex") {
+            meshOwnShape();
+        }
+    }
+    return ViewProviderPart::getDetail(subelement);
 }
 
 void ViewProviderBody::show()

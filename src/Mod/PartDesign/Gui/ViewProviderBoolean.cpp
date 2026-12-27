@@ -35,6 +35,7 @@
 
 #include "StyleParameters.h"
 #include "TaskBooleanParameters.h"
+#include "ViewProviderBody.h"
 
 #include <Base/ServiceProvider.h>
 #include <Mod/PartDesign/App/FeatureBoolean.h>
@@ -266,6 +267,10 @@ void ViewProviderBoolean::restoreActiveBodyExposure()
                 }
                 vp->setDefaultMode(it->mode);
                 setTemporaryVisible(vp, it->wasVisible);
+                // hiding doesn't pass the Body's mode switch, but a Link may draw it (ops#1303)
+                if (auto* bodyVP = dynamic_cast<ViewProviderBody*>(vp)) {
+                    bodyVP->updateOwnShape();
+                }
             }
         }
     }

@@ -432,7 +432,7 @@ void ViewProviderPartExt::onChanged(const App::Property* prop)
     // https://forum.freecad.org/viewtopic.php?f=3&t=24912&p=195613
     if (prop == &Deviation) {
         lastRenderedShape = {};
-        if (isUpdateForced() || Visibility.getValue()) {
+        if (wantsVisual()) {
             updateVisual();
         }
         else {
@@ -441,7 +441,7 @@ void ViewProviderPartExt::onChanged(const App::Property* prop)
     }
     if (prop == &AngularDeflection) {
         lastRenderedShape = {};
-        if (isUpdateForced() || Visibility.getValue()) {
+        if (wantsVisual()) {
             updateVisual();
         }
         else {
@@ -559,7 +559,7 @@ void ViewProviderPartExt::onChanged(const App::Property* prop)
     }
     else {
         // if the object was invisible and has been changed, recreate the visual
-        if (prop == &Visibility && (isUpdateForced() || Visibility.getValue()) && VisualTouched) {
+        if (prop == &Visibility && wantsVisual() && VisualTouched) {
             updateVisual();
             // updateVisual() may not be triggered by any change (e.g.
             // triggered by an external object through forceUpdate()). And
@@ -1131,7 +1131,12 @@ bool ViewProviderPartExt::loadParameter()
 void ViewProviderPartExt::reload()
 {
     if (loadParameter()) {
-        updateVisual();
+        if (wantsVisual()) {
+            updateVisual();
+        }
+        else {
+            VisualTouched = true;
+        }
     }
 }
 
@@ -1140,7 +1145,7 @@ void ViewProviderPartExt::updateData(const App::Property* prop)
     const char* propName = prop->getName();
     if (propName && (strcmp(propName, "Shape") == 0 || strstr(propName, "Touched"))) {
         // calculate the visual only if visible
-        if (isUpdateForced() || Visibility.getValue()) {
+        if (wantsVisual()) {
             updateVisual();
         }
         else {
@@ -1783,7 +1788,7 @@ void ViewProviderPartExt::forceUpdate(bool enable)
 {
     if (enable) {
         if (++forceUpdateCount == 1) {
-            if (!isShow() && VisualTouched) {
+            if (!isShow() && VisualTouched && wantsVisual()) {
                 updateVisual();
             }
         }

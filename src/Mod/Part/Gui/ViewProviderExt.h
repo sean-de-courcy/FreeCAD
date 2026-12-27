@@ -210,6 +210,12 @@ protected:
     void onChanged(const App::Property* prop) override;
     bool loadParameter();
     void updateVisual();
+    /// FreeCAD-CH (ops#1303 fix 8): whether a change of the shape is meshed now. If not, the
+    /// provider stays VisualTouched and is meshed when the answer changes
+    virtual bool wantsVisual() const
+    {
+        return isUpdateForced() || Visibility.getValue();
+    }
     /// FreeCAD-CH (ops#640): shows or hides the edges behind faces as the view setting says
     void updateHiddenEdges();
     void handleChangedPropertyName(

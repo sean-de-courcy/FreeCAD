@@ -155,10 +155,21 @@ public:
     std::map<std::string, Base::Color> getElementColors(const char* element) const override;
 
     void show() override;
+    /// FreeCAD-CH (ops#1303 fix 8): the Body's own nodes are filled first when they come to be drawn
+    void setModeSwitch() override;
+    /// Fills the Body's own nodes if they are to be drawn, by a Link too, and are behind its Shape
+    void updateOwnShape();
+    /// An edge or a vertex of the Body itself is found through its own nodes: filled at the first
+    /// such request
+    std::string getElement(const SoDetail* detail) const override;
+    SoDetail* getDetail(const char* subelement) const override;
     /// A Body saved stopped (F37, ops#640) opens showing nothing (isStopped)
     void finishRestoring() override;
 
 protected:
+    /// FreeCAD-CH (ops#1303 fix 8): a Body that shows its members does not mesh its own Shape,
+    /// a copy of its Tip's that nothing draws
+    bool wantsVisual() const override;
     /// Copy over all visual properties to the child features
     void unifyVisualProperty(const App::Property* prop);
     /// Set Feature viewprovider into visual body mode
@@ -166,6 +177,11 @@ protected:
 
 private:
     static const char* BodyModeEnum[];
+
+    /// The mode switch shows, or would show, one of the Body's own nodes and not its members
+    bool ownShapeDrawn() const;
+    /// Fills the Body's own nodes if they are behind its Shape
+    void meshOwnShape() const;
 
     void afterRecompute(const App::Document&, const std::vector<App::DocumentObject*>& recomputedObjs);
     fastsignals::scoped_connection m_RecomputedConn;
