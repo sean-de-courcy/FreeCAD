@@ -98,6 +98,7 @@ public:
     void RestoreDocFile(Base::Reader& reader) override;
     Base::DocFileMode docFileMode(const std::string& fileName) const override;
     std::function<void(std::ostream&)> docFileSaver() const override;
+    std::function<std::function<void()>(Base::Reader&)> docFileLoader() override;
 
     App::Property* Copy() const override;
     void Paste(const App::Property& from) override;
@@ -157,6 +158,13 @@ protected:
 private:
     /// Marks the value as the file's while its owner's document restores (not imports)
     void markFromFileIfRestoring();
+    /// Takes the shape read from the member file, with what Restore() read about it
+    void setRestored(
+        TopoShape& shape,
+        const Data::ElementMapPtr& elementMap,
+        const App::StringHasherRef& hasher,
+        const std::string& version
+    );
     void saveToFile(Base::Writer& writer) const;
     void loadFromFile(Base::Reader& reader);
     void loadFromStream(Base::Reader& reader);

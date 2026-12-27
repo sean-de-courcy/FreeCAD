@@ -1204,6 +1204,18 @@ void PropertyPartShape::SaveDocFile(Base::Writer& writer) const
     }
 }
 
+namespace
+{
+void importBinaryFile(TopoShape& shape, std::istream& file)
+{
+    // A null shape is saved as an empty entry (SaveDocFile()): nothing to read, and OCCT would
+    // warn that the empty stream "was not written with this version of the topology" (ops#1349)
+    if (file.peek() != std::char_traits<char>::eof()) {
+        shape.importBinary(file);
+    }
+}
+}  // namespace
+
 Base::DocFileMode PropertyPartShape::docFileMode(const std::string& fileName) const
 {
     // The text form reads a preference, can go through a temporary file and logs (loadFromStream())
@@ -1222,6 +1234,19 @@ std::function<void(std::ostream&)> PropertyPartShape::docFileSaver() const
         TopoShape shape;
         shape.setShape(myShape);
         shape.exportBinary(stream);
+    };
+}
+
+std::function<std::function<void()>(Base::Reader&)> PropertyPartShape::docFileLoader()
+{
+    return [this](Base::Reader& reader) -> std::function<void()> {
+        auto shape = std::make_shared<TopoShape>();
+        importBinaryFile(*shape, reader);
+        return [this, shape] {
+            // As RestoreDocFile() around its reading
+            auto elementMap = _Shape.resetElementMap();
+            setRestored(*shape, elementMap, _Shape.Hasher, _Ver);
+        };
     };
 }
 
@@ -1245,11 +1270,7 @@ void PropertyPartShape::RestoreDocFile(Base::Reader& reader)
     std::string ver = _Ver;
 
     if (brep.hasExtension("bin")) {
-        // A null shape is saved as an empty entry (SaveDocFile()): nothing to read, and OCCT would
-        // warn that the empty stream "was not written with this version of the topology" (ops#1349)
-        if (reader.peek() != std::char_traits<char>::eof()) {
-            shape.importBinary(reader);
-        }
+        importBinaryFile(shape, reader);
     }
     else {
         bool direct = App::GetApplication()
@@ -1266,6 +1287,18 @@ void PropertyPartShape::RestoreDocFile(Base::Reader& reader)
         shape = getValue();
     }
 
+    setRestored(shape, elementMap, hasher, ver);
+}
+
+void PropertyPartShape::setRestored(
+    TopoShape& shape,
+    const Data::ElementMapPtr& elementMap,
+    const App::StringHasherRef& hasher,
+    const std::string& version
+)
+{
+    // setValue() clears _Ver, which the argument can be
+    const std::string ver = version;
     // restore the element map
     shape.Hasher = hasher;
     shape.resetElementMap(elementMap);

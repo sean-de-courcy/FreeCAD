@@ -39,6 +39,12 @@ public:
   */
   ConstEntryPointer getNextEntry() ;
 
+  // FreeCAD-CH (ops#1303)
+  /** Reads the current entry's bytes as the archive holds them (deflated or
+      stored), and up to extra bytes after them. Call it before anything of
+      the entry is read; getNextEntry() goes on from there as usual. */
+  void readRawEntry( string &bytes, std::size_t extra ) ;
+
   /** Destructor. */
   virtual ~ZipInputStreambuf() ;
 protected:

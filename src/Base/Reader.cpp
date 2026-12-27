@@ -22,7 +22,13 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <algorithm>
+#include <deque>
+#include <functional>
 #include <map>
+#include <memory>
+#include <optional>
+#include <streambuf>
 #include <vector>
 #include <iostream>
 #include <string>
@@ -36,6 +42,7 @@
 #include "Base64.h"
 #include "Base64Filter.h"
 #include "Console.h"
+#include "DocFileWorkers.h"
 #include "Exception.h"
 #include "InputSource.h"
 #include "Persistence.h"
@@ -474,6 +481,159 @@ void Base::XMLReader::readBinFile(const char* filename)
     to.close();
 }
 
+namespace
+{
+
+/// A block of memory as the source of a stream
+class MemoryBuffer: public std::streambuf
+{
+public:
+    MemoryBuffer(const char* data, std::size_t size)
+    {
+        // Only read: the get area has no const form
+        char* begin = const_cast<char*>(data);
+        setg(begin, begin, begin + size);
+    }
+
+protected:
+    std::streamsize xsgetn(char* to, std::streamsize count) override
+    {
+        const auto got = std::min<std::streamsize>(count, egptr() - gptr());
+        std::copy_n(gptr(), got, to);
+        setg(eback(), gptr() + got, egptr());
+        return got;
+    }
+};
+
+/// Reads one member of a zip file from its bytes, as the zip's own stream would
+class MemberStream: public std::istream
+{
+public:
+    /// How far the bytes go on after the member: a damaged one makes the zip's stream read on
+    /// into what follows it, one buffer at a time
+    static constexpr std::size_t Extra = 1000;
+
+    MemberStream(const std::string& bytes, const zipios::FileEntry& entry)
+        : std::istream(nullptr)
+        , memory(
+              bytes.data(),
+              entry.getMethod() == zipios::STORED
+                  ? std::min<std::size_t>(bytes.size(), entry.getSize())
+                  : bytes.size()
+          )
+    {
+        if (entry.getMethod() == zipios::STORED) {
+            rdbuf(&memory);
+        }
+        else {
+            inflater.emplace(&memory);
+            rdbuf(&*inflater);
+        }
+    }
+
+private:
+    MemoryBuffer memory;
+    std::optional<zipios::InflateInputStreambuf> inflater;
+};
+
+}  // namespace
+
+/// The files read from the zip whose place in the order has not come yet
+struct Base::XMLReader::PendingFiles
+{
+    struct File
+    {
+        FileEntry file;
+        zipios::ConstEntryPointer entry;
+        std::string bytes;
+        std::function<std::function<void()>(Base::Reader&)> load;
+        std::function<void()> commit;
+        DocFileWorkers::JobPtr job;
+    };
+
+    PendingFiles(const XMLReader& owner, unsigned threads)
+        : owner(owner)
+        , workers(threads)
+    {}
+
+    void add(const FileEntry& file, const zipios::ConstEntryPointer& entry, zipios::ZipInputStream& zip)
+    {
+        auto next = std::make_unique<File>();
+        next->file = file;
+        next->entry = entry;
+        zip.readRawEntry(next->bytes, MemberStream::Extra);
+        held += next->bytes.size();
+        if (file.Object->docFileMode(file.FileName) == DocFileMode::Parallel) {
+            next->load = file.Object->docFileLoader();
+        }
+        // Kept before a worker can use it
+        files.push_back(std::move(next));
+        if (auto* it = files.back().get(); it->load) {
+            it->job = workers.submit([it, version = owner.FileVersion] {
+                MemberStream stream(it->bytes, *it->entry);
+                Base::Reader reader(stream, it->file.FileName, version);
+                it->commit = it->load(reader);
+            });
+        }
+        while (files.size() > DocFileWorkers::MaxPending
+               || (files.size() > 1 && held > DocFileWorkers::MaxPendingBytes)) {
+            finishFirst();
+        }
+    }
+
+    void finishAll()
+    {
+        while (!files.empty()) {
+            finishFirst();
+        }
+    }
+
+private:
+    void finishFirst()
+    {
+        auto first = std::move(files.front());
+        files.pop_front();
+        held -= first->bytes.size();
+        const bool loaded = first->job && workers.wait(*first->job);
+        try {
+            if (loaded) {
+                first->commit();
+            }
+            else {
+                // Also what a worker could not read: the errors are the serial code's
+                MemberStream stream(first->bytes, *first->entry);
+                Base::Reader reader(stream, first->file.FileName, owner.FileVersion);
+                first->file.Object->RestoreDocFile(reader);
+            }
+        }
+        catch (...) {
+            owner.reportFailedFile(first->file.FileName, *first->entry);
+        }
+    }
+
+    const XMLReader& owner;
+    // Outlives the workers, so that what the jobs hold is destroyed on this thread
+    std::deque<std::unique_ptr<File>> files;
+    std::size_t held = 0;
+    DocFileWorkers workers;
+};
+
+void Base::XMLReader::reportFailedFile(const std::string& fileName, const zipios::FileEntry& entry) const
+{
+    // For any exception we just continue with the next file.
+    // It doesn't matter if the last reader has read more or
+    // less data than the file size would allow.
+    // All what we need to do is to notify the user about the
+    // failure.
+    if (entry.getSize() == 0) {
+        Base::Console().log("Skipped empty embedded file: %s\n", entry.toString().c_str());
+    }
+    else {
+        Base::Console().error("Reading failed from embedded file: %s\n", entry.toString().c_str());
+        FailedFiles.push_back(fileName);
+    }
+}
+
 void Base::XMLReader::readFiles(zipios::ZipInputStream& zipstream) const
 {
     // It's possible that not all objects inside the document could be created, e.g. if a module
@@ -493,6 +653,26 @@ void Base::XMLReader::readFiles(zipios::ZipInputStream& zipstream) const
         // project file was created without GUI
         return;
     }
+
+    // Files that need nothing but their own bytes wait here while worker threads read the shapes
+    // (ops#1303); each is put into its object in the order of the files
+    std::optional<PendingFiles> pending;
+    if (const auto setting = DocFileWorkers::setting(); setting.threads != 0) {
+        std::size_t parallel = 0;
+        for (const auto& file : FileList) {
+            if (file.Object->docFileMode(file.FileName) == DocFileMode::Parallel
+                && ++parallel == DocFileWorkers::MinMembers) {
+                pending.emplace(*this, setting.threads);
+                break;
+            }
+        }
+    }
+    auto finishPending = [&pending] {
+        if (pending) {
+            pending->finishAll();
+        }
+    };
+
     std::vector<FileEntry>::const_iterator it = FileList.begin();
     Base::SequencerLauncher seq("Importing project files...", FileList.size());
     while (entry->isValid() && it != FileList.end()) {
@@ -505,35 +685,34 @@ void Base::XMLReader::readFiles(zipios::ZipInputStream& zipstream) const
         // If this condition is true both file names match and we can read-in the data, otherwise
         // no file name for the current entry in the zip was registered.
         if (jt != FileList.end()) {
-            try {
-                Base::Reader reader(zipstream, jt->FileName, FileVersion);
-                jt->Object->RestoreDocFile(reader);
-                if (reader.getLocalReader()) {
-                    reader.getLocalReader()->readFiles(zipstream);
-                }
+            if (pending && jt->Object->docFileMode(jt->FileName) != DocFileMode::Barrier) {
+                pending->add(*jt, entry, zipstream);
             }
-            catch (...) {
-                // For any exception we just continue with the next file.
-                // It doesn't matter if the last reader has read more or
-                // less data than the file size would allow.
-                // All what we need to do is to notify the user about the
-                // failure.
-                if (entry->getSize() == 0) {
-                    Base::Console().log("Skipped empty embedded file: %s\n", entry->toString().c_str());
+            else {
+                finishPending();
+                try {
+                    Base::Reader reader(zipstream, jt->FileName, FileVersion);
+                    jt->Object->RestoreDocFile(reader);
+                    if (reader.getLocalReader()) {
+                        reader.getLocalReader()->readFiles(zipstream);
+                    }
                 }
-                else {
-                    Base::Console().error(
-                        "Reading failed from embedded file: %s\n",
-                        entry->toString().c_str()
-                    );
-                    FailedFiles.push_back(jt->FileName);
+                catch (...) {
+                    reportFailedFile(jt->FileName, *entry);
                 }
             }
             // Go to the next registered file name
             it = jt + 1;
         }
 
-        seq.next();
+        try {
+            seq.next();
+        }
+        catch (...) {
+            // Aborted by the user: the files up to here are in their objects
+            finishPending();
+            throw;
+        }
 
         // In either case we must go to the next entry
         try {
@@ -544,6 +723,7 @@ void Base::XMLReader::readFiles(zipios::ZipInputStream& zipstream) const
             break;
         }
     }
+    finishPending();
 }
 
 const char* Base::XMLReader::addFile(const char* Name, Base::Persistence* Object)

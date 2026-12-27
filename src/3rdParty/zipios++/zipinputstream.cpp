@@ -58,6 +58,10 @@ ConstEntryPointer ZipInputStream::getNextEntry() {
   return izf->getNextEntry() ;
 }
 
+void ZipInputStream::readRawEntry( std::string &bytes, std::size_t extra ) {
+  izf->readRawEntry( bytes, extra ) ;
+}
+
 ZipInputStream::~ZipInputStream() {
   // It's ok to call delete with a Null pointer.
   delete izf ;
