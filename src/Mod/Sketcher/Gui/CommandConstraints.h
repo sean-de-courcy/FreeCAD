@@ -141,6 +141,10 @@ void doEndpointToEdgeTangency(
 /// notifications
 void notifyConstraintSubstitutions(const QString& message);
 
+/// FreeCAD-CH (ops#1455): the preference that shows that notice, in Mod/Sketcher/General: Onshape's
+/// keymap has its own, off by default
+const char* constraintSubstitutionsEntry();
+
 std::string escapeForPython(const std::string& input);
 bool addListConstraint(
     Sketcher::SketchObject* Obj,

@@ -32,7 +32,9 @@
 #include <Base/Console.h>
 #include <Base/Interpreter.h>
 #include <Gui/Command.h>
+#include <Gui/ForkKeymap.h>
 
+#include "CommandConstraints.h"
 #include "SketcherSettings.h"
 #include "ui_SketcherSettings.h"
 #include "ui_SketcherSettingsAppearance.h"
@@ -210,6 +212,9 @@ void SketcherSettings::loadSettings()
     ui->checkBoxAdvancedSolverTaskBox->onRestore();
     ui->checkBoxRecalculateInitialSolutionWhileDragging->onRestore();
     ui->checkBoxEnableEscape->onRestore();
+    // FreeCAD-CH (ops#1455): Onshape's keymap has its own entry, off by default
+    ui->checkBoxNotifyConstraintSubstitutions->setEntryName(constraintSubstitutionsEntry());
+    ui->checkBoxNotifyConstraintSubstitutions->setChecked(!Gui::ForkKeymap::isOnshape());
     ui->checkBoxNotifyConstraintSubstitutions->onRestore();
     ui->checkBoxAutoRemoveRedundants->onRestore();
     ui->checkBoxUnifiedCoincident->onRestore();

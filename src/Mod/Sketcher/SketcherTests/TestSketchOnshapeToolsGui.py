@@ -1369,7 +1369,8 @@ class TestSketchTrimOrphanGui(SketchSplitTestCase):
         self.flush_gui(200)
         self.assertAlmostEqual(sketch.Geometry[0].EndPoint.x, 25.0, delta=1e-6)
         self.assertNotIn("viaEnd", [c.Name for c in sketch.Constraints])
-        self.assertEqual(len(self.notified("(viaEnd)")), 1)
+        # a count; the log has the names (ops#1455)
+        self.assertEqual(len(self.notified("Trim removed 1 constraint.")), 1)
 
 
 class TestSketchTrimPointsGui(SketchSplitTestCase):

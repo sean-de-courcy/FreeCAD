@@ -65,6 +65,7 @@
 #include "DrawSketchHandlerExternal.h"
 #include "EditDatumDialog.h"
 #include "ModelSnap.h"  // FreeCAD-CH (selection parity 10): findModelSnap
+#include "PickRefusal.h"  // FreeCAD-CH (ops#1455): wrongPick, refusedPick, alreadyHolds
 #include "Utils.h"
 #include "ViewProviderSketch.h"
 #include "ui_InsertDatum.h"
@@ -452,7 +453,7 @@ void finishDatumConstraint(Gui::Command* cmd,
 
 void showNoConstraintBetweenExternal(const App::DocumentObject* obj)
 {
-    Gui::TranslatedUserWarning(
+    refusedPick(
         obj,
         QObject::tr("Wrong selection"),
         QObject::tr("Cannot add a constraint between two external geometries."));
@@ -460,7 +461,7 @@ void showNoConstraintBetweenExternal(const App::DocumentObject* obj)
 
 void showNoConstraintBetweenFixedGeometry(const App::DocumentObject* obj)
 {
-    Gui::TranslatedUserWarning(obj,
+    refusedPick(obj,
                                QObject::tr("Wrong selection"),
                                QObject::tr("Cannot add a constraint between two fixed geometries. "
                                            "Fixed geometries include external geometry, "
@@ -536,7 +537,7 @@ void SketcherGui::makeAngleBetweenTwoLines(Sketcher::SketchObject* Obj,
     }
 
     if (actAngle == 0.0) {
-        Gui::TranslatedUserWarning(
+        refusedPick(
             Obj,
             QObject::tr("Parallel lines"),
             QObject::tr("An angle constraint cannot be set for two parallel lines."));
@@ -1031,13 +1032,29 @@ void SketcherGui::doEndpointToEdgeTangency(Sketcher::SketchObject* Obj,
                           GeoId2);
 }
 
+const char* SketcherGui::constraintSubstitutionsEntry()
+{
+    return Gui::ForkKeymap::isOnshape() ? "NotifyConstraintSubstitutionsOnshape"
+                                        : "NotifyConstraintSubstitutions";
+}
+
 void SketcherGui::notifyConstraintSubstitutions(const QString& message)
 {
+    // FreeCAD-CH (ops#1455, oracle row 10): what was asked for is what was added, so under Onshape's
+    // keymap the box is off until the preferences turn it on. That choice has its own entry: the
+    // preferences dialog writes every box it shows, so the stock entry may say "on" unasked.
+    const char* entry = constraintSubstitutionsEntry();
+    if (Gui::ForkKeymap::isOnshape()
+        && !App::GetApplication()
+                .GetParameterGroupByPath("User parameter:BaseApp/Preferences/Mod/Sketcher/General")
+                ->GetBool(entry, false)) {
+        return;
+    }
     Gui::Dialog::DlgCheckableMessageBox::showMessage(
         QObject::tr("Sketcher Constraint Substitution"),
         message,
         QLatin1String("User parameter:BaseApp/Preferences/Mod/Sketcher/General"),
-        QLatin1String("NotifyConstraintSubstitutions"),
+        QLatin1String(entry),
         true,// Default ParamEntry
         true,// checkbox state
         QObject::tr("Keep notifying about constraint substitutions"));
@@ -1692,7 +1709,9 @@ public:
         : cmd(_cmd)
         , lastOnSketchPos(0.f, 0.f)
         , seqIndex(0)
-    {}
+    {
+        clearPickRefusal();
+    }
     ~DrawSketchHandlerGenConstraint() override
     {
         Gui::Selection().rmvSelectionGate();
@@ -1700,6 +1719,7 @@ public:
 
     void deactivated() override
     {
+        clearPickRefusal();
         abortExternalBooking();
         Gui::MDIView* mdi = Gui::Application::Instance->activeDocument()->getActiveView();
         if (auto* viewer = dynamic_cast<Gui::View3DInventor*>(mdi)) {
@@ -1719,6 +1739,7 @@ public:
     bool pressButton(Base::Vector2d onSketchPos) override
     {
         lastOnSketchPos = onSketchPos;
+        clearPickRefusal();
         return true;
     }
 
@@ -1853,7 +1874,12 @@ public:
         return selectGeometry(selIdPair, newSelType, ss.str(), onSketchPos);
     }
 
-    std::list<Gui::InputHint> getToolHints() const override {
+    std::list<Gui::InputHint> getToolHints() const override
+    {
+        return withPickRefusal(stepHints());
+    }
+
+    std::list<Gui::InputHint> stepHints() const {
     // FreeCAD-CH (ops#640, rank 44): Normal is Perpendicular under another name: its hints
     const std::string commandName = std::string(cmd->getName()) == "Sketcher_ConstrainNormal"
         ? std::string("Sketcher_ConstrainPerpendicular")
@@ -2603,6 +2629,7 @@ public:
         , cstrIndexes({})
         , singleCircleReverseOrder(false)
     {
+        clearPickRefusal();
         // FreeCAD-CH (ops#634): model picks made before the tool, already linked by
         // ModelPickBooking in the booking this tool's "Dimension" transaction takes over
         for (const auto& pick : modelPicks) {
@@ -2677,6 +2704,7 @@ public:
 
     void deactivated() override
     {
+        clearPickRefusal();
         abortCommand();
         externalReferences.clear();
         skipReleaseAfterExternalSelection = false;
@@ -2697,6 +2725,7 @@ public:
     {
         // FreeCAD-CH (ops#194 PR D): Ctrl+M under the fork's keymap
         if (key == SoKeyboardEvent::M && pressed && isToolKey(pressed, key)) {
+            clearPickRefusal();
             availableConstraint = nextConstraint(availableConstraint);
             makeAppropriateConstraint(previousOnSketchPos);
             resetIfReferenceLost();
@@ -2765,6 +2794,7 @@ public:
     bool pressButton(Base::Vector2d onSketchPos) override
     {
         Q_UNUSED(onSketchPos)
+        clearPickRefusal();
         return true;
     }
 
@@ -2888,6 +2918,7 @@ public:
         std::vector<SelIdPair>& selVector = getSelectionVector(geometryType);
 
         if (notSelectedYet(selIdPair)) {
+            clearPickRefusal();
             //add the geometry to its type vector. Temporarily if not selAllowed
             selVector.push_back(selIdPair);
 
@@ -2943,6 +2974,11 @@ public:
     }
 
     std::list<Gui::InputHint> getToolHints() const override
+    {
+        return withPickRefusal(stepHints());
+    }
+
+    std::list<Gui::InputHint> stepHints() const
     {
         const Gui::InputHint pickHint {
             QObject::tr(selectionEmpty() ? PICK_POINT_OR_EDGE
@@ -3218,6 +3254,7 @@ protected:
 
             std::vector<SelIdPair>& selVector = getSelectionVector(newselGeoType);
 
+            clearPickRefusal();
             //add the geometry to its type vector. Temporarily if not selAllowed
             selVector.push_back(selIdPair);
         }
@@ -3233,6 +3270,7 @@ protected:
             clearRefVectors();
         }
         resetIfReferenceLost();
+        updateHint();
     }
 
     void filterCoincidentPoints()
@@ -4033,7 +4071,8 @@ protected:
             || ((isCircle(*geo1) || isArcOfCircle(*geo1)) && !(isCircle(*geo2) || isArcOfCircle(*geo2)))
             || ((isEllipse(*geo1) || isArcOfEllipse(*geo1)) && !(isEllipse(*geo2) || isArcOfEllipse(*geo2)))) {
 
-            Gui::TranslatedUserWarning(Obj,
+            // a refusal: pairs before this one may have got theirs
+            refusedPick(Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select two or more edges of similar type."));
             return;
@@ -4192,7 +4231,7 @@ protected:
 
             if (isLineSegment(*geom)) {
                 if (GeoId1 == GeoId2 && GeoId2 == GeoId3) {
-                    Gui::TranslatedUserWarning(Obj,
+                    refusedPick(Obj,
                         QObject::tr("Wrong selection"),
                         QObject::tr("Cannot add a symmetry constraint between a line and its end points!"));
                     return;
@@ -4208,7 +4247,7 @@ protected:
         else {
             if (selPoints.size() == 1 && selLine.size() == 1) { //1line 1 point
                 if (GeoId1 == GeoId3) {
-                    Gui::TranslatedUserWarning(Obj,
+                    refusedPick(Obj,
                         QObject::tr("Wrong selection"),
                         QObject::tr("Cannot add a symmetry constraint between a line and its end points!"));
                     return;
@@ -4523,6 +4562,8 @@ protected:
         specialConstraint = SpecialConstraint::None;
         previousOnSketchPos = Base::Vector2d(0.f, 0.f);
         clearRefVectors();
+        clearPickRefusal();
+        updateHint();
     }
 };
 
@@ -4615,7 +4656,9 @@ public:
 };
 
 // ============================================================================
-bool canHorVerBlock(Sketcher::SketchObject* Obj, int geoId)
+/// False when the edge can't take, or needs no, constraint of this type ("Horizontal", "Vertical" or
+/// "HorVer", either): that has then been said. One that is switched off doesn't hold: a refusal
+bool canHorVerBlock(Sketcher::SketchObject* Obj, int geoId, const std::string& type)
 {
     const std::vector<Sketcher::Constraint*>& vals = Obj->Constraints.getValues();
 
@@ -4623,7 +4666,9 @@ bool canHorVerBlock(Sketcher::SketchObject* Obj, int geoId)
     for (auto& constr : vals) {
         if (constr->Type == Sketcher::Horizontal && constr->First == geoId
             && constr->FirstPos == Sketcher::PointPos::none) {
-            Gui::TranslatedUserWarning(
+            sayPickRefusal(
+                type == "Vertical" || !constr->isActive ? PickRefusal::Refused
+                                                        : PickRefusal::AlreadyHolds,
                 Obj,
                 QObject::tr("Double constraint"),
                 QObject::tr("The selected edge already has a horizontal constraint!"));
@@ -4631,7 +4676,9 @@ bool canHorVerBlock(Sketcher::SketchObject* Obj, int geoId)
         }
         if (constr->Type == Sketcher::Vertical && constr->First == geoId
             && constr->FirstPos == Sketcher::PointPos::none) {
-            Gui::TranslatedUserWarning(
+            sayPickRefusal(
+                type == "Horizontal" || !constr->isActive ? PickRefusal::Refused
+                                                          : PickRefusal::AlreadyHolds,
                 Obj,
                 QObject::tr("Impossible constraint"),
                 QObject::tr("The selected edge already has a vertical constraint!"));
@@ -4640,7 +4687,7 @@ bool canHorVerBlock(Sketcher::SketchObject* Obj, int geoId)
         // check if the edge already has a Block constraint
         if (constr->Type == Sketcher::Block && constr->First == geoId
             && constr->FirstPos == Sketcher::PointPos::none) {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Impossible constraint"),
                 QObject::tr("The selected edge already has a block constraint!"));
@@ -4668,7 +4715,7 @@ void horVerActivated(CmdSketcherConstraint* cmd, std::string type)
             Gui::Command::getSelection().clearSelection();
         }
         else {
-            Gui::TranslatedUserWarning(cmd->getActiveGuiDocument(),
+            wrongPick(cmd->getActiveGuiDocument(),
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select an edge from the sketch."));
         }
@@ -4684,6 +4731,7 @@ void horVerActivated(CmdSketcherConstraint* cmd, std::string type)
     std::vector<Sketcher::PointPos> pointpos;
 
     int fixedpoints = 0;
+    bool answered = false;  // FreeCAD-CH (ops#1455): canHorVerBlock has said why an edge gets none
 
     for (auto& name : SubNames) {
         int GeoId;
@@ -4694,14 +4742,17 @@ void horVerActivated(CmdSketcherConstraint* cmd, std::string type)
             const Part::Geometry* geo = Obj->getGeometry(GeoId);
 
             if (!isLineSegment(*geo)) {
-                Gui::TranslatedUserWarning(Obj,
+                refusedPick(Obj,
                     QObject::tr("Impossible constraint"),
                     QObject::tr("The selected edge is not a line segment."));
                 return;
             }
 
-            if (canHorVerBlock(Obj, GeoId)) {
+            if (canHorVerBlock(Obj, GeoId, type)) {
                 edgegeoids.push_back(GeoId);
+            }
+            else {
+                answered = true;
             }
         }
         else if (isVertex(GeoId, PosId)) {
@@ -4717,7 +4768,10 @@ void horVerActivated(CmdSketcherConstraint* cmd, std::string type)
     }
 
     if (edgegeoids.empty() && pointgeoids.size() < 2) {
-        Gui::TranslatedUserWarning(
+        if (answered && pointgeoids.empty()) {
+            return;  // it can be horizontal or vertical: it is, or canHorVerBlock said what holds it
+        }
+        refusedPick(
             Obj,
             QObject::tr("Impossible constraint"),
             QObject::tr("The selected items cannot be constrained horizontally or vertically!"));
@@ -4772,7 +4826,7 @@ void horVerActivated(CmdSketcherConstraint* cmd, std::string type)
         }
     }
     else {// vertex mode, fixedpoints > 1
-        Gui::TranslatedUserWarning(Obj,
+        refusedPick(Obj,
             QObject::tr("Impossible constraint"),
             QObject::tr("There are more than one fixed points selected. "
                 "Select a maximum of one fixed point!"));
@@ -4805,7 +4859,7 @@ void horVerApplyConstraint(CmdSketcherConstraint* cmd, std::string type, std::ve
             const Part::Geometry* geo = Obj->getGeometry(CrvId);
 
             if (!isLineSegment(*geo)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Impossible constraint"),
                     QObject::tr("The selected edge is not a line segment."));
@@ -4813,7 +4867,7 @@ void horVerApplyConstraint(CmdSketcherConstraint* cmd, std::string type, std::ve
             }
 
             // check if the edge already has a Horizontal/Vertical/Block constraint
-            if (!canHorVerBlock(Obj, CrvId)) {
+            if (!canHorVerBlock(Obj, CrvId, type)) {
                 return;
             }
 
@@ -5075,7 +5129,7 @@ void CmdSketcherConstrainLock::activated(int iMsg)
             getSelection().clearSelection();
         }
         else {
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select vertices from the sketch."));
         }
@@ -5101,13 +5155,13 @@ void CmdSketcherConstrainLock::activated(int iMsg)
              && (isEdge(GeoIdt, PosIdt) || (GeoIdt < 0 && GeoIdt >= Sketcher::GeoEnum::VAxis)))
             || (it == std::prev(SubNames.end()) && isEdge(GeoIdt, PosIdt))) {
             if (selection.size() == 1) {
-                Gui::TranslatedUserWarning(
+                wrongPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select one vertex from the sketch other than the origin."));
             }
             else {
-                Gui::TranslatedUserWarning(Obj,
+                wrongPick(Obj,
                                            QObject::tr("Wrong selection"),
                                            QObject::tr("Select only vertices from the sketch. The "
                                                        "last selected vertex may be the origin."));
@@ -5374,6 +5428,14 @@ void fixVertex(SketchObject* obj, int geoId, Sketcher::PointPos posId)
 }
 }  // namespace
 
+/// Whether the edge's Block constraint is in force: one that is switched off holds nothing
+static bool isBlockActive(const std::vector<Sketcher::Constraint*>& vals, int geoId)
+{
+    return std::ranges::any_of(vals, [geoId](const Sketcher::Constraint* constr) {
+        return constr->Type == Sketcher::Block && constr->First == geoId && constr->isActive;
+    });
+}
+
 void CmdSketcherConstrainBlock::activated(int iMsg)
 {
     Q_UNUSED(iMsg);
@@ -5401,7 +5463,7 @@ void CmdSketcherConstrainBlock::activated(int iMsg)
             getSelection().clearSelection();
         }
         else {
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select vertices from the sketch."));
         }
@@ -5415,7 +5477,7 @@ void CmdSketcherConstrainBlock::activated(int iMsg)
     // Check that the solver does not report redundant/conflicting constraints
     if (Obj->getLastSolverStatus() != GCS::Success || Obj->getLastHasConflicts()
         || Obj->getLastHasRedundancies()) {
-        Gui::TranslatedUserWarning(Obj,
+        refusedPick(Obj,
                                    QObject::tr("Wrong solver status"),
                                    QObject::tr("A block constraint cannot be added "
                                                "if the sketch is unsolved "
@@ -5453,13 +5515,14 @@ void CmdSketcherConstrainBlock::activated(int iMsg)
         getIdsFromName(subname, Obj, GeoIdt, PosIdt);
 
         if (isVertex(GeoIdt, PosIdt) || GeoIdt < 0) {
+            // refusals, since the selection goes with them
             if (selection.size() == 1) {
-                Gui::TranslatedUserWarning(Obj,
+                refusedPick(Obj,
                                            QObject::tr("Wrong selection"),
                                            QObject::tr("Select one edge from the sketch."));
             }
             else {
-                Gui::TranslatedUserWarning(Obj,
+                refusedPick(Obj,
                                            QObject::tr("Wrong selection"),
                                            QObject::tr("Select only edges from the sketch."));
             }
@@ -5470,10 +5533,15 @@ void CmdSketcherConstrainBlock::activated(int iMsg)
 
         // check if the edge already has a Block constraint
         if (checkConstraint(vals, Sketcher::Block, GeoIdt, Sketcher::PointPos::none)) {
-            Gui::TranslatedUserWarning(
+            const bool holds = isBlockActive(vals, GeoIdt);
+            sayPickRefusal(
+                holds ? PickRefusal::AlreadyHolds : PickRefusal::Refused,
                 Obj,
                 QObject::tr("Double constraint"),
                 QObject::tr("The selected edge already has a block constraint!"));
+            if (holds && Gui::ForkKeymap::isOnshape()) {
+                continue;  // FreeCAD-CH (ops#1455): nothing said, so the other edges get theirs
+            }
             return;
         }
 
@@ -5522,7 +5590,9 @@ void CmdSketcherConstrainBlock::applyConstraint(std::vector<SelIdPair>& selSeq, 
                                 Sketcher::Block,
                                 selSeq.front().GeoId,
                                 Sketcher::PointPos::none)) {
-                Gui::TranslatedUserWarning(
+                sayPickRefusal(
+                    isBlockActive(vals, selSeq.front().GeoId) ? PickRefusal::AlreadyHolds
+                                                              : PickRefusal::Refused,
                     Obj,
                     QObject::tr("Double constraint"),
                     QObject::tr("The selected edge already has a block constraint!"));
@@ -5815,7 +5885,7 @@ void CmdSketcherConstrainCoincidentUnified::onActivated(CoincicenceType type)
             getSelection().clearSelection();
         }
         else {
-            Gui::TranslatedUserWarning(getActiveGuiDocument(), QObject::tr("Wrong selection"), errorMess);
+            wrongPick(getActiveGuiDocument(), QObject::tr("Wrong selection"), errorMess);
         }
         return;
     }
@@ -5855,7 +5925,7 @@ void CmdSketcherConstrainCoincidentUnified::onActivated(CoincicenceType type)
         activatedCoincident(Obj, points, curves);
     }
     else {
-        Gui::TranslatedUserWarning(Obj, QObject::tr("Wrong selection"), errorMess);
+        wrongPick(Obj, QObject::tr("Wrong selection"), errorMess);
     }
 }
 
@@ -5863,10 +5933,14 @@ void CmdSketcherConstrainCoincidentUnified::activatedPointOnObject(SketchObject*
 {
     openCommand(QT_TRANSLATE_NOOP("Command", "Add point on object constraint"));
     int cnt = 0;
+    bool fixedPair = false;
     for (std::size_t iPnt = 0; iPnt < points.size(); iPnt++) {
         for (std::size_t iCrv = 0; iCrv < curves.size(); iCrv++) {
             if (areBothPointsOrSegmentsFixed(obj, points[iPnt].GeoId, curves[iCrv].GeoId)) {
-                showNoConstraintBetweenFixedGeometry(obj);
+                if (!fixedPair) {  // FreeCAD-CH (ops#1455): said once
+                    showNoConstraintBetweenFixedGeometry(obj);
+                }
+                fixedPair = true;
                 continue;
             }
             if (points[iPnt].GeoId == curves[iCrv].GeoId) {
@@ -5876,7 +5950,7 @@ void CmdSketcherConstrainCoincidentUnified::activatedPointOnObject(SketchObject*
             const Part::Geometry* geom = obj->getGeometry(curves[iCrv].GeoId);
 
             if (geom && isBsplinePole(geom)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -5907,7 +5981,10 @@ void CmdSketcherConstrainCoincidentUnified::activatedPointOnObject(SketchObject*
     }
     else {
         abortCommand();
-        Gui::TranslatedUserWarning(obj,
+        if (fixedPair) {
+            return;  // FreeCAD-CH (ops#1455): that reason has been given
+        }
+        refusedPick(obj,
             QObject::tr("Wrong selection"),
             QObject::tr("None of the selected points were constrained onto the respective curves, because they are part of the same element, they are both external geometry, or the edge is not eligible."));
     }
@@ -5937,7 +6014,7 @@ void CmdSketcherConstrainCoincidentUnified::activatedCoincident(SketchObject* ob
         }
 
         if (!allConicsEdges) {
-            Gui::TranslatedUserWarning(
+            wrongPick(
                 obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select two or more vertices from the sketch for a coincident "
@@ -5955,6 +6032,7 @@ void CmdSketcherConstrainCoincidentUnified::activatedCoincident(SketchObject* ob
 
     // undo command open
     bool constraintsAdded = false;
+    bool fixedPair = false;
     openCommand(QT_TRANSLATE_NOOP("Command", "Add coincident constraint"));
 
     for (std::size_t i = 1; i < vecOfSelIdToUse.size(); i++) {
@@ -5963,8 +6041,11 @@ void CmdSketcherConstrainCoincidentUnified::activatedCoincident(SketchObject* ob
 
         // check if the edge already has a Block constraint
         if (areBothPointsOrSegmentsFixed(obj, GeoId1, GeoId2)) {
-            showNoConstraintBetweenFixedGeometry(obj);
-            return;
+            if (!fixedPair) {
+                showNoConstraintBetweenFixedGeometry(obj);
+            }
+            fixedPair = true;
+            continue;  // FreeCAD-CH (ops#1455): not return, which left the command open
         }
 
         // check if as a consequence of this command undesirable combinations of constraints would
@@ -6059,7 +6140,8 @@ void CmdSketcherConstrainCoincidentUnified::applyConstraintPointOnObject(std::ve
 
     if (areBothPointsOrSegmentsFixed(Obj, GeoIdVt, GeoIdCrv)) {
         showNoConstraintBetweenFixedGeometry(Obj);
-        allOK = false;
+        abortCommand();
+        return;  // FreeCAD-CH (ops#1455): one reason is enough
     }
     if (GeoIdVt == GeoIdCrv) {
         allOK = false;// constraining a point of an element onto the element is a bad idea...
@@ -6068,7 +6150,7 @@ void CmdSketcherConstrainCoincidentUnified::applyConstraintPointOnObject(std::ve
     const Part::Geometry* geom = Obj->getGeometry(GeoIdCrv);
 
     if (geom && isBsplinePole(geom)) {
-        Gui::TranslatedUserWarning(Obj,
+        refusedPick(Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select an edge that is not a B-spline weight."));
         abortCommand();
@@ -6090,7 +6172,7 @@ void CmdSketcherConstrainCoincidentUnified::applyConstraintPointOnObject(std::ve
     }
     else {
         abortCommand();
-        Gui::TranslatedUserWarning(Obj,
+        refusedPick(Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("None of the selected points "
                 "were constrained onto the respective curves, "
@@ -6123,7 +6205,7 @@ void CmdSketcherConstrainCoincidentUnified::applyConstraintCoincident(std::vecto
         // Concentric for circles, ellipse, arc, arcofEllipse only.
         if (!isGeoConcentricCompatible(Obj->getGeometry(GeoId1))
             || !isGeoConcentricCompatible(Obj->getGeometry(GeoId2))) {
-            Gui::TranslatedUserWarning(
+            wrongPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr(
@@ -6245,7 +6327,7 @@ void CmdSketcherConstrainCoincidentUnified::activatedConcentric(SketchObject* ob
                return isGeoConcentricCompatible(obj->getGeometry(curve.GeoId));
            });
     if (!conics || points.size() > 1 || curves.size() + points.size() < 2) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select two or more circles, arcs or ellipses, or one of them and a point, "
@@ -6261,6 +6343,13 @@ void CmdSketcherConstrainCoincidentUnified::activatedConcentric(SketchObject* ob
 
     bool added = false;
     bool fixedPair = false;
+    // FreeCAD-CH (ops#1455): whether every pair is already. arePointsCoincident counts a coincidence
+    // that is switched off, and that one holds nothing
+    bool concentric = std::ranges::none_of(
+        obj->Constraints.getValues(),
+        [](const Sketcher::Constraint* constr) {
+            return constr->Type == Sketcher::Coincident && !constr->isActive;
+        });
     openCommand(QT_TRANSLATE_NOOP("Command", "Add concentric constraint"));
     for (std::size_t i = 1; i < picks.size(); ++i) {
         if (areBothPointsOrSegmentsFixed(obj, picks[0].GeoId, picks[i].GeoId)) {
@@ -6277,6 +6366,9 @@ void CmdSketcherConstrainCoincidentUnified::activatedConcentric(SketchObject* ob
                 static_cast<int>(picks[i].PosId));
             added = true;
         }
+        else if (!obj->arePointsCoincident(picks[0].GeoId, picks[0].PosId, picks[i].GeoId, picks[i].PosId)) {
+            concentric = false;
+        }
     }
     if (added) {
         commitCommand();
@@ -6286,7 +6378,8 @@ void CmdSketcherConstrainCoincidentUnified::activatedConcentric(SketchObject* ob
         // the centres already coincide, or the point is the conic's own (its centre or an arc's
         // end): say so rather than do nothing silently (a fixed pair has its own warning)
         if (!fixedPair) {
-            Gui::TranslatedUserWarning(
+            sayPickRefusal(
+                concentric ? PickRefusal::AlreadyHolds : PickRefusal::Refused,
                 obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("No concentric constraint was added: the centres already coincide, or "
@@ -6369,7 +6462,7 @@ void CmdSketcherConstrainConcentric::activated(int iMsg)
             getSelection().clearSelection();
         }
         else {
-            Gui::TranslatedUserWarning(
+            wrongPick(
                 getActiveGuiDocument(),
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select two or more circles, arcs or ellipses, or one of them and a "
@@ -6511,7 +6604,7 @@ void CmdSketcherConstrainDistance::activated(int iMsg)
             getSelection().clearSelection();
         }
         else {
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select vertices from the sketch."));
         }
@@ -6523,7 +6616,7 @@ void CmdSketcherConstrainDistance::activated(int iMsg)
     auto* Obj = static_cast<Sketcher::SketchObject*>(selection[0].getObject());
 
     if (SubNames.empty() || SubNames.size() > 2) {
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select exactly one line or one point and one line "
                 "or two points from the sketch."));
@@ -6771,16 +6864,16 @@ void CmdSketcherConstrainDistance::activated(int iMsg)
             return;
         }
         else {
-            Gui::TranslatedNotification(
-                Obj,
-                QObject::tr("Wrong selection"),
-                QObject::tr("Cannot add a length constraint on this selection!"));
+            const QString reason = QObject::tr("Cannot add a length constraint on this selection!");
+            if (!sayQuietly(PickRefusal::Refused, reason)) {
+                Gui::TranslatedNotification(Obj, QObject::tr("Wrong selection"), reason);
+            }
             return;
         }
     }
     else if (isEdge(GeoId1, PosId1)) {// line length
         if (GeoId1 < 0 && GeoId1 >= Sketcher::GeoEnum::VAxis) {
-            Gui::TranslatedUserWarning(Obj,
+            refusedPick(Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Cannot add a length constraint on an axis!"));
             return;
@@ -6846,7 +6939,7 @@ void CmdSketcherConstrainDistance::activated(int iMsg)
         }
     }
 
-    Gui::TranslatedUserWarning(Obj,
+    wrongPick(Obj,
         QObject::tr("Wrong selection"),
         QObject::tr("Select exactly one line or one point and one line or "
             "two points or two circles from the sketch."));
@@ -6971,7 +7064,7 @@ void CmdSketcherConstrainDistance::applyConstraint(std::vector<SelIdPair>& selSe
             // allow this selection but do nothing as it needs 2 circles or 1 circle and 1 line
         }
         else {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("This constraint does not make sense for non-linear curves."));
@@ -7076,7 +7169,7 @@ void CmdSketcherConstrainDistance::applyConstraint(std::vector<SelIdPair>& selSe
             return;
         }
         else {
-            Gui::TranslatedUserWarning(
+            wrongPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select exactly one line or one point and one line or two points "
@@ -7163,7 +7256,7 @@ void CmdSketcherConstrainDistanceX::activated(int iMsg)
         }
         else {
             // TODO: Get the exact message from git history and put it here
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select the right things from the sketch."));
         }
@@ -7175,7 +7268,7 @@ void CmdSketcherConstrainDistanceX::activated(int iMsg)
     auto* Obj = static_cast<Sketcher::SketchObject*>(selection[0].getObject());
 
     if (SubNames.empty() || SubNames.size() > 2) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select exactly one line or up to two points from the sketch."));
@@ -7208,7 +7301,7 @@ void CmdSketcherConstrainDistanceX::activated(int iMsg)
     if (isEdge(GeoId1, PosId1) && GeoId2 == GeoEnum::GeoUndef) {
         // horizontal length of a line
         if (GeoId1 < 0 && GeoId1 >= Sketcher::GeoEnum::VAxis) {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Cannot add a horizontal length constraint on an axis!"));
@@ -7270,7 +7363,7 @@ void CmdSketcherConstrainDistanceX::activated(int iMsg)
         // point on fixed x-coordinate
 
         if (GeoId1 < 0 && GeoId1 >= Sketcher::GeoEnum::VAxis) {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Cannot add a fixed x-coordinate constraint on the origin point!"));
@@ -7306,7 +7399,7 @@ void CmdSketcherConstrainDistanceX::activated(int iMsg)
         return;
     }
 
-    Gui::TranslatedUserWarning(
+    wrongPick(
         Obj,
         QObject::tr("Wrong selection"),
         QObject::tr("Select exactly one line or up to two points from the sketch."));
@@ -7341,7 +7434,7 @@ void CmdSketcherConstrainDistanceX::applyConstraint(std::vector<SelIdPair>& selS
             const Part::Geometry* geom = Obj->getGeometry(GeoId1);
 
             if (! isLineSegment(*geom)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr(
@@ -7465,7 +7558,7 @@ void CmdSketcherConstrainDistanceY::activated(int iMsg)
         }
         else {
             // TODO: Get the exact message from git history and put it here
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select the right things from the sketch."));
         }
@@ -7477,7 +7570,7 @@ void CmdSketcherConstrainDistanceY::activated(int iMsg)
     auto* Obj = static_cast<Sketcher::SketchObject*>(selection[0].getObject());
 
     if (SubNames.empty() || SubNames.size() > 2) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select exactly one line or up to two points from the sketch."));
@@ -7508,7 +7601,7 @@ void CmdSketcherConstrainDistanceY::activated(int iMsg)
 
     if (isEdge(GeoId1, PosId1) && GeoId2 == GeoEnum::GeoUndef) {// vertical length of a line
         if (GeoId1 < 0 && GeoId1 >= Sketcher::GeoEnum::VAxis) {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Cannot add a vertical length constraint on an axis!"));
@@ -7570,7 +7663,7 @@ void CmdSketcherConstrainDistanceY::activated(int iMsg)
     else if (isVertex(GeoId1, PosId1) && GeoId2 == GeoEnum::GeoUndef) {
         // point on fixed y-coordinate
         if (GeoId1 < 0 && GeoId1 >= Sketcher::GeoEnum::VAxis) {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Cannot add a fixed y-coordinate constraint on the origin point!"));
@@ -7604,7 +7697,7 @@ void CmdSketcherConstrainDistanceY::activated(int iMsg)
         return;
     }
 
-    Gui::TranslatedUserWarning(
+    wrongPick(
         Obj,
         QObject::tr("Wrong selection"),
         QObject::tr("Select exactly one line or up to two points from the sketch."));
@@ -7638,7 +7731,7 @@ void CmdSketcherConstrainDistanceY::applyConstraint(std::vector<SelIdPair>& selS
             const Part::Geometry* geom = Obj->getGeometry(GeoId1);
 
             if (! isLineSegment(*geom)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr(
@@ -7762,7 +7855,7 @@ void CmdSketcherConstrainParallel::activated(int iMsg)
         }
         else {
             // TODO: Get the exact message from git history and put it here
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select two or more lines from the sketch."));
         }
@@ -7797,7 +7890,7 @@ void CmdSketcherConstrainParallel::activated(int iMsg)
         const Part::Geometry* geo = Obj->getGeometry(GeoId);
 
         if (!isLineSegment(*geo)) {
-            Gui::TranslatedUserWarning(Obj,
+            refusedPick(Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("One selected edge is not a valid line."));
             return;
@@ -7806,7 +7899,7 @@ void CmdSketcherConstrainParallel::activated(int iMsg)
     }
 
     if (ids.size() < 2) {
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select at least two lines from the sketch."));
         return;
@@ -7845,7 +7938,7 @@ void CmdSketcherConstrainParallel::applyConstraint(std::vector<SelIdPair>& selSe
 
             // Check that the curves are line segments
             if (! isLineSegment(*(Obj->getGeometry(GeoId1))) || ! isLineSegment(*(Obj->getGeometry(GeoId2)))) {
-                Gui::TranslatedUserWarning(Obj,
+                refusedPick(Obj,
                                            QObject::tr("Wrong selection"),
                                            QObject::tr("The selected edge is not a valid line."));
                 return;
@@ -7969,7 +8062,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
                 QObject::tr("Select some geometry from the sketch.", "perpendicular constraint");
             strError.append(QStringLiteral("\n\n"));
             strError.append(strBasicHelp);
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        std::move(strError));
         }
@@ -7981,7 +8074,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
     auto* Obj = dynamic_cast<Sketcher::SketchObject*>(selection[0].getObject());
 
     if (!Obj || (SubNames.size() != 2 && SubNames.size() != 3)) {
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("Wrong number of selected objects!"));
         return;
@@ -8034,7 +8127,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
             if (isEdge(GeoId1, PosId1) && isEdge(GeoId2, PosId2) && isVertex(GeoId3, PosId3)) {
 
                 if (isBsplinePole(Obj, GeoId1) || isBsplinePole(Obj, GeoId2)) {
-                    Gui::TranslatedUserWarning(
+                    refusedPick(
                         Obj,
                         QObject::tr("Wrong selection"),
                         QObject::tr("Select an edge that is not a B-spline weight."));
@@ -8112,7 +8205,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
 
         }
 
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("With 3 objects, there must be 2 curves and 1 point."));
@@ -8122,7 +8215,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
             && isVertex(GeoId2, PosId2)) {// endpoint-to-endpoint perpendicularity
 
             if (isSimpleVertex(Obj, GeoId1, PosId1) || isSimpleVertex(Obj, GeoId2, PosId2)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr(
@@ -8163,7 +8256,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
             }
 
             if (isSimpleVertex(Obj, GeoId1, PosId1)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr(
@@ -8174,7 +8267,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
             const Part::Geometry* geom2 = Obj->getGeometry(GeoId2);
 
             if (isBsplinePole(geom2)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -8204,7 +8297,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
             }
 
             if (! isLineSegment(*geo1) && ! isLineSegment(*geo2)) {
-                Gui::TranslatedUserWarning(
+                wrongPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("One of the selected edges should be a line."));
@@ -8213,7 +8306,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
 
             // if (isBSplineCurve(*geo1) || isBSplineCurve(*geo2)) {
             //     // unsupported until tangent to B-spline at any point implemented.
-            //     Gui::TranslatedUserWarning(
+            //     refusedPick(
             //         Obj,
             //         QObject::tr("Wrong selection"),
             //         QObject::tr("Perpendicular to B-spline edge currently unsupported."));
@@ -8227,7 +8320,7 @@ void CmdSketcherConstrainPerpendicular::activated(int iMsg)
             }
 
             if (isBsplinePole(Obj, GeoId1)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -8405,7 +8498,7 @@ void CmdSketcherConstrainPerpendicular::applyConstraint(std::vector<SelIdPair>& 
             }
 
             if (! isLineSegment(*geo1) && ! isLineSegment(*geo2)) {
-                Gui::TranslatedUserWarning(
+                wrongPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("One of the selected edges should be a line."));
@@ -8414,7 +8507,7 @@ void CmdSketcherConstrainPerpendicular::applyConstraint(std::vector<SelIdPair>& 
 
             // if (isBSplineCurve(*geo1) || isBSplineCurve(*geo2)) {
             //     // unsupported until tangent to B-spline at any point implemented.
-            //     Gui::TranslatedUserWarning(
+            //     refusedPick(
             //         Obj,
             //         QObject::tr("Wrong selection"),
             //         QObject::tr("Perpendicular to B-spline edge currently unsupported."));
@@ -8428,7 +8521,7 @@ void CmdSketcherConstrainPerpendicular::applyConstraint(std::vector<SelIdPair>& 
             }
 
             if (isBsplinePole(Obj, GeoId1)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -8607,7 +8700,7 @@ void CmdSketcherConstrainPerpendicular::applyConstraint(std::vector<SelIdPair>& 
         }
 
         if (isBsplinePole(Obj, GeoId1) || isBsplinePole(Obj, GeoId2)) {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select an edge that is not a B-spline weight."));
@@ -8829,7 +8922,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
                 QObject::tr("Select some geometry from the sketch.", "tangent constraint");
             strError.append(QStringLiteral("\n\n"));
             strError.append(strBasicHelp);
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        std::move(strError));
         }
@@ -8841,7 +8934,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
     auto* Obj = static_cast<Sketcher::SketchObject*>(selection[0].getObject());
 
     if (SubNames.size() != 2 && SubNames.size() != 3) {
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("Wrong number of selected objects!"));
         return;
@@ -8874,7 +8967,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
         if (isEdge(GeoId1, PosId1) && isEdge(GeoId2, PosId2) && isVertex(GeoId3, PosId3)) {
 
             if (isBsplinePole(Obj, GeoId1) || isBsplinePole(Obj, GeoId2)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -8945,7 +9038,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
             return;
         }
 
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("With 3 objects, there must be 2 curves and 1 point."));
@@ -8965,7 +9058,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
                     const Part::Geometry* geom2 = Obj->getGeometry(GeoId2);
 
                     if (! geom2 || ! isLineSegment(*geom2)) {
-                        Gui::TranslatedUserWarning(
+                        refusedPick(
                             Obj,
                             QObject::tr("Wrong selection"),
                             QObject::tr("Tangent constraint at B-spline knot is only supported "
@@ -8974,7 +9067,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
                     }
                 }
                 else {
-                    Gui::TranslatedUserWarning(
+                    refusedPick(
                         Obj,
                         QObject::tr("Wrong selection"),
                         QObject::tr("Cannot add a tangency constraint at an unconnected point!"));
@@ -9003,7 +9096,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
                     const Part::Geometry* geom2 = Obj->getGeometry(GeoId2);
 
                     if (!geom2 || ! isLineSegment(*geom2)) {
-                        Gui::TranslatedUserWarning(
+                        refusedPick(
                             Obj,
                             QObject::tr("Wrong selection"),
                             QObject::tr("Tangent constraint at B-spline knot is only supported "
@@ -9012,7 +9105,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
                     }
                 }
                 else {
-                    Gui::TranslatedUserWarning(
+                    refusedPick(
                         Obj,
                         QObject::tr("Wrong selection"),
                         QObject::tr("Cannot add a tangency constraint at an unconnected point!"));
@@ -9023,7 +9116,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
             const Part::Geometry* geom2 = Obj->getGeometry(GeoId2);
 
             if (isBsplinePole(geom2)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -9051,7 +9144,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
             const Part::Geometry* geom2 = Obj->getGeometry(GeoId2);
 
             if (isBsplinePole(geom1) || isBsplinePole(geom2)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -9232,7 +9325,7 @@ void CmdSketcherConstrainTangent::activated(int iMsg)
                 }
             }
             else if (geom1 && geom2 && (isBSplineCurve(*geom1) || isBSplineCurve(*geom2))) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Only tangent-via-point is supported with a B-spline."));
@@ -9276,7 +9369,7 @@ void CmdSketcherConstrainTangent::applyConstraint(std::vector<SelIdPair>& selSeq
             GeoId2 = selSeq.at(1).GeoId;
 
             if (GeoId1 == GeoId2 && selSeq.at(0).PosId == selSeq.at(1).PosId) {
-                Gui::TranslatedUserWarning(Obj,
+                refusedPick(Obj,
                                            QObject::tr("Wrong selection"),
                                            QObject::tr("Geometry cannot be tangent to itself"));
                 return;
@@ -9292,7 +9385,7 @@ void CmdSketcherConstrainTangent::applyConstraint(std::vector<SelIdPair>& selSeq
             const Part::Geometry* geom2 = Obj->getGeometry(GeoId2);
 
             if (isBsplinePole(geom1) || isBsplinePole(geom2)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -9484,7 +9577,7 @@ void CmdSketcherConstrainTangent::applyConstraint(std::vector<SelIdPair>& selSeq
             }
 
             if (isSimpleVertex(Obj, GeoId1, PosId1) || isSimpleVertex(Obj, GeoId2, PosId2)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Cannot add a tangency constraint at an unconnected point!"));
@@ -9529,7 +9622,7 @@ void CmdSketcherConstrainTangent::applyConstraint(std::vector<SelIdPair>& selSeq
         }
 
         if (isBsplinePole(Obj, GeoId1) || isBsplinePole(Obj, GeoId2)) {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select an edge that is not a B-spline weight."));
@@ -9656,7 +9749,7 @@ void CmdSketcherConstrainRadius::activated(int iMsg)
         }
         else {
             // TODO: Get the exact message from git history and put it here
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select the right things from the sketch."));
         }
@@ -9668,7 +9761,7 @@ void CmdSketcherConstrainRadius::activated(int iMsg)
     auto* Obj = static_cast<Sketcher::SketchObject*>(selection[0].getObject());
 
     if (SubNames.empty()) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select one or more arcs or circles from the sketch."));
@@ -9734,7 +9827,7 @@ void CmdSketcherConstrainRadius::activated(int iMsg)
     }
 
     if (geoIdRadiusMap.empty() && externalGeoIdRadiusMap.empty()) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select one or more arcs or circles from the sketch."));
@@ -9742,7 +9835,7 @@ void CmdSketcherConstrainRadius::activated(int iMsg)
     }
 
     if (poles && nonpoles) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select either only one or more B-spline poles or only one or more arcs or "
@@ -9898,7 +9991,7 @@ void CmdSketcherConstrainRadius::applyConstraint(std::vector<SelIdPair>& selSeq,
                 radius = circle->getRadius();
             }
             else {
-                Gui::TranslatedUserWarning(
+                wrongPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Constraint only applies to arcs or circles."));
@@ -10020,7 +10113,7 @@ void CmdSketcherConstrainDiameter::activated(int iMsg)
         }
         else {
             // TODO: Get the exact message from git history and put it here
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select the right things from the sketch."));
         }
@@ -10032,7 +10125,7 @@ void CmdSketcherConstrainDiameter::activated(int iMsg)
     auto* Obj = static_cast<Sketcher::SketchObject*>(selection[0].getObject());
 
     if (SubNames.empty()) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select one or more arcs or circles from the sketch."));
@@ -10077,7 +10170,7 @@ void CmdSketcherConstrainDiameter::activated(int iMsg)
             double radius = circle->getRadius();
 
             if (isBsplinePole(geom)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -10095,7 +10188,7 @@ void CmdSketcherConstrainDiameter::activated(int iMsg)
     }
 
     if (geoIdDiameterMap.empty() && externalGeoIdDiameterMap.empty()) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select one or more arcs or circles from the sketch."));
@@ -10221,7 +10314,7 @@ void CmdSketcherConstrainDiameter::applyConstraint(std::vector<SelIdPair>& selSe
                 diameter = 2 * circle->getRadius();
             }
             else {
-                Gui::TranslatedUserWarning(
+                wrongPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Constraint only applies to arcs or circles."));
@@ -10229,7 +10322,7 @@ void CmdSketcherConstrainDiameter::applyConstraint(std::vector<SelIdPair>& selSe
             }
 
             if (isBsplinePole(geom)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -10339,7 +10432,7 @@ void CmdSketcherConstrainRadiam::activated(int iMsg)
         }
         else {
             // TODO: Get the exact message from git history and put it here
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select the right things from the sketch."));
         }
@@ -10351,7 +10444,7 @@ void CmdSketcherConstrainRadiam::activated(int iMsg)
     auto* Obj = static_cast<Sketcher::SketchObject*>(selection[0].getObject());
 
     if (SubNames.empty()) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select one or more arcs or circles from the sketch."));
@@ -10412,7 +10505,7 @@ void CmdSketcherConstrainRadiam::activated(int iMsg)
     }
 
     if (geoIdRadiamMap.empty() && externalGeoIdRadiamMap.empty()) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select one or more arcs or circles from the sketch."));
@@ -10420,7 +10513,7 @@ void CmdSketcherConstrainRadiam::activated(int iMsg)
     }
 
     if (poles && nonpoles) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select either only one or more B-spline poles or only one or more arcs or "
@@ -10598,7 +10691,7 @@ void CmdSketcherConstrainRadiam::applyConstraint(std::vector<SelIdPair>& selSeq,
                 }
             }
             else {
-                Gui::TranslatedUserWarning(
+                wrongPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Constraint only applies to arcs or circles."));
@@ -10885,7 +10978,7 @@ void CmdSketcherConstrainAngle::activated(int iMsg)
         }
         else {
             // TODO: Get the exact message from git history and put it here
-            Gui::TranslatedUserWarning(getActiveGuiDocument(),
+            wrongPick(getActiveGuiDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select the right things from the sketch."));
         }
@@ -10897,7 +10990,7 @@ void CmdSketcherConstrainAngle::activated(int iMsg)
     auto* Obj = static_cast<Sketcher::SketchObject*>(selection[0].getObject());
 
     if (SubNames.empty() || SubNames.size() > 3) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr(
@@ -10933,7 +11026,7 @@ void CmdSketcherConstrainAngle::activated(int iMsg)
         if (isEdge(GeoId1, PosId1) && isEdge(GeoId2, PosId2) && isVertex(GeoId3, PosId3)) {
 
             if (isBsplinePole(Obj, GeoId1) || isBsplinePole(Obj, GeoId2)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select an edge that is not a B-spline weight."));
@@ -11031,7 +11124,7 @@ void CmdSketcherConstrainAngle::activated(int iMsg)
 
         if (isBsplinePole(Obj, GeoId1)
             || (GeoId2 != GeoEnum::GeoUndef && isBsplinePole(Obj, GeoId2))) {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select an edge that is not a B-spline weight."));
@@ -11044,7 +11137,7 @@ void CmdSketcherConstrainAngle::activated(int iMsg)
         }
         else if (isEdge(GeoId1, PosId1)) {// line angle or arc angle
             if (GeoId1 < 0 && GeoId1 >= Sketcher::GeoEnum::VAxis) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Cannot add an angle constraint on an axis!"));
@@ -11109,7 +11202,7 @@ void CmdSketcherConstrainAngle::activated(int iMsg)
         }
     }
 
-    Gui::TranslatedUserWarning(
+    wrongPick(
         Obj,
         QObject::tr("Wrong selection"),
         QObject::tr("Select one or two lines from the sketch. Or select two edges and a point."));
@@ -11203,7 +11296,7 @@ void CmdSketcherConstrainAngle::applyConstraint(std::vector<SelIdPair>& selSeq, 
     if (isEdge(GeoId1, PosId1) && isEdge(GeoId2, PosId2) && isVertex(GeoId3, PosId3)) {
 
         if (isBsplinePole(Obj, GeoId1) || isBsplinePole(Obj, GeoId2)) {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select an edge that is not a B-spline weight."));
@@ -11359,7 +11452,7 @@ void CmdSketcherConstrainEqual::activated(int iMsg)
             getSelection().clearSelection();
         }
         else {
-            Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
+            wrongPick(getActiveGuiDocument()->getDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select two edges from the sketch."));
         }
@@ -11373,7 +11466,7 @@ void CmdSketcherConstrainEqual::activated(int iMsg)
     // go through the selected subelements
 
     if (SubNames.size() < 2) {
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("Select at least two lines from the sketch."));
         return;
@@ -11391,13 +11484,13 @@ void CmdSketcherConstrainEqual::activated(int iMsg)
         getIdsFromName(subname, Obj, GeoId, PosId);
 
         if (!isEdge(GeoId, PosId)) {
-            Gui::TranslatedUserWarning(Obj,
+            wrongPick(Obj,
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select two or more compatible edges."));
             return;
         }
         else if (GeoId == Sketcher::GeoEnum::HAxis || GeoId == Sketcher::GeoEnum::VAxis) {
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Sketch axes cannot be used in equality constraints."));
@@ -11418,7 +11511,7 @@ void CmdSketcherConstrainEqual::activated(int iMsg)
 
         if (isBSplineCurve(*geo)) {
             // unsupported as they are generally hereogeneus shapes
-            Gui::TranslatedUserWarning(
+            refusedPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Equality for B-spline edge currently unsupported."));
@@ -11452,7 +11545,7 @@ void CmdSketcherConstrainEqual::activated(int iMsg)
             parabSel = true;
         }
         else {
-            Gui::TranslatedUserWarning(Obj,
+            wrongPick(Obj,
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select two or more edges of similar type."));
             return;
@@ -11468,7 +11561,7 @@ void CmdSketcherConstrainEqual::activated(int iMsg)
         || ((ellipsSel || arcEllipsSel) && (hyperbSel || parabSel || weightSel))
         || (hyperbSel && (parabSel || weightSel)) || (parabSel && weightSel)) {
 
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("Select two or more edges of similar type."));
         return;
@@ -11522,7 +11615,7 @@ void CmdSketcherConstrainEqual::applyConstraint(std::vector<SelIdPair>& selSeq, 
                 || ((isCircle(*geo1) || isArcOfCircle(*geo1)) && !(isCircle(*geo2) || isArcOfCircle(*geo2)))
                 || ((isEllipse(*geo1) || isArcOfEllipse(*geo1)) && !(isEllipse(*geo2) || isArcOfEllipse(*geo2)))) {
 
-                Gui::TranslatedUserWarning(
+                wrongPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select two or more edges of similar type."));
@@ -11648,7 +11741,7 @@ bool addSymmetricPair(SketchObject* obj, int axis, int first, int second)
     const Part::Geometry* geometry2 = obj->getGeometry(second);
     const Part::Geometry* axisGeometry = obj->getGeometry(axis);
     auto wrong = [obj]() {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Select the symmetry line first, then two points, two lines, two circles "
@@ -11738,7 +11831,7 @@ void CmdSketcherConstrainSymmetric::activated(int iMsg)
             getSelection().clearSelection();
         }
         else {
-            Gui::TranslatedUserWarning(
+            wrongPick(
                 getActiveGuiDocument()->getDocument(),
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select two points and a symmetry line, "
@@ -11754,7 +11847,7 @@ void CmdSketcherConstrainSymmetric::activated(int iMsg)
     auto* Obj = static_cast<Sketcher::SketchObject*>(selection[0].getObject());
 
     if (SubNames.size() != 3 && SubNames.size() != 2) {
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("Select two points and a symmetry line, "
                                                "two points and a symmetry point, "
@@ -11786,7 +11879,7 @@ void CmdSketcherConstrainSymmetric::activated(int iMsg)
         if (isEdge(GeoId1, PosId1) && (isVertex(GeoId2, PosId2) || isEdge(GeoId2, PosId2))) {
             const Part::Geometry* geom1 = Obj->getGeometry(GeoId1);
             if (!hasEndpoints(*geom1)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Cannot add a symmetry constraint "
@@ -11797,7 +11890,7 @@ void CmdSketcherConstrainSymmetric::activated(int iMsg)
 
             const Part::Geometry* geom2 = Obj->getGeometry(GeoId2);
             if (isEdge(GeoId2, PosId2) && !isLineSegment(*geom2)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Cannot add a symmetry constraint "
@@ -11810,7 +11903,7 @@ void CmdSketcherConstrainSymmetric::activated(int iMsg)
                 && (isEdge(GeoId2, PosId2)
                     || (isVertex(GeoId2, PosId2)
                         && (PosId2 == Sketcher::PointPos::start || PosId2 == Sketcher::PointPos::end)) )) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Cannot add a symmetry constraint "
@@ -11839,7 +11932,7 @@ void CmdSketcherConstrainSymmetric::activated(int iMsg)
             return;
         }
 
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("Select two points and a symmetry line, "
                                                "two points and a symmetry point, "
@@ -11888,7 +11981,7 @@ void CmdSketcherConstrainSymmetric::activated(int iMsg)
 
             if (isLineSegment(*geom)) {
                 if (GeoId1 == GeoId2 && GeoId2 == GeoId3) {
-                    Gui::TranslatedUserWarning(Obj,
+                    refusedPick(Obj,
                                                QObject::tr("Wrong selection"),
                                                QObject::tr("Cannot add a symmetry constraint "
                                                            "between a line and its end points!"));
@@ -11938,7 +12031,7 @@ void CmdSketcherConstrainSymmetric::activated(int iMsg)
         }
     }
 
-    Gui::TranslatedUserWarning(Obj,
+    wrongPick(Obj,
                                QObject::tr("Wrong selection"),
                                QObject::tr("Select two points and a symmetry line, "
                                            "two points and a symmetry point, "
@@ -11968,7 +12061,7 @@ void CmdSketcherConstrainSymmetric::applyConstraint(std::vector<SelIdPair>& selS
 
             if (GeoId1 == GeoId3
                 && (PosId2 == Sketcher::PointPos::start || PosId2 == Sketcher::PointPos::end)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Cannot add a symmetry constraint "
@@ -11983,7 +12076,7 @@ void CmdSketcherConstrainSymmetric::applyConstraint(std::vector<SelIdPair>& selS
 
             const Part::Geometry* geom = Obj->getGeometry(GeoId1);
             if (!hasEndpoints(*geom)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Cannot add a symmetry constraint "
@@ -12025,7 +12118,7 @@ void CmdSketcherConstrainSymmetric::applyConstraint(std::vector<SelIdPair>& selS
 
             if (isLineSegment(*geom)) {
                 if (GeoId1 == GeoId2 && GeoId2 == GeoId3) {
-                    Gui::TranslatedUserWarning(Obj,
+                    refusedPick(Obj,
                                                QObject::tr("Wrong selection"),
                                                QObject::tr("Cannot add a symmetry constraint "
                                                            "between a line and its end points."));
@@ -12048,7 +12141,7 @@ void CmdSketcherConstrainSymmetric::applyConstraint(std::vector<SelIdPair>& selS
                 tryAutoRecompute(Obj);
             }
             else {
-                Gui::TranslatedUserWarning(
+                wrongPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select two points and a symmetry line, "
@@ -12113,7 +12206,7 @@ void CmdSketcherConstrainSymmetric::applyConstraint(std::vector<SelIdPair>& selS
             }
 
             if (GeoId1 == GeoId3) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Cannot add a symmetry constraint "
@@ -12123,7 +12216,7 @@ void CmdSketcherConstrainSymmetric::applyConstraint(std::vector<SelIdPair>& selS
 
             const Part::Geometry* geom1 = Obj->getGeometry(GeoId1);
             if (!hasEndpoints(*geom1)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Cannot add a symmetry constraint "
@@ -12133,7 +12226,7 @@ void CmdSketcherConstrainSymmetric::applyConstraint(std::vector<SelIdPair>& selS
             }
             const Part::Geometry* geom3 = Obj->getGeometry(GeoId3);
             if (!isLineSegment(*geom3)) {
-                Gui::TranslatedUserWarning(
+                refusedPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Cannot add a symmetry constraint "
@@ -12152,7 +12245,7 @@ void CmdSketcherConstrainSymmetric::applyConstraint(std::vector<SelIdPair>& selS
             GeoId2 = selSeq.at(2).GeoId;
             PosId2 = selSeq.at(2).PosId;
             if (!isSymmetryAxis(Obj, GeoId3)) {
-                Gui::TranslatedUserWarning(
+                wrongPick(
                     Obj,
                     QObject::tr("Wrong selection"),
                     QObject::tr("Select the symmetry line first, then two points, two lines, two "
@@ -12256,7 +12349,7 @@ CmdSketcherConstrainMidpoint::CmdSketcherConstrainMidpoint()
 
 void CmdSketcherConstrainMidpoint::wrongSelection(Sketcher::SketchObject* Obj, const QString& message)
 {
-    Gui::TranslatedUserWarning(Obj, QObject::tr("Wrong selection"), message);
+    wrongPick(Obj, QObject::tr("Wrong selection"), message);
 }
 
 // Moves a point (PosId none: the whole geometry; relative: by the vector) with the solver, inside
@@ -12420,7 +12513,7 @@ void CmdSketcherConstrainMidpoint::activated(int iMsg)
             getSelection().clearSelection();
         }
         else {
-            Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
+            wrongPick(getActiveGuiDocument()->getDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select a point and a line, or two points and "
                                                    "then the point to keep at their midpoint."));
@@ -12517,7 +12610,7 @@ void CmdSketcherConstrainPierce::activated(int iMsg)
         }
     }
     if (points != 1 || edges != 1 || others != 0) {
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("Select one point or line of the sketch and one "
                                                "model edge that crosses the sketch plane."));
@@ -12593,7 +12686,7 @@ void CmdSketcherConstrainSnellsLaw::activated(int iMsg)
                                        dmbg);
 
         strError.append(strHelp);
-        Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
+        wrongPick(getActiveGuiDocument()->getDocument(),
                                    QObject::tr("Wrong selection"),
                                    std::move(strError));
     }
@@ -12603,7 +12696,7 @@ void CmdSketcherConstrainSnellsLaw::activated(int iMsg)
     const std::vector<std::string>& SubNames = selection[0].getSubNames();
 
     if (SubNames.size() != 3) {
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("Number of selected objects is not 3"));
         return;
@@ -12627,7 +12720,7 @@ void CmdSketcherConstrainSnellsLaw::activated(int iMsg)
 
     // a bunch of validity checks
     if (areAllPointsOrSegmentsFixed(Obj, GeoId1, GeoId2, GeoId3)) {
-        Gui::TranslatedUserWarning(
+        refusedPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Cannot create constraint with external geometry only."));
@@ -12638,7 +12731,7 @@ void CmdSketcherConstrainSnellsLaw::activated(int iMsg)
           && isVertex(GeoId2, PosId2) && !isSimpleVertex(Obj, GeoId2, PosId2)
           && isEdge(GeoId3, PosId3))) {
 
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("Incompatible geometry is selected."));
         return;
@@ -12648,7 +12741,7 @@ void CmdSketcherConstrainSnellsLaw::activated(int iMsg)
 
     // if (geo && isBSplineCurve(*geo)) {
     //     // unsupported until normal to B-spline at any point implemented.
-    //     Gui::TranslatedUserWarning(
+    //     refusedPick(
     //         Obj,
     //         QObject::tr("Wrong selection"),
     //         QObject::tr("SnellsLaw on B-spline edge is currently unsupported."));
@@ -12656,7 +12749,7 @@ void CmdSketcherConstrainSnellsLaw::activated(int iMsg)
     // }
 
     if (isBsplinePole(geo)) {
-        Gui::TranslatedUserWarning(Obj,
+        refusedPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("Select an edge that is not a B-spline weight."));
         return;
@@ -12784,7 +12877,7 @@ void CmdSketcherConstrainGroup::activated(int iMsg)
                                        "from one sketch.",
                                        dmbg);
 
-        Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
+        wrongPick(getActiveGuiDocument()->getDocument(),
                                    QObject::tr("Wrong selection"),
                                    std::move(strError));
     }
@@ -12794,7 +12887,7 @@ void CmdSketcherConstrainGroup::activated(int iMsg)
     const std::vector<std::string>& SubNames = selection[0].getSubNames();
 
     if (SubNames.empty()) {
-        Gui::TranslatedUserWarning(Obj,
+        wrongPick(Obj,
                                    QObject::tr("Wrong selection"),
                                    QObject::tr("No geometries selected"));
         return;
@@ -13024,15 +13117,22 @@ void CmdSketcherChangeDimensionConstraint::activated(int iMsg)
         throw Base::RuntimeError();
     };
 
+    bool picked = false;
     try {
         auto value = getDimConstraint();
+        picked = true;
         int tid = openActiveDocumentCommand(QT_TRANSLATE_NOOP("Command", "Modify sketch constraints"));
         EditDatumDialog(tid, std::get<0>(value), std::get<1>(value)).exec(false);
     }
     catch (const Base::RuntimeError&) {
-        Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
-                                   QObject::tr("Wrong selection"),
-                                   QObject::tr("Select one dimensional constraint from the sketch."));
+        const QString caption = QObject::tr("Wrong selection");
+        const QString text = QObject::tr("Select one dimensional constraint from the sketch.");
+        if (picked) {  // FreeCAD-CH (ops#1455): the edit itself failed: not a wrong pick, so loud
+            Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(), caption, text);
+        }
+        else {
+            wrongPick(getActiveGuiDocument()->getDocument(), caption, text);
+        }
     }
 }
 
@@ -13106,7 +13206,7 @@ void CmdSketcherToggleDrivingConstraint::activated(int iMsg)
         // only one sketch with its subelements are allowed to be selected
         if (selection.size() != 1
             || !selection[0].isObjectTypeOf(Sketcher::SketchObject::getClassTypeId())) {
-            Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
+            wrongPick(getActiveGuiDocument()->getDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select constraints from the sketch."));
             return;
@@ -13118,7 +13218,7 @@ void CmdSketcherToggleDrivingConstraint::activated(int iMsg)
         // get the needed lists and objects
         const std::vector<std::string>& SubNames = selection[0].getSubNames();
         if (SubNames.empty()) {
-            Gui::TranslatedUserWarning(Obj,
+            wrongPick(Obj,
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select constraints from the sketch."));
             return;
@@ -13139,7 +13239,7 @@ void CmdSketcherToggleDrivingConstraint::activated(int iMsg)
         // across sketches, after one stray click: now it says what to select and changes nothing.
         Gui::Document* guiDoc = getActiveGuiDocument();
         if (guiDoc) {
-            Gui::TranslatedUserWarning(guiDoc->getDocument(),
+            wrongPick(guiDoc->getDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select the dimensions to change between "
                                                    "driving and driven."));
@@ -13155,7 +13255,7 @@ void CmdSketcherToggleDrivingConstraint::activated(int iMsg)
         // get the needed lists and objects
         const std::vector<std::string>& SubNames = selection[0].getSubNames();
         if (SubNames.empty()) {
-            Gui::TranslatedUserWarning(Obj,
+            wrongPick(Obj,
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select constraints from the sketch."));
             return;
@@ -13230,7 +13330,7 @@ void CmdSketcherToggleActiveConstraint::activated(int iMsg)
         // only one sketch with its subelements are allowed to be selected
         if (selection.size() != 1
             || !selection[0].isObjectTypeOf(Sketcher::SketchObject::getClassTypeId())) {
-            Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
+            wrongPick(getActiveGuiDocument()->getDocument(),
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select constraints from the sketch."));
             return;
@@ -13242,7 +13342,7 @@ void CmdSketcherToggleActiveConstraint::activated(int iMsg)
         // get the needed lists and objects
         const std::vector<std::string>& SubNames = selection[0].getSubNames();
         if (SubNames.empty()) {
-            Gui::TranslatedUserWarning(Obj,
+            wrongPick(Obj,
                                        QObject::tr("Wrong selection"),
                                        QObject::tr("Select constraints from the sketch."));
             return;

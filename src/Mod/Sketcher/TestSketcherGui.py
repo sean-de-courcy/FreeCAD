@@ -58,6 +58,10 @@ from SketcherTests.TestSketchOnshapeToolsGui import (  # FreeCAD-CH, ops#640 (C-
     TestSketchExtendGui,  # FreeCAD-CH, sketch tools 2 (Onshape GA3-25)
     TestSketchTrimDragGui,  # FreeCAD-CH, sketch tools 2 (Onshape GA3-25)
 )
+from SketcherTests.TestSketchQuietPicksGui import (  # FreeCAD-CH, ops#1455
+    TestSketchQuietCutsGui,
+    TestSketchQuietPicksGui,
+)
 from SketcherTests.TestSketchRound3Gui import (  # FreeCAD-CH, ops#640 (sketch round 3)
     TestSketchModelInferenceGui,
     TestSketchModelInferenceOnFaceGui,
@@ -142,5 +146,7 @@ from SketcherTests.TestSketchSaddleStartGui import TestSketchSaddleStartGui  # F
     and TestSketchCancelGui
     and TestSketchEditModifiedGui
     and TestSketchReleaseGui
+    and TestSketchQuietCutsGui
+    and TestSketchQuietPicksGui
     else False
 )

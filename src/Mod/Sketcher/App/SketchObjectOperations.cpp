@@ -278,12 +278,7 @@ int SketchObject::fillet(int GeoId, PointPos PosId, double radius, bool trim, bo
 
 // FreeCAD-CH (ops#1455): defined with Trim below
 static void dropRedundantTies(SketchObject* obj, std::vector<int> tieIndices);
-static void warnReleased(
-    const SketchObject* obj,
-    const char* tool,
-    const std::vector<int>& released,
-    const char* why
-);
+static void warnReleased(const SketchObject* obj, const char* tool, const std::vector<int>& released);
 
 // FreeCAD-CH (ops#1455): rule G's part 4, "the corner of a sketch fillet stays as a point"
 // (notes/sketcher-trim-edit-1455.md; Onshape's visualSharp, oracle row T8). What sat on the two line ends
@@ -759,12 +754,7 @@ int SketchObject::fillet(int GeoId1, int GeoId2, const Base::Vector3d& refPnt1,
                 }
                 Constraints.setValues(std::move(vals));
             }
-            warnReleased(
-                this,
-                chamfer ? "Chamfer" : "Fillet",
-                corner.released,
-                "they have no equivalent once the corner is cut"
-            );
+            warnReleased(this, chamfer ? "Chamfer" : "Fillet", corner.released);
             corner.removed.insert(
                 corner.removed.end(),
                 corner.released.begin(),
@@ -1457,35 +1447,64 @@ static void dropRedundantTies(SketchObject* obj, std::vector<int> tieIndices)
     }
 }
 
-// FreeCAD-CH (ops#656): say which constraints a cut released because they have no equivalent on the
-// pieces (an arc's length, an equal length of lines), so the loss is never silent. Numbers as the
-// constraint list shows them (1-based).
-// FreeCAD-CH (ops#1455 4a): `why` says what the released constraints referred to; sent as a user
-// warning so that it reaches the notification area, not only the report view.
-static void warnReleased(
-    const SketchObject* obj,
-    const char* tool,
-    const std::vector<int>& released,
-    const char* why = "they have no equivalent on the pieces"
-)
+// The numbers (1-based, as the constraint list shows them) and names of these constraints
+static std::string constraintNames(const SketchObject* obj, const std::vector<int>& indices)
 {
-    if (released.empty()) {
-        return;
-    }
     const auto& constraints = obj->Constraints.getValues();
     std::string list;
-    for (int i : released) {
+    for (int i : indices) {
         list += (list.empty() ? "" : ", ") + std::to_string(i + 1);
         if (i >= 0 && i < int(constraints.size()) && !constraints[i]->Name.empty()) {
             list += " (" + constraints[i]->Name + ")";
         }
     }
+    return list;
+}
+
+// FreeCAD-CH (ops#1455): whether Onshape's Trim deletes this constraint of the cut curve too, without a
+// word: a line's own length, and the tie of an end to the origin (oracle rows T3, T4; the constants
+// keepEdgeDimensionOfCutEdge and keepTieToOrigin make ours do the same). Oracle row 6 may add to them.
+// Not a length with a name or an expression: something else may use it, so its loss is told.
+static bool trimDropsItAsOnshape(const SketchObject* obj, int cutGeoId, int constrId)
+{
+    const Constraint* c = obj->Constraints.getValues()[constrId];
+    const auto* cut = obj->getGeometry(cutGeoId);
+    if (!cut || !cut->is<Part::GeomLineSegment>()) {
+        return false;
+    }
+    if (c->Type == Sketcher::Distance) {
+        if (!c->Name.empty() || obj->constraintHasExpression(constrId)) {
+            return false;
+        }
+        const bool ofTheEdge = c->First == cutGeoId && c->FirstPos == PointPos::none
+            && c->Second == GeoEnum::GeoUndef;
+        const bool betweenItsEnds = c->involvesGeoIdAndPosId(cutGeoId, PointPos::start)
+            && c->involvesGeoIdAndPosId(cutGeoId, PointPos::end);
+        return ofTheEdge || betweenItsEnds;
+    }
+    return c->Type == Coincident && c->involvesGeoIdAndPosId(GeoEnum::RtPnt, PointPos::start)
+        && c->involvesGeoId(cutGeoId);
+}
+
+// FreeCAD-CH (ops#656, ops#1455): says once, with a count, that a cut released constraints which have no
+// equivalent on what is left, so the loss is never silent. A user warning, so that it reaches the
+// notification area. Which ones they were goes to the log, numbered as the constraint list showed them.
+static void warnReleased(const SketchObject* obj, const char* tool, const std::vector<int>& released)
+{
+    if (released.empty()) {
+        return;
+    }
+    Base::Console().log(
+        "%s: %s removed constraint(s) %s (numbered as before it).\n",
+        obj->getFullLabel().c_str(),
+        tool,
+        constraintNames(obj, released).c_str()
+    );
     Base::Console().userWarning(
         obj->getFullLabel(),
-        "%s removed constraint(s) %s (numbered as before it): %s.\n",
+        released.size() == 1 ? "%s removed %d constraint.\n" : "%s removed %d constraints.\n",
         tool,
-        list.c_str(),
-        why
+        static_cast<int>(released.size())
     );
 }
 
@@ -2266,8 +2285,23 @@ int SketchObject::trim(int GeoId, const Base::Vector3d& point, bool includeSketc
         }
         Constraints.setValues(std::move(vals));
     }
-    warnReleased(this, "Trim", released);  // before the deletion renumbers them
-    warnReleased(this, "Trim", endFollow.released, "they referred to a point the trim removed");
+    // before the deletion renumbers them
+    released.insert(released.end(), endFollow.released.begin(), endFollow.released.end());
+    std::ranges::sort(released);
+    released.erase(std::ranges::unique(released).begin(), released.end());
+    const auto asOnshape = std::ranges::stable_partition(released, [&](int i) {
+        return !trimDropsItAsOnshape(this, GeoId, i);
+    });
+    const std::vector<int> unsaid(asOnshape.begin(), asOnshape.end());
+    released.erase(asOnshape.begin(), asOnshape.end());
+    if (!unsaid.empty()) {
+        Base::Console().log(
+            "%s: Trim removed constraint(s) %s (numbered as before it), as Onshape does.\n",
+            getFullLabel().c_str(),
+            constraintNames(this, unsaid).c_str()
+        );
+    }
+    warnReleased(this, "Trim", released);
     delConstraints(std::move(idsOfOldConstraints), DeleteOption::NoFlag);
 
     if (!isOriginalCurveClosed) {
