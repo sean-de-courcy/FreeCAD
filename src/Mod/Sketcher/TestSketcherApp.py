@@ -74,7 +74,14 @@ from SketcherTests.TestSketchFalseConflict import TestSketchFalseConflict  # Fre
 from SketcherTests.TestSketchRepeats import TestSketchRepeats  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTwinCorner import TestSketchTwinCorner  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTrimDimensions import TestSketchTrimDimensions  # FreeCAD-CH, ops#1455 4a
-from SketcherTests.TestSketchEditSweep import TestSketchEditSweep  # FreeCAD-CH, ops#1455 B1
+from SketcherTests.TestSketchTrimOrphan import TestSketchTrimOrphan  # FreeCAD-CH, ops#1455 rule G
+from SketcherTests.TestSketchFilletCornerPoint import (  # FreeCAD-CH, ops#1455 rule G part 4
+    TestSketchFilletCornerPoint,
+)
+from SketcherTests.TestSketchEditSweep import (  # FreeCAD-CH, ops#1455 B1, 4b
+    TestSketchEditSweep,
+    TestSketchTrimBranch,
+)
 from SketcherTests.TestSketchExternalFrames import TestSketchExternalFrames  # FreeCAD-CH, ops#1455 1b r3
 from SketcherTests.TestSketchSolveRepeatable import TestSketchSolveRepeatable  # FreeCAD-CH, ops#940
 from SketcherTests.TestSketchPattern import (  # FreeCAD-CH, Onshape's sketch patterns

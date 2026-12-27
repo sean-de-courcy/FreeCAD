@@ -2,6 +2,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 #include <FCConfig.h>
 
 #include <App/Application.h>
@@ -1086,7 +1088,8 @@ TEST_F(SketchObjectTest, testTrimEndEffectOnFullLengthConstraints)
 
 TEST_F(SketchObjectTest, testTrimEndEffectOnSymmetricConstraints)
 {
-    // Ensure symmetric constraints go away
+    // FreeCAD-CH (ops#1455): a symmetric constraint of the removed end stays, on a construction point left
+    // where that end was (upstream drops it)
 
     // Arrange
     Part::GeomLineSegment lineSeg;
@@ -1094,6 +1097,7 @@ TEST_F(SketchObjectTest, testTrimEndEffectOnSymmetricConstraints)
     // create curves intersecting at the right spots
     Base::Vector3d trimPoint(getPointAtNormalizedParameter(lineSeg, 0.2));
     Base::Vector3d p1(getPointAtNormalizedParameter(lineSeg, 0.5));
+    const Base::Vector3d removedEnd = lineSeg.getStartPoint();
     Base::Vector3d p2(p1.x + 0.1, p1.y + 0.1, p1.z);
     Part::GeomLineSegment lineSegCut1;
     lineSegCut1.setPoints(p1, p2);
@@ -1124,7 +1128,17 @@ TEST_F(SketchObjectTest, testTrimEndEffectOnSymmetricConstraints)
 
     // Assert
     EXPECT_EQ(result, 0);
-    EXPECT_EQ(countConstraintsOfType(getObject(), Sketcher::ConstraintType::Symmetric), 0);
+    EXPECT_EQ(countConstraintsOfType(getObject(), Sketcher::ConstraintType::Symmetric), 1);
+    const auto& constraints = getObject()->Constraints.getValues();
+    const auto it = std::ranges::find_if(constraints, [](const auto* c) {
+        return c->Type == Sketcher::ConstraintType::Symmetric;
+    });
+    ASSERT_NE(it, constraints.end());
+    const auto* point = getObject()->getGeometry((*it)->First);
+    ASSERT_NE(point, nullptr);
+    EXPECT_TRUE(point->is<Part::GeomPoint>());
+    EXPECT_TRUE(Sketcher::GeometryFacade::getConstruction(point));
+    EXPECT_LT((getObject()->getPoint((*it)->First, (*it)->FirstPos) - removedEnd).Length(), 1e-6);
     EXPECT_TRUE(getObject()->noRecomputes);
     EXPECT_TRUE(solverUpdated);
 }
