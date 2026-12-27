@@ -188,3 +188,87 @@ TEST(SelectionPickPolicyTest, keepsPreferredPickWhenNoCandidatePassesGate)
 
     EXPECT_EQ(Gui::SelectionPickPolicy::choosePreferredPick(candidates), 0U);
 }
+
+// FreeCAD-CH (ops#1454): the first plane's own outline may win over its face, and an axis; not
+// another plane's outline, however close
+TEST(SelectionPickPolicyTest, anotherPlanesOutlineDoesNotWin)
+{
+    int studio {};
+    int first {};
+    int second {};
+    std::vector<Gui::SelectionPickPolicy::Candidate> candidates {
+        pickCandidate(&studio, 1, true, false, true),
+        pickCandidate(&studio, 2, true, false, true),
+    };
+    candidates[0].plane = &first;
+    candidates[1].plane = &second;
+    EXPECT_EQ(Gui::SelectionPickPolicy::choosePreferredPick(candidates), 0U);
+
+    candidates[1].plane = &first;
+    EXPECT_EQ(Gui::SelectionPickPolicy::choosePreferredPick(candidates), 1U);
+
+    candidates[1].plane = nullptr;
+    EXPECT_EQ(Gui::SelectionPickPolicy::choosePreferredPick(candidates), 1U);
+}
+
+// FreeCAD-CH (ops#1454)
+TEST(SelectionPickPolicyTest, picksOnTheNearestPlaneComeFirst)
+{
+    int top {};
+    int front {};
+    int right {};
+    // Each plane's face, then its outline
+    std::vector<Gui::SelectionPickPolicy::PlanePick> picks {
+        {&top, 30.F},
+        {&top, 31.F},
+        {&front, 10.F},
+        {&right, 20.F},
+        {&front, 12.F},
+    };
+
+    EXPECT_EQ(
+        Gui::SelectionPickPolicy::nearestPlaneFirst(picks),
+        (std::vector<std::size_t> {2, 4, 3, 0, 1})
+    );
+}
+
+TEST(SelectionPickPolicyTest, planePickedOutsideItsRestingSquareComesLast)
+{
+    int hovered {};
+    int top {};
+    int front {};
+    std::vector<Gui::SelectionPickPolicy::PlanePick> picks {
+        {&hovered, 10.F, false},
+        {&top, 30.F, true},
+        {&front, 20.F, true},
+    };
+
+    EXPECT_EQ(
+        Gui::SelectionPickPolicy::nearestPlaneFirst(picks),
+        (std::vector<std::size_t> {2, 1, 0})
+    );
+
+    // Its outline picked outside the square and its face on it: on it
+    picks.push_back({&hovered, 11.F, true});
+    EXPECT_EQ(
+        Gui::SelectionPickPolicy::nearestPlaneFirst(picks),
+        (std::vector<std::size_t> {0, 3, 2, 1})
+    );
+}
+
+TEST(SelectionPickPolicyTest, planesAtOneDepthKeepTheirOrder)
+{
+    int studioTop {};
+    int partTop {};
+    int front {};
+    std::vector<Gui::SelectionPickPolicy::PlanePick> picks {
+        {&front, 2000.F},
+        {&studioTop, 1000.001F},
+        {&partTop, 1000.F},
+    };
+
+    EXPECT_EQ(
+        Gui::SelectionPickPolicy::nearestPlaneFirst(picks),
+        (std::vector<std::size_t> {1, 2, 0})
+    );
+}
