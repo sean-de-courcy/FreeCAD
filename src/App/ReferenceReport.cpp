@@ -463,6 +463,10 @@ std::string guessedText(const ReferenceReport::Slot& slot,
         ss << capitalized(typeName) << " reference resolved by geometry: " << elements
            << forOriginal;
     }
+    else if (guess.kind == "moved") {
+        // ops#1497: a lone crossing that moved, held by its name, its sides kept
+        ss << capitalized(typeName) << " reference kept by its name after a move: " << elements;
+    }
     else if (guess.kind == "continued") {
         ss << capitalized(typeName) << " reference continued: " << elements << forOriginal;
     }
@@ -496,7 +500,7 @@ std::string guessedText(const ReferenceReport::Slot& slot,
     else if (guess.kind == "tier3") {
         evidence = "tier 3";
     }
-    else if (guess.kind == "continued") {
+    else if (guess.kind == "continued" || guess.kind == "moved") {
         evidence = "tier 4";
     }
     else if (guess.kind == "nearest") {

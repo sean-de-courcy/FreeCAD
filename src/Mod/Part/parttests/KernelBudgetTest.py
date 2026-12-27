@@ -191,6 +191,34 @@ class KernelBudgetTest(unittest.TestCase):
         self.assertLess(elapsed, 0.6 * built, (elapsed, built))
         self.assertLess(fillet.Shape.Volume, body.BaseFeature.Shape.Volume)
 
+    def testAStoppedFilletEndsItsWorker(self):
+        # ops#1496: the round under ops#640's lip with the model's origin at (100/3, 0, 0), where
+        # the route under the overhang's Booleans take minutes on every try. Stopped at its limit,
+        # its abandoned worker ran every remaining try and route to its end (about 20 min); now the
+        # route reads the cancel and the worker ends (54 s on the desktop under load). tearDown
+        # waits for it, up to 400 s
+        from parttests.FilletFallbackTest import RoundUnderALipTest
+
+        lip = RoundUnderALipTest()
+        shape, edges, _, _ = lip.model(V(100 / 3, 0, 0))
+        doc = FreeCAD.newDocument("KernelBudgetLip")
+        self.docs.append(doc)
+        base = doc.addObject("Part::Feature", "Base")
+        base.Shape = shape
+        body = doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = base
+        doc.recompute()
+        fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (
+            body.BaseFeature,
+            ["Edge%d" % next(i for i, e in enumerate(shape.Edges, 1) if e.isSame(x)) for x in edges],
+        )
+        fillet.Radius = lip.R
+        self.setLimit(5)
+        doc.recompute()
+        self.assertFalse(fillet.isValid())
+        self.assertIn("took longer than 5 s", fillet.getStatusString())
+
     def tool(self, doc):
         prof = doc.addObject("Part::Feature", "Profile")
         prof.Shape = wavy(800, 30, 30, -1.0)

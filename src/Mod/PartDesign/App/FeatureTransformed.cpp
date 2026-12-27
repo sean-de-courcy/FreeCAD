@@ -70,7 +70,9 @@
 #include <array>
 #include <memory>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 #include <limits>
 #include <optional>
 #include <unordered_map>
@@ -2269,6 +2271,14 @@ struct GapProbe
     /// a line about 0.2 ms. The classifier decides only where the line meets nothing near or grazes the part
     TopAbs_State state(const gp_Pnt& p, const gp_Dir& dir)
     {
+        if (const std::optional<TopAbs_State> side = sideByLine(p, dir)) {
+            return *side;
+        }
+        return classified(p);
+    }
+    /// state()'s answer where its line decides it; none where only the solid classifier can
+    std::optional<TopAbs_State> sideByLine(const gp_Pnt& p, const gp_Dir& dir)
+    {
         constexpr double reach = 1.0;
         sides.Perform(gp_Lin(p, dir), -reach, reach);
         if (sides.IsDone() && sides.NbPnt() > 0) {
@@ -2299,7 +2309,7 @@ struct GapProbe
                 }
             }
         }
-        return classified(p);
+        return std::nullopt;
     }
     /// FreeCAD-CH ops#1303 (notes/gap-close-speed-1303.md 2 B): whether measureGap()'s gap ray from
     /// \a p along \a dir, rays.Perform(line, -tolerance, gapLimit), has a hit and its first one is
@@ -2591,6 +2601,31 @@ enum class GapVerdict
     excluded
 };
 
+/// FREECAD_CH_GAP_LINEB: "old" asks whether an edge is seated before its reach, sample by sample,
+/// as before ops#1493 (notes/gap-close-speed-1303.md 9)
+bool gapReachFirst()
+{
+    static const bool first = [] {
+#ifdef _MSC_VER
+        char* value = nullptr;
+        std::size_t size = 0;
+        if (_dupenv_s(&value, &size, "FREECAD_CH_GAP_LINEB") != 0 || !value) {
+            return true;
+        }
+        const std::string text(value);
+        std::free(value);
+#else
+        const char* value = std::getenv("FREECAD_CH_GAP_LINEB");
+        if (!value) {
+            return true;
+        }
+        const std::string text(value);
+#endif
+        return text != "old";
+    }();
+    return first;
+}
+
 /// Rule 3 lines a and b for \a face of the copy (section 4 step 2): its verdict, and g, the widest
 /// outside distance
 GapVerdict measureGap(const TopoDS_Face& face,
@@ -2690,48 +2725,127 @@ GapVerdict measureGap(const TopoDS_Face& face,
         const TopoDS_Face& other = others.front();
         BRepAdaptor_Surface otherSurface(other);
         const auto otherSamples = gapEdgeSamples(other, edge, otherSurface);
-        if (otherSamples.empty()
-            || std::ranges::any_of(otherSamples, [&](const gp_Pnt2d& uv) {
-                   gp_Pnt q;
-                   gp_Dir m;
-                   if (!gapPointNormal(otherSurface, uv.X(), uv.Y(), q, m)) {
-                       return part.classified(otherSurface.Value(uv.X(), uv.Y())) == TopAbs_OUT;
-                   }
-                   return part.state(q, m) == TopAbs_OUT;
-               })) {
+        if (otherSamples.empty()) {
             continue;
         }
-        double reachOut = -std::numeric_limits<double>::infinity();
-        double reachIn = std::numeric_limits<double>::infinity();
-        bool any = false;
-        for (const gp_Pnt2d& uv : gapEdgeSamples(face, edge, surface)) {
-            gp_Pnt p;
-            gp_Dir n;
-            if (!gapPointNormal(surface, uv.X(), uv.Y(), p, n)) {
-                continue;
-            }
-            GeomAPI_IntCS hits(new Geom_Line(p, n), wall);
-            if (!hits.IsDone()) {
-                continue;
-            }
-            std::optional<double> nearest;
-            for (int i = 1; i <= hits.NbPoints(); ++i) {
-                const double t = gp_Vec(p, hits.Point(i)).Dot(gp_Vec(n));
-                if (t < -crossInLimit - 0.01 || t > gapLimit + 0.01) {
+        // whether the edge's reach crosses the wall by more than rule 3 line b allows
+        const auto crosses = [&]() {
+            double reachOut = -std::numeric_limits<double>::infinity();
+            double reachIn = std::numeric_limits<double>::infinity();
+            bool any = false;
+            for (const gp_Pnt2d& uv : gapEdgeSamples(face, edge, surface)) {
+                gp_Pnt p;
+                gp_Dir n;
+                if (!gapPointNormal(surface, uv.X(), uv.Y(), p, n)) {
                     continue;
                 }
-                if (!nearest || std::abs(t) < std::abs(*nearest)) {
-                    nearest = t;
+                GeomAPI_IntCS hits(new Geom_Line(p, n), wall);
+                if (!hits.IsDone()) {
+                    continue;
+                }
+                std::optional<double> nearest;
+                for (int i = 1; i <= hits.NbPoints(); ++i) {
+                    const double t = gp_Vec(p, hits.Point(i)).Dot(gp_Vec(n));
+                    if (t < -crossInLimit - 0.01 || t > gapLimit + 0.01) {
+                        continue;
+                    }
+                    if (!nearest || std::abs(t) < std::abs(*nearest)) {
+                        nearest = t;
+                    }
+                }
+                if (nearest) {
+                    any = true;
+                    reachOut = std::max(reachOut, *nearest);
+                    reachIn = std::min(reachIn, *nearest);
                 }
             }
-            if (nearest) {
-                any = true;
-                reachOut = std::max(reachOut, *nearest);
-                reachIn = std::min(reachIn, *nearest);
+            return any && reachOut > tol && reachIn < -tol
+                && (reachOut > crossOutLimit || reachIn < -crossInLimit);
+        };
+        // the order before ops#1493: each sample's side in turn, then the reach
+        const auto excludesOldOrder = [&]() {
+            if (std::ranges::any_of(otherSamples, [&](const gp_Pnt2d& uv) {
+                    gp_Pnt q;
+                    gp_Dir m;
+                    if (!gapPointNormal(otherSurface, uv.X(), uv.Y(), q, m)) {
+                        return part.classified(otherSurface.Value(uv.X(), uv.Y())) == TopAbs_OUT;
+                    }
+                    return part.state(q, m) == TopAbs_OUT;
+                })) {
+                return false;
+            }
+            return crosses();
+        };
+        if (!gapReachFirst()) {
+            if (excludesOldOrder()) {
+                return GapVerdict::excluded;
+            }
+            continue;
+        }
+        // FreeCAD-CH ops#1493 (notes/gap-close-speed-1303.md 9): the edge excludes the face only
+        // when it is seated (no sample of the other face outside the part) and its reach crosses
+        // the wall. A sample's side is told by state()'s line or, where the line can't, by the
+        // solid classifier on the whole part (FGC - ALL's `138 Circular pattern 2`: 198 calls,
+        // 22 s, for edges whose reach never crossed). So: the lines first, which alone end an edge
+        // with a sample outside; then the reach; and the classifier, for the samples the lines
+        // left open, only where the reach would exclude. The same samples get the same answers,
+        // whatever the order. Where a line throws, the old order decides the edge, and throws
+        // where it did (it may have stopped at an earlier sample outside)
+        std::vector<gp_Pnt> deep;
+        bool lineOut = false;
+        bool lineFailed = false;
+        try {
+            for (const gp_Pnt2d& uv : otherSamples) {
+                gp_Pnt q;
+                gp_Dir m;
+                if (!gapPointNormal(otherSurface, uv.X(), uv.Y(), q, m)) {
+                    deep.push_back(otherSurface.Value(uv.X(), uv.Y()));
+                    continue;
+                }
+                const std::optional<TopAbs_State> side = part.sideByLine(q, m);
+                if (!side) {
+                    deep.push_back(q);
+                }
+                else if (*side == TopAbs_OUT) {
+                    lineOut = true;
+                    break;
+                }
             }
         }
-        if (any && reachOut > tol && reachIn < -tol
-            && (reachOut > crossOutLimit || reachIn < -crossInLimit)) {
+        catch (const Standard_Failure&) {
+            lineFailed = true;
+        }
+        if (lineFailed) {
+            if (excludesOldOrder()) {
+                return GapVerdict::excluded;
+            }
+            continue;
+        }
+        if (lineOut) {
+            continue;
+        }
+        std::optional<bool> reach;
+        if (!deep.empty()) {
+            // where the reach can't be computed, the classifier is asked first, as before, and
+            // the reach throws as it did only for a seated edge
+            try {
+                reach = crosses();
+            }
+            catch (const Standard_Failure&) {
+                reach.reset();
+            }
+            if (reach && !*reach) {
+                Part::KernelBudget::stepCount("gap.seatedSkipped", 1);
+                continue;
+            }
+            Part::KernelBudget::stepCount("gap.seatedAsked", 1);
+            if (std::ranges::any_of(deep, [&](const gp_Pnt& q) {
+                    return part.classified(q) == TopAbs_OUT;
+                })) {
+                continue;
+            }
+        }
+        if (reach ? *reach : crosses()) {
             return GapVerdict::excluded;
         }
     }

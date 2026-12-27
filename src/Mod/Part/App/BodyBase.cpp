@@ -25,6 +25,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
+#include <vector>
 
 #include <Precision.hxx>
 
@@ -54,20 +56,84 @@ BodyBase::BodyBase()
     App::OriginGroupExtension::initExtension(this);
 }
 
+namespace
+{
+BodyBase* firstBodyHaving(const std::vector<App::DocumentObject*>& bodies, const App::DocumentObject* f)
+{
+    for (auto it : bodies) {
+        BodyBase* body = static_cast<BodyBase*>(it);
+        if (body->hasObject(f)) {
+            return body;
+        }
+    }
+    return nullptr;
+}
+
+// LookupScope's state, per thread (ops#1303)
+struct BodyLookups
+{
+    int depth = 0;
+    std::unordered_map<const App::Document*, std::vector<App::DocumentObject*>> bodies;
+    std::unordered_map<const App::DocumentObject*, BodyBase*> found;
+};
+thread_local BodyLookups lookups;
+}  // namespace
+
+BodyBase::LookupScope::LookupScope()
+{
+    ++lookups.depth;
+}
+
+BodyBase::LookupScope::~LookupScope()
+{
+    if (--lookups.depth == 0) {
+        lookups.bodies.clear();
+        lookups.found.clear();
+    }
+}
+
 BodyBase* BodyBase::findBodyOf(const App::DocumentObject* f)
 {
     App::Document* doc = f->getDocument();
-    if (doc) {
-        std::vector<App::DocumentObject*> bodies = doc->getObjectsOfType(BodyBase::getClassTypeId());
-        for (auto it : bodies) {
-            BodyBase* body = static_cast<BodyBase*>(it);
-            if (body->hasObject(f)) {
-                return body;
+    if (!doc) {
+        return nullptr;
+    }
+    if (lookups.depth == 0) {
+        return firstBodyHaving(doc->getObjectsOfType(BodyBase::getClassTypeId()), f);
+    }
+    if (auto known = lookups.found.find(f); known != lookups.found.end()) {
+        return known->second;
+    }
+    // A Body that has f links to it (Group), to it as its Origin, or to the Origin that lists it
+    // (OriginGroupExtension::hasObject()): such a Body is in f's in-list, or in the in-list of
+    // the coordinate system in it. With one such Body that has f, it is the scan's answer; with
+    // none, the scan finds none; with more, the scan picks by document order
+    std::vector<BodyBase*> having;
+    auto consider = [&](App::DocumentObject* obj) {
+        auto body = freecad_cast<BodyBase*>(obj);
+        if (body && body->getDocument() == doc && body->isAttachedToDocument()
+            && std::ranges::find(having, body) == having.end() && body->hasObject(f)) {
+            having.push_back(body);
+        }
+    };
+    for (auto in : f->getInList()) {
+        consider(in);
+        if (in && in->isDerivedFrom<App::LocalCoordinateSystem>()) {
+            for (auto up : in->getInList()) {
+                consider(up);
             }
         }
     }
-
-    return nullptr;
+    BodyBase* body = having.empty() ? nullptr : having.front();
+    if (having.size() > 1) {
+        auto listed = lookups.bodies.find(doc);
+        if (listed == lookups.bodies.end()) {
+            listed = lookups.bodies.emplace(doc, doc->getObjectsOfType(BodyBase::getClassTypeId())).first;
+        }
+        body = firstBodyHaving(listed->second, f);
+    }
+    lookups.found.emplace(f, body);
+    return body;
 }
 
 namespace

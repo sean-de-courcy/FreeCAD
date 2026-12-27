@@ -5511,6 +5511,33 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     + there + sit + " where it was";
                 continue;
             }
+            // A lone crossing kept by its name (ops#1497): a crossing told apart by its role, saved
+            // alone (the record's count 1, ops#503 D1) and alone now, that moved with nothing at its
+            // old place. The stop above breaks it because a lone crossing can hold its gone twin's
+            // role; with one saved there was no twin to take a role from. What is left of the stop's
+            // reason at 1 -> 1 is the edge drawn the other way and moved so that its other crossing
+            // is the one that exists: that one's edges leave it the other way, so the hit is kept
+            // only when the sides saved and now agree. Warned (tier 4, a record of its own kind),
+            // never quiet: a face the same edge leaves twice (a torus) gives the same name and sides
+            // at both exits. Each later move is judged against the record the pick refreshed, so a
+            // slide drifts by at most the angle tolerance per step. Without sides on either record,
+            // or with other sides, it breaks as before.
+            if (countChanged && !unmoved && place.empty() && !departed && !closedTwin
+                && twinsNow == 1 && saved.twinCount == 1 && endsInRole(hitName)
+                && !saved.sides.empty() && !now.sides.empty()
+                && sidesAgree(saved.sides, now.sides, input.tolerances.angle)) {
+                auto& outcome = outcomes[i];
+                outcome = SolveOutcome();
+                outcome.status = SolveStatus::Resolved;
+                outcome.tier = 4;
+                outcome.element = hit;
+                outcome.name = hitName;
+                outcome.keptByName = true;
+                outcome.evidence =
+                    movedBy() + "; a lone crossing, 1 saved, 1 now, its sides kept: the name holds it";
+                decidedEntry[i] = 1;
+                continue;
+            }
             // A renumbered group (ops#1334 fix 3a, the Exact path; TwinPick::Renumbered on the
             // Missing path): the name's hit moved while the one element at the old place is its
             // twin (its name up to an order key), the group's count changed from the saved one,
@@ -5619,7 +5646,12 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     + "; a twin, " + std::to_string(saved.twinCount) + " saved, "
                     + std::to_string(twinsNow)
                     + " now: its name may be a twin's"
-                    + (unmoved ? "" : ", and nothing sits where it was");
+                    + (unmoved ? "" : ", and nothing sits where it was")
+                    // a lone crossing that the block above didn't keep (ops#1497)
+                    + (!unmoved && twinsNow == 1 && saved.twinCount == 1 && !saved.sides.empty()
+                               && !now.sides.empty()
+                           ? "; its sides differ"
+                           : "");
             }
             else if (departed) {
                 outcome.evidence = movedBy()

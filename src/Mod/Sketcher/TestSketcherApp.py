@@ -70,6 +70,7 @@ from SketcherTests.TestSketchConflicts import TestSketchConflicts  # FreeCAD-CH,
 from SketcherTests.TestSketchLadder import TestSketchLadder  # FreeCAD-CH, ops#656 D4 row 1
 from SketcherTests.TestSketchSaddleStart import TestSketchSaddleStart  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchRedundancy import TestSketchRedundancy  # FreeCAD-CH, ops#1453
+from SketcherTests.TestSketchFalseConflict import TestSketchFalseConflict  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTrimDimensions import TestSketchTrimDimensions  # FreeCAD-CH, ops#1455 4a
 from SketcherTests.TestSketchEditSweep import TestSketchEditSweep  # FreeCAD-CH, ops#1455 B1
 from SketcherTests.TestSketchExternalFrames import TestSketchExternalFrames  # FreeCAD-CH, ops#1455 1b r3

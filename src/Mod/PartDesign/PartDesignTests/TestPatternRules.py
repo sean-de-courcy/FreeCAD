@@ -1226,6 +1226,27 @@ class PatternGapCloseCases:
         self.assertAlmostEqual(shape.Volume, plate + 4 * 32.0 + 3 * 8.0 * 0.004, delta=2e-4)
         self.assertGreaterEqual(counts.get("gap.planeCurvesCopies", 0), 3, counts)
 
+    def testC25SeatedAskedOnlyWhereTheReachCrosses(self):
+        """ops#1493 (notes/gap-close-speed-1303.md 9): rule 3 line b excludes a face only at an edge
+        that is seated and whose reach crosses the wall. Each closed copy's gap face (4 x 8, 0.004
+        off the boss, parallel to it) has four edges with a neighbour; its plane never crosses the
+        boss's wall, so no edge can exclude it and none is asked whether it is seated (86 solid
+        classifier calls a copy before). The result is C25's, in closed form"""
+        if os.environ.get("FREECAD_CH_GAP_LINEB") == "old":
+            self.skipTest("FREECAD_CH_GAP_LINEB=old: seated is asked first")
+        n = 6
+        plate = 36000.0 - n * n * (30.0 / n) ** 2 + 1200.0
+        Part.stepTimes(True)
+        peg, pat = self.buriedPegs(n, 0.004)
+        counts = {k: v[1] for k, v in Part.stepTimes(True).items()}
+        self.assertTrue(pat.isValid(), pat.getStatusString())
+        shape = pat.Shape
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertEqual(len(shape.Faces), 6 + 5 * n * n + 5 + 5 + 3 * 4)
+        self.assertAlmostEqual(shape.Volume, plate + 4 * 32.0 + 3 * 8.0 * 0.004, delta=2e-4)
+        self.assertEqual(counts.get("gap.seatedSkipped", 0), 3 * 4, counts)
+        self.assertEqual(counts.get("gap.seatedAsked", 0), 0, counts)
+
     def testC26ProbeStoresPlaneCurvesOnAPartBase(self):
         """ops#1303 (review prsp10b-r1): C25's pegs on a Part base whose plane faces lack some
         curves on the plane, so the probe's copies store them. The base: a plate 60 x 60, z 0 .. 10,

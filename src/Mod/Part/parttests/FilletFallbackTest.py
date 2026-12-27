@@ -4340,25 +4340,33 @@ class RoundUnderALipTest(unittest.TestCase):
     U = 21.225
     R = 0.79375
 
-    def model(self):
+    # ops#1496: an origin where the route's first three tries fail and its fourth built a solid
+    # with vertices of tolerance 0.911 and 0.434 mm
+    ORIGIN09 = V(100 / 3, 1000 / 7, -500 / 9)
+
+    def underLip(self, o):
         # A block with a corner rounded r 11.3125 about z, scooped below z 21.225 by an ellipsoid
-        # under a 1 mm lip, and a 45 degree ramp rising on its top from the line x = -10
+        # under a 1 mm lip, and a 45 degree ramp rising on its top from the line x = -10; its
+        # origin at o
         c, u, top = self.C, self.U, self.U + 1
-        block = Part.makeBox(40 + c, 40 + c, top, V(-40, -c, 0))
-        block = block.cut(Part.makeBox(c, c, top, V(0, -c, 0)).cut(Part.makeCylinder(c, top)))
+        block = Part.makeBox(40 + c, 40 + c, top, V(-40, -c, 0) + o)
+        block = block.cut(Part.makeBox(c, c, top, V(0, -c, 0) + o).cut(Part.makeCylinder(c, top, o)))
         m = FreeCAD.Matrix()
         m.scale(8, 8, 14)
-        m.move(V(6, -6, 21.667))
+        m.move(V(6, -6, 21.667) + o)
         scoop = Part.makeSphere(1).transformGeometry(m)
-        shape = block.cut(scoop.common(Part.makeBox(200, 200, u + 50, V(-100, -100, -50))))
-        shape = shape.cut(Part.makeCylinder(7.658, 2, V(6, -6, u), V(0, 0, 1)))
-        ramp = Part.makePolygon(
-            [V(-10, -c, top), V(-20, -c, top + 10), V(-40, -c, top + 10), V(-40, -c, top), V(-10, -c, top)]
-        )
-        base = shape.fuse(Part.Face(ramp).extrude(V(0, 40 + c, 0))).removeSplitter()
+        shape = block.cut(scoop.common(Part.makeBox(200, 200, u + 50, V(-100, -100, -50) + o)))
+        shape = shape.cut(Part.makeCylinder(7.658, 2, V(6, -6, u) + o, V(0, 0, 1)))
+        ramp = [V(-10, -c, top), V(-20, -c, top + 10), V(-40, -c, top + 10), V(-40, -c, top)]
+        ramp = Part.makePolygon([p + o for p in ramp + ramp[:1]])
+        return shape.fuse(Part.Face(ramp).extrude(V(0, 40 + c, 0))).removeSplitter()
+
+    def model(self, o=V(0, 0, 0)):
+        c, top = self.C, self.U + 1
+        base = self.underLip(o)
 
         def ends(e):
-            return [v.Point for v in e.Vertexes]
+            return [v.Point - o for v in e.Vertexes]
 
         def kinds(e):
             return [f.Surface.TypeId for f in base.ancestorsOfType(e, Part.Face)]
@@ -4384,6 +4392,39 @@ class RoundUnderALipTest(unittest.TestCase):
         ]
         self.assertEqual((len(lip), len(back), len(foot)), (2, 1, 1))
         return base, lip, back, foot
+
+    def testNoResultCarriesABlownUpTolerance(self):
+        # ops#1496: at ORIGIN09 the route's fourth try built one valid solid of the right volume
+        # with two vertices of tolerance 0.911 and 0.434 mm (the largest elsewhere is 1e-4); the
+        # base less it then came out as 69364 mm3 instead of nothing, and the PartDesign Fillet
+        # said it fills a recess. A result is either refused or one valid solid of small
+        # tolerances that the next Boolean cuts right
+        base, lip, _, _ = self.model(self.ORIGIN09)
+        try:
+            shape = base.makeFillet(self.R, lip)
+        except Part.OCCError:
+            return
+        self.assertTrue(shape.isValid())
+        self.assertEqual(len(shape.Solids), 1)
+        largest = max(x.Tolerance for x in shape.Vertexes + shape.Edges)
+        self.assertLessEqual(largest, 1e-2)
+        self.assertLess(shape.cut(base).Volume, 1e-3)
+
+    def testTheRoundBuildsAtAnOffOrigin(self):
+        # ops#1496: at ORIGIN09 the route's fifth try (the round copied, fuzzy 1e-4) builds once the
+        # fourth's blown-up result is refused: the round removes what it removes at the origin,
+        # and the next Boolean cuts it right. (The form differs from the origin's: 50 edges, not
+        # 53; not checked until measured on macOS too)
+        at = {}
+        for o in (V(0, 0, 0), self.ORIGIN09):
+            base, lip, _, _ = self.model(o)
+            shape = base.makeFillet(self.R, lip)
+            self.assertTrue(shape.isValid())
+            self.assertEqual(len(shape.Solids), 1)
+            self.assertLess(shape.cut(base).Volume, 1e-3)
+            at[o == self.ORIGIN09] = base.Volume - shape.Volume
+        self.assertAlmostEqual(at[False], 16.665, delta=1e-3)
+        self.assertAlmostEqual(at[True], at[False], delta=1e-3)
 
     def testAConcaveEdgeInAnotherGroupIsNotLost(self):
         # Review pr103lip-r1, F1: with the lip's edges, a convex edge and the concave edge at the

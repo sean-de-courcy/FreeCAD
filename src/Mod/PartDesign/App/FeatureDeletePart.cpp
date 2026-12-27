@@ -37,8 +37,11 @@ constexpr const char* deletedBefore = " deleted before it";
 constexpr const char* deletedWhole = " deletes; point it at a feature";
 
 // DeletePart objects alive in any document (an undone one too): none, and deleteLock() costs
-// nothing in the recomputes and polls of files that have none
+// nothing in the recomputes and polls of files that have none. Listed, so anyEnds() asks each
+// whether it is in the document instead of counting the document's objects (ops#1303)
 std::atomic<int> alive {0};
+std::mutex aliveMutex;
+std::vector<const DeletePart*> aliveDeletes;
 
 // The features whose last recompute failed on deleteLock(); compared by address only, never
 // dereferenced (an object deleted while in it costs at most one extra recompute of a new one)
@@ -68,9 +71,21 @@ Feature* asEnder(App::DocumentObject* obj)
 /// Whether any part may be ended in doc: a DeletePart in it, or a PartEnded anywhere
 bool anyEnds(const App::Document* doc)
 {
-    return doc
-        && ((alive.load() != 0 && doc->countObjectsOfType<DeletePart>() != 0)
-            || endedAlive.load() != 0);
+    if (!doc) {
+        return false;
+    }
+    if (endedAlive.load() != 0) {
+        return true;
+    }
+    if (alive.load() == 0) {
+        return false;
+    }
+    // In doc: in its objects as countObjectsOfType() counts them. Its id map holds the same
+    // objects (Document::_addObject(), _removeObject()); an undone one is in neither
+    std::scoped_lock guard(aliveMutex);
+    return std::ranges::any_of(aliveDeletes, [doc](const DeletePart* obj) {
+        return doc->getObjectByID(obj->getID()) == obj;
+    });
 }
 }  // namespace
 
@@ -96,6 +111,10 @@ void DeletePart::noteEnded(int delta)
     endedAlive += delta;
 }
 
+DeletePart::LookupScope::LookupScope() = default;
+
+DeletePart::LookupScope::~LookupScope() = default;
+
 Feature* DeletePart::enderOf(const Body* body)
 {
     // Up to the bar, as deleterOf()
@@ -119,6 +138,7 @@ Feature* DeletePart::enderOf(const Body* body)
 
 Feature* DeletePart::enderBefore(const App::DocumentObject* feature)
 {
+    LookupScope scope;
     if (!feature || !anyEnds(feature->getDocument())) {
         return nullptr;
     }
@@ -139,6 +159,7 @@ Feature* DeletePart::enderBefore(const App::DocumentObject* feature)
 
 bool DeletePart::mergeAllSkip(const App::DocumentObject* feature)
 {
+    LookupScope scope;
     auto step = freecad_cast<const Feature*>(feature);
     if (!step || !anyEnds(feature->getDocument()) || !Body::isSolidFeature(feature)
         || feature->isDerivedFrom<DeletePart>()) {
@@ -170,10 +191,16 @@ bool DeletePart::wasLocked(const App::DocumentObject* feature)
 DeletePart::DeletePart()
 {
     ++alive;
+    std::scoped_lock guard(aliveMutex);
+    aliveDeletes.push_back(this);
 }
 
 DeletePart::~DeletePart()
 {
+    {
+        std::scoped_lock guard(aliveMutex);
+        std::erase(aliveDeletes, this);
+    }
     --alive;
 }
 
@@ -304,6 +331,7 @@ Body* DeletePart::removeEmptyPart(Body* body)
 
 std::string DeletePart::deleteLock(const App::DocumentObject* feature)
 {
+    LookupScope scope;
     auto doc = feature ? feature->getDocument() : nullptr;
     if (!anyEnds(doc)) {
         return {};

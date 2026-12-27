@@ -505,3 +505,194 @@ class TestDeletePart(unittest.TestCase):
         boss = self.boss.Profile[0]
         third2, late2 = self.laterPart(boss, 1, "FromBossSketch")
         self.assertTrue(late2.isValid(), late2.getStatusString())
+
+
+class TestDeleteLockLookups(unittest.TestCase):
+    """The delete-lock check's lookups (FreeCAD-CH ops#1303): it finds Bodies through the in-list
+    and the document's DeletePart objects through their list, where it scanned the document.
+    Designed geometry: six 10 mm cubes A-F in a row; A and B deleted; A and B each a solid after
+    its delete; C reads A through a sketch on its face, a sketch on its origin plane, a binder and
+    a Boolean tool, all made after A's delete; D reads B's face, made before B's delete; E reads
+    F. The lock texts and every feature's MustExecute through suppress, undo and redo are the
+    scan's (recorded on the build before the change)."""
+
+    LOCKS = {
+        "FuseA": "This feature uses the whole of 'A', which 'Delete A' deletes; point it at a "
+        "feature of 'A', or delete 'Delete A'",
+        "LaterA": "'A' was deleted by 'Delete A'; this feature comes after it. Move it before "
+        "'Delete A', or delete 'Delete A'",
+        "LaterB": "'B' was deleted by 'Delete B'; this feature comes after it. Move it before "
+        "'Delete B', or delete 'Delete B'",
+        "OnFaceA": "This feature uses 'SkOnFaceA', which uses 'PadA' of 'A', which 'Delete A' "
+        "deleted before it. Repoint 'SkOnFaceA', or move it before 'Delete A'",
+        "OnOriginA": "This feature uses 'SkOnOriginA', which uses 'XY-plane' of 'A', which "
+        "'Delete A' deleted before it. Repoint 'SkOnOriginA', or move it before 'Delete A'",
+    }
+    LOCKS_A = ("FuseA", "LaterA", "OnFaceA", "OnOriginA")
+
+    def setUp(self):
+        self.docs = []
+        self.doc = self.newDoc("TestDeleteLockLookups")
+        d = self.doc
+        self.bodies = {n: d.addObject("PartDesign::Body", n) for n in "ABCDEF"}
+        A, B, C, D, E, F = (self.bodies[n] for n in "ABCDEF")
+        self.padA = self.pad(A, "PadA", sketch(A, "SkA", (0, 0, 10, 10)), 10)
+        padB = self.pad(B, "PadB", sketch(B, "SkB", (30, 0, 40, 10)), 10)
+        self.pad(E, "PadE", sketch(E, "SkE", (120, 0, 130, 10)), 5)
+        padF = self.pad(F, "PadF", sketch(F, "SkF", (150, 0, 160, 10)), 5)
+        d.recompute()
+        self.pad(D, "BossD", sketch(D, "SkD", (32, 2, 38, 8), support=[(padB, faceAt(padB, 10))]), 3)
+        self.pad(C, "PadC", sketch(C, "SkC", (60, 0, 70, 10)), 4)
+        d.recompute()
+        self.dA = self.deletePart(A, "Delete A")
+        self.dB = self.deletePart(B, "Delete B")
+        d.recompute()
+        self.pad(A, "LaterA", sketch(A, "SkLaterA", (0, 0, 3, 3)), 2)
+        self.pad(B, "LaterB", sketch(B, "SkLaterB", (30, 0, 33, 3)), 2)
+        top = [(self.padA, faceAt(self.padA, 10))]
+        self.pad(C, "OnFaceA", sketch(C, "SkOnFaceA", (2, 2, 8, 8), support=top), 1)
+        origin = [(A.Origin.OriginFeatures[3], "")]
+        self.pad(C, "OnOriginA", sketch(C, "SkOnOriginA", (62, 2, 68, 8), support=origin), 1)
+        binder = C.newObject("PartDesign::SubShapeBinder", "BinderA")
+        binder.Support = [(self.padA, (faceAt(self.padA, 10),))]
+        fuse = C.newObject("PartDesign::Boolean", "FuseA")
+        fuse.setObjects([A])
+        fuse.Type = 0
+        self.pad(E, "OnFaceF", sketch(E, "SkOnFaceF", (152, 2, 158, 8), support=[(padF, faceAt(padF, 5))]), 1)
+        d.recompute()
+
+    def tearDown(self):
+        for d in self.docs:
+            App.closeDocument(d.Name)
+
+    def newDoc(self, name):
+        d = App.newDocument(name)
+        d.UndoMode = 1
+        self.docs.append(d)
+        return d
+
+    def pad(self, body, name, profile, length):
+        p = body.newObject("PartDesign::Pad", name)
+        p.Profile = profile
+        p.Length = length
+        return p
+
+    def deletePart(self, body, label):
+        d = body.Document
+        d.openTransaction(label)
+        feature = PartDesign.deletePart(body)
+        d.commitTransaction()
+        feature.Label = label
+        return feature
+
+    def features(self):
+        return [o for o in self.doc.Objects if o.TypeId.startswith("PartDesign::") and o.TypeId != "PartDesign::Body"]
+
+    def assertLocks(self, names):
+        for o in self.features():
+            if o.Name in names:
+                self.assertFalse(o.isValid(), o.Name)
+                self.assertEqual(o.getStatusString(), self.LOCKS[o.Name])
+            else:
+                self.assertTrue(o.isValid(), "%s: %s" % (o.Name, o.getStatusString()))
+
+    def mustExecute(self):
+        return sorted(o.Name for o in self.doc.Objects if o.MustExecute)
+
+    def testTheLockTexts(self):
+        self.assertLocks(self.LOCKS)
+        self.assertTrue(self.doc.getObject("BossD").isValid())
+        self.assertTrue(self.doc.getObject("BinderA").isValid())
+        self.assertEqual(self.mustExecute(), ["LaterA", "LaterB"])
+
+    def testRelockWithoutARecompute(self):
+        """MustExecute reports the locks that go and come with a suppressed delete."""
+        self.dA.Suppressed = True
+        self.assertEqual(self.mustExecute(), ["FuseA", "LaterA", "LaterB", "OnFaceA", "OnOriginA"])
+        self.doc.recompute()
+        self.assertLocks(["LaterB"])
+        self.assertEqual(self.mustExecute(), ["LaterB"])
+        self.dA.Suppressed = False
+        self.assertEqual(self.mustExecute(), ["FuseA", "LaterA", "LaterB", "OnFaceA", "OnOriginA"])
+        self.doc.recompute()
+        self.assertLocks(self.LOCKS)
+
+    def testUndoAndRedoOfAddingADeletePart(self):
+        E = self.bodies["E"]
+        self.deletePart(E, "Delete E")
+        self.doc.recompute()
+        self.assertLocks(self.LOCKS)
+        self.doc.undo()
+        self.assertEqual(self.doc.findObjects("PartDesign::DeletePart"), [self.dA, self.dB])
+        self.doc.recompute()
+        self.assertLocks(self.LOCKS)
+        self.assertEqual(self.mustExecute(), ["LaterA", "LaterB"])
+        self.doc.redo()
+        self.doc.recompute()
+        self.assertLocks(self.LOCKS)
+
+    def testUndoAndRedoOfRemovingADeletePart(self):
+        B = self.bodies["B"]
+        self.doc.openTransaction("Remove")
+        B.removeObject(self.dB)
+        self.doc.removeObject(self.dB.Name)
+        self.doc.commitTransaction()
+        self.assertEqual(self.mustExecute(), ["LaterA", "LaterB"])
+        self.doc.recompute()
+        self.assertLocks(self.LOCKS_A)
+        self.assertEqual(self.mustExecute(), ["LaterA"])
+        self.doc.undo()
+        self.assertIn("LaterB", self.mustExecute())
+        self.doc.recompute()
+        self.assertLocks(self.LOCKS)
+        self.doc.redo()
+        self.doc.recompute()
+        self.assertLocks(self.LOCKS_A)
+
+    def testEveryDeletePartRemovedThenUndone(self):
+        """With no DeletePart left in the document (both removed, kept in the undo stack), no
+        lock; undone, the locks come back."""
+        self.doc.openTransaction("Remove both")
+        for body, feature in ((self.bodies["A"], self.dA), (self.bodies["B"], self.dB)):
+            body.removeObject(feature)
+            self.doc.removeObject(feature.Name)
+        self.doc.commitTransaction()
+        self.doc.recompute()
+        self.assertLocks([])
+        self.assertEqual(self.mustExecute(), [])
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertLocks(self.LOCKS)
+
+    def testTwoOpenDocuments(self):
+        """A DeletePart in one document locks nothing in another, and closing that document
+        changes nothing here."""
+        other = self.newDoc("TestDeleteLockLookupsOther")
+        body = other.addObject("PartDesign::Body", "A")
+        pad = self.pad(body, "PadA", sketch(body, "SkA", (0, 0, 10, 10)), 10)
+        other.recompute()
+        top = [(pad, faceAt(pad, 10))]
+        reader = other.addObject("PartDesign::Body", "C")
+        late = self.pad(reader, "OnFaceA", sketch(reader, "SkOnFaceA", (2, 2, 8, 8), support=top), 1)
+        other.recompute()
+        self.assertTrue(late.isValid(), late.getStatusString())
+        # Every DeletePart of this document removed: the other's has none either
+        self.doc.openTransaction("Remove both")
+        for b, feature in ((self.bodies["A"], self.dA), (self.bodies["B"], self.dB)):
+            b.removeObject(feature)
+            self.doc.removeObject(feature.Name)
+        self.doc.commitTransaction()
+        self.doc.recompute()
+        self.assertLocks([])
+        # One in the other document: this one stays unlocked
+        self.deletePart(body, "Delete A")
+        other.recompute()
+        self.assertTrue(late.isValid(), late.getStatusString())
+        self.assertEqual(self.mustExecute(), [])
+        self.doc.recompute()
+        self.assertLocks([])
+        App.closeDocument(other.Name)
+        self.docs.remove(other)
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertLocks(self.LOCKS)

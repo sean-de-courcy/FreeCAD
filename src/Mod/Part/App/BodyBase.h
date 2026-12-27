@@ -86,6 +86,20 @@ public:
      */
     static BodyBase* findBodyOf(const App::DocumentObject* f);
 
+    /** While one is alive on this thread, findBodyOf() lists each document's Bodies once and
+     * answers each object once (FreeCAD-CH ops#1303): for a caller that asks many times and
+     * changes nothing meanwhile (the delete-lock check, which asked once per object read, each
+     * time scanning the whole document). The answers are the scan's. Nests; not copyable.
+     */
+    class PartExport LookupScope
+    {
+    public:
+        LookupScope();
+        ~LookupScope();
+        LookupScope(const LookupScope&) = delete;
+        LookupScope& operator=(const LookupScope&) = delete;
+    };
+
     /// The Body of @p obj: @p obj itself, the Body holding it, or the Body of its origin feature
     static BodyBase* bodyOfObject(const App::DocumentObject* obj);
 

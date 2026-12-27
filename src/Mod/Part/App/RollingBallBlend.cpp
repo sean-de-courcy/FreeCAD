@@ -2225,6 +2225,7 @@ Report correctNow(
                     report.reason += "; ";
                 }
                 report.reason += e.why;
+                report.declined.push_back(e.why);
                 continue;
             }
             catch (const Refusal& e) {

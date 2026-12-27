@@ -1215,6 +1215,9 @@ struct AppExport SolveOutcome
     /// Guessed: the rule, `nearest` (G1), `geometric` (G2) or `piece` (G3); the candidates
     /// then list the pick first (role `guess`) and the alternatives after it.
     std::string guessKind;
+    /// Resolved (tier 4): a moved lone crossing kept by its name, its sides kept (ops#1497). The
+    /// batch writes a record of kind `moved`, or none when the element is the original again.
+    bool keptByName = false;
 };
 
 /** Tiers 0-4 and forced matching for one owner's references to one target (Task 2 PRs 3-7).

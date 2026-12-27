@@ -124,6 +124,15 @@ int count(const TopoDS_Shape& shape, TopAbs_ShapeEnum type)
     return map.Extent();
 }
 
+int countSolidsOf(const TopoDS_Shape& shape)
+{
+    int count = 0;
+    for (TopExp_Explorer it(shape, TopAbs_SOLID); it.More(); it.Next()) {
+        ++count;
+    }
+    return count;
+}
+
 TopoDS_Shape box(double x, double y, double z, gp_Pnt at = gp_Pnt())
 {
     return BRepPrimAPI_MakeBox(at, x, y, z).Shape();
@@ -3084,6 +3093,168 @@ TEST_F(FilletFallbackTest, materialInFindsWhatACutLeftInARegion)
     EXPECT_FALSE(FF::materialIn(block, box(6, 6, 1e-6, gp_Pnt(2, 2, 5))));
 }
 
+TEST_F(FilletFallbackTest, outsideRoundDropsTheSolidsOfACutThatHoldTheRound)
+{
+    // ops#1254: what a round removes is the piece cut by its round, and never lies inside the
+    // round. A 10 mm cube with one edge rounded r 2: the cut is one solid of 10 (4 - pi), kept
+    const TopoDS_Shape piece = box(10, 10, 10);
+    BRepFilletAPI_MakeFillet maker(piece);
+    TopTools_IndexedMapOfShape edges;
+    TopExp::MapShapes(piece, TopAbs_EDGE, edges);
+    for (int i = 1; i <= edges.Extent(); ++i) {
+        BRepAdaptor_Curve curve(TopoDS::Edge(edges(i)));
+        const gp_Pnt mid = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+        if (mid.Distance(gp_Pnt(10, 10, 5)) < 1e-9) {
+            maker.Add(2, TopoDS::Edge(edges(i)));
+        }
+    }
+    maker.Build();
+    ASSERT_TRUE(maker.IsDone());
+    const TopoDS_Shape round = maker.Shape();
+    const TopoDS_Shape tool = BRepAlgoAPI_Cut(piece, round).Shape();
+    const double removes = 10 * (4 - std::numbers::pi);
+    ASSERT_NEAR(MassProperties::volume(tool), removes, 1e-6);
+    int dropped = -1;
+    TopoDS_Shape kept = FF::outsideRound(tool, round, &dropped);
+    EXPECT_EQ(dropped, 0);
+    EXPECT_NEAR(MassProperties::volume(kept), removes, 1e-6);
+    // The misclassified cut: the tool and a second solid inside the round (most of the piece, a
+    // small block, a sheet 1e-3 thin); it goes, and what is kept is the tool alone
+    BRep_Builder builder;
+    for (const TopoDS_Shape& extra :
+         {box(8, 8, 10), box(2, 2, 2, gp_Pnt(4, 4, 4)), box(6, 6, 1e-3, gp_Pnt(2, 2, 5))}) {
+        TopoDS_Compound both;
+        builder.MakeCompound(both);
+        for (TopExp_Explorer it(tool, TopAbs_SOLID); it.More(); it.Next()) {
+            builder.Add(both, it.Current());
+        }
+        builder.Add(both, extra);
+        kept = FF::outsideRound(both, round, &dropped);
+        EXPECT_EQ(dropped, 1);
+        EXPECT_NEAR(MassProperties::volume(kept), removes, 1e-6);
+    }
+    // A solid beside the round, outside it, is kept (the round removes it or not, the balance
+    // decides): a box past the cube's far side
+    TopoDS_Compound beside;
+    builder.MakeCompound(beside);
+    builder.Add(beside, tool);
+    builder.Add(beside, box(1, 1, 1, gp_Pnt(11, 0, 0)));
+    kept = FF::outsideRound(beside, round, &dropped);
+    EXPECT_EQ(dropped, 0);
+    EXPECT_NEAR(MassProperties::volume(kept), removes + 1, 1e-6);
+    // A sheet inside the round thinner than materialIn() looks into (1e-6, under 20 tolerances)
+    // is kept: the balance decides then. Without a count asked for, the same solids are kept
+    TopoDS_Compound thin;
+    builder.MakeCompound(thin);
+    builder.Add(thin, tool);
+    builder.Add(thin, box(6, 6, 1e-6, gp_Pnt(2, 2, 5)));
+    kept = FF::outsideRound(thin, round, &dropped);
+    EXPECT_EQ(dropped, 0);
+    EXPECT_EQ(countSolidsOf(kept), 2);
+    kept = FF::outsideRound(beside, round);
+    EXPECT_NEAR(MassProperties::volume(kept), removes + 1, 1e-6);
+}
+
+TEST_F(FilletFallbackTest, outsideRoundOfSeveralToolsDropsASolidInsideAnyOfThem)
+{
+    // ops#1254 (FGH): the cut of a base by two tools that keeps one tool's region as a solid of
+    // its own. Base 20 x 10 x 10 less two 2 mm cubes at its far corners: the cut result and, as
+    // a misread cut keeps it, the second cube's region beside it
+    const TopoDS_Shape toolA = box(2, 2, 2, gp_Pnt(0, 0, 8));
+    const TopoDS_Shape toolB = box(2, 2, 2, gp_Pnt(18, 0, 8));
+    BRep_Builder builder;
+    TopoDS_Compound tools;
+    builder.MakeCompound(tools);
+    builder.Add(tools, toolA);
+    builder.Add(tools, toolB);
+    const TopoDS_Shape cut = BRepAlgoAPI_Cut(box(20, 10, 10), tools).Shape();
+    ASSERT_EQ(countSolidsOf(cut), 1);
+    const double kept = 2000 - 16;
+    ASSERT_NEAR(MassProperties::volume(cut), kept, 1e-6);
+    TopoDS_Compound result;
+    builder.MakeCompound(result);
+    for (TopExp_Explorer it(cut, TopAbs_SOLID); it.More(); it.Next()) {
+        builder.Add(result, it.Current());
+    }
+    builder.Add(result, box(2, 2, 2, gp_Pnt(18, 0, 8)));
+    int dropped = -1;
+    TopoDS_Shape rest = FF::outsideRound(result, tools, &dropped);
+    EXPECT_EQ(dropped, 1);
+    EXPECT_EQ(countSolidsOf(rest), 1);
+    EXPECT_NEAR(MassProperties::volume(rest), kept, 1e-6);
+    // Inside the first tool just the same; and the cut result alone loses nothing
+    TopoDS_Compound other;
+    builder.MakeCompound(other);
+    builder.Add(other, cut);
+    builder.Add(other, box(1, 1, 1, gp_Pnt(0.5, 0.5, 8.5)));
+    rest = FF::outsideRound(other, tools, &dropped);
+    EXPECT_EQ(dropped, 1);
+    EXPECT_NEAR(MassProperties::volume(rest), kept, 1e-6);
+    rest = FF::outsideRound(cut, tools, &dropped);
+    EXPECT_EQ(dropped, 0);
+    EXPECT_NEAR(MassProperties::volume(rest), kept, 1e-6);
+}
+
+TEST_F(FilletFallbackTest, retriedCutTakesTheFirstFuzzyValueThatGivesOneAcceptedSolid)
+{
+    // ops#1254 (FGH): a 10 mm cube less the 2 mm corner a 4 mm cube covers: 992 mm3, one solid
+    const TopoDS_Shape block = box(10, 10, 10);
+    const TopoDS_Shape corner = box(4, 4, 4, gp_Pnt(8, 8, 8));
+    const std::vector<double> values {1e-6, 1e-5};
+    std::vector<double> tried;
+    double used = 0.0;
+    Handle(BRepTools_History) history;
+    // Every result taken: the first value
+    TopoDS_Shape shape = FF::retriedCut(
+        block,
+        corner,
+        values,
+        [](const TopoDS_Shape&) { return true; },
+        &used,
+        &history
+    );
+    ASSERT_FALSE(shape.IsNull());
+    EXPECT_EQ(used, 1e-6);
+    EXPECT_FALSE(history.IsNull());
+    EXPECT_NEAR(MassProperties::volume(shape), 1000 - 8, 1e-6);
+    // The first refused by the caller: the second; both refused: none, and no value past the list
+    auto refuseFirst = [&](const TopoDS_Shape&) {
+        tried.push_back(0.0);
+        return tried.size() > 1;
+    };
+    shape = FF::retriedCut(block, corner, values, refuseFirst, &used);
+    ASSERT_FALSE(shape.IsNull());
+    EXPECT_EQ(used, 1e-5);
+    tried.clear();
+    used = -1.0;
+    shape = FF::retriedCut(
+        block,
+        corner,
+        values,
+        [&](const TopoDS_Shape&) {
+            tried.push_back(0.0);
+            return false;
+        },
+        &used
+    );
+    EXPECT_TRUE(shape.IsNull());
+    EXPECT_EQ(tried.size(), values.size());
+    EXPECT_EQ(used, -1.0);
+    // A cut into two solids is never taken, whatever the caller says: a bar through the cube
+    tried.clear();
+    shape = FF::retriedCut(
+        block,
+        box(12, 2, 12, gp_Pnt(-1, 4, -1)),
+        values,
+        [&](const TopoDS_Shape&) {
+            tried.push_back(0.0);
+            return true;
+        }
+    );
+    EXPECT_TRUE(shape.IsNull());
+    EXPECT_TRUE(tried.empty());
+}
+
 TEST_F(FilletFallbackTest, thinFacesOfOcctsResult)
 {
     // The fused stadium's whole top outline at r = 2: OCCT keeps the top face with area 0
@@ -3676,6 +3847,11 @@ TEST_F(FilletFallbackTest, roundEndingUnderALipIsTheRoundBelowItCutOffByItsUnder
         std::string reason;
         EXPECT_TRUE(FF::construct(base.getShape(), shapes, fillet(lipRound), construction, &reason))
             << reason;
+        // Built by the exact route, as before the retried cut of ops#1254: no fuzzy value, no rule
+        // new with it (a construction that builds today keeps its path and its result)
+        EXPECT_FALSE(construction.fuzzy);
+        EXPECT_FALSE(construction.newRule);
+        EXPECT_FALSE(construction.fuzzyRemoval);
     }
     TopoShape round = dressUp(base, edges, fillet(lipRound));
     EXPECT_TRUE(BRepCheck_Analyzer(round.getShape()).IsValid());

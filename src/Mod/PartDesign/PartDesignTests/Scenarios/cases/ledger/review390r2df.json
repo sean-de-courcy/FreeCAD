@@ -1,6 +1,6 @@
 {
 "entries": {
-"R2dfCornerHole|front|V2s": {"axes": ["M4", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2df", "issue": "ops#468", "tier": "F"},
+"R2dfCornerHole|front|V2s": {"axes": ["M4", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2df", "issue": "ops#468", "tier": "F"},
 "R2dfCornerHole|left|V2s": {"axes": ["M4", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2df", "issue": "ops#468", "tier": "F"},
 "R2dfFlipMovedFar|left|V2s": {"axes": ["M1", "E1", "E4", "X4:600"], "classes": ["A"], "expect": "CORRECT", "expected": "wrong", "found_by": "review pr390-r2df", "issue": "ops#468", "tier": "F"},
 "R2dfFlipMovedFar|right|V2s": {"axes": ["M1", "E1", "E4", "X4:600"], "classes": ["A"], "expect": "CORRECT", "expected": "wrong", "found_by": "review pr390-r2df", "issue": "ops#468", "tier": "F"},
