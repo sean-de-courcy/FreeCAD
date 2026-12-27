@@ -772,8 +772,9 @@ def _measure(before, beforeShapes, beforeDigests, after, afterShapes, failed=Non
             ae["shape"] = {"digest": digest}
             continue
         measured.append(name)
-    # A saved shape held since the snapshot and changed in place since (no case known): the shape
-    # as read can't be measured any more (skeptic, ops#1449)
+    # A saved shape held since the snapshot and changed in place since: the shape as read can't be
+    # measured any more (skeptic, ops#1449). No case known: drawing it changes only what the digest
+    # leaves out (ops#1527)
     again = _digests(
         {
             n: beforeShapes[n]
@@ -1367,9 +1368,11 @@ def _finishOne(doc, state):
         limitedClosure |= _withDependants(doc, [objName], notCompared, f"{why}: {LIMIT_REASON}")
     if limitedClosure:
         state["cacheable"] = False
+    # What was read of these is gone, so nothing is known of their result: named as not checked, and
+    # the file is kept at the first save, as for an object that couldn't be read (ops#1527)
     for objName in changedInPlace:
-        notCompared.setdefault(objName, "its saved shape changed in place during the open")
-        state["cacheable"] = False
+        if objName not in notCompared:
+            unread.setdefault(objName, "its saved shape changed while the file was opened")
     held = stillTouched(doc, notCompared, state.get("invalidBefore", ()))
     if held:
         notCompared.update(held)

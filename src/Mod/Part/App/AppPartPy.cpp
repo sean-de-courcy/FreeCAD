@@ -3261,7 +3261,9 @@ private:
 
     // FreeCAD-CH (ops#1449): the digest of one shape's BRep text, with a zero's sign left out: a
     // '-' that starts a "-0" token (not preceded by a digit, '.', 'e', '+' or '-', and followed
-    // by none of a digit, '.' or 'e') is dropped, as CompatRecord._SIGNED_ZERO does
+    // by none of a digit, '.' or 'e') is dropped, as CompatRecord._SIGNED_ZERO does. A sub-shape's
+    // Free, Modified and Checked flags, the first three of a line of seven 0s and 1s, count as 0
+    // (CompatRecord._STATE_FLAGS): drawing the shape changes them (ops#1527)
     static std::string brepDigest(const TopoDS_Shape& shape)
     {
         if (shape.IsNull()) {
@@ -3285,6 +3287,16 @@ private:
                 continue;
             }
             normal.push_back(c);
+        }
+        constexpr size_t flagCount = 7;
+        constexpr size_t stateFlagCount = 3;
+        for (size_t start = 0; start < normal.size();) {
+            const size_t end = std::min(normal.find('\n', start), normal.size());
+            if (end - start == flagCount
+                && normal.find_first_not_of("01", start) >= end) {
+                normal.replace(start, stateFlagCount, stateFlagCount, '0');
+            }
+            start = end + 1;
         }
         QCryptographicHash hash(QCryptographicHash::Sha1);
 #if QT_VERSION < QT_VERSION_CHECK(6, 3, 0)
