@@ -86,6 +86,19 @@ public:
      *         with the parameters as they were. The datums are at their set up values either way.
      */
     int solveByContinuation(const std::map<const Constraint*, double>& from);
+    /** FreeCAD-CH (ops#1512): after a successful solve(), whether the solution is the one the drawn
+     * figure reaches when the external geometry goes from its old place to the new one without a jump
+     * (GCS::System::followMovedParameters). If another, the solver takes that one.
+     *
+     * @param externalsBefore the external lines, points and circles that moved, as they were, by GeoId.
+     * @param datumsBefore the dimensions that changed since the drawn geometry was solved, with the
+     *        values it was solved with.
+     * @param accept asked with the other solution in place; false puts the first one back.
+     * @return whether the solver now holds another solution.
+     */
+    bool followExternals(const std::map<int, const Part::Geometry*>& externalsBefore,
+                         const std::map<const Constraint*, double>& datumsBefore,
+                         const std::function<bool()>& accept);
     /// FreeCAD-CH (ops#656): sets the whole sketch up again after solveHolding(); with @p solved,
     /// finishes the solve as solve() does. Returns GCS::Success when that finish succeeded.
     int endHolding(bool solved);
@@ -724,6 +737,8 @@ private:
     std::vector<double*> Parameters;        // with memory allocation
     std::vector<double*> DrivenParameters;  // with memory allocation
     std::vector<double*> FixParameters;     // with memory allocation
+    // FreeCAD-CH (ops#1512): the values of Parameters as set up, before any solve
+    std::vector<double> parametersAsSetUp;
     std::vector<double> MoveParameters, InitParameters;
     std::vector<GCS::Point> Points;
     std::vector<GCS::Line> Lines;

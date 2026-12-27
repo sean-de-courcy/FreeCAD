@@ -576,6 +576,14 @@ RESULT_CHANGES = [
         "piece, with a warning, when the border to the next piece moves into it, where it broke "
         "(fork PR 830)",
     },
+    {
+        "release": 20,
+        "issue": "ops#1512",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a figure held by a distance to a point of a used edge stays on its own side when the "
+        "edge moves past it in one edit, as it did in small steps; it could land on the mirrored "
+        "side with no message (fork PR 846)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
