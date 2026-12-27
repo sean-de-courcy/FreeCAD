@@ -64,6 +64,7 @@
 #include <cstring>
 #include <limits>
 #include <numbers>
+#include <sstream>
 
 #include <fmt/format.h>
 
@@ -102,6 +103,7 @@
 #include <Mod/Sketcher/App/GeometryFacade.h>
 #include <Mod/Part/App/TopoShape.h>  // FreeCAD-CH (ops#1392 B0)
 #include <Mod/Sketcher/App/ParkedReference.h>
+#include <Mod/Sketcher/App/SketchImprint.h>  // FreeCAD-CH (ops#1455)
 #include <Mod/Sketcher/App/SketchObject.h>
 #include <Mod/Sketcher/App/SolverGeometryExtension.h>
 
@@ -121,6 +123,7 @@
 #include "ViewProviderSketch.h"
 #include "ViewProviderSketchGeometryExtension.h"
 
+#include <BinTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <Precision.hxx>
@@ -186,6 +189,38 @@ std::map<const ViewProviderSketch*, std::string>& cancelChecks()
 {
     static std::map<const ViewProviderSketch*, std::string> checks;
     return checks;
+}
+
+/// What the regions drawn in edit are built from (regionsBuiltFrom, FreeCAD-CH ops#1455)
+std::string regionInputs(
+    const Sketcher::SketchObject& sketch,
+    const std::vector<Part::TopoShape>& edges,
+    double deviation,
+    double angularDeflection
+)
+{
+    if (Sketcher::hasImprint(sketch)) {
+        return {};
+    }
+    std::ostringstream out(std::ios::binary);
+    const auto number = [&out](const auto& value) {
+        out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    number(deviation);
+    number(angularDeflection);
+    number(sketch.MakeInternals.getValue());
+    number(sketch._InternalFaceVersion.getValue());
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    for (const auto& edge : edges) {
+        if (edge.isNull()) {
+            return {};
+        }
+        builder.Add(all, edge.getShape());
+    }
+    BinTools::Write(all, out, false, false, BinTools_FormatVersion_CURRENT);
+    return out ? out.str() : std::string();
 }
 
 bool isFiniteVector(const SbVec3f& vector)
@@ -4539,9 +4574,6 @@ void ViewProviderSketch::redrawRegionsInEdit()
         return;
     }
     regionsStale = false;
-    // The number of builds, for the tests (ops#1455): one per edit, none within it
-    constexpr const char* builds = "sketchRegionBuilds";
-    Gui::getMainWindow()->setProperty(builds, Gui::getMainWindow()->property(builds).toInt() + 1);
     try {
         std::vector<Part::TopoShape> edges;
         for (auto geo : sketch->getInternalGeometry()) {
@@ -4560,6 +4592,19 @@ void ViewProviderSketch::redrawRegionsInEdit()
                 edges.emplace_back(geo->toShape());
             }
         }
+        // FreeCAD-CH (ops#1455): the regions drawn were built from the same curves
+        std::string inputs =
+            regionInputs(*sketch, edges, Deviation.getValue(), AngularDeflection.getValue());
+        if (regionsPreviewed && !inputs.empty() && inputs == regionsBuiltFrom) {
+            // As after a build: a deleted construction curve renumbers the hovered ones
+            hoveredRegion = 0;
+            hoveredRegionCurves.clear();
+            return;
+        }
+        regionsBuiltFrom.clear();
+        // The number of builds, for the tests (ops#1455): one per edit, none within it
+        constexpr const char* builds = "sketchRegionBuilds";
+        Gui::getMainWindow()->setProperty(builds, Gui::getMainWindow()->property(builds).toInt() + 1);
         Part::TopoShape regions;
         if (!edges.empty()) {
             Part::TopoShape wires(0);
@@ -4569,6 +4614,7 @@ void ViewProviderSketch::redrawRegionsInEdit()
         setupCoinGeometry(regions.getShape(), pcSketchFaces, Deviation.getValue(), AngularDeflection.getValue());
         regionsPreviewed = true;
         previewRegions = regions.getShape();
+        regionsBuiltFrom = std::move(inputs);
         // As for a new InternalShape (updateData): the selected regions' shading follows the
         // regions drawn (b0 review 4), and the next move finds the hovered one (picking
         // recomputes a touched sketch first, internalFaceAt)

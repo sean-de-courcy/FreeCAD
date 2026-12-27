@@ -1259,6 +1259,12 @@ private:
      */
     void redrawRegionsSoon();
     std::unique_ptr<QTimer> regionsTimer;
+    /** FreeCAD-CH (ops#1455): all that previewRegions was built and meshed from, to the bit, so
+     * that a solve that moved nothing builds nothing: the curves' shapes as OCCT writes them, in
+     * order, and the settings buildInternals() and the mesh read. Empty: not known, build (a
+     * sketch on a face whose model edges split its regions, which are the model's to change).
+     */
+    std::string regionsBuiltFrom;
     /// FreeCAD-CH (selection parity SQ11): the regions selected in edit mode, shaded in the edit
     /// root (unpickable); rebuilt on each selection change
     Gui::CoinPtr<SoSwitch> pcSelectedRegionsRoot;

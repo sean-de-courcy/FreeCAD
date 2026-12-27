@@ -202,6 +202,23 @@ class TestSketchReleaseGui(SketcherGuiTestCase):
         self.assertEqual(self.builds(), before + 1)
         self.assert_regions_follow()
 
+    def test_a_solve_that_moves_nothing_builds_nothing(self):
+        self.start_edit()
+        self.sketch.addConstraint(Sketcher.Constraint("DistanceX", 0, 22.0))
+        self.settle()
+        before = self.builds()
+        shape = [(v.x, v.y) for g in self.sketch.Geometry for v in (g.StartPoint, g.EndPoint)]
+        self.sketch.solve()
+        self.settle()
+        after = [(v.x, v.y) for g in self.sketch.Geometry for v in (g.StartPoint, g.EndPoint)]
+        self.assertEqual(shape, after)
+        self.assertEqual(self.builds(), before)
+        # a line made construction changes the regions and no number
+        self.sketch.toggleConstruction(1)
+        self.sketch.solve()
+        self.settle()
+        self.assertEqual(self.builds(), before + 1)
+
     def hover_blank(self, moves=10):
         for k in range(moves):
             self.send(QtCore.QEvent.MouseMove, self.screen(8 + 0.4 * k, 5))
