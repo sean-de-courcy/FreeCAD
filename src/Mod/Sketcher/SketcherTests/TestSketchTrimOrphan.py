@@ -227,7 +227,8 @@ class TestSketchTrimOrphan(unittest.TestCase):
 
     # -- b. an edge dimension on the edge that is cut
 
-    # Two overlapping rectangles made one outline: their widths and heights go on measuring to the old corners.
+    # Two overlapping rectangles made one outline (Onshape's row T3): the lengths of the cut edges go, those of the
+    # whole edges and the places of B's corner stay.
     def testEdgeDimensionsOfRectangles(self):
         a = self._add(_ls(0, 0, 30, 0), _ls(30, 0, 30, 20), _ls(30, 20, 0, 20), _ls(0, 20, 0, 0))
         b = self._add(_ls(20, 10, 45, 10), _ls(45, 10, 45, 28), _ls(45, 28, 20, 28), _ls(20, 28, 20, 10))
@@ -247,28 +248,51 @@ class TestSketchTrimOrphan(unittest.TestCase):
         self._healthy(0)
         for geo, x, y in ((a[1], 30, 15), (a[2], 25, 20), (b[3], 20, 15), (b[0], 25, 10)):
             self._trim(geo, x, y)
-        self._healthy(0)
-        self.assertEqual({"wa", "ha", "wb", "hb", "bx", "by"}, self._names())
-        p = dict(wa=30.0, ha=20.0, wb=25.0, hb=18.0, bx=20.0, by=10.0)
-        for name, value in (("ha", 24.0), ("wb", 30.0), ("by", 4.0), ("wa", 35.0), ("bx", 22.0), ("hb", 25.0)):
+        self._healthy(2)  # A's top is free in y, B's right side in x
+        self.assertEqual({"wa", "hb", "bx", "by"}, self._names())
+        p = dict(wa=30.0, hb=18.0, bx=20.0, by=10.0)
+        for name, value in (("by", 4.0), ("wa", 35.0), ("bx", 22.0), ("hb", 25.0), ("wa", 21.0)):
             p[name] = value
             self._set(name, value)
-            right, top = p["bx"] + p["wb"], p["by"] + p["hb"]
+            top, upper = self.sk.Geometry[a[2]].EndPoint.y, p["by"] + p["hb"]
+            right = self.sk.Geometry[b[0]].EndPoint.x
             self._ends(a[1], (p["wa"], 0), (p["wa"], p["by"]))
-            self._ends(a[2], (p["bx"], p["ha"]), (0, p["ha"]))
+            self._ends(a[2], (p["bx"], top), (0, top))
             self._ends(b[0], (p["wa"], p["by"]), (right, p["by"]))
-            self._ends(b[3], (p["bx"], top), (p["bx"], p["ha"]))
+            self._ends(b[3], (p["bx"], upper), (p["bx"], top))
 
-    # An end-to-end dimension on an overhang goes to the orphan (skeptic X2b).
-    def testEdgeDimensionOnOverhang(self):
+    # A dimension between the ends of a cut line is its length: it goes, and leaves no point (Onshape's row T3).
+    def testEdgeDimensionOnOverhangReleased(self):
         self._cutLine()
         self._named(len=C("DistanceX", 0, 1, 0, 2, 30.0))
         self._trim(0, 25, 0)
         self._healthy(0)
-        p = self._orphan()
-        self._set("len", 40)
-        self.assertAlmostEqual(self.sk.Geometry[p].X, 40.0, delta=TOL)
-        self._ends(0, (0, 0), (20, 0))
+        self.assertNotIn("len", self._names())
+        self.assertEqual(self._points(), [])
+
+    # The same on an end that an earlier cut tied to its cutter: that tie alone leaves no point.
+    def testEdgeDimensionOnASecondCut(self):
+        self._add(_ls(0, 0, 40, 0), _ls(30, -5, 30, 15), _ls(15, -5, 15, 15))
+        self.sk.addConstraint(
+            [C("Block", 1), C("Block", 2), C("Coincident", 0, 1, -1, 1), C("Horizontal", 0)]
+        )
+        self._trim(0, 35, 0)
+        self.sk.setDriving(self.sk.addConstraint(C("DistanceX", 0, 1, 0, 2, 30.0)), False)
+        self.sk.renameConstraint(self.sk.ConstraintCount - 1, "len")
+        self._trim(0, 20, 0)
+        self._healthy(0)
+        self.assertNotIn("len", self._names())
+        self.assertEqual(self._points(), [])
+        self._ends(0, (0, 0), (15, 0))
+
+    # Between the ends of an arc it is a dimension of two points, no length: it stays, on the orphan.
+    def testArcsEndToEndDimensionStays(self):
+        self._add(_arc(0, 0, 10, -30, 30), _ls(5, 0, 15, 0))
+        self.sk.addConstraint([C("Block", 1), C("Coincident", 0, 3, -1, 1)])
+        self._named(r=C("Radius", 0, 10.0), chord=C("DistanceY", 0, 1, 0, 2, 10.0))
+        self._trim(0, 10 * math.cos(0.25), 10 * math.sin(0.25))
+        self.assertIn((self._orphan(), 1), {(self._get("chord").First, self._get("chord").FirstPos),
+                                            (self._get("chord").Second, self._get("chord").SecondPos)})
 
     # A line's own length has no end to stay on (skeptic X2): it is released.
     def testOwnLengthReleased(self):
@@ -281,12 +305,13 @@ class TestSketchTrimOrphan(unittest.TestCase):
 
     # -- c. a tie on the removed end that held the whole line
 
-    # Radial lines from the origin to a circle, their inner ends cut off by a smaller circle: they stay radial.
-    def testRadialLineKeepsTheOrigin(self):
+    # A radial line drawn from a circle's centre, its inner end cut off by that circle: it stays radial, tied to the
+    # centre (Onshape's row T4b).
+    def testRadialLineKeepsTheCentre(self):
         a = math.radians(60)
         self._add(_ls(0, 0, 30, 0), _ls(0, 0, 20 * math.cos(a), 20 * math.sin(a)), _circle(0, 0, 10))
         self.sk.addConstraint(
-            [C("Horizontal", 0), C("Coincident", 0, 1, -1, 1), C("Coincident", 1, 1, -1, 1), C("Coincident", 2, 3, -1, 1)]
+            [C("Horizontal", 0), C("Coincident", 0, 1, -1, 1), C("Coincident", 1, 1, 2, 3), C("Coincident", 2, 3, -1, 1)]
         )
         self._named(
             L0=C("DistanceX", -1, 1, 0, 2, 30.0),
@@ -306,6 +331,60 @@ class TestSketchTrimOrphan(unittest.TestCase):
         self._set("r", 12)
         t = math.radians(45)
         self._ends(1, (12 * math.cos(t), 12 * math.sin(t)), (20 * math.cos(t), 20 * math.sin(t)))
+
+    # Drawn from the origin instead, it loses that tie, also when the centre is on the origin too (Onshape's row T4).
+    def testRadialLineLosesTheOrigin(self):
+        a = math.radians(60)
+        self._add(_ls(0, 0, 30, 0), _ls(0, 0, 20 * math.cos(a), 20 * math.sin(a)), _circle(0, 0, 10))
+        self.sk.addConstraint(
+            [C("Horizontal", 0), C("Coincident", 0, 1, -1, 1), C("Coincident", 1, 1, -1, 1), C("Coincident", 2, 3, -1, 1)]
+        )
+        self._named(L0=C("DistanceX", -1, 1, 0, 2, 30.0), r=C("Radius", 2, 10.0), ang=C("Angle", 0, 1, 1, 1, a))
+        self.Doc.recompute()
+        self._healthy(1)
+        self._trim(1, 5 * math.cos(a), 5 * math.sin(a))
+        self._healthy(2)  # its length, and its place beside the centre
+        self.assertEqual(self._points(), [])
+        self.assertFalse(any(c.Type == "PointOnObject" and c.Second == 1 for c in self.sk.Constraints))
+        self._set("ang", 90, "deg")
+        g = self.sk.Geometry[1]
+        self.assertAlmostEqual(g.StartPoint.x, g.EndPoint.x, delta=TOL)
+        self.assertAlmostEqual(g.StartPoint.Length, 10.0, delta=TOL)
+
+    # A corner on the origin: the other line's end, which the cut line's end held there, stays on it.
+    def testCornerOnTheOriginStaysThere(self):
+        for held in (0, 1):  # the tie to the origin is on the cut line's end, on the other's
+            with self.subTest(held=held):
+                self.tearDown()
+                self.setUp()
+                self._add(_ls(0, 0, 30, 0), _ls(0, 20, 0, 0), _ls(10, -5, 10, 15))
+                self.sk.addConstraint(
+                    [C("Block", 2), C("Horizontal", 0), C("Vertical", 1), C("Coincident", 0, 1, 1, 2)]
+                )
+                self.sk.addConstraint(C("Coincident", held, held + 1, -1, 1))
+                self._named(w=C("DistanceX", -1, 1, 0, 2, 30.0), h=C("DistanceY", -1, 1, 1, 1, 20.0))
+                self.Doc.recompute()
+                self._healthy(0)
+                self._trim(0, 5, 0)
+                self._healthy(0)
+                self.assertEqual(self._points(), [])
+                self._set("h", 25)
+                self._ends(1, (0, 25), (0, 0))
+                self._ends(0, (10, 0), (30, 0))
+
+    # A dimension on that end stays, on the orphan, which has no tie to the origin either.
+    def testDimensionOnEndAtTheOrigin(self):
+        self._add(_ls(0, 0, 30, 0), _ls(10, -5, 10, 15), Part.Point(V(-20, 7, 0)))
+        self.sk.addConstraint([C("Block", 1), C("Block", 2), C("Coincident", 0, 1, -1, 1)])
+        self.Doc.recompute()
+        self.sk.setDriving(self.sk.addConstraint(C("DistanceX", 2, 1, 0, 1, 20.0)), False)
+        self.sk.renameConstraint(self.sk.ConstraintCount - 1, "d")
+        self._trim(0, 5, 0)
+        d = self._get("d")
+        point = d.Second
+        self.assertEqual(self._points(), [2, point])
+        self.assertTrue(self._on((point, 1), 0))
+        self.assertFalse(any(c.Type == "Coincident" and point in (c.First, c.Second) for c in self.sk.Constraints))
 
     # An end held on an axis by a Point on object: the orphan stays on the axis.
     def testEndOnAnAxis(self):

@@ -1319,12 +1319,12 @@ struct TrimEndFollow
     std::unique_ptr<Part::GeomPoint> orphan;  // to be added as the next geometry
 };
 
-// Two things rule G keeps and Onshape's Trim drops (ops#1455, oracle rows T3 and T4). `false` gives
-// Onshape's behaviour.
-// A dimension between the two ends of the trimmed curve measures on to the removed corner.
-constexpr bool keepEdgeDimensionOfCutEdge = true;
+// Two things Onshape's Trim drops (ops#1455, oracle rows T3 and T4), and so does ours: they are released
+// and reported. `true` would keep them.
+// The length of the trimmed line, as a dimension between its two ends, measures on to the removed corner.
+constexpr bool keepEdgeDimensionOfCutEdge = false;
 // A curve whose removed end was Coincident with the origin still passes through the origin.
-constexpr bool keepTieToOrigin = true;
+constexpr bool keepTieToOrigin = false;
 }  // namespace
 
 static void retargetDeletedEnds(
@@ -1379,7 +1379,12 @@ static void retargetDeletedEnds(
     };
 
     // 1. The survivors: the points joined to E, never walking through the trimmed curve or its internal
-    // geometry, that lie on E as drawn.
+    // geometry, that lie on E as drawn. Where the tie to the origin goes, the walk stops at the origin: a
+    // point that only shares the origin with E must not take its place (oracle row T4).
+    const Pt origin {GeoEnum::RtPnt, PointPos::start};
+    auto isOrigin = [](const Pt& p) {
+        return p.second == PointPos::start && (p.first == GeoEnum::RtPnt || p.first == GeoEnum::VAxis);
+    };
     std::map<Pt, std::vector<Pt>> adj;
     for (const auto* c : vals) {
         if (c->Type == Coincident || joinsEnds(c)) {
@@ -1396,7 +1401,7 @@ static void retargetDeletedEnds(
         const Pt p = stack.back();
         stack.pop_back();
         for (const Pt& q : adj[p]) {
-            if (!seen.insert(q).second || onTrimmed(q.first)) {
+            if (!seen.insert(q).second || onTrimmed(q.first) || (!keepTieToOrigin && isOrigin(q))) {
                 continue;
             }
             stack.push_back(q);
@@ -1404,10 +1409,6 @@ static void retargetDeletedEnds(
                 survivors.push_back(q);
             }
         }
-    }
-    const Pt origin {GeoEnum::RtPnt, PointPos::start};
-    if constexpr (!keepTieToOrigin) {
-        std::erase(survivors, origin);
     }
     // GeoId >= 0 first, then the axes and externals (origin first), each by (GeoId, pos)
     std::ranges::sort(survivors, [](const Pt& a, const Pt& b) {
@@ -1425,6 +1426,8 @@ static void retargetDeletedEnds(
     const Pt target = hasSurvivor ? survivors.front()
                                   : Pt {obj->getHighestCurveIndex() + 1, PointPos::start};
     bool orphanUsed = false;
+    bool userConstraintMoved = false;  // something besides an earlier cut's tie goes to the target
+    bool originOnE = false;
     auto isViaE = [&](const Constraint* c) {
         return (c->Type == Sketcher::Angle || c->Type == Tangent || c->Type == Perpendicular)
             && c->Third == GeoId && c->ThirdPos == ePos && c->FirstPos == PointPos::none
@@ -1470,7 +1473,7 @@ static void retargetDeletedEnds(
                 return false;
             }
             if constexpr (!keepEdgeDimensionOfCutEdge) {
-                if (el.GeoId == GeoId && el.Pos == keptPos
+                if (el.GeoId == GeoId && el.Pos == keptPos && curve->is<Part::GeomLineSegment>()
                     && (c->Type == Sketcher::Distance || c->Type == Sketcher::DistanceX
                         || c->Type == Sketcher::DistanceY)) {
                     return false;
@@ -1501,6 +1504,7 @@ static void retargetDeletedEnds(
             SketchObject::clearTrimMark(*nc);
             out.retargeted.emplace_back(id, std::move(nc));
             orphanUsed = !hasSurvivor;
+            userConstraintMoved = userConstraintMoved || !SketchObject::isTrimCutTie(*c);
         };
         if (isViaE(c)) {
             if (hasCarrier) {
@@ -1518,8 +1522,16 @@ static void retargetDeletedEnds(
             case Coincident: {
                 const Pt other = Pt {c->First, c->FirstPos} == E ? Pt {c->Second, c->SecondPos}
                                                                  : Pt {c->First, c->FirstPos};
-                const bool droppedOrigin = !keepTieToOrigin && other == origin;
-                if (!hasSurvivor && hasTarget && !droppedOrigin && !onTrimmed(other.first)) {
+                if (!keepTieToOrigin && isOrigin(other)) {
+                    // Another point that E held on the origin stays there (step 3); alone, the tie goes
+                    if (hasSurvivor && target.first >= 0) {
+                        originOnE = true;
+                    }
+                    else {
+                        out.released.push_back(id);
+                    }
+                }
+                else if (!hasSurvivor && hasTarget && !onTrimmed(other.first)) {
                     moveInPlace();  // the partner isn't where E is drawn: the orphan stands in for E
                 }
                 break;
@@ -1557,6 +1569,7 @@ static void retargetDeletedEnds(
                 via->ThirdPos = endToEnd ? other.second : target.second;
                 if (endToCurve) {
                     orphanUsed = !hasSurvivor;
+                    userConstraintMoved = true;
                     if (target.first != other.first) {
                         carrierTies.push_back(pointOn(target, other.first));
                     }
@@ -1584,7 +1597,13 @@ static void retargetDeletedEnds(
         }
     }
 
-    // 3. Survivors joined only through E are tied to the first one again
+    if (!hasSurvivor && !userConstraintMoved) {
+        // all else on E was released: an earlier cut's tie alone leaves no orphan
+        out.retargeted.clear();
+        orphanUsed = false;
+    }
+
+    // 3. Survivors joined only through E are tied to the first one again, and so is the origin
     if (hasSurvivor) {
         std::map<Pt, Pt> parent;
         std::function<Pt(Pt)> root = [&](Pt p) {
@@ -1604,6 +1623,9 @@ static void retargetDeletedEnds(
             if (ra != rb) {
                 parent[ra] = rb;
             }
+        }
+        if (originOnE) {
+            survivors.push_back(origin);
         }
         std::set<Pt> tiedRoots {root(target)};
         for (const Pt& sk : survivors) {
