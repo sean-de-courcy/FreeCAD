@@ -861,6 +861,7 @@ ViewProviderSketch::ViewProviderSketch()
 ViewProviderSketch::~ViewProviderSketch()
 {
     connectionToolWidget.disconnect();
+    connectChangedObject.disconnect();  // the application's signal outlives a closed document's
     pcSketchFaces->onHoverHighlight = nullptr;  // FreeCAD-CH (ops#640 polish P7)
 }
 
@@ -4448,6 +4449,7 @@ void ViewProviderSketch::slotSolverUpdate()
     if (!isInEditMode()) {
         return;
     }
+    ++changeStamp;  // FreeCAD-CH (ops#1455): a solve can change with no property written
 
     // FreeCAD-CH (ops#640, rank 45): a constraint that conflicts is refused, not shown collapsed
     checkAddedConstraint(*this);
@@ -4956,6 +4958,11 @@ bool ViewProviderSketch::setEdit(int ModNum)
         std::bind(&ViewProviderSketch::slotRedoDocument, this, sp::_1));
     connectSolverUpdate = getSketchObject()
             ->signalSolverUpdate.connect(boost::bind(&ViewProviderSketch::slotSolverUpdate, this));
+    // FreeCAD-CH (ops#1455): any object's, since a recompute also reads external sources,
+    // the support and the objects its expressions name
+    recomputedStamp = 0;
+    connectChangedObject = App::GetApplication().signalChangedObject.connect(
+        [this](const App::DocumentObject&, const App::Property&) { ++changeStamp; });
     //NOLINTEND
 
 
@@ -5345,6 +5352,7 @@ void ViewProviderSketch::unsetEdit(int ModNum)
     connectRedoDocument.disconnect();
     connectSolverUpdate.disconnect();
     connectConstraintAdded.disconnect();
+    connectChangedObject.disconnect();
 
     unsetupActiveAndInEdit();
 
@@ -6646,9 +6654,12 @@ int ViewProviderSketch::internalFaceAt(double x, double y)
         return 0;
     }
     // InternalShape is built on recompute; a sketch edited since (a solve, a Python edit) is
-    // recomputed first, so its regions are the ones on screen
-    if (sketch->isTouched() || sketch->mustExecute()) {
+    // recomputed first, so its regions are the ones on screen. Once per change (ops#1455): the
+    // recompute leaves the sketch touched, for its dependents, so every mouse move over a blank
+    // spot recomputed it again
+    if (recomputedStamp != changeStamp && (sketch->isTouched() || sketch->mustExecute())) {
         sketch->recomputeFeature();
+        recomputedStamp = changeStamp;
     }
     const TopoDS_Shape& shape = sketch->InternalShape.getValue();
     if (shape.IsNull()) {

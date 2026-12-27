@@ -1036,7 +1036,8 @@ private:
     void preselectToSelection(const std::stringstream& ss, const Base::Vector3d& pickedPoint, bool toggle);
     /** FreeCAD-CH (selection parity SQ11): the N of the InternalFaceN holding the sketch point
      * (x, y), the smallest if regions nest; 0 for none. A sketch changed in edit since its last
-     * recompute is recomputed first, so a region just drawn is there (as in Onshape).
+     * recompute is recomputed first, so a region just drawn is there (as in Onshape): once per
+     * change, not once per call (changeStamp).
      */
     int internalFaceAt(double x, double y);
     /// shades the InternalFaceN of this sketch that are selected (edit mode)
@@ -1197,6 +1198,7 @@ private:
     fastsignals::connection connectRedoDocument;
     fastsignals::connection connectSolverUpdate;
     fastsignals::connection connectConstraintAdded;
+    fastsignals::connection connectChangedObject;  // FreeCAD-CH (ops#1455): changeStamp
 
     QMetaObject::Connection screenChangeConnection;
 
@@ -1239,6 +1241,14 @@ private:
     /// The regions redrawRegionsInEdit() drew, which the selected regions' shading follows while
     /// regionsPreviewed is set (b0 review 4)
     TopoDS_Shape previewRegions;
+    /** FreeCAD-CH (ops#1455): counts what can change this sketch's recompute while it is edited:
+     * every property written on any object (an external source, a variable) and every solve.
+     * recomputeFeature() leaves the sketch touched, so internalFaceAt() can't tell by that whether
+     * a recompute is due: it is when the stamp moved since the last one ended.
+     */
+    unsigned long long changeStamp = 1;
+    /// changeStamp when internalFaceAt()'s last recompute ended; 0: none in this edit
+    unsigned long long recomputedStamp = 0;
     /// Draws the regions from the solved geometry while in edit (no property written)
     void redrawRegionsInEdit();
     /// FreeCAD-CH (selection parity SQ11): the regions selected in edit mode, shaded in the edit
