@@ -3491,6 +3491,50 @@ bool holdsOldEdge(
     return range && extent->overlap(*range) >= extent->length - eps;
 }
 
+/* True if \a now, an edge of the saved one's kind, is not on its curve any more but still runs
+ * through the middle of the saved edge (a line's or an arc's), with half the saved length to each
+ * side of it: a circle that moved or changed its radius, or a line that turned about that point
+ * (ops#1455). An edge that holds the middle but not the length has lost a part of the saved one: a
+ * notch that slid over the piece's end leaves its middle. On the saved curve holdsOldEdge() decides.
+ */
+bool holdsOldMiddle(const ElementFingerprint& saved,
+                    const ElementFingerprint& now,
+                    double diagonal,
+                    const GeometryTolerances& tolerances,
+                    double distance)
+{
+    const double eps = distance * std::max(1.0, diagonal);
+    if (!saved.center || !now.isValid() || saved.type != 'E' || now.type != 'E'
+        || saved.kind != now.kind || !saved.size || !now.size) {
+        return false;
+    }
+    if (const auto same = OldExtent::of(saved, eps, tolerances, &now); same && same->interval(now)) {
+        return false;
+    }
+    // The middle within the edge less half the saved length at each end
+    ElementFingerprint inner = now;
+    inner.size = std::max(0.0, *now.size - *saved.size);
+    if (saved.kind != "Circle") {
+        return holdsCentre(saved, inner, diagonal, distance);
+    }
+    // An arc's centre of mass is off the arc: its middle is on the bisector
+    auto old = OldExtent::of(saved, eps, tolerances);
+    if (!old || old->cyclic || !now.location || now.radii.size() != 1 || !now.direction
+        || now.direction->Length() <= 0.0
+        || lineAngle(old->axis, *now.direction) > tolerances.angle) {
+        return false;
+    }
+    ElementFingerprint middle = saved;
+    middle.center = old->origin + old->bisector * old->radius;
+    const Base::Vector3d offset = *middle.center - *now.location;
+    if (std::abs(offset * old->axis) > eps || std::abs(offset.Length() - now.radii.front()) > eps) {
+        return false;
+    }
+    // A whole circle holds every point of itself; its own centre of mass gives no direction
+    return *now.size >= 2.0 * Pi * now.radii.front() - eps
+        || holdsCentre(middle, inner, diagonal, distance);
+}
+
 /* True if \a pieces lie on one curve of the saved edge's kind (a line or a circle, OldExtent), each
  * on the first's line or circle, and no two of them overlap: the pieces of the one edge a maker now
  * makes two of (ops#1471 B2), wherever an edit moved it (a deeper cut moves the floor's circle). Two
@@ -6754,6 +6798,61 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         return saved->size && now.size && *now.size > *saved->size + eps
             && holdsOldEdge(*saved, now, input.diagonal, input.tolerances, input.continuationDistance);
     };
+    // FreeCAD-CH (ops#1455, L3): the one edge a cut had made pieces of, in one piece again (the cut
+    // moved clear of it, or went): the old name is a piece of this one's (isPieceOf(), the reverse
+    // of a split), which stands for the edge alone: no other element holds the old name, a piece of
+    // the edge or a twin (a link copy's edge is no holder). It is longer than the saved piece, on
+    // the saved curve holding the saved extent; or, with guesses on, on a curve that moved but still
+    // runs through the saved piece's middle. The places are compared in space: with the edge where
+    // it was, what is left after the piece's own stretch went is refused; an edit that also moves
+    // the rest over the old place is taken for the join, hence the record and its warning.
+    // Where the names already are tier 1's evidence (the same source, or the same top section), that
+    // stands, without a record. Edges only: a face a dress-up modified and modifies no more has the
+    // same names. Onshape's reference to a piece stands for the whole edge too (ora28 E, Eend, C).
+    auto cutPieceRejoin = [&](const Pool& pool,
+                              int k,
+                              std::string_view oldName,
+                              const ElementFingerprint* saved) {
+        const auto& names = pool.elements[k].names;
+        if (!saved || saved->type != 'E' || oldName.empty()) {
+            return false;
+        }
+        auto whole = std::find_if(names.begin(), names.end(), [&](const auto& n) {
+            return NameAncestry::isPieceOf(oldName, n);
+        });
+        if (whole == names.end()) {
+            return false;
+        }
+        const std::string_view source = matchSource(oldName);
+        const std::string_view index = NameAncestry::indexSource(oldName);
+        if (std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                return NameAncestry::topAgrees(oldName, n)
+                    || (!source.empty() && matchSource(n) == source)
+                    || (!index.empty() && NameAncestry::indexSource(n) == index);
+            })) {
+            return false;
+        }
+        for (std::size_t j = 0; j < pool.elements.size(); ++j) {
+            const auto& others = pool.elements[j].names;
+            if (static_cast<int>(j) != k
+                && std::any_of(others.begin(), others.end(), [&](const auto& n) {
+                       return n == oldName || n == *whole || NameAncestry::isPieceOf(n, *whole)
+                           || NameAncestry::isTwinOf(n, *whole) || isCounterSibling(n, *whole, false);
+                   })) {
+                return false;
+            }
+        }
+        const ElementFingerprint& now = fingerprintOf(pool.elements[k]);
+        const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
+        return saved->size && now.size && *now.size > *saved->size + eps
+            && (holdsOldEdge(*saved, now, input.diagonal, input.tolerances, input.continuationDistance)
+                || (input.guess && !input.targetFailed
+                    && holdsOldMiddle(*saved,
+                                      now,
+                                      input.diagonal,
+                                      input.tolerances,
+                                      input.continuationDistance)));
+    };
     // ops#1471 B2: whether the pool's elements \a pieces lie on one curve of the saved edge's
     // kind (piecesOnOneCurve()); without a saved edge they are not taken
     auto toldApartOnOldEdge = [&](const Pool& pool,
@@ -7048,7 +7147,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                             || NameAncestry::isUnjoinedPieceOf(n, oldName)
                             || NameAncestry::isSplitUnjoinedPieceOf(n, oldName)
                             || NameAncestry::isRejoinOf(n, oldName);
-                    })) {
+                    }) || (allowed[k]
+                           && cutPieceRejoin(pool,
+                                             static_cast<int>(k),
+                                             oldName,
+                                             savedFingerprint(members)))) {
                     all.insert(static_cast<int>(k));
                 }
                 else {
@@ -7428,7 +7531,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 return NameAncestry::isUnjoinedPieceOf(n, oldName)
                     || NameAncestry::isRejoinOf(n, oldName);
             }) || orderedTwinRejoin(pool, k, oldName, savedFingerprint(members))
-                || toldApartRejoin(pool, k, oldName, savedFingerprint(members));
+                || toldApartRejoin(pool, k, oldName, savedFingerprint(members))
+                || cutPieceRejoin(pool, k, oldName, savedFingerprint(members));
             if (!joined && std::any_of(names.begin(), names.end(), [&](const auto& n) {
                     return isTwinName(n, oldName);
                 })) {
@@ -7813,7 +7917,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                            || NameAncestry::isRejoinOf(n, oldName);
                    })
                 || orderedTwinRejoin(pool, k, oldName, saved)
-                || toldApartRejoin(pool, k, oldName, saved);
+                || toldApartRejoin(pool, k, oldName, saved)
+                || cutPieceRejoin(pool, k, oldName, saved);
             const ElementFingerprint& own = fingerprintOf(pool.elements[k]);
             if (!exempt && intrinsicAgrees(*saved, own, input.tolerances)) {
                 const bool there
@@ -8676,7 +8781,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         return NameAncestry::isRejoinOf(n, oldName);
                     })
                     || orderedTwinRejoin(pool, k, oldName, saved)
-                    || toldApartRejoin(pool, k, oldName, saved))) {
+                    || toldApartRejoin(pool, k, oldName, saved)
+                    || cutPieceRejoin(pool, k, oldName, saved))) {
                 rejoins.push_back(k);
             }
             (piece ? pieces : others).push_back(k);

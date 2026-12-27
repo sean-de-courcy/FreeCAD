@@ -234,6 +234,9 @@ class CompatCheckTest(unittest.TestCase):
         volume down by pi; the copy is the file's bytes; LEGACY.txt and Meta are written; the next
         open reports one line and is not recomputed (ops#1449), its results as saved."""
         # Arrange
+        listed = CompatCheck.RESULT_CHANGES  # this release's own changes would explain it
+        CompatCheck.RESULT_CHANGES = [c for c in listed if c["release"] < App.getForkRelease()]
+        self.addCleanup(setattr, CompatCheck, "RESULT_CHANGES", listed)
         path = self._saved()
         with open(path, "rb") as fh:
             original = fh.read()

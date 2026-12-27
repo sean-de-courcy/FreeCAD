@@ -440,6 +440,29 @@ RESULT_CHANGES = [
         "corner a hair off is no longer solved around with a warning: it keeps every "
         "constraint, and an edited dimension moves the geometry (fork PR 807)",
     },
+    {
+        "release": 20,
+        "issue": "ops#1455",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "Part::Sweep",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("CutEdgeRejoined",),
+        "text": "a reference to one piece of an edge that a cut had split takes the whole edge, "
+        "with a warning, when the cut is moved away and the edge is in one piece again, where it "
+        "broke; the piece comes back with the cut (fork PR 820)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

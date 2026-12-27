@@ -932,8 +932,8 @@ class TestNamingSolver(unittest.TestCase):
     def testSetterEndsTheGuessOfAPieceKeptAlone(self):
         """A piece kept without the other loses its guess record too: its original is the whole
         edge, and when the edge is whole again the record would widen the piece to it silently
-        (the review of fork PR 386, TrimmedPieceKeepsItsGuessRecord). The fillet breaks instead,
-        as it does without the record."""
+        (the review of fork PR 386, TrimmedPieceKeepsItsGuessRecord). Without it the piece is
+        joined again: the whole edge, as Onshape gives, but warned (ops#1455, L3)."""
         # Arrange: the second rib splits the edge, the first splits and joins it again, which
         # leaves the right piece a tier 3 guess
         doc = self.newDocument()
@@ -959,14 +959,14 @@ class TestNamingSolver(unittest.TestCase):
         self.assertEqual(self.froms(doc), [None])
         models.moveRectangle(doc.RibSketch2, 20, 3, 24, 7)
         doc.recompute()
-        self.assertFalse(fillet.isValid())
-        self.assertNotEqual(fillet.Base[1], front.one(rib2.Shape))
+        self.assertWholeEdgeWarned(doc, fillet, front.one(rib2.Shape))
 
     def testSetterEndsTheExpandedRecordOfAPieceKeptAlone(self):
         """A piece kept alone right after the split loses its `expanded` record too: a later
         guess of the piece takes the record's original, the whole edge, and snaps back to it
         when the edge is whole again (the review of fork PR 386 round 3,
-        FilletPieceTrimmedEarlyThenSplitMerged). The fillet breaks instead."""
+        FilletPieceTrimmedEarlyThenSplitMerged). Without it the whole edge is a warned `rejoin`
+        (ops#1455, L3)."""
         # Arrange
         doc = self.newDocument()
         rib2, fillet, front = self.twoRibsAcrossFillet(doc)
@@ -986,8 +986,7 @@ class TestNamingSolver(unittest.TestCase):
             doc.recompute()
         models.moveRectangle(doc.RibSketch2, 20, 3, 24, 7)
         doc.recompute()
-        self.assertFalse(fillet.isValid())
-        self.assertNotEqual(fillet.Base[1], front.one(rib2.Shape))
+        self.assertWholeEdgeWarned(doc, fillet, front.one(rib2.Shape))
 
     def notch(self, doc):
         """Cuts a notch (x 8..12, 2 deep) into the front of the profile: the front line ends at
@@ -1146,10 +1145,10 @@ class TestNamingSolver(unittest.TestCase):
         self.assertEqual(fillet.Base[1], front)
         self.assertEqual(self.froms(doc), [None])
 
-    def testMultiMatchExpansionBreaksWhenMergedAfterTheSolverIsTurnedOn(self):
-        """A known limit (ops#88): the multi-match flags expand a split in a solver-off document,
-        which keeps no `from`. With the solver turned on afterwards, the merged pieces can't
-        collapse: each breaks, loudly, with the whole edge among its candidates."""
+    def testMultiMatchExpansionJoinsWhenMergedAfterTheSolverIsTurnedOn(self):
+        """The multi-match flags expand a split in a solver-off document, which keeps no `from`
+        (ops#88). With the solver turned on afterwards, the merged pieces can't collapse by it,
+        but each is a piece of the edge that is whole again: one warned `rejoin` (ops#1455, L3)."""
         # Arrange
         self.multiMatchOn()
         doc = self.newDocument(solver=False)
@@ -1164,14 +1163,15 @@ class TestNamingSolver(unittest.TestCase):
         doc.recompute()
 
         # Assert
-        self.assertFalse(fillet.isValid())
         front = edge("line", direction=X, through=(0, 0, 10)).one(rib.Shape)
-        report = App.getReferenceReport(fillet)
-        self.assertEqual(
-            [(e["index"], e["status"]) for e in report], [(0, "broken"), (1, "broken")]
-        )
-        for entry in report:
-            self.assertIn(front[0], entry["candidates"])
+        self.assertWholeEdgeWarned(doc, fillet, front)
+
+    def assertWholeEdgeWarned(self, doc, fillet, front):
+        """The fillet is on the whole edge, by one guess record that keeps the piece's name."""
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        self.assertIn("Warning", fillet.State)
+        self.assertEqual(fillet.Base[1], front)
+        self.assertEqual(self.guesses(doc), ["rejoin"])
 
     @staticmethod
     def topCircle(x, y):
