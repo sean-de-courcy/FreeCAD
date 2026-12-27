@@ -211,6 +211,7 @@ SET(FreeCADBase_CPP_SRCS
     Color.cpp
     CoordinateSystem.cpp
     CoordinateSystemPyImp.cpp
+    DocFileWorkers.cpp
     DualQuaternion.cpp
     Exception.cpp
     ExceptionFactory.cpp
@@ -286,6 +287,7 @@ SET(FreeCADBase_HPP_SRCS
     Color.h
     CoordinateSystem.h
     DualNumber.h
+    DocFileWorkers.h
     DualQuaternion.h
     Exception.h
     ExceptionFactory.h

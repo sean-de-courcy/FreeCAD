@@ -49,6 +49,14 @@ public:
       entry. */
   void putNextEntry( const ZipCDirEntry &entry ) ;
 
+  // FreeCAD-CH (ops#1303)
+  /** Writes one whole entry: a header with its final sizes, then bytes that
+      a DeflateOutputStreambuf of the same level made elsewhere. Closes the
+      current entry first, if one is open.
+      @return false if the output took less than all of it. */
+  bool putRawEntry( const ZipCDirEntry &entry, uint32 crc, uint32 size,
+		    const string &deflated ) ;
+
   /** Sets the global comment for the Zip archive. */
   void setComment( const string &comment ) ;
 
@@ -68,6 +76,7 @@ protected:
 
   void setEntryClosedState() ;
   void updateEntryHeaderInfo() ;
+  static int currentDosTime() ;
 
   // Should/could be moved to zipheadio.h ?!
   static void writeCentralDirectory( const vector< ZipCDirEntry > &entries, 

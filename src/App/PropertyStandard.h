@@ -750,6 +750,10 @@ public:
 
     void SaveDocFile(Base::Writer& writer) const override;
     void RestoreDocFile(Base::Reader& reader) override;
+    Base::DocFileMode docFileMode(const std::string& /*fileName*/) const override
+    {
+        return Base::DocFileMode::Ordered;
+    }
 
     Property* Copy() const override;
     void Paste(const Property& from) override;
