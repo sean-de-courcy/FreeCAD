@@ -1242,6 +1242,48 @@ class CompatCheckTest(unittest.TestCase):
         with open(os.path.join(self._legacyFolder(path), os.path.basename(path)), "rb") as fh:
             self.assertEqual(fh.read(), before)
 
+    def _uncheckedPair(self):
+        """The paths of two older files of one folder, opened by one call, whose checks failed"""
+        paths = [self._saved("CompatCheckPairA"), self._saved("CompatCheckPairB")]
+        self.addCleanup(setattr, CompatCheck, "_recordHeld", CompatCheck._recordHeld)
+        CompatCheck._recordHeld = None  # not callable: the check fails
+        return paths
+
+    def testFilesCopiedTogetherAreCopiedOnce(self):
+        """The copy of a file brings the open's other files of its folder: their own saves copy
+        nothing more (ops#1517)"""
+        # Arrange: one open of both, a link document would do the same
+        paths = self._uncheckedPair()
+        finish = CompatCheck.finish
+        CompatCheck.finish = lambda *args: None  # the two opens count as one
+        try:
+            docs = [App.openDocument(path) for path in paths]
+        finally:
+            CompatCheck.finish = finish
+        finish([], [])
+
+        # Act
+        for doc in docs:
+            doc.save()
+
+        # Assert
+        names = sorted([os.path.basename(p) for p in paths] + [CompatCheck.LEGACY_RECORD])
+        self.assertEqual(sorted(os.listdir(self._legacyFolder(paths[0]))), names)
+
+    def testARecoveredDocumentKeepsTheOlderFile(self):
+        """After a crash the recovered document stands at the path of a file no check vouches for:
+        a save keeps the file. One that was found the same is replaced without a copy."""
+        for name, checked in (("CompatCheckCrashed", False), ("CompatCheckCrashedSame", True)):
+            with self.subTest(name):
+                path = self._saved(name, folder=os.path.join(self.dir, name))
+                if checked:
+                    doc, _ = self._open(path)
+                    self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "same")
+                    App.closeDocument(doc.Name)
+                CompatCheck.noteRecovered(path)
+                App.newDocument(name + "Recovered").saveAs(path)
+                self.assertEqual(os.path.exists(self._legacyFolder(path)), not checked)
+
     def testTimeLimitStopIsNotChecked(self):
         """A feature the time limit for one feature's geometry stops at the check (a limit that
         depends on the machine: ops#1493, option b) is not a result change: it is reported "not

@@ -113,7 +113,9 @@ def afterOpen():
         elif verdict == "legacy":
             message = App.getCompatFlag(doc, "LegacyCopy") or (lines[0] if lines else "")
             _notify(doc, message)
-        elif CompatCheck.notCarriedThrough(doc.FileName):
+        elif verdict in ("not checked", CompatCheck.SAME_IN_PART) and (
+            lines or CompatCheck.notCarriedThrough(doc.FileName)
+        ):
             _notify(
                 doc,
                 lines[-1]

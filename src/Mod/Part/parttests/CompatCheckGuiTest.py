@@ -77,6 +77,21 @@ class MadeFace(SlowCopy):
         obj.Shape = Part.makeFace(Part.makePlane(2, 1).OuterWire, "Part::FaceMakerSimple")
 
 
+class EscAndFail(SlowCopy):
+    """A Part::FeaturePython that fails, as a geometry call does that Esc stops; the third one run
+    gets the Esc"""
+
+    def __init__(self, obj):
+        obj.Proxy = self
+
+    def execute(self, obj):
+        SlowCopy.ran += 1
+        if SlowCopy.ran == 3:
+            window = Gui.getMainWindow().windowHandle()
+            QtTest.QTest.keyClick(window, QtCore.Qt.Key_Escape)
+        raise RuntimeError("stopped, in the test's words")
+
+
 class CompatCheckGuiTest(unittest.TestCase):
     # The model and the modal-box answerer of the App and newer-file tests
     _saved = compatTests.CompatCheckTest._saved
@@ -199,6 +214,17 @@ class CompatCheckGuiTest(unittest.TestCase):
         self.assertEqual([text for _, text, _, _ in seen], ["Abort the operation?"])
         self.assertIn("Touched", doc.getObject("Copy49").State, "the recompute went on")
 
+    def testEscIsAskedAboutWhenTheFeatureItStoppedFails(self):
+        """Ten features that fail, an Esc in the third: the question comes before the fourth runs"""
+        doc = App.newDocument("CompatCheckEscFail")
+        for i in range(10):
+            EscAndFail(doc.addObject("Part::FeaturePython", f"Fail{i}"))
+        SlowCopy.ran = 0
+        with self.answering("Yes") as seen:
+            doc.recompute()
+        self.assertEqual([text for _, text, _, _ in seen], ["Abort the operation?"])
+        self.assertEqual(SlowCopy.ran, 3)
+
     def testAStoppedCheckIsMadeAtTheNextOpen(self):
         doc = self._slowDocument("CompatCheckEscAgain")
         path = os.path.join(self.dir, "CompatCheckEscAgain.FCStd")
@@ -231,6 +257,21 @@ class CompatCheckGuiTest(unittest.TestCase):
         self.assertIn("no copy", App.getCompatFlag(doc, "NoLegacyCopy"))
         doc.save()
         self.assertNotEqual(_readBytes(path), before)
+
+    def testTheCopyIsTriedAgainAfterARefusal(self):
+        path = self._saved()
+        folder = compatTests.CompatCheckTest._legacyFolder(path)
+        _blockCopies(self, path)
+        before = _readBytes(path)
+        self.addCleanup(setattr, CompatCheck, "_recordHeld", CompatCheck._recordHeld)
+        CompatCheck._recordHeld = None
+        doc = App.openDocument(path)
+        _waitWritable(path)
+        with self.assertRaisesRegex(Exception, "not carried through"):
+            doc.save()
+        os.remove(folder)  # the test's own file, in the folder's way
+        doc.save()
+        self.assertEqual(_readBytes(os.path.join(folder, os.path.basename(path))), before)
 
     # -- the dialog ---------------------------------------------------------------------------
 

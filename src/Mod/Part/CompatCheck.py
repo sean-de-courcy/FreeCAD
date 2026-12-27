@@ -46,6 +46,7 @@ import os
 import re
 import shutil
 import tempfile
+import zipfile
 
 import FreeCAD as App
 
@@ -831,7 +832,7 @@ def _build():
     return "" if revision == "Unknown" else revision
 
 
-def _storeCache(key, verdict, copy=None, partial=None, objects=None, complete=None):
+def _storeCache(key, verdict, copy=None, partial=None, objects=None, complete=None, limited=()):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
     entry.update(
@@ -845,6 +846,8 @@ def _storeCache(key, verdict, copy=None, partial=None, objects=None, complete=No
         entry["copy"] = copy
     if partial is not None:
         entry["partial"] = sorted(partial)
+    if limited:
+        entry["limited"] = sorted(limited)
     if objects is not None:
         entry["objects"] = sorted(objects)
     if complete is not None:
@@ -943,6 +946,7 @@ def snapshot(doc):
                 # "same" but for these objects, not compared then: only they are checked now, and
                 # not even they if restored() finds them all left out again (ops#1449)
                 only = set(cached["partial"])
+                state["limitedBefore"] = set(cached.get("limited") or ())
                 state["partial"] = only
         state["before"], state["beforeShapes"] = _recordHeld(doc, only=only)
         state["beforeDigests"] = _digests(state["beforeShapes"])
@@ -1036,8 +1040,10 @@ def restored(checked, migrated):
             partial = state.get("partial")
             if partial is not None and partial <= set(notCompared) | state["barClosure"]:
                 # Every object the last check couldn't compare is left out again, and the rest
-                # were compared then: nothing to check, and no recompute for the check
-                _carriedThrough(doc.FileName)
+                # were compared then: nothing to check, and no recompute for the check. What the
+                # time limit stopped then is still unchecked, whatever leaves it out now (ops#1517)
+                if not state.get("limitedBefore"):
+                    _carriedThrough(doc.FileName)
                 continue
             if beforeRecompute is not None:
                 beforeRecompute(doc)
@@ -1296,6 +1302,8 @@ def _finishOne(doc, state):
             | set(state["measured"])
             | limitedClosure,
         )
+    # Still unchecked: what the limit stopped now, or then and is left out now
+    unchecked = limitedClosure | (state.get("limitedBefore", set()) & set(notCompared))
     old = releaseName(state["release"])
     new = buildName()
     for objName, why in sorted(notCompared.items()):
@@ -1307,11 +1315,11 @@ def _finishOne(doc, state):
             doc.Name,
         )
     if not found:
-        if limitedClosure:
+        if unchecked:
             _report(doc.Name, verdict=SAME_IN_PART, notCompared=notCompared)
             _warn(
                 f"Checked '{doc.Label}' (saved by {old}) against {new}: same, but for "
-                f"{len(limitedClosure)} objects not checked (the time limit for one feature's "
+                f"{len(unchecked)} objects not checked (the time limit for one feature's "
                 f"geometry). Closed without saving, it tries them again at its next open: raise "
                 f"{TIME_LIMIT_MARK} before; a save keeps the file as it was first",
                 doc.Name,
@@ -1320,7 +1328,7 @@ def _finishOne(doc, state):
             _carriedThrough(state["path"])
             _report(doc.Name, verdict="same", notCompared=notCompared)
             _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same", doc.Name)
-        if state.get("cacheable", True):
+        if state.get("cacheable", True) and not unchecked:
             _storeCache(state["key"], "same", complete=not notCompared)
         else:
             # Not "same" for every object: the ones neither this check nor the last (a check of
@@ -1328,9 +1336,9 @@ def _finishOne(doc, state):
             partial = state.get("partial")
             uncovered = {n for n in notCompared if partial is None or n in partial}
             # What the time limit stopped is checked at the next open even outside "partial"
-            uncovered |= limitedClosure
+            uncovered |= unchecked
             if uncovered:
-                _storeCache(state["key"], SAME_IN_PART, partial=uncovered)
+                _storeCache(state["key"], SAME_IN_PART, partial=uncovered, limited=unchecked)
             else:
                 _storeCache(state["key"], "same")
         _resetModified(doc)
@@ -1503,20 +1511,45 @@ def notCarriedThrough(path):
     return bool(path) and _canonical(path) in _pending
 
 
+def noteRecovered(path):
+    """A crash's recovery opened a document in the place of the file `path` (DocumentRecovery). The
+    file is pending, like one whose check was stopped, when an older release saved it and the cache
+    holds no verdict for it: the list of pending files died with the crashed session."""
+    if not path or not _enabled() or not os.path.isfile(path) or isLegacyCopy(path):
+        return
+    try:
+        with zipfile.ZipFile(path) as archive, archive.open("Document.xml") as fh:
+            found = re.search(rb'<Document\b[^>]*\bForkRelease="(\d+)"', fh.read(1 << 16))
+        release = int(found.group(1)) if found else 0
+        if release < BETA_RELEASE or release >= App.getForkRelease() or _underHome(path):
+            return
+        key = fileKey(path)
+        cached = _cacheEntry(key) or {}
+        if cached.get("verdict") == "same" or (
+            cached.get("verdict") == SAME_IN_PART and not cached.get("limited")
+        ):
+            return
+        if cached.get("verdict") == "differ" and os.path.isfile(cached.get("copy") or ""):
+            return
+        _pending[_canonical(path)] = {"path": path, "release": release, "key": key, "files": []}
+    except Exception as e:
+        _warn(f"'{path}': not read ({type(e).__name__}: {e})")
+
+
 def keepBeforeSave(path):
     """Document::saveToFile() calls this before it writes to `path`, for any document: a file whose
     check was not carried through is first kept as a legacy copy (ops#1517). Returns "" when the save
     may go on, else why it is refused: no copy could be made. Refused once: the document is then
-    flagged NoLegacyCopy, so that the GUI asks at the next save and a script's goes on."""
+    flagged NoLegacyCopy, so that the GUI asks at the next save and a script's goes on; the copy is
+    tried again at each."""
     if not _pending:
         return ""
     place = _canonical(path)
     pending = _pending.get(place)
     if pending is None:
         return ""
-    if pending.get("refused") or not os.path.isfile(path):
-        del _pending[place]
-        return ""
+    if not os.path.isfile(path):
+        return ""  # nothing to keep now; still pending, a drive can come back
     try:
         key = pending["key"]
         if key is None or not _unchanged(path, key):
@@ -1530,11 +1563,15 @@ def keepBeforeSave(path):
     except Exception as e:
         copy, where = None, f"{type(e).__name__}: {e}"
     if copy:
-        del _pending[place]
         _warn(
             f"the check of '{os.path.basename(path)}' (saved by {releaseName(pending['release'])}) "
             f"was not carried through: the file as it was is kept as {copy}"
         )
+        return ""
+    if pending.get("refused"):
+        _warn(f"'{os.path.basename(path)}' is replaced, and no copy of it as it was could be made ({where})")
+        if pending["key"] is None:
+            del _pending[place]  # never read: the file saved now could not be told from it
         return ""
     pending["refused"] = True
     why = f"no copy of the file as it was could be made ({where})"
@@ -1542,6 +1579,14 @@ def keepBeforeSave(path):
         if doc.FileName and _canonical(doc.FileName) == place:
             _flag(doc, "NoLegacyCopy", why)
     return f"its check against {buildName()} was not carried through, and {why}. Save again to replace it"
+
+
+def _copied(copies, path, state):
+    """_legacyCopy()'s result: every file of the set is kept now, so no later save copies it"""
+    for source in copies:
+        _carriedThrough(source)
+    state["copy"] = copies[path]
+    return copies[path], ""
 
 
 def _legacyCopy(doc, state, others=None):
@@ -1566,9 +1611,7 @@ def _legacyCopy(doc, state, others=None):
     reasons = []
     beside = os.path.join(folder, f"legacy-before-{_folderTag()}")
     try:
-        copies = _copySet(beside, files)
-        state["copy"] = copies[path]
-        return copies[path], ""
+        return _copied(_copySet(beside, files), path, state)
     except OSError as e:
         reasons.append(f"beside the file: {e}")
     fallback = os.path.join(
@@ -1579,9 +1622,7 @@ def _legacyCopy(doc, state, others=None):
         f"legacy-before-{_folderTag()}",
     )
     try:
-        copies = _copySet(fallback, files)
-        state["copy"] = copies[path]
-        return copies[path], ""
+        return _copied(_copySet(fallback, files), path, state)
     except OSError as e:
         reasons.append(f"in the FreeCAD folder: {e}")
     return None, "; ".join(reasons)

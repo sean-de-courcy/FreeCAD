@@ -159,6 +159,8 @@ public:
      * or none, and whether the user then answered "No".
      */
     static unsigned long stopCount();
+    /// Counts a stop: a display's confirmed abort, a recompute that an exception ended
+    static void noteStop();
 
     /// Check if the  operation is aborted by user
     virtual void checkAbort()
@@ -213,8 +215,6 @@ protected:
      * cancel. If you decide to continue this method must be called.
      */
     void rejectCancel();
-    /// Counts a stop (stopCount()): the displays' abort()
-    static void noteStop();
 
 protected:
     /** construction */
