@@ -59,7 +59,7 @@ class PieceBorderMovedIn(Scenario):
             tool = m.pocket(body, m.sketch(doc, "Cut", lines, body, z=10), 3, "Tool")
         tool.Refine = False
         doc.recompute()
-        use = m.sketch(doc, "Use", [], body)
+        use = m.sketch(doc, "Use", [], body, z=10)
         use.addExternal(tool.Name, self.names(tool, self.piece())[0])
         self.ref("piece", use, "ExternalGeometry", self.reference, ExternalCoincides())
 
