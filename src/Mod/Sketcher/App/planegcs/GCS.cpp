@@ -1769,6 +1769,293 @@ std::map<int, double> System::calculateConstraintErrorsByTag() const
     return errors;
 }
 
+std::optional<std::vector<int>> System::anglesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held)
+{
+    constexpr double met = 1e-5;         // the solver's bar for a constraint that holds
+    constexpr double shortest = 1e-3;    // a line shorter than this has no direction to keep
+    constexpr double converged = 1e-8;   // of the steps below
+    constexpr double rankBar = 1e-9;     // relative, of the Jacobian
+    constexpr int stages = 8;
+    constexpr int stepsPerStage = 8;
+
+    // A line's angle that holds: measured as the distance of the line's end from the ray of its
+    // angle, over the length it has now. Linear in the ends, no direction, no jump at zero length.
+    struct Direction
+    {
+        Constraint* constr;
+        double ca, sa, length;
+        double along() const
+        {
+            const VEC_pD p = constr->params();
+            return (*p[2] - *p[0]) * ca + (*p[3] - *p[1]) * sa;
+        }
+        double across() const
+        {
+            const VEC_pD p = constr->params();
+            return (-(*p[2] - *p[0]) * sa + (*p[3] - *p[1]) * ca) / length;
+        }
+        double grad(const double* param) const
+        {
+            const VEC_pD p = constr->params();
+            double deriv = 0.0;
+            deriv += param == p[0] ? sa : 0.0;
+            deriv += param == p[1] ? -ca : 0.0;
+            deriv += param == p[2] ? -sa : 0.0;
+            deriv += param == p[3] ? ca : 0.0;
+            return deriv / length;
+        }
+    };
+    // The distance of a point from such a line (P2LDistance, also a tangent circle; PointOnLine): the
+    // solver's own is signed by the way the line runs, so it would jump to the other side with it.
+    // Measured across the angle's direction instead, linear too.
+    struct Offset
+    {
+        Constraint* constr;
+        double ca, sa, side;
+        double value() const
+        {
+            const VEC_pD p = constr->params();
+            return ca * (*p[1] - *p[3]) - sa * (*p[0] - *p[2]);
+        }
+        double error() const
+        {
+            const VEC_pD p = constr->params();
+            return value() - (p.size() > 6 ? side * std::abs(*p[6]) : 0.0);
+        }
+        double grad(const double* param) const
+        {
+            const VEC_pD p = constr->params();
+            double deriv = 0.0;
+            deriv += param == p[0] ? -sa : 0.0;
+            deriv += param == p[1] ? ca : 0.0;
+            deriv += param == p[2] ? sa : 0.0;
+            deriv += param == p[3] ? -ca : 0.0;
+            deriv += p.size() > 6 && param == p[6] ? (*p[6] < 0.0 ? side : -side) : 0.0;
+            return deriv;
+        }
+    };
+    std::map<Constraint*, Direction> directions;
+    std::map<Constraint*, Offset> offsets;
+    std::vector<Constraint*> active;
+    std::map<double*, std::vector<Constraint*>> users;
+    const auto isFree = [&](double* param) {
+        return pIndex.count(param) && !held.count(param);
+    };
+    for (Constraint* constr : clist) {
+        if (!constr->isDriving() || constr->getTag() < 0 || redundant.count(constr)) {
+            continue;
+        }
+        active.push_back(constr);
+        for (double* param : constr->params()) {
+            if (isFree(param)) {
+                users[param].push_back(constr);
+            }
+        }
+        if (constr->getTypeId() != P2PAngle || !(std::abs(constr->error()) < met)) {
+            continue;
+        }
+        const VEC_pD p = constr->params();
+        const double dx = *p[2] - *p[0];
+        const double dy = *p[3] - *p[1];
+        const double length = std::hypot(dx, dy);
+        if (length >= shortest) {
+            // the direction asked for: the drawn one turned back by the error
+            const double angle = std::atan2(dy, dx) - constr->error();
+            directions.emplace(constr, Direction {constr, std::cos(angle), std::sin(angle), length});
+        }
+    }
+    if (directions.empty()) {
+        return std::vector<int> {};
+    }
+
+    for (Constraint* constr : active) {
+        if (constr->getTypeId() != P2LDistance && constr->getTypeId() != PointOnLine) {
+            continue;
+        }
+        const VEC_pD p = constr->params();
+        for (const auto& [angle, direction] : directions) {
+            const VEC_pD line = angle->params();
+            if (std::equal(line.begin(), line.begin() + 4, p.begin() + 2)) {
+                Offset offset {constr, direction.ca, direction.sa, 1.0};
+                // the side the constraint asks for
+                offset.side = offset.value() - constr->error() < 0.0 ? -1.0 : 1.0;
+                offsets.emplace(constr, offset);
+                break;
+            }
+        }
+    }
+
+    // the part of the sketch connected to those lines
+    std::set<Constraint*> reached;
+    std::map<double*, int> column;
+    std::vector<double*> unknowns;
+    std::vector<Constraint*> open;
+    for (Constraint* constr : active) {  // in the order of clist: the same on every run
+        if (directions.count(constr)) {
+            reached.insert(constr);
+            open.push_back(constr);
+        }
+    }
+    while (!open.empty()) {
+        Constraint* constr = open.back();
+        open.pop_back();
+        for (double* param : constr->params()) {
+            if (!isFree(param) || !column.emplace(param, int(unknowns.size())).second) {
+                continue;
+            }
+            unknowns.push_back(param);
+            if (int(unknowns.size()) > maxUnknowns) {
+                return std::nullopt;
+            }
+            for (Constraint* user : users[param]) {
+                if (reached.insert(user).second) {
+                    open.push_back(user);
+                }
+            }
+        }
+    }
+    std::vector<Constraint*> rows;  // in the order of clist: the same on every run
+    std::ranges::copy_if(active, std::back_inserter(rows), [&](Constraint* constr) {
+        return reached.count(constr) != 0;
+    });
+
+    if (!held.empty()
+        && std::ranges::any_of(active, [&](Constraint* constr) {
+               return !reached.count(constr) && !(std::abs(constr->error()) < met);
+           })) {
+        return std::nullopt;  // missed elsewhere: with these held, perhaps for good
+    }
+
+    const int n = int(unknowns.size());
+    const int m = int(rows.size());
+    if (n == 0) {
+        return std::nullopt;
+    }
+    Eigen::VectorXd drawn(n);
+    for (int i = 0; i < n; ++i) {
+        drawn[i] = *unknowns[i];
+    }
+    struct Restore
+    {
+        const std::vector<double*>& params;
+        const Eigen::VectorXd& values;
+        ~Restore()
+        {
+            for (std::size_t i = 0; i < params.size(); ++i) {
+                *params[i] = values[Eigen::Index(i)];
+            }
+        }
+    } restore {unknowns, drawn};
+
+    auto errorOf = [&](Constraint* constr) {
+        if (const auto it = directions.find(constr); it != directions.end()) {
+            return it->second.across();
+        }
+        if (const auto it = offsets.find(constr); it != offsets.end()) {
+            return it->second.error();
+        }
+        return constr->error();
+    };
+    auto gradOf = [&](Constraint* constr, double* param) {
+        if (const auto it = directions.find(constr); it != directions.end()) {
+            return it->second.grad(param);
+        }
+        if (const auto it = offsets.find(constr); it != offsets.end()) {
+            return it->second.grad(param);
+        }
+        return constr->grad(param);
+    };
+    auto residual = [&]() {
+        Eigen::VectorXd f(m);
+        for (int i = 0; i < m; ++i) {
+            f[i] = errorOf(rows[i]);
+        }
+        return f;
+    };
+    auto step = [&](const Eigen::VectorXd& missed) {
+        Eigen::MatrixXd jacobian = Eigen::MatrixXd::Zero(m, n);
+        for (int i = 0; i < m; ++i) {
+            for (double* param : rows[i]->params()) {
+                const auto col = column.find(param);
+                if (col != column.end()) {
+                    jacobian(i, col->second) = gradOf(rows[i], param);
+                }
+            }
+        }
+        if (!jacobian.allFinite()) {
+            return false;
+        }
+        Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> leastNorm;
+        leastNorm.setThreshold(rankBar);
+        leastNorm.compute(jacobian);
+        const Eigen::VectorXd move = leastNorm.solve(-missed);
+        if (!move.allFinite()) {
+            return false;
+        }
+        for (int i = 0; i < n; ++i) {
+            *unknowns[i] += move[i];
+        }
+        return true;
+    };
+    auto turned = [&]() {
+        std::vector<int> tags;
+        for (const auto& constr : rows) {
+            const auto direction = directions.find(constr);
+            if (direction != directions.end() && direction->second.along() < 0.0) {
+                tags.push_back(constr->getTag());
+            }
+        }
+        return tags;
+    };
+
+    // whole steps to the constraints with the share `left` of what was missed still missing
+    const Eigen::VectorXd start = residual();
+    auto converge = [&](double left) {
+        for (int i = 0; i <= stepsPerStage; ++i) {
+            const Eigen::VectorXd missed = residual() - left * start;
+            if (!missed.allFinite()) {
+                return false;
+            }
+            if (missed.lpNorm<Eigen::Infinity>() < converged) {
+                return true;
+            }
+            if (i == stepsPerStage || !step(missed)) {
+                return false;
+            }
+        }
+        return false;
+    };
+
+    // 1. one whole step: enough where the constraints are straight-line ones, and cheap
+    if (!start.allFinite()) {
+        return std::nullopt;
+    }
+    if (start.lpNorm<Eigen::Infinity>() < met) {
+        return std::vector<int> {};
+    }
+    if (!step(start)) {
+        return std::nullopt;
+    }
+    if (turned().empty()) {
+        // with parameters held it matters whether there is a solution at all
+        if (!held.empty() && !converge(0.0)) {
+            return std::nullopt;
+        }
+        return std::vector<int> {};
+    }
+    // 2. the same followed in stages, each converged, so that a curve is not overshot. The stages are
+    // off the even fractions: at one of those a line drawn with round numbers can have no length
+    for (int i = 0; i < n; ++i) {
+        *unknowns[i] = drawn[i];
+    }
+    for (int stage = 1; stage <= stages; ++stage) {
+        if (!converge(stage == stages ? 0.0 : 1.0 - (stage - 0.381966) / stages)) {
+            return std::nullopt;
+        }
+    }
+    return turned();
+}
+
 void System::rescaleConstraint(int id, double coeff)
 {
     if (id >= static_cast<int>(clist.size()) || id < 0) {

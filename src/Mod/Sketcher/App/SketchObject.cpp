@@ -1977,6 +1977,7 @@ void SketchObject::onDocumentRestored()
         // FreeCAD-CH (ops#1455 option B): the links whose saved lineage still holds
         armExternalLineage();
         Part::Part2DObject::onDocumentRestored();
+        noteSavedDatums();
         // Built in other frames: saved before ops#331 (the source in another container read as
         // if in this one), or a source moved without a recompute. Queued, so the GUI asks for a
         // recompute (a touch would be purged when the restore ends)

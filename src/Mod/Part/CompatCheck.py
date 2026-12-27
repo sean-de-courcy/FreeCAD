@@ -516,6 +516,15 @@ RESULT_CHANGES = [
         "with a warning, when the cut is moved away and the edge is in one piece again, where it "
         "broke; the piece comes back with the cut (fork PR 820)",
     },
+    {
+        "release": 20,
+        "issue": "ops#1523",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("EdgeThroughZero",),
+        "text": "an edited dimension that would turn round an edge with an Angle keeps that edge's "
+        "length and moves what is free, where the edge collapsed to almost nothing or the edit was "
+        "refused (ops#1523)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

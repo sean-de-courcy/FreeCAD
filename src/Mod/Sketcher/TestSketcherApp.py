@@ -76,6 +76,7 @@ from SketcherTests.TestSketchFalseConflict import TestSketchFalseConflict  # Fre
 from SketcherTests.TestSketchRepeats import TestSketchRepeats  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTwinCorner import TestSketchTwinCorner  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTrimDimensions import TestSketchTrimDimensions  # FreeCAD-CH, ops#1455 4a
+from SketcherTests.TestSketchEdgeThroughZero import TestSketchEdgeThroughZero  # FreeCAD-CH, ops#1523
 from SketcherTests.TestSketchTrimOrphan import TestSketchTrimOrphan  # FreeCAD-CH, ops#1455 rule G
 from SketcherTests.TestSketchFilletCornerPoint import (  # FreeCAD-CH, ops#1455 rule G part 4
     TestSketchFilletCornerPoint,

@@ -1421,6 +1421,17 @@ protected:
     /// FreeCAD-CH (ops#1455): puts the entity a just added constraint moves where Onshape puts it;
     /// true when that solved the sketch, false with the solver as it was
     bool placeNewcomer(const std::vector<Constraint*>& constraints, int newcomer);
+    /// the ladder's rungs in order, each saying what may move; false if it does not apply
+    bool ladderRungs(const std::vector<Constraint*>& constraints,
+                     std::vector<std::function<bool(int geoId, PointPos pos, int index)>>& rungs,
+                     std::map<int, double>& allowedErrors) const;
+    /// FreeCAD-CH (ops#1523): notes the dimensions as they are in the restored file
+    void noteSavedDatums();
+    /// FreeCAD-CH (ops#1523): when a changed dimension would take a line with an Angle through zero
+    /// length, solves with that line's drawn length kept, then under the sketch's own constraints
+    /// alone. True: the solver holds that solution. False: no such line, or refused, with the
+    /// solver set up as before
+    bool solveKeepingTurnedLines();
     /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was
     /// closed as drawn and whose mirrored twin is tied, solve again with that corner tied in the
     /// solver only. True: the solver holds the closed solution of the sketch's own constraints.
@@ -1640,6 +1651,8 @@ private:
     int newcomerAdds {0};      // the constraints added since the outer one opened
     int pendingNewcomer {-1};  // the constraint the next solve() takes as the user's, or -1
     bool firstDatum {false};   // FirstDatumScope: the next setDatum() is the user's first value
+    // FreeCAD-CH (ops#1523): the same as the file was saved, until the first solve
+    std::vector<std::pair<std::array<int, 7>, double>> savedDatums;
 
     std::vector<int> lastConflicting;
     std::vector<int> lastRedundant;

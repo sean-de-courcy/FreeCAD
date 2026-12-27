@@ -25,6 +25,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <map>
 #include <tuple>
 
@@ -104,6 +105,11 @@ public:
     );
     /// FreeCAD-CH (ops#656): every constraint's error at the current parameters, by tag, one pass
     std::map<int, double> calculateConstraintErrors() const;
+    /// FreeCAD-CH (ops#1523): the Angles of a line (1-based tags) that hold as set up and whose line
+    /// would run the other way if the sketch met its constraints by least motion, moving only what
+    /// @p isFree says (all, if empty); no value if it cannot, or is not known. Not after solve()
+    std::optional<std::vector<int>> anglesTurnedByLeastMotion(
+        const std::function<bool(int geoId, PointPos pos, int index)>& isFree = {});
     /// resets the solver
     int resetSolver();
     /// get standard (aka fine) solver precision
