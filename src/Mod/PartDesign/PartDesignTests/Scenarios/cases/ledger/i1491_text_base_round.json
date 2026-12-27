@@ -1,6 +1,6 @@
 {
 "entries": {
-"RefusalOnTextBase1491|lip_round|V2s": {"axes": ["E9"], "classes": ["none"], "expect": "CORRECT", "expected": "broken", "found_by": "port", "issue": "ops#1491", "tier": "F"},
+"RefusalOnTextBase1491|lip_round|V2s": {"axes": ["E9"], "classes": ["none"], "expect": "CORRECT", "expected": "correct", "found_by": "port", "issue": "ops#1491", "tier": "F"},
 "RoundOnTextBase1491|lip_round|V2s": {"axes": ["E9"], "classes": ["none"], "expect": "CORRECT", "expected": "wrong", "found_by": "port", "issue": "ops#1491", "tier": "F"}
 }
 }
