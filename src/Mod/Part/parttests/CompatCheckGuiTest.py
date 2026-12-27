@@ -8,10 +8,12 @@ cylinder made higher between the snapshot and the recompute)."""
 
 import contextlib
 import os
+import re
 import shutil
 import tempfile
 import time
 import unittest
+import zipfile
 from unittest import mock
 
 import FreeCAD as App
@@ -438,6 +440,75 @@ class CompatCheckGuiTest(unittest.TestCase):
         again, seen = self._loaded(path)
         self.assertEqual(seen, [])
         self.assertEqual(CompatCheck.reports[again.Name]["verdict"], "differ, warned before")
+
+    def testAChangedSolidFirstDrawnAtTheOpenIsReported(self):
+        """A solid drawn for the first time while its file opens is compared: the mesh written into
+        its faces is not a change of the saved shape (ops#1527). The file is as FreeCADCmd writes
+        it: its shapes never drawn, and no GuiDocument.xml. The cylinder is saved as made 15 high,
+        its Height already 20, so that its recompute gives another result, as a later build's
+        does."""
+        # Arrange
+        path = os.path.join(self.dir, "CompatCheckDrawn.FCStd")
+        doc = App.newDocument("CompatCheckDrawn")
+        body = doc.addObject("PartDesign::Body", "Body")
+        body.ViewObject.Visibility = False
+        for name, typeId in (("Box", "AdditiveBox"), ("Cylinder", "AdditiveCylinder")):
+            body.newObject("PartDesign::" + typeId, name).ViewObject.Visibility = False
+        doc.Box.Length, doc.Box.Width, doc.Box.Height = 10, 10, 10
+        doc.Cylinder.Radius, doc.Cylinder.Height = 3, 15
+        doc.recompute()
+        saved = doc.Cylinder.Shape.Volume
+        doc.Cylinder.Height = 20
+        for obj in doc.Objects:
+            obj.purgeTouched()
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        written = path + ".new"
+        with zipfile.ZipFile(path) as source, zipfile.ZipFile(written, "w") as target:
+            for entry in source.infolist():
+                if entry.filename != "GuiDocument.xml":
+                    target.writestr(entry, source.read(entry.filename))
+        os.replace(written, path)
+        hidden = re.compile(r'(name="Visibility"[^>]*>\s*<Bool value=")false"')
+        compatTests._editDocumentXml(path, lambda text: hidden.sub(r'\1true"', text))
+        compatTests._setRelease(path, App.getForkRelease() - 1)
+        before = _readBytes(path)
+        texts = []
+        held = CompatCheck._recordHeld
+        measure = CompatCheck._measure
+
+        def recordHeld(*args, **kwargs):
+            record, shapes = held(*args, **kwargs)
+            if not texts:
+                texts.append(shapes["Cylinder"].exportBrepToString())
+            return record, shapes
+
+        def measured(before, beforeShapes, *args):
+            texts.append(beforeShapes["Cylinder"].exportBrepToString())
+            return measure(before, beforeShapes, *args)
+
+        # Act
+        with mock.patch.object(CompatCheck, "_recordHeld", recordHeld):
+            with mock.patch.object(CompatCheck, "_measure", measured):
+                doc, seen = self._loaded(path, "OK")
+
+        # Assert
+        self.assertEqual(len(texts), 2)
+        self.assertNotEqual(texts[0], texts[1], "not drawn during the open: this test shows nothing")
+        self.assertGreater(doc.Cylinder.Shape.Volume, saved + 100)
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(report["verdict"], "differ", report["lines"])
+        self.assertEqual(sorted(report["objects"]), ["Body", "Cylinder"])
+        self.assertEqual([title for title, *_ in seen], ["Computes Differently: " + doc.Label])
+        legacy = compatTests.CompatCheckTest._legacyFolder(path)
+        self.assertEqual(_readBytes(os.path.join(legacy, "CompatCheckDrawn.FCStd")), before)
+        _waitWritable(path)
+        doc.save()
+        App.closeDocument(doc.Name)
+        CompatCheck.reports.clear()
+        again, seen = self._loaded(path)
+        self.assertEqual(seen, [])
+        self.assertNotIn(again.Name, CompatCheck.reports)
 
     # -- Reopen as saved and the LegacyCopy save ----------------------------------------------
 

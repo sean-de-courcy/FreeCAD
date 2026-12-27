@@ -34,7 +34,8 @@ reference solver's guess records and a sketch's degrees of freedom are left out 
 changes those by design), and so are other saved properties (a recompute changes no input). Objects touched for a reason other than the migration (saved
 touched, a link stamp, an expression run at the restore, a shape that failed to restore, an edit by
 `onDocumentRestored`), objects depending on another document's unsaved change or on a partially
-loaded older document, their dependants and frozen objects are listed as not compared.
+loaded older document, and their dependants are listed as not compared. A frozen object keeps its
+saved result, and what depends on it is compared.
 
 `FREECAD_COMPAT_CHECK=0` turns the check off (the gate's passes 1-4 set it)."""
 
@@ -633,6 +634,11 @@ beforeRecompute = None
 # cached
 OWN_REASONS = ("saved touched", "frozen")
 
+# PropertyComplexGeoData::afterRestore()'s reason (PropertyGeo.cpp: the same text) for a shape this
+# build couldn't read from the file: not the file's own state, so its object is named as not checked,
+# as one that couldn't be read (ops#1527)
+RESTORE_FAILED = "its shape failed to restore"
+
 # The cache's verdict for a file found the same but for some objects it couldn't compare, which
 # the entry's "partial" lists (ops#1449): its next open checks only those, and not even them when
 # they are all left out again (an expression run at the restore, a link stamp still there, a
@@ -646,9 +652,10 @@ _state = {}  # document name -> what the hooks found, for one openDocuments call
 
 # The files of an older release opened here whose check has not been carried through (ops#1517), by
 # canonical path: {"path", "release", "key", "files"}. Entered before anything of the check can
-# fail, taken out only by a verdict for every object the check compares, or by a legacy copy. A
-# save would replace such a file by results nobody compared, under this release's stamp, so
-# keepBeforeSave() copies it first. "files" is the open's list of older files, for the copy's set
+# fail, taken out only by a verdict for every object of the file, or by a legacy copy. A save would
+# replace such a file by results nobody compared, under this release's stamp, so keepBeforeSave()
+# copies it first. "files" is the open's list of older files, for the copy's set; "left" (_leftOut):
+# the check came to its end, but left objects out (ops#1527)
 _pending = {}
 _opened = []
 
@@ -863,8 +870,9 @@ def _measure(before, beforeShapes, beforeDigests, after, afterShapes, failed=Non
             ae["shape"] = {"digest": digest}
             continue
         measured.append(name)
-    # A saved shape held since the snapshot and changed in place since (no case known): the shape
-    # as read can't be measured any more (skeptic, ops#1449)
+    # A saved shape held since the snapshot and changed in place since: the shape as read can't be
+    # measured any more (skeptic, ops#1449). No case known: drawing it changes only what the digest
+    # leaves out (ops#1527)
     again = _digests(
         {
             n: beforeShapes[n]
@@ -966,6 +974,12 @@ def _cacheEntry(key):
     return entry
 
 
+def _leftSome(entry):
+    """Whether a cache entry's "same" left objects out: its "left", or, in an entry from before that
+    field, that it does not vouch for every object (ops#1527)."""
+    return bool(entry.get("left", entry.get("complete") is False))
+
+
 def _build():
     """This build's revision, which tells builds of one release apart ("" when it has none), as
     Document::restore compares a file's ProgramVersion (ops#1491)."""
@@ -974,7 +988,8 @@ def _build():
 
 
 def _storeCache(
-    key, verdict, copy=None, partial=None, objects=None, complete=None, limited=(), build=None
+    key, verdict, copy=None, partial=None, objects=None, complete=None, limited=(), build=None,
+    left=None,
 ):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
@@ -991,6 +1006,8 @@ def _storeCache(
         entry["partial"] = sorted(partial)
     if limited:
         entry["limited"] = sorted(limited)
+    if left is not None:
+        entry["left"] = left  # "same", but for objects the file itself leaves out (OWN_REASONS)
     if objects is not None:
         entry["objects"] = sorted(objects)
     if complete is not None:
@@ -1074,7 +1091,10 @@ def snapshot(doc):
             state["cached"] = cached.get("verdict")
             state["copy"] = cached.get("copy")
             if state["cached"] == "same":
-                _carriedThrough(path)
+                if _leftSome(cached):
+                    _leftOut(path)
+                else:
+                    _carriedThrough(path)
                 if cached.get("complete") is True and _build() and cached.get("build") == _build():
                     # Every result the file holds is what this build computes (ops#1491); an
                     # entry from before the fields, one with objects left out, or one of another
@@ -1193,6 +1213,7 @@ def restored(checked, migrated):
                 # leaves it out now (ops#1517, ops#1520)
                 left = set(notCompared) | state["barClosure"]
                 unread = {n: why for n, why in unread.items() if n not in left}
+                unread.update({n: w for n, w in notCompared.items() if w == RESTORE_FAILED})
                 if unread:
                     _warnUnread(doc, unread)
                     _warn(  # the GUI's notification shows this line alone
@@ -1201,7 +1222,7 @@ def restored(checked, migrated):
                         doc.Name,
                     )
                 if not state.get("limitedBefore") and not unread:
-                    _carriedThrough(doc.FileName)
+                    _leftOut(doc.FileName)
                 continue
             if beforeRecompute is not None:
                 beforeRecompute(doc)
@@ -1458,13 +1479,21 @@ def _finishOne(doc, state):
         limitedClosure |= _withDependants(doc, [objName], notCompared, f"{why}: {LIMIT_REASON}")
     if limitedClosure:
         state["cacheable"] = False
-    for objName in changedInPlace:
-        notCompared.setdefault(objName, "its saved shape changed in place during the open")
-        state["cacheable"] = False
-    held = stillTouched(doc, notCompared, state.get("invalidBefore", ()))
+    # Nothing is known of the saved result of these: what was read is gone, or the shape could not be
+    # read from the file. Named as not checked, and the file is kept at the first save, as for an
+    # object that couldn't be read (ops#1527)
+    lost = {
+        n: "its saved shape changed while the file was opened"
+        for n in changedInPlace
+        if n not in notCompared
+    }
+    for objName in [n for n, why in notCompared.items() if why == RESTORE_FAILED]:
+        lost[objName] = notCompared.pop(objName)
+    held = stillTouched(doc, set(notCompared) | set(lost), state.get("invalidBefore", ()))
     if held:
         notCompared.update(held)
         state["cacheable"] = False
+    unread.update(lost)
     # An object that couldn't be read costs its own comparison, not the document's; what depends on
     # it has results of its own, which are compared (ops#1520)
     unread = {n: why for n, why in unread.items() if n not in notCompared}
@@ -1516,16 +1545,27 @@ def _finishOne(doc, state):
                 doc.Name,
             )
         else:
-            _carriedThrough(state["path"])
+            but = ""
+            if notCompared:
+                # A changed result may be among them, which nobody was told of (ops#1527)
+                _leftOut(state["path"])
+                but = ", but for the objects not compared; a save keeps the file as it was first"
+            else:
+                _carriedThrough(state["path"])
             _report(doc.Name, verdict="same", notCompared=notCompared)
-            _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same", doc.Name)
+            _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same{but}", doc.Name)
         # The build that compared every object but the ones left out: none, when another build of
         # this release compared the rest at an earlier open (ops#1520)
         build = _build()
         if state.get("partial") is not None and state.get("partialBuild") != build:
             build = None
         if state.get("cacheable", True) and not unchecked:
-            _storeCache(state["key"], "same", complete=bool(build) and not notCompared)
+            _storeCache(
+                state["key"],
+                "same",
+                complete=bool(build) and not notCompared,
+                left=bool(notCompared),
+            )
         else:
             # Not "same" for every object: the ones neither this check nor the last (a check of
             # the objects in "partial") compared are checked at the next open (ops#1449)
@@ -1703,9 +1743,18 @@ def _carriedThrough(path):
     _pending.pop(_canonical(path), None)
 
 
+def _leftOut(path):
+    """The check of the file `path` came to its end, but some objects were not compared: a save
+    still keeps the file as it was first (ops#1527)"""
+    pending = _pending.get(_canonical(path))
+    if pending is not None:
+        pending["left"] = True
+
+
 def notCarriedThrough(path):
     """Whether the file `path` was opened here and its check did not come to its end (ops#1517)"""
-    return bool(path) and _canonical(path) in _pending
+    pending = _pending.get(_canonical(path)) if path else None
+    return pending is not None and not pending.get("left")
 
 
 def noteRecovered(path):
@@ -1722,20 +1771,21 @@ def noteRecovered(path):
             return
         key = fileKey(path)
         cached = _cacheEntry(key) or {}
-        if cached.get("verdict") == "same" or (
-            cached.get("verdict") == SAME_IN_PART and not cached.get("limited")
-        ):
+        if cached.get("verdict") == "same" and not _leftSome(cached):
             return
         if cached.get("verdict") == "differ" and os.path.isfile(cached.get("copy") or ""):
             return
         _pending[_canonical(path)] = {"path": path, "release": release, "key": key, "files": []}
+        if cached.get("verdict") in ("same", SAME_IN_PART) and not cached.get("limited"):
+            _leftOut(path)
     except Exception as e:
         _warn(f"'{path}': not read ({type(e).__name__}: {e})")
 
 
 def keepBeforeSave(path):
     """Document::saveToFile() calls this before it writes to `path`, for any document: a file whose
-    check was not carried through is first kept as a legacy copy (ops#1517). Returns "" when the save
+    check was not carried through, or left objects out (ops#1527), is first kept as a legacy copy
+    (ops#1517). Returns "" when the save
     may go on, else why it is refused: no copy could be made. Refused once: the document is then
     flagged NoLegacyCopy, so that the GUI asks at the next save and a script's goes on; the copy is
     tried again at each."""
@@ -1759,10 +1809,11 @@ def keepBeforeSave(path):
         copy, where = _legacyCopy(None, pending, pending["files"])
     except Exception as e:
         copy, where = None, f"{type(e).__name__}: {e}"
+    what = "did not compare every object" if pending.get("left") else "was not carried through"
     if copy:
         _warn(
             f"the check of '{os.path.basename(path)}' (saved by {releaseName(pending['release'])}) "
-            f"was not carried through: the file as it was is kept as {copy}"
+            f"{what}: the file as it was is kept as {copy}"
         )
         return ""
     if pending.get("refused"):
@@ -1775,7 +1826,7 @@ def keepBeforeSave(path):
     for doc in App.listDocuments().values():
         if doc.FileName and _canonical(doc.FileName) == place:
             _flag(doc, "NoLegacyCopy", why)
-    return f"its check against {buildName()} was not carried through, and {why}. Save again to replace it"
+    return f"its check against {buildName()} {what}, and {why}. Save again to replace it"
 
 
 def _copied(copies, path, state):

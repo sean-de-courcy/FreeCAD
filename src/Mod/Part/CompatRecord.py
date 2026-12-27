@@ -578,17 +578,23 @@ def boxExactOf(shape, entry):
     return entry
 
 
-# A digest of a shape's BRep text, with a zero's sign left out ("-0" reads as "0"): two shapes
-# with one digest have the same topology, in the same order, and the same geometry to the 17
-# significant digits the text holds, which give back each double exactly. The difference check at an open measures only the shapes whose digest a
-# recompute changed (ops#1449): a recompute of unchanged code writes the saved text again, but
-# for the sign of some zero components of a direction.
+# A digest of a shape's BRep text, with a zero's sign left out ("-0" reads as "0") and without the
+# state flags of its sub-shapes (`_STATE_FLAGS`): two shapes with one digest have the same topology,
+# in the same order, and the same geometry to the 17 significant digits the text holds, which give
+# back each double exactly. The difference check at an open measures only the shapes whose digest a
+# recompute changed (ops#1449): a recompute of unchanged code writes the saved text again, but for
+# the sign of some zero components of a direction.
 _SIGNED_ZERO = re.compile(r"(?<![0-9.eE+-])-0(?![0-9.eE])")
+# The line of a sub-shape's flags: Free, Modified, Checked, then Orientable, Closed, Infinite and
+# Convex. The first three are OCCT's own bookkeeping and change in a shape in use: drawing it writes
+# its mesh into the faces it shares, which clears Checked, so that every shape drawn between the
+# check's two digests seemed changed and its difference was not reported (ops#1527)
+_STATE_FLAGS = re.compile(r"^[01]{3}(?=[01]{4}$)", re.MULTILINE)
 
 
 def shapeDigest(shape):
-    """The digest of `shape` (`_SIGNED_ZERO`), or None for a null shape or one that can't be
-    written."""
+    """The digest of `shape` (`_SIGNED_ZERO`, `_STATE_FLAGS`), or None for a null shape or one that
+    can't be written."""
     import hashlib
 
     if shape is None or shape.isNull():
@@ -597,7 +603,8 @@ def shapeDigest(shape):
         text = shape.exportBrepToString()
     except Exception:
         return None
-    return hashlib.sha1(_SIGNED_ZERO.sub("0", text).encode()).hexdigest()
+    text = _STATE_FLAGS.sub("000", _SIGNED_ZERO.sub("0", text))
+    return hashlib.sha1(text.encode()).hexdigest()
 
 
 def shapeDigests(shapes):
