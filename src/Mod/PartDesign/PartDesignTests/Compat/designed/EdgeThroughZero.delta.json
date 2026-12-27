@@ -1,0 +1,50 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchEdgeThroughZero.testKeepsItsLength",
+   "integration": "wrong",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testInSteps",
+   "integration": "broken",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testMeetsHalfway",
+   "integration": "broken",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testReferenceLength",
+   "integration": "wrong",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testTwoLinesAtOnce",
+   "integration": "wrong",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testSheetAfterReopening",
+   "integration": "wrong",
+   "here": "right"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1523",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1523",
+  "objectTypes": [
+   "Sketcher::SketchObject (a line with a driving Angle and a free length, when a changed dimension moves its ends past each other)"
+  ],
+  "release": "the first release after the fix/i1523-edge-through-zero PR merges",
+  "text": "The line keeps its drawn length and the free part of the sketch moves. Before, it ended at almost no length or at some other length, or the edit was refused, by rounding. Nothing changes when a file is opened or recomputed without an edit."
+ },
+ "releaseNote": "Changing a dimension no longer collapses an angled edge to almost nothing: when the edit would turn the edge round, the edge keeps its length and what is free moves instead.",
+ "why": "notes/sketcher-collapsed-free-edge-1523.md in the ops repo. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases. Onshape's own answer is not measured yet (oracle row in the note); a later move toward it is allowed."
+}

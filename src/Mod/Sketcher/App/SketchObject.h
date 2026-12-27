@@ -1352,6 +1352,17 @@ protected:
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
     /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run
     int solveLadder(const std::vector<Constraint*>& constraints);
+    /// the ladder's rungs in order, each saying what may move; false if it does not apply
+    bool ladderRungs(const std::vector<Constraint*>& constraints,
+                     std::vector<std::function<bool(int geoId, PointPos pos, int index)>>& rungs,
+                     std::map<int, double>& allowedErrors) const;
+    /// FreeCAD-CH (ops#1523): notes the dimensions as they are in the restored file
+    void noteSavedDatums();
+    /// FreeCAD-CH (ops#1523): when a changed dimension would take a line with an Angle through zero
+    /// length, solves with that line's drawn length kept, then under the sketch's own constraints
+    /// alone. True: the solver holds that solution. False: no such line, or refused, with the
+    /// solver set up as before
+    bool solveKeepingTurnedLines();
     /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was
     /// closed as drawn and whose mirrored twin is tied, solve again with that corner tied in the
     /// solver only. True: the solver holds the closed solution of the sketch's own constraints.
@@ -1565,6 +1576,8 @@ private:
     /// three elements; another constraint at that index has no entry): where a continuation
     /// starts when a changed datum doesn't solve at once
     std::vector<std::pair<std::array<int, 7>, double>> lastSolvedDatums;
+    // FreeCAD-CH (ops#1523): the same as the file was saved, until the first solve
+    std::vector<std::pair<std::array<int, 7>, double>> savedDatums;
 
     std::vector<int> lastConflicting;
     std::vector<int> lastRedundant;

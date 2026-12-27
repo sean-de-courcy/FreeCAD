@@ -25,6 +25,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 
 #include <Eigen/QR>
 
@@ -640,6 +641,17 @@ public:
     /// FreeCAD-CH (ops#656): every tag's error in one pass over the constraints (the root mean
     /// square where a tag has several, as calculateConstraintErrorByTag gives it)
     std::map<int, double> calculateConstraintErrorsByTag() const;
+
+    /** FreeCAD-CH (ops#1523): the tags of the angles of a line (P2PAngle) that hold at the current
+     * parameters and whose line runs the other way once the constraints now missed are met by least
+     * motion: whole Gauss-Newton steps of least norm, with no trust region, that take such an angle
+     * without its direction. The solver's own steps cannot pass a line through zero length, where its
+     * angle jumps by half a turn, and stop anywhere short of it. The parameters are as before on
+     * return. Parameters in @p held stay as they are. No value when the constraints cannot be met so
+     * (the steps do not converge), or when the part of the sketch connected to those lines has more
+     * than @p maxUnknowns unknowns: then nothing is known.
+     */
+    std::optional<std::vector<int>> anglesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held);
 
     void rescaleConstraint(int id, double coeff);
 

@@ -5748,6 +5748,24 @@ std::map<int, double> Sketch::calculateConstraintErrors() const
     return GCSsys.calculateConstraintErrorsByTag();
 }
 
+std::optional<std::vector<int>> Sketch::anglesTurnedByLeastMotion(
+    const std::function<bool(int geoId, PointPos pos, int index)>& isFree)
+{
+    // dense: the cost grows with the cube of this
+    constexpr int maxUnknowns = 600;
+    GCS::SET_pD held;
+    if (isFree) {
+        for (double* param : Parameters) {
+            const auto element = param2geoelement.find(param);
+            if (element != param2geoelement.end()
+                && !isFree(std::get<0>(element->second), std::get<1>(element->second), std::get<2>(element->second))) {
+                held.insert(param);
+            }
+        }
+    }
+    return GCSsys.anglesTurnedByLeastMotion(maxUnknowns, held);
+}
+
 int Sketch::internalSolve(std::string& solvername, int level)
 {
     if (!isInitMove) {  // make sure we are in single subsystem mode
