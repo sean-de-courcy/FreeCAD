@@ -619,7 +619,7 @@ RESULT_CHANGES = [
         "side with no message (fork PR 846)",
     },
     {
-        "release": 20,
+        "release": 21,
         "issue": "ops#1471",
         "types": ("Sketcher::SketchObject",),
         "records": ("TangentAtHeldPoint",),
