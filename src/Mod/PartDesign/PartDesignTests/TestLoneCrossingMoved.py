@@ -7,6 +7,11 @@ at its old place, it broke ("a twin, 1 saved, 1 now", the literal stop of PR 390
 resolves to the vertex its name gives, with a warning, when the vertex's sides (the directions of
 its edges away from it) are the saved ones; with other sides it still breaks.
 
+Quiet where geometry allows one crossing: a straight edge meets a plane once, so when every face
+at the vertex is a plane and every edge a line, and the move is shorter than each of those edges,
+the reference follows its vertex without a record or a warning, as in Onshape. A longer move, a
+curved face or edge, or a reference that already holds a record stays warned.
+
 Designed geometry only. V2: a plate 20 x 20 x 10 (Pad0) and Pad1, the rectangle x 15..25, y
 Y0..25 (Y0 = 15) from z = 5 to 15: its low edge (y = Y0, z = 5) leaves the plate through the face
 x = 20 at A = (20, Y0, 5) (`out`), and the plate's top edge (x = 20, z = 10) enters Pad1 through
@@ -29,6 +34,8 @@ V = App.Vector
 C = Sketcher.Constraint
 # The kind of the record a moved lone crossing kept by its name leaves (ops#1497)
 KEPT = "moved"
+# Y0 for a move of A by 7, longer than its shortest edge (5): kept with a warning
+LONG = 8
 
 
 def rect(sk, x0, y0, x1, y1):
@@ -231,18 +238,34 @@ class TestLoneCrossingMoved(unittest.TestCase):
     # -- the tests ---------------------------------------------------------------------------
 
     def testOutCrossingSlides(self):
-        """P1: A, Y0 15 -> 16: the crossing slides along the plate's face, its name kept."""
+        """P1: A, Y0 15 -> 16: the crossing slides along the plate's face, its name kept: one
+        straight edge through one plane, so quiet."""
         self.build()
         self.external(V(20, 15, 5))
         self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.assertClean(20, 16)
+
+    def testLongMoveIsWarned(self):
+        """P1, Y0 15 -> 8: 7 away, further than the vertex's shortest edge (5): warned."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
+
+    def testPlaneMoves(self):
+        """The plate's width 20 -> 21 (S0's x1): the plane moves along the edge, quiet."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.setDatum(10, 21, sketch=self.doc.getObject("S0"))
+        self.doc.recompute()
+        self.assertClean(21, 15)
 
     def testInCrossingSlides(self):
         """P2: B (`in`), Y0 15 -> 15.35."""
         self.build()
         self.external(V(20, 15, 10), role="in")
         self.edit((9, 15.35))
-        self.assertWarned(20, 15.35)
+        self.assertClean(20, 15.35)
 
     def testPatternCrossingSlides(self):
         """P3: the second occurrence's crossing (20, 3, 5) of a LinearPattern, moved 1. The first
@@ -252,7 +275,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertTrue(sidesAgree(sidesAt(tip.Shape, V(20, 3, 5)), sidesAt(tip.Shape, V(20, 15, 5))))
         self.external(V(20, 3, 5))
         self.edit((9, 16))
-        self.assertWarned(20, 4)
+        self.assertClean(20, 4)
 
     def testPatternCountChangedKeepsItsOccurrence(self):
         """P3 variant: occurrences 2 -> 3 over the same length, the referenced crossing (20, 3, 5)
@@ -272,7 +295,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.build(refine=False)
         self.external(V(20, 15, 5))
         self.edit((9, 17))
-        self.assertWarned(20, 17)
+        self.assertClean(20, 17)
 
     def testBarThroughPlate(self):
         """P5 (ops#1455 N1, 053's vertex): a bar 10 x 10 x 30 through a plate 40 x 40 x 10; the
@@ -317,7 +340,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.setDatum(10, 23, sketch=bar)
         self.setDatum(8, 13, sketch=bar)
         doc.recompute()
-        self.assertWarned(13, 15, sketch=n)
+        self.assertClean(13, 15, sketch=n)
         self.assertEqual(n.DoF, 0)
         self.assertTrue(n.isValid())
 
@@ -336,25 +359,40 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertBroken("1 saved, 1 now", "its sides differ")
 
     def testSetBackIsExactAgain(self):
-        """P7: P1, then Y0 back to 15: no record, no warning."""
+        """P7: a warned move, then Y0 back to 15: no record, no warning. The same after a quiet
+        move."""
         self.build()
         self.external(V(20, 15, 5))
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
+        self.edit((9, 15))
+        self.assertClean(20, 15)
         self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.assertClean(20, 16)
         self.edit((9, 15))
         self.assertClean(20, 15)
 
     def testSecondRecomputeAndSecondEdit(self):
-        """P8: P1, a recompute with nothing changed, then Y0 16 -> 17: still warned."""
+        """P8: a warned move, a recompute with nothing changed, then a move of 1: still warned,
+        since a small move does not answer for the one the user was warned of."""
         self.build()
         self.external(V(20, 15, 5))
-        self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
         self.s2.touch()
         self.doc.recompute()
-        self.assertWarned(20, 16, fresh=False)
-        self.edit((9, 17))
-        self.assertWarned(20, 17, fresh=False)
+        self.assertWarned(20, LONG, fresh=False)
+        self.edit((9, LONG + 1))
+        self.assertWarned(20, LONG + 1, fresh=False)
+
+    def testManySmallMoves(self):
+        """Six moves of 1, each quiet, on the one vertex its name gives."""
+        self.build()
+        self.external(V(20, 15, 5))
+        for y in range(14, 8, -1):
+            self.edit((9, y))
+            self.assertClean(20, y)
+            self.assertEqual(self.vertexAt(V(20, y, 5))[1], self.mapped)
 
     def testUndoWithTheRecomputeInside(self):
         """P9: the edit and its recompute in one transaction: undo gives the original back clean;
@@ -362,42 +400,73 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.build()
         self.external(V(20, 15, 5))
         self.doc.openTransaction("edit")
-        self.edit((9, 16))
+        self.edit((9, LONG))
         self.doc.commitTransaction()
-        self.assertWarned(20, 16)
+        self.assertWarned(20, LONG)
         self.doc.undo()
         self.doc.recompute()
         self.assertClean(20, 15)
         self.doc.redo()
         self.doc.recompute()
-        self.assertWarned(20, 16, fresh=False)
+        self.assertWarned(20, LONG, fresh=False)
 
     def testUndoWithTheRecomputeOutside(self):
         """P9: the edit in a transaction, the recompute after it: undo then recompute is P7."""
         self.build()
         self.external(V(20, 15, 5))
         self.doc.openTransaction("edit")
-        self.setDatum(9, 16)
+        self.setDatum(9, LONG)
         self.doc.commitTransaction()
         self.doc.recompute()
-        self.assertWarned(20, 16)
+        self.assertWarned(20, LONG)
         self.doc.undo()
         self.doc.recompute()
         self.assertClean(20, 15)
 
-    def testSaveWarnedAndReopen(self):
-        """P10: P1 saved and reopened: the same point, still warned."""
+    def testUndoAQuietMove(self):
+        """P9 on a quiet move: undo and redo are both clean."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.doc.openTransaction("edit")
+        self.edit((9, 16))
+        self.doc.commitTransaction()
+        self.assertClean(20, 16)
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertClean(20, 15)
+        self.doc.redo()
+        self.doc.recompute()
+        self.assertClean(20, 16)
+
+    def testSaveQuietAndReopen(self):
+        """P10 on a quiet move: clean after the reopen, and the next small move is quiet too."""
         self.build()
         self.external(V(20, 15, 5))
         self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.assertClean(20, 16)
+        path = os.path.join(self.folder, "Quiet.FCStd")
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        self.doc = App.openDocument(path)
+        self.s1, self.s2 = self.doc.getObject("S1"), self.doc.getObject("S2")
+        self.doc.recompute()
+        self.assertClean(20, 16)
+        self.edit((9, 17))
+        self.assertClean(20, 17)
+
+    def testSaveWarnedAndReopen(self):
+        """P10: a warned move saved and reopened: the same point, still warned."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
         path = os.path.join(self.folder, "Warned.FCStd")
         self.doc.saveAs(path)
         App.closeDocument(self.doc.Name)
         self.doc = App.openDocument(path)
         self.s2 = self.doc.getObject("S2")
         self.doc.recompute()
-        self.assertWarned(20, 16, fresh=False)
+        self.assertWarned(20, LONG, fresh=False)
 
     def testDrawnTheOtherWayInPlace(self):
         """P11: S1's x datums swapped (the edge drawn the other way, in place): `out` becomes `in`
@@ -418,27 +487,42 @@ class TestLoneCrossingMoved(unittest.TestCase):
 
     def testCrossingGoneAfterAWarnedMove(self):
         """P13: P1, then Pad1's x1 25 -> 19 (Pad1 inside the plate's x: no edge through the face
-        x = 20, the name gone), then back to 25: broken while gone, warned at (20, 16) when back."""
+        x = 20, the name gone), then back to 25: broken while gone, and clean at (20, 16) when back,
+        where it was last held."""
         self.build()
         self.external(V(20, 15, 5))
         self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.assertClean(20, 16)
         self.edit((10, 19))
         self.assertTrue(self.link().startswith("?"), self.link())
         self.edit((10, 25))
-        self.assertWarned(20, 16, fresh=False)
+        self.assertClean(20, 16)
 
-    def testAcceptedWarningIsQuiet(self):
-        """P14: P1, then the warning accepted: no entry; a further move of 1 warns again."""
+    def testCrossingBackElsewhereIsWarned(self):
+        """P13, but the crossing comes back 1 away from where it was lost: a reference that was
+        broken is not healed without a word."""
         self.build()
         self.external(V(20, 15, 5))
-        self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.edit((10, 19))
+        self.assertTrue(self.link().startswith("?"), self.link())
+        self.edit((9, 16), (10, 25))
+        self.assertAt(20, 16)
+        self.assertIn("Warning", self.s2.State)
+
+    def testAcceptedWarningIsQuiet(self):
+        """P14: a warned move, then the warning accepted: no entry; a further move of 1 is quiet,
+        a long one warns again."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
         App.acceptReference(self.s2, "ExternalGeometry", 0)
         self.assertEqual(App.getReferenceReport(self.s2), [])
         self.assertNotIn("guess", self.savedLink())
-        self.edit((9, 17))
-        self.assertWarned(20, 17)
+        self.edit((9, LONG + 1))
+        self.assertClean(20, LONG + 1)
+        self.edit((9, 16))
+        self.assertWarned(20, 16)
 
     def testSameFaceLeftAgainFurtherOn(self):
         """P15, the accepted residual: a torus about Z (R 20, r 5); Pad1 x 0..4, y -20..-10 at
@@ -508,7 +592,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         """ops#1455 section 11, `twin`, the known residual: bar A deleted and bar B's lines given A's
         geometry ids. B's corner (24, 15, 10) now holds A's crossing's name, 20 mm away, with the
         same sides: the name and the sides cannot tell it from the gone one. Bound with a warning
-        (tier 4), never quiet."""
+        (tier 4), never quiet: the move is longer than the bar's own edges (10)."""
         bar, n = self.bars()
         ids = [bar.getGeometryId(i) for i in range(4)]
         bar.delGeometries([0, 1, 2, 3])
