@@ -150,6 +150,9 @@ private:
     // SketchObject::solve only for its retry after a solution misses the 1e-7 bar, never reset by clear()
     bool redundancyByEquation = false;
 
+    // FreeCAD-CH (ops#1455): how many trial solves the diagnoses made; only the unit tests read it
+    int redundancyTrials = 0;
+
     int solve_BFGS(SubSystem* subsys, bool isFine = true, bool isRedundantsolving = false);
     int solve_LM(SubSystem* subsys, bool isRedundantsolving = false);
     int solve_DL(SubSystem* subsys, bool isRedundantsolving = false);
@@ -726,6 +729,10 @@ public:
 
     // Unit testing interface - not intended for use by production code
 protected:
+    int _getRedundancyTrials() const
+    {
+        return redundancyTrials;
+    }
     size_t _getNumberOfConstraints(int tagID = -1)
     {
         if (tagID < 0) {

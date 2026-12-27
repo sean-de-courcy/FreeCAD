@@ -16,6 +16,10 @@ public:
     {
         return _getNumberOfConstraints(tagID);
     }
+    int getRedundancyTrials() const
+    {
+        return _getRedundancyTrials();
+    }
 };
 
 class GCSTest: public ::testing::Test
@@ -175,4 +179,99 @@ TEST_F(GCSTest, dragSolveDoesNotDependOnParameterAddresses)  // NOLINT
     expectSolvedQuad(forward);
     expectSolvedQuad(reversed);
     expectSameBits(forward, reversed);
+}
+
+// FreeCAD-CH (ops#1455): when the one-equation contest skips the same equations as the whole-tag
+// contest, the second trial solve of a diagnosis would repeat the first, and is left out
+TEST_F(GCSTest, repeatedRedundancyTrialIsLeftOut)  // NOLINT
+{
+    // a point placed at (0, 0) by one tag and at (5, 5) by a later one: two groups, one for each
+    // coordinate, and both contests skip the later tag's two equations, of which none holds
+    double x = 1.0;
+    double y = 2.0;
+    double zero = 0.0;
+    double five = 5.0;
+    System()->addConstraintEqual(&x, &zero, 1);
+    System()->addConstraintEqual(&y, &zero, 1);
+    System()->addConstraintEqual(&x, &five, 2);
+    System()->addConstraintEqual(&y, &five, 2);
+    GCS::VEC_pD unknowns {&x, &y};
+    System()->declareUnknowns(unknowns);
+
+    System()->initSolution();
+
+    EXPECT_EQ(System()->getRedundancyTrials(), 1);
+    GCS::VEC_I conflicting;
+    System()->getConflicting(conflicting);
+    EXPECT_EQ(conflicting, (GCS::VEC_I {1, 2}));
+    EXPECT_FALSE(System()->hasRedundant());
+    // the diagnosis leaves the start as it was
+    EXPECT_EQ(x, 1.0);
+    EXPECT_EQ(y, 2.0);
+}
+
+TEST_F(GCSTest, differentRedundancyTrialIsMade)  // NOLINT
+{
+    // x = y (tag 1) and the point at the origin (tag 2): one group of three equations. The whole
+    // tag skipped frees the point along x = y and neither row holds; one row skipped, it does
+    double x = 1.0;
+    double y = 1.0;
+    double z = 3.0;
+    double zero = 0.0;
+    System()->addConstraintDifference(&x, &y, &zero, 1);
+    System()->addConstraintEqual(&z, &zero, 1);
+    System()->addConstraintEqual(&x, &zero, 2);
+    System()->addConstraintEqual(&y, &zero, 2);
+    GCS::VEC_pD unknowns {&x, &y, &z};
+    System()->declareUnknowns(unknowns);
+
+    System()->initSolution();
+
+    EXPECT_EQ(System()->getRedundancyTrials(), 2);
+    EXPECT_FALSE(System()->hasConflicting());
+}
+
+TEST_F(GCSTest, repeatedRedundancyTrialIsMadeWithAPointOnABSpline)  // NOLINT
+{
+    // the first case beside a point on a B-spline that starts on the interior knot, where the
+    // constraint keeps whichever of the two spans the solve before it ended in: the second trial
+    // is made. That it is made is what is checked, not that the span changes a result
+    double x = 1.0;
+    double y = 2.0;
+    double zero = 0.0;
+    double five = 5.0;
+    System()->addConstraintEqual(&x, &zero, 1);
+    System()->addConstraintEqual(&y, &zero, 1);
+    System()->addConstraintEqual(&x, &five, 2);
+    System()->addConstraintEqual(&y, &five, 2);
+
+    std::array<double, 8> poles {0.0, 0.0, 1.0, 2.0, 3.0, 2.0, 4.0, 0.0};
+    std::array<double, 4> weights {1.0, 1.0, 1.0, 1.0};
+    std::array<double, 3> knots {0.0, 0.5, 1.0};
+    GCS::BSpline spline;
+    spline.degree = 2;
+    spline.periodic = false;
+    spline.mult = {3, 1, 3};
+    for (std::size_t i = 0; i < weights.size(); ++i) {
+        spline.poles.emplace_back(&poles[2 * i], &poles[2 * i + 1]);
+        spline.weights.push_back(&weights[i]);
+    }
+    for (double& knot : knots) {
+        spline.knots.push_back(&knot);
+    }
+    spline.setupFlattenedKnots();
+    double px = 2.3;
+    double py = 1.7;
+    double param = 0.5;
+    GCS::Point point(&px, &py);
+    System()->addConstraintPointOnBSpline(point, spline, &param, 3);
+    GCS::VEC_pD unknowns {&x, &y, &px, &py, &param};
+    System()->declareUnknowns(unknowns);
+
+    System()->initSolution();
+
+    EXPECT_EQ(System()->getRedundancyTrials(), 2);
+    GCS::VEC_I conflicting;
+    System()->getConflicting(conflicting);
+    EXPECT_EQ(conflicting, (GCS::VEC_I {1, 2}));
 }

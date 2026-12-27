@@ -5723,6 +5723,7 @@ void System::identifyConflictingRedundantConstraints(
             return (constr->isDriving() && skipped.count(constr) == 0);
         });
 
+        redundancyTrials++;
         SubSystem* subSysTmp = new SubSystem(clistTmp, pdiagnoselist);
         int res = solve(subSysTmp, true, alg, true);
 
@@ -5819,7 +5820,15 @@ void System::identifyConflictingRedundantConstraints(
         }
         std::set<Constraint*> skipped2 = chooseSkipped(false);
         bool solved2 = false;
-        std::set<Constraint*> held2 = trial(skipped2, solved2);
+        std::set<Constraint*> held2;
+        // The same set skipped again, from the same start: the second trial would repeat the first
+        // to the bit and settle no more groups than it did, so it is left out. Not when a
+        // constraint keeps state from one evaluation to the next: it may start from another state
+        const bool repeats = skipped2 == skipped
+            && std::ranges::none_of(candidates, [](const auto& constr) { return constr->keepsState(); });
+        if (!repeats) {
+            held2 = trial(skipped2, solved2);
+        }
         for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
             *pdiagnoselist[k] = start[k];
         }

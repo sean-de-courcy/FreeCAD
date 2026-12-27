@@ -213,6 +213,14 @@ public:
     virtual void evaluate()
     {}
 
+    // FreeCAD-CH (ops#1455): whether error() or grad() leaves something behind that a later
+    // evaluation at the same parameters can depend on. True for any constraint with such a member:
+    // System leaves out a trial solve that repeats the one before it only when none has one
+    virtual bool keepsState() const
+    {
+        return false;
+    }
+
     // Finds first occurrence of param in pvec. This is useful to test if a constraint depends
     // on the parameter (it may not actually depend on it, e.g. angle-via-point doesn't depend
     // on ellipse's b (radmin), but b will be included within the constraint anyway.
@@ -393,6 +401,12 @@ public:
     ConstraintType getTypeId() override;
     double error() override;
     double grad(double*) override;
+    // error() moves `startpole` only when the parameter leaves the closed span: on a knot, either
+    // of the two spans stays
+    bool keepsState() const override
+    {
+        return true;
+    }
     size_t numpoints;
     BSpline& bsp;
     size_t startpole;
