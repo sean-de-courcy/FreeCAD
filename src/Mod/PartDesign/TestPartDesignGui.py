@@ -50,7 +50,7 @@ from PartDesignTests.TestParkedMarkingGui import TestParkedMarkingGui
 from PartDesignTests.TestSelectionFilterGui import TestSelectionFilterGui
 from PartDesignTests.TestExpressionFieldsGui import TestExpressionFieldsGui
 from PartDesignTests.TestPanelFixesGui import TestPanelFixesGui
-from PartDesignTests.TestStalePreviewGui import TestStalePreviewGui
+from PartDesignTests.TestStalePreviewGui import TestStalePreviewGui, TestStudioDressUpPreviewGui  # FreeCAD-CH, ops#1456
 from PartDesignTests.TestDressUpDeleteKeyGui import TestDressUpDeleteKeyGui
 from PartDesignTests.TestReferenceFieldGui import TestReferenceFieldGui
 from PartDesignTests.TestTreeItemsGui import TestTreeItemsGui

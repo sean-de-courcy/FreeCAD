@@ -81,7 +81,24 @@ bool ViewProviderDressUp::setEdit(int ModNum)
     // A dress-up whose base is gone opens too, red, with its error and its field (FreeCAD-CH
     // ops#640 rank 12, blind test F19: Onshape opens a broken fillet's dialog, where the missing
     // picks are cleared and new ones made; a modal refused it). The panel copes with no base
-    return ViewProvider::setEdit(ModNum);
+    // Only its dialog shows a preview: not Transform
+    auto* dressUp = ModNum == ViewProvider::Default ? getObject<PartDesign::DressUp>() : nullptr;
+    if (dressUp) {
+        dressUp->startStudioPreview();  // before the panel, which shows the preview
+    }
+    const bool opened = ViewProvider::setEdit(ModNum);
+    if (dressUp && !opened) {
+        dressUp->endStudioPreview();
+    }
+    return opened;
+}
+
+void ViewProviderDressUp::unsetEdit(int ModNum)
+{
+    if (auto* dressUp = getObject<PartDesign::DressUp>()) {
+        dressUp->endStudioPreview();
+    }
+    ViewProvider::unsetEdit(ModNum);
 }
 
 void ViewProviderDressUp::highlightReferences(const bool on)

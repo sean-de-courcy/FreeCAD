@@ -100,6 +100,19 @@ public:
     std::vector<TopoShape> getFaces(const TopoShape& shape);
     void getAddSubShape(Part::TopoShape& addShape, Part::TopoShape& subShape) override;
     void updatePreviewShape() override;
+    /** FreeCAD-CH ops#1456: a studio dress-up (ops#654 P8a: its steps in the parts hold the
+     * shapes, it has none) shows the faces its dress-up makes on every part. While its dialog is
+     * open (from startStudioPreview() to endStudioPreview()) each compute of it keeps the preview,
+     * shown or not, from the parts it has just tried (no second build): the steps are computed at
+     * the dialog's OK only. Before the first such compute the preview is read from the steps
+     */
+    void startStudioPreview();
+    void endStudioPreview();
+    bool studioPreviewOpen() const
+    {
+        return studioPreview;
+    }
+    void keepStudioPreview(const TopoDS_Shape& faces);
 
 protected:
     void onBeforeChange(const App::Property* prop) override;
@@ -115,6 +128,12 @@ private:
     /// by address in onChanged()
     App::DocumentObject* baseBeforeChange {nullptr};
     bool baseChanging {false};
+    /// Its dialog is open: its computes keep the preview (studioPreviewOpen())
+    bool studioPreview {false};
+    /// PreviewShape is a compute's (keepStudioPreview()), made in the transaction of this ID (0:
+    /// in none). An undo in the dialog closes and opens the edit again in the same transaction
+    bool studioPreviewKept {false};
+    int studioPreviewKeptIn {0};
 };
 
 }  // namespace PartDesign
