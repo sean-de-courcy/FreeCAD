@@ -36,6 +36,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchConflicts.py
     SketcherTests/TestSketchLadder.py
     SketcherTests/TestSketchNewcomer.py
+    SketcherTests/TestSketchTiedDimensions.py
     SketcherTests/TestSketchSaddleStart.py
     SketcherTests/TestSketchRedundancy.py
     SketcherTests/TestSketchFalseConflict.py

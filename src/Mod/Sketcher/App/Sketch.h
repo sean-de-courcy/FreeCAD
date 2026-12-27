@@ -70,11 +70,20 @@ public:
      *         Call endHolding() after the last one: the solver may be left set up for a part of
      *         the sketch. The diagnosis (conflicts, redundancies, degrees of freedom) is always the
      *         one setUpSketch made.
+     * @param fullTrial FreeCAD-CH (ops#1455): false: a narrowed system whose dependent constraints
+     *        contradict each other to first order gets no trial solve in its diagnosis (it would cost up
+     *        to 100 factorisations, nearly always to fail); trialsRefused() counts them.
      */
     int solveHolding(
         const std::function<bool(int geoId, PointPos pos, int index)>& isFree,
-        const std::map<int, double>& allowedErrors
+        const std::map<int, double>& allowedErrors,
+        bool fullTrial = true
     );
+    /// FreeCAD-CH (ops#1455): how many diagnoses solveHolding() made without a trial solve so far
+    int trialsRefused() const
+    {
+        return GCSsys.getTrialsRefused();
+    }
     /** FreeCAD-CH (ops#658): solves the set up sketch again, after solve() failed, with the driving
      * datums of the constraints in @p from ramped from the value given there (the one the drawn
      * geometry was solved with) to their set up value, in steps each of which the solver

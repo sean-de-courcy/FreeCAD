@@ -1814,7 +1814,7 @@ bool SketchObject::ladderRungs(
     return true;
 }
 
-int SketchObject::solveLadder(const std::vector<Constraint*>& constraints, int newcomer)
+int SketchObject::solveLadder(const std::vector<Constraint*>& constraints, int newcomer, bool fullTrial)
 {
     if (newcomer >= 0 && placeNewcomer(constraints, newcomer)) {
         return 0;
@@ -1825,9 +1825,30 @@ int SketchObject::solveLadder(const std::vector<Constraint*>& constraints, int n
         return -1;
     }
     const bool solved = std::any_of(rungs.begin(), rungs.end(), [&](const auto& isFree) {
-        return solvedSketch.solveHolding(isFree, allowedErrors) == 0;
+        return solvedSketch.solveHolding(isFree, allowedErrors, fullTrial) == 0;
     });
     return solvedSketch.endHolding(solved) == 0 ? 0 : -1;
+}
+
+// FreeCAD-CH (ops#1455): a rung's diagnosis makes no trial solve when its dimensions contradict
+// each other to first order and one Newton step does not close the gap. The trial could still have
+// held it at a pose a finite move away (a triangle's mirror image); a later rung or the plain solve
+// answers then, and another entity may move. When those fail too, the retry makes sure that no edit fails
+// that the trials would solve.
+int SketchObject::solveLadderOrPlain(const std::vector<Constraint*>& constraints, int newcomer)
+{
+    const int refusedBefore = solvedSketch.trialsRefused();
+    int status = solveLadder(constraints, newcomer, false);
+    if (status != 0) {
+        status = solvedSketch.solve();
+    }
+    if (status != 0 && solvedSketch.trialsRefused() != refusedBefore) {
+        const int retried = solveLadder(constraints, -1, true);
+        if (retried == 0) {
+            status = 0;
+        }
+    }
+    return status;
 }
 
 // FreeCAD-CH (ops#1455, B2 and group D): whether every driving constraint of the sketch in the solve
@@ -2058,7 +2079,7 @@ bool SketchObject::closeTwinCorners(
     // the solve sequence without the continuation, at the bar
     auto solves = [&](const std::vector<Constraint*>& list, int dof) {
         return dof >= 0 && !solvedSketch.hasConflicts() && !solvedSketch.hasMalformedConstraints()
-            && (solveLadder(list, newcomer) == 0 || solvedSketch.solve() == 0)
+            && solveLadderOrPlain(list, newcomer) == 0
             && everyConstraintHolds(constraints, solvedSketch);
     };
     auto isSound = [&]() {
@@ -2462,10 +2483,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         auto runSolve = [&]() {
             byContinuation = false;
             // FreeCAD-CH (ops#656 D4 row 1): a changed dimension moves its own entity first
-            lastSolverStatus = solveLadder(Constraints.getValues(), newcomer);
-            if (lastSolverStatus != 0) {
-                lastSolverStatus = solvedSketch.solve();
-            }
+            lastSolverStatus = solveLadderOrPlain(Constraints.getValues(), newcomer);
             if (lastSolverStatus != 0 && !lastSolvedDatums.empty()) {
                 // FreeCAD-CH (ops#658): a changed datum the solver can't reach at once (an arc Angle
                 // 270 -> 72 degrees at r 4 m) is ramped from the value the drawn geometry was solved
@@ -2631,10 +2649,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                      solvedSketch.setUpSketch(getCompleteGeometry(),
                                               Constraints.getValues(),
                                               getExternalGeometryCount());
-                     lastSolverStatus = solveLadder(Constraints.getValues(), newcomer);
-                     if (lastSolverStatus != 0) {
-                         lastSolverStatus = solvedSketch.solve();
-                     }
+                     lastSolverStatus = solveLadderOrPlain(Constraints.getValues(), newcomer);
                      if (lastSolverStatus != 0) {
                          err = -1;
                      }
