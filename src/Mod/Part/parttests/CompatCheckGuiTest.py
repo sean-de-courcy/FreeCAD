@@ -15,6 +15,7 @@ import unittest
 
 import FreeCAD as App
 import FreeCADGui as Gui
+import Part
 from PySide import QtCore, QtWidgets
 from PySide6 import QtTest
 
@@ -64,6 +65,16 @@ class SlowCopy:
 
     def loads(self, state):
         return None
+
+
+class MadeFace(SlowCopy):
+    """A Part::FeaturePython whose face Part makes from a wire, as a Pad's, with its own progress"""
+
+    def __init__(self, obj):
+        obj.Proxy = self
+
+    def execute(self, obj):
+        obj.Shape = Part.makeFace(Part.makePlane(2, 1).OuterWire, "Part::FaceMakerSimple")
 
 
 class CompatCheckGuiTest(unittest.TestCase):
@@ -172,6 +183,21 @@ class CompatCheckGuiTest(unittest.TestCase):
         _waitWritable(path)
         doc.save()
         self.assertEqual(_readBytes(os.path.join(legacy, "CompatCheckEsc.FCStd")), before)
+
+    def testEscStopsARecomputeAfterAFaceWasMade(self):
+        """The face maker's own progress ends inside the recompute's: Esc works after it all the same"""
+        doc = self._slowDocument("CompatCheckEscCut")
+        face = doc.addObject("Part::FeaturePython", "MadeFace")
+        MadeFace(face)
+        doc.getObject("Copy0").Source = face
+        doc.recompute()
+        for obj in doc.Objects:
+            obj.touch()
+        with self._escAt(5) as sent, self.answering("Yes") as seen:
+            doc.recompute()
+        self.assertEqual(len(sent), 1, "no Esc sent")
+        self.assertEqual([text for _, text, _, _ in seen], ["Abort the operation?"])
+        self.assertIn("Touched", doc.getObject("Copy49").State, "the recompute went on")
 
     def testAStoppedCheckIsMadeAtTheNextOpen(self):
         doc = self._slowDocument("CompatCheckEscAgain")

@@ -124,8 +124,9 @@ bool SequencerBase::next(bool canAbort)
     float fDiv = this->nTotalSteps > 0 ? static_cast<float>(this->nTotalSteps) : 1000.0F;
     int perc = int((float(this->nProgress) * (100.0F / fDiv)));
 
-    // do only an update if we have increased by one percent
-    if (perc > this->_nLastPercentage) {
+    // do only an update if we have increased by one percent, or have a cancel to ask about: it
+    // would stop the geometry of every step until then (FreeCAD-CH, ops#1517)
+    if (perc > this->_nLastPercentage || cancelRequested()) {
         this->_nLastPercentage = perc;
 
         // if not locked
@@ -315,5 +316,10 @@ bool SequencerLauncher::wasCanceled() const
 void SequencerLauncher::stop()
 {
     std::lock_guard<std::recursive_mutex> locker(SequencerP::mutex);
+    // FreeCAD-CH (ops#1517): only the outermost one's, as next(). A geometry call's own launcher
+    // inside a recompute reset the recompute's: Esc did nothing from the first Pad's face on
+    if (SequencerP::_topLauncher != this) {
+        return;
+    }
     SequencerBase::Instance().stop();
 }
