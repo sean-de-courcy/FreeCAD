@@ -3877,10 +3877,10 @@ bool solidsOnly(const TopoDS_Shape& shape)
         && TopExp_Explorer(shape, TopAbs_SOLID).More() == Standard_True;
 }
 
-bool narrowValid(const TopoDS_Shape& shape, const TopoDS_Shape& base)
+bool narrowValid(const TopoDS_Shape& shape, const TopoDS_Shape& base, bool facesChecked)
 {
     if (base.IsNull() || !solidsOnly(shape)) {
-        return checkValid(shape);
+        return facesChecked || checkValid(shape);
     }
     // The base's faces as its explorer gives them: with their orientation and transform
     TopTools_MapOfOrientedShape kept;
@@ -3902,7 +3902,7 @@ bool narrowValid(const TopoDS_Shape& shape, const TopoDS_Shape& base)
         }
     }
     // Their neighbours: every face with a vertex of a changed face (those with an edge of it too)
-    if (!changed.empty()) {
+    if (!changed.empty() && !facesChecked) {
         TopTools_IndexedDataMapOfShapeListOfShape vertexFaces;
         TopExp::MapShapesAndAncestors(shape, TopAbs_VERTEX, TopAbs_FACE, vertexFaces);
         for (const int k : changed) {
@@ -3919,7 +3919,7 @@ bool narrowValid(const TopoDS_Shape& shape, const TopoDS_Shape& base)
             }
         }
     }
-    for (int k = 1; k <= faces.Extent(); ++k) {
+    for (int k = 1; k <= faces.Extent() && !facesChecked; ++k) {
         if (!check[k]) {
             continue;
         }
@@ -3946,7 +3946,7 @@ bool narrowValid(const TopoDS_Shape& shape, const TopoDS_Shape& base)
 }
 }  // namespace
 
-bool checkValidChanged(const TopoDS_Shape& shape, const TopoDS_Shape& base)
+bool checkValidChanged(const TopoDS_Shape& shape, const TopoDS_Shape& base, bool facesChecked)
 {
     if (shape.IsNull()) {
         return false;
@@ -3956,9 +3956,9 @@ bool checkValidChanged(const TopoDS_Shape& shape, const TopoDS_Shape& base)
         return BRepCheck_Analyzer(shape).IsValid() == Standard_True;
     }
     if (mode != "verify") {
-        return narrowValid(shape, base);
+        return narrowValid(shape, base, facesChecked);
     }
-    const bool narrow = narrowValid(shape, base);
+    const bool narrow = narrowValid(shape, base, facesChecked);
     const bool whole = BRepCheck_Analyzer(shape).IsValid() == Standard_True;
     if (narrow != whole) {
         Base::Console().error(

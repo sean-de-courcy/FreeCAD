@@ -178,8 +178,13 @@ PartExport bool orientedConsistently(BRepCheck_Shell& check, const TopoDS_Shell&
  * shells and solids are checked whole (BRepCheck_Shell, BRepCheck_Solid). A shape that isn't solids
  * only, or a null base: checkValid() of the whole. FREECAD_CH_NARROW_CHECK: "off" (the whole
  * BRepCheck_Analyzer, as before), "verify" (both, an error logged where they differ; the whole
- * check's answer returned). */
-PartExport bool checkValidChanged(const TopoDS_Shape& shape, const TopoDS_Shape& base);
+ * check's answer returned). \a facesChecked: a check of all of \a shape has just passed, so no face is
+ * checked again, only that its solids' shells are closed, which that check does not ask (ops#1303). */
+PartExport bool checkValidChanged(
+    const TopoDS_Shape& shape,
+    const TopoDS_Shape& base,
+    bool facesChecked = false
+);
 
 /** Whether this thread's feature (its outermost Scope) has a limit that has passed. A step on the
  * calling thread that can't be stopped (a refine, a check) doesn't start then: the feature fails
