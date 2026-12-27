@@ -34,6 +34,8 @@ _BLOCK = (
     "never moves (the sketch is over-defined instead). Not a Trim or Split fault (ops#656 report)."
 )
 KNOWN = {
+    # since ops#1455's rule G the cut side stays tangent to both arcs, as in trim_mid
+    "slotside.block.trim_end": _BLOCK,
     "slotside.block.trim_mid": _BLOCK,
     "slotside.block.split": _BLOCK,
     "slotside.block.split_twice": _BLOCK,
@@ -722,9 +724,6 @@ def run_case(target, family, op):
         if op != "extend" and not op.startswith("split"):
             add_cutters(m, cutter_mode)
         fam(m, target, i, pts, op)
-        if target == "slotside" and op == "trim_end":
-            m.expect_drop.add("s_t1")  # the trimmed end held the tangency to the slot's end
-            m.drop_dof += 3  # an end-to-end tangency is three equations
         m.doc.recompute()
         pre = _health(m.sk)
         if pre:
