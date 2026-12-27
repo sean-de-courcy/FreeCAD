@@ -37,6 +37,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchSaddleStart.py
     SketcherTests/TestSketchRedundancy.py
     SketcherTests/TestSketchFalseConflict.py
+    SketcherTests/TestSketchTwinCorner.py
     SketcherTests/TestSketchEditSweep.py
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchTrimSplitAttacks.py

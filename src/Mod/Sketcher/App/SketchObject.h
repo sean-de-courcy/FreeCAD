@@ -1333,7 +1333,13 @@ protected:
     bool retryFromTurnedStart();
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
     /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run
-    int solveLadder();
+    int solveLadder(const std::vector<Constraint*>& constraints);
+    /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was
+    /// closed as drawn and whose mirrored twin is tied, solve again with that corner tied in the
+    /// solver only. True: the solver holds the closed solution of the sketch's own constraints.
+    /// False: nothing opened (`kept` empty), or refused (`kept`: the solution just found, internal
+    /// then external geometry, for the caller to write; the solver is set up at it)
+    bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept);
 
     // retrieves whether a geometry blocked state corresponds to this constraint
     // returns true of the constraint is of Block type, false otherwise

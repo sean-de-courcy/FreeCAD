@@ -28,6 +28,7 @@
 #include <limits>
 
 #include <QCoreApplication>
+#include <Standard_Failure.hxx>
 
 #include <App/Application.h>
 #include <App/Document.h>
@@ -764,10 +765,10 @@ bool SketchObject::retryFromTurnedStart()
 // to a line, the second-picked of two lines, the circle of a circle and a line), the end of a
 // length (start to end, or the line alone), an angle's Second, a radius's curve without its centre.
 // A circle or an arc moved by a distance keeps its radius (it translates, as in Onshape).
-int SketchObject::solveLadder()
+// `constraints` is the list the solver was set up with: the sketch's own, or with ties after them.
+int SketchObject::solveLadder(const std::vector<Constraint*>& constraints)
 {
     using Test = std::function<bool(int geoId, PointPos pos, int index)>;
-    const std::vector<Constraint*>& constraints = Constraints.getValues();
     const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
     std::vector<Test> movers;
     std::vector<Test> references;
@@ -955,6 +956,273 @@ int SketchObject::solveLadder()
     return solvedSketch.endHolding(solved) == 0 ? 0 : -1;
 }
 
+// FreeCAD-CH (ops#1455, B2 and group D): whether every driving constraint of the sketch in the solve
+// holds to 1e-7 at the solution, the ones the diagnosis left out as repeats included (NaN fails)
+static bool everyConstraintHolds(const std::vector<Constraint*>& constraints, const Sketch& solved)
+{
+    const std::map<int, double> errors = solved.calculateConstraintErrors();
+    for (std::size_t i = 0; i < constraints.size(); ++i) {
+        const auto found = errors.find(static_cast<int>(i) + 1);
+        if (constraints[i]->isDriving && constraints[i]->isActive && found != errors.end()
+            && !(std::abs(found->second) < 1e-7)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+using CurveEnd = std::pair<int, PointPos>;
+
+// The wire builder joins ends no farther apart than this (SketchObject::buildShape)
+constexpr double cornerBar = 1e-7;
+
+// FreeCAD-CH (ops#1455 group D): the profile corners that meet only by the numbers and whose twin is
+// tied. Two ends of internal, non-construction curves lie together as drawn, no constraint joins
+// them, and each curve is the Equal or Symmetric partner of one of two other curves whose ends of
+// the same roles are joined: a mirrored profile with one corner tied. Onshape keeps such a corner
+// (notes/corner-ties-r-1303, profile-corner-retry-1455). An end joined to a further curve is not
+// one: its loop closes without the corner (two loops touching at a point may part). Not covered: a
+// mirrored arc whose start and end swap, and a Symmetric on only one of the corner's two curves.
+static std::vector<std::pair<CurveEnd, CurveEnd>> untiedTwinCorners(const SketchObject& sketch)
+{
+    auto isEnd = [](PointPos pos) { return pos == PointPos::start || pos == PointPos::end; };
+
+    std::map<int, std::set<int>> equal;
+    std::map<CurveEnd, std::set<int>> mirrored;
+    std::map<CurveEnd, CurveEnd> parent;
+    auto root = [&](CurveEnd end) {
+        for (auto up = parent.find(end); up != parent.end(); up = parent.find(end)) {
+            end = up->second;
+        }
+        return end;
+    };
+    for (const Constraint* c : sketch.Constraints.getValues()) {
+        if (!c->isActive || !c->isDriving) {
+            continue;
+        }
+        const bool endToEnd = isEnd(c->FirstPos) && isEnd(c->SecondPos);
+        if (c->Type == Sketcher::Equal && c->First >= 0 && c->Second >= 0
+            && c->First != c->Second) {
+            equal[c->First].insert(c->Second);
+            equal[c->Second].insert(c->First);
+        }
+        else if (c->Type == Symmetric && endToEnd && c->FirstPos == c->SecondPos && c->First >= 0
+                 && c->Second >= 0 && c->First != c->Second) {
+            mirrored[{c->First, c->FirstPos}].insert(c->Second);
+            mirrored[{c->Second, c->SecondPos}].insert(c->First);
+        }
+        else if (c->Type == Coincident
+                 || ((c->Type == Tangent || c->Type == Perpendicular) && endToEnd)) {
+            const CurveEnd first = root({c->First, c->FirstPos});
+            const CurveEnd second = root({c->Second, c->SecondPos});
+            if (first != second) {
+                parent[first] = second;
+            }
+        }
+    }
+    if (equal.empty() && mirrored.empty()) {
+        return {};
+    }
+
+    // the ends of the profile's curves, by x: those together are neighbours
+    std::vector<std::pair<Base::Vector3d, CurveEnd>> ends;
+    for (int geoId = 0; geoId <= sketch.getHighestCurveIndex(); ++geoId) {
+        const Part::Geometry* geo = sketch.getGeometry(geoId);
+        const auto* spline = dynamic_cast<const Part::GeomBSplineCurve*>(geo);
+        if (!geo || GeometryFacade::getConstruction(geo)
+            || !(geo->isDerivedFrom<Part::GeomLineSegment>()
+                 || geo->isDerivedFrom<Part::GeomArcOfConic>() || (spline && !spline->isPeriodic()))) {
+            continue;
+        }
+        for (PointPos pos : {PointPos::start, PointPos::end}) {
+            ends.emplace_back(sketch.getPoint(geoId, pos), CurveEnd {geoId, pos});
+        }
+    }
+    std::sort(ends.begin(), ends.end(), [](const auto& a, const auto& b) {
+        return a.first.x < b.first.x;
+    });
+    std::map<CurveEnd, std::vector<CurveEnd>> together;
+    for (std::size_t i = 0; i < ends.size(); ++i) {
+        for (std::size_t j = i + 1;
+             j < ends.size() && ends[j].first.x - ends[i].first.x <= cornerBar; ++j) {
+            if ((ends[j].first - ends[i].first).Length() <= cornerBar) {
+                together[ends[i].second].push_back(ends[j].second);
+                together[ends[j].second].push_back(ends[i].second);
+            }
+        }
+    }
+
+    auto partners = [&](const CurveEnd& end) {
+        std::set<int> found;
+        if (const auto it = equal.find(end.first); it != equal.end()) {
+            found = it->second;
+        }
+        if (const auto it = mirrored.find(end); it != mirrored.end()) {
+            found.insert(it->second.begin(), it->second.end());
+        }
+        return found;
+    };
+    std::vector<std::pair<CurveEnd, CurveEnd>> corners;
+    for (const auto& [a, others] : together) {
+        if (others.size() != 1) {
+            continue;
+        }
+        const CurveEnd& b = others.front();
+        if (!(a < b) || a.first == b.first || together[b].size() != 1 || root(a) == root(b)) {
+            continue;
+        }
+        const std::set<int> ofA = partners(a);
+        const std::set<int> ofB = partners(b);
+        const bool twin = std::any_of(ofA.begin(), ofA.end(), [&](int twinA) {
+            return twinA != b.first && std::any_of(ofB.begin(), ofB.end(), [&](int twinB) {
+                return twinB != a.first && twinB != twinA
+                    && root({twinA, a.second}) == root({twinB, b.second});
+            });
+        });
+        if (twin) {
+            corners.emplace_back(a, b);
+        }
+    }
+    return corners;
+}
+
+bool SketchObject::closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept)
+{
+    const auto corners = untiedTwinCorners(*this);  // as drawn, before this solve is written
+    auto isOpen = [this](const std::pair<CurveEnd, CurveEnd>& corner) {
+        const auto& [a, b] = corner;
+        return !((solvedSketch.getPoint(a.first, a.second)
+                  - solvedSketch.getPoint(b.first, b.second)).Length() <= cornerBar);
+    };
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    std::vector<std::unique_ptr<Constraint>> ties;  // outlive the solver's use of them, see `restore`
+    if (std::none_of(corners.begin(), corners.end(), isOpen)
+        || collapsesACurve(*this, solvedSketch)) {
+        return false;
+    }
+    // the corners open at the solver's solution and not tied yet; false when there are none
+    std::vector<bool> isTied(corners.size(), false);
+    auto tieOpened = [&](bool all) {
+        const std::size_t before = ties.size();
+        for (std::size_t i = 0; i < corners.size(); ++i) {
+            if (isTied[i] || !(all || isOpen(corners[i]))) {
+                continue;
+            }
+            isTied[i] = true;
+            auto tie = std::make_unique<Constraint>();
+            tie->Type = Coincident;
+            tie->First = corners[i].first.first;
+            tie->FirstPos = corners[i].first.second;
+            tie->Second = corners[i].second.first;
+            tie->SecondPos = corners[i].second.second;
+            ties.push_back(std::move(tie));
+        }
+        return ties.size() > before;
+    };
+    tieOpened(false);
+
+    auto extract = [this]() {
+        std::vector<std::unique_ptr<Part::Geometry>> geometry;
+        for (Part::Geometry* geo : solvedSketch.extractGeometry(true, true)) {
+            geometry.emplace_back(geo);
+        }
+        return geometry;
+    };
+    auto setUpAt = [this](const std::vector<std::unique_ptr<Part::Geometry>>& geometry) {
+        std::vector<Part::Geometry*> list;
+        for (const auto& geo : geometry) {
+            list.push_back(geo.get());
+        }
+        return solvedSketch.setUpSketch(list, Constraints.getValues(), getExternalGeometryCount());
+    };
+
+    // What a refusal, or an exception, goes back to: the solution as it is now. A solve writes the
+    // reference dimensions' values into the sketch's constraints, so those are kept too.
+    kept = extract();
+    std::vector<std::pair<Constraint*, double>> driven;
+    for (Constraint* c : constraints) {
+        if (!c->isDriving) {
+            driven.emplace_back(c, c->getValue());
+        }
+    }
+    struct Restore
+    {
+        std::function<void()> undo;
+        ~Restore()
+        {
+            if (undo) {
+                undo();
+            }
+        }
+    } restore;
+    restore.undo = [&]() {
+        for (const auto& [constraint, value] : driven) {
+            constraint->setValue(value);
+        }
+        try {
+            setUpAt(kept);
+        }
+        catch (...) {  // from a destructor: the next solve sets up again
+            solverNeedsUpdate = true;
+        }
+    };
+
+    // A Block has no error to read, and a tie can move a blocked curve: each must be where the
+    // first solution has it
+    auto blockedStay = [&]() {
+        const auto now = extract();
+        return std::all_of(constraints.begin(), constraints.end(), [&](const Constraint* c) {
+            return c->Type != Block || !c->isActive || !c->isDriving || c->First < 0
+                || (c->First < static_cast<int>(now.size())
+                    && now[c->First]->isSame(*kept[c->First], cornerBar, cornerBar));
+        });
+    };
+
+    // the solve sequence without the continuation, at the bar
+    auto solves = [&](const std::vector<Constraint*>& list, int dof) {
+        return dof >= 0 && !solvedSketch.hasConflicts() && !solvedSketch.hasMalformedConstraints()
+            && (solveLadder(list) == 0 || solvedSketch.solve() == 0)
+            && everyConstraintHolds(constraints, solvedSketch);
+    };
+    auto isSound = [&]() {
+        return std::none_of(corners.begin(), corners.end(), isOpen) && blockedStay()
+            && !collapsesACurve(*this, solvedSketch)
+            && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No;
+    };
+
+    // 1. from the geometry as drawn, the opened corners tied. The opening may pass to another
+    // corner: that one is tied too, from the third time on all of them. Not all at once: a tie the
+    // constraints already imply is a repeat, with which the solve may leave the nearest solution.
+    for (int round = 1;; ++round) {
+        std::vector<Constraint*> tied = constraints;
+        for (const auto& tie : ties) {
+            tied.push_back(tie.get());
+        }
+        if (!solves(tied,
+                    solvedSketch.setUpSketch(
+                        getCompleteGeometry(), tied, getExternalGeometryCount()))) {
+            return false;
+        }
+        const bool opened = std::any_of(corners.begin(), corners.end(), isOpen);
+        if (!opened || !tieOpened(round >= 3)) {
+            break;
+        }
+    }
+    if (!isSound()) {
+        return false;
+    }
+    // 2. the closed solution must stand under the sketch's own constraints alone
+    const int dof = setUpAt(extract());
+    if (!solves(constraints, dof) || !isSound()) {
+        return false;
+    }
+    restore.undo = nullptr;
+    kept.clear();
+    lastDoF = dof;
+    retrieveSolverDiagnostics();
+    return true;
+}
+
 int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 {
     Part::KernelBudget::PhaseTimer phase(Part::KernelBudget::Phase::Solve);
@@ -997,6 +1265,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     lastSolverStatus = GCS::Failed;
 
     int err = 0;
+    bool retried = false;  // solved by continuation or by the B2 retry
 
     // redundancy is a lower priority problem than conflict/over-constraint/solver error
     // we set it here because we are indeed going to solve, as we can. However, we still want to
@@ -1019,7 +1288,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         // the solve sequence, run again by the B2 retry below
         auto runSolve = [&]() {
             // FreeCAD-CH (ops#656 D4 row 1): a changed dimension moves its own entity first
-            lastSolverStatus = solveLadder();
+            lastSolverStatus = solveLadder(Constraints.getValues());
             if (lastSolverStatus != 0) {
                 lastSolverStatus = solvedSketch.solve();
             }
@@ -1040,6 +1309,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 }
                 if (!from.empty()) {
                     lastSolverStatus = solvedSketch.solveByContinuation(from);
+                    retried = true;
                 }
             }
         };
@@ -1087,23 +1357,10 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 const auto diagnosed = [&]() {
                     return !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts();
                 };
-                // every driving constraint in the solve, not only the redundant ones (NaN fails)
-                const auto everyConstraintHolds = [&]() {
-                    const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
-                    const std::vector<Constraint*>& constraints = Constraints.getValues();
-                    for (std::size_t i = 0; i < constraints.size(); ++i) {
-                        const auto found = errors.find(static_cast<int>(i) + 1);
-                        if (constraints[i]->isDriving && constraints[i]->isActive
-                            && found != errors.end() && !(std::abs(found->second) < 1e-7)) {
-                            return false;
-                        }
-                    }
-                    return true;
-                };
                 bool accepted = false;
                 if (diagnosed() && retryDoF >= 0) {
                     runSolve();
-                    accepted = lastSolverStatus == 0 && everyConstraintHolds()
+                    accepted = lastSolverStatus == 0 && everyConstraintHolds(Constraints.getValues(), solvedSketch)
                         && !collapsesACurve(*this, solvedSketch);
                 }
                 if (accepted) {
@@ -1119,7 +1376,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                                                      Constraints.getValues(),
                                                      getExternalGeometryCount());
                             accepted = diagnosed() && solvedSketch.solve() == 0
-                                && everyConstraintHolds() && !collapsesACurve(*this, solvedSketch)
+                                && everyConstraintHolds(Constraints.getValues(), solvedSketch) && !collapsesACurve(*this, solvedSketch)
                                 && holdsAsAnAngle(*this, solvedSketch, shrunk.index)
                                 && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No;
                         }
@@ -1129,6 +1386,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                     lastDoF = retryDoF;
                     retrieveSolverDiagnostics();
                     err = 0;
+                    retried = true;
                 }
                 else {
                     lastSolverStatus = 0;  // err stays -2: solved around below
@@ -1141,6 +1399,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // sketch: its constraints are left out and the rest is solved (Onshape SK7b, SK8b). The same
     // for a repeated constraint that contradicts the others (a redundant one that does not hold).
     // The diagnosis above is kept: it names the constraints the marks show.
+    const bool solvedAsIs = err == 0 && !retried;
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
@@ -1197,6 +1456,21 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         }
     }
 
+    // FreeCAD-CH (ops#1455 group D): a corner the edit opened, its twin tied, is kept closed when a
+    // solution allows it. Only over a plain solution: not one solved around a conflict, continued
+    // or retried. A drag does not come here.
+    std::vector<std::unique_ptr<Part::Geometry>> keptGeometry;
+    if (solvedAsIs && updateGeoAfterSolving && lastSolverStatus == 0 && lastDoF > 0
+        && !lastSolvedAroundConflict && solvedSketch.getSkippedConstraints().empty()) {
+        try {
+            closeTwinCorners(keptGeometry);
+        }
+        catch (const Base::Exception&) {  // refused: the first solution stands
+        }
+        catch (const Standard_Failure&) {
+        }
+    }
+
     if (lastHasMalformedConstraints) {
         Base::Console().error(
             this->getFullLabel(),
@@ -1231,7 +1505,17 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         FullyConstrained.setValue(lastDoF == 0 && !lastSolvedAroundConflict);
         if (updateGeoAfterSolving) {
             // set the newly solved geometry
-            std::vector<Part::Geometry*> geomlist = solvedSketch.extractGeometry();
+            std::vector<Part::Geometry*> geomlist;
+            if (keptGeometry.empty()) {
+                geomlist = solvedSketch.extractGeometry();
+            }
+            else {
+                // a refused closeTwinCorners(): the solution as it was found
+                keptGeometry.resize(keptGeometry.size() - getExternalGeometryCount());
+                for (auto& geo : keptGeometry) {
+                    geomlist.push_back(geo.release());
+                }
+            }
             Part::PropertyGeometryList tmp;
             tmp.setValues(std::move(geomlist));
             Geometry.moveValues(std::move(tmp));

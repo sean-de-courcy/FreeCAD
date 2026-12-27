@@ -310,6 +310,14 @@ RESULT_CHANGES = [
         "corner a hair off is no longer solved around with a warning: it keeps every "
         "constraint, and an edited dimension moves the geometry (fork PR 807)",
     },
+    {
+        "release": 19,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "text": "an edit no longer opens a profile corner that met without a constraint when the "
+        "matching corner of the mirrored side has one, if the sizes allow a closed profile "
+        "(fork PR 814)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
