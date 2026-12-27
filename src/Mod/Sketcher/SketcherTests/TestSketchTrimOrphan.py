@@ -780,3 +780,71 @@ class TestSketchTrimOrphan(unittest.TestCase):
         n = len(self.sk.Geometry)
         self.sk.delConstraint(self._index("x"))
         self.assertEqual(len(self.sk.Geometry), n)
+
+    # -- g. a corner cut off by a slanted line whose own end is dimensioned
+
+    # A rectangle at the origin, its far corner cut off by a line at `q` from the origin (normal at 55 degrees);
+    # the line's right end, 32 along it, is dimensioned from the origin and is cut away.
+    def _cutCorner(self, w=44.0, h=26.0, q=43.0):
+        c, s = math.cos(math.radians(55)), math.sin(math.radians(55))
+        self._add(
+            _ls(0, 0, w, 0), _ls(w, 0, w, h), _ls(w, h, 0, h), _ls(0, h, 0, 0),
+            _ls(q * c + 32 * s, q * s - 32 * c, q * c - 32 * s, q * s + 32 * c),
+        )
+        self.sk.addConstraint([C("Coincident", i, 2, (i + 1) % 4, 1) for i in range(4)])
+        self.sk.addConstraint(
+            [C("Horizontal", 0), C("Horizontal", 2), C("Vertical", 1), C("Vertical", 3), C("Coincident", 0, 1, -1, 1)]
+        )
+        self._named(
+            w=C("Distance", 0, 1, 0, 2, w),
+            q=C("Distance", -1, 1, 4, q),
+            ang=C("Angle", 4, math.radians(145)),
+            far=C("Distance", -1, 1, 4, 1, math.hypot(q, 32)),
+        )
+        self._trim(1, w, h - 0.2)
+        self._trim(2, w - 0.2, h)
+        self._trim(4, q * c + 31 * s, q * s - 31 * c)
+        self._trim(4, q * c - 31 * s, q * s + 31 * c)
+        return c, s
+
+    # Both edges of the corner are cut back to the line: only the dimensioned end leaves a point (oracle row T1),
+    # none is left where the corner was.
+    def testCornerCutFromBothSidesLeavesNoPoint(self):
+        c, s = self._cutCorner()
+        point = self.sk.Geometry[self._orphan()]
+        self.assertAlmostEqual(math.hypot(point.X, point.Y), math.hypot(43, 32), delta=TOL)
+
+    # Three lines from one point, all cut back by a fourth: Trim's own ties pass from end to end and leave no
+    # point behind with the last one.
+    def testThreeLinesCutBackLeaveNoPoint(self):
+        self._add(_ls(0, 0, 30, 5), _ls(0, 0, 28, 14), _ls(0, 0, 22, 24), _ls(12, -5, 3, 20))
+        self.sk.addConstraint([C("Coincident", 0, 1, 1, 1), C("Coincident", 1, 1, 2, 1), C("Block", 3)])
+        for geo, x, y in ((0, 3.0, 0.5), (1, 2.8, 1.4), (2, 2.2, 2.4)):
+            self._trim(geo, x, y)
+            self.assertEqual(self._points(), [])
+        self.assertEqual(len(self.sk.Geometry), 4)
+
+    # The width goes under the point where the slanted line met the top edge: in one step the slanted edge would
+    # shrink to nothing on the way. The top edge's height is free, so the edit has a solution: it is found, with
+    # the dimension on the cut-away end kept.
+    def testLargeEditWithADimensionedCutEnd(self):
+        for width in (34.0, 31.0):
+            c, s = self._cutCorner()
+            self._set("w", width)
+            self._healthy()
+            line = self.sk.Geometry[4]
+            for p in (line.StartPoint, line.EndPoint):
+                self.assertAlmostEqual(p.x * c + p.y * s, 43.0, delta=1e-5)
+            self.assertAlmostEqual(line.StartPoint.x, width, delta=1e-5)
+            self.assertLess(line.EndPoint.x, width)
+            self.assertAlmostEqual(self._get("far").Value, math.hypot(43, 32), delta=TOL)
+            point = self.sk.Geometry[self._points()[-1]]
+            self.assertAlmostEqual(math.hypot(point.X, point.Y), math.hypot(43, 32), delta=1e-5)
+            self.sk.deleteAllGeometry()
+
+    # A dimension no geometry can meet is still refused: the line cannot be further off than the dimensioned point.
+    def testImpossibleEditWithADimensionedCutEndIsRefused(self):
+        self._cutCorner()
+        self.sk.setDatum(self._index("q"), App.Units.Quantity("54 mm"))
+        self.assertNotEqual(self.sk.solve(), 0)
+        self.assertNotEqual(list(self.sk.ConflictingConstraints), [])

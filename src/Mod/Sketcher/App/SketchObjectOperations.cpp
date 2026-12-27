@@ -1501,7 +1501,9 @@ static void retargetDeletedEnds(
         auto moveInPlace = [&] {
             std::unique_ptr<Constraint> nc(c->clone());
             nc->substituteIndexAndPos(GeoId, ePos, target.first, target.second);
-            SketchObject::clearTrimMark(*nc);
+            if (!hasSurvivor) {
+                SketchObject::clearTrimMark(*nc);  // on a survivor it is still only Trim's own tie
+            }
             out.retargeted.emplace_back(id, std::move(nc));
             orphanUsed = !hasSurvivor;
             userConstraintMoved = userConstraintMoved || !SketchObject::isTrimCutTie(*c);
@@ -1650,6 +1652,11 @@ static void retargetDeletedEnds(
         if (!hasSurvivor) {
             SketchObject::markTrimPointTie(*tie);
             out.orphan = std::make_unique<Part::GeomPoint>(at);
+        }
+        else {
+            // Trim's own, as the tie of a new end to its cutter: it leaves no point behind when a later
+            // cut takes the survivor (oracle row T1: only a dimensioned end leaves one)
+            SketchObject::markTrimCutTie(*tie);
         }
         carrierTies.push_back(tie);
     }
