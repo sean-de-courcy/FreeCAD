@@ -1,0 +1,32 @@
+{
+ "approved": "c909 2026-12-27 (ops#1471: the design with its skeptic's changes, given to t808; label compat-change)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "parttests.FilletFallbackTest.SplineScoopRimUnderALipTest.testEveryStripWidthBuilds",
+   "integration": "broken",
+   "here": "right",
+   "note": "a round r 1 along a B-spline scoop's rim on a corner cylinder, ending under a lip: ten strip widths, 2.0 to 6.5 % of the radius; without the change the 3 % row refuses, now all are one valid solid whose removal falls steadily with the width"
+  },
+  {
+   "case": "parttests.FilletFallbackTest.SplineScoopRimUnderALipTest.testOtherRadiiAndSlopes",
+   "integration": "broken",
+   "here": "right",
+   "note": "six more rows (radii 0.7, 1 and 2, wall slopes 1.4 to 1.6): two refused, for a vertex of tolerance over 0.01 mm and for a cut that still did not balance"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1471",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1471",
+  "objectTypes": [
+   "PartDesign Fillet and Part Fillet that fail today where the round under an overhang's cut handed back the piece it was cut from, and the try without that piece refused too"
+  ],
+  "release": "20",
+  "text": "a fillet along a free-form edge that ends under an overhang builds where it still failed after the part its cut gave back was left out: every Boolean of that round runs again with a fuzzy value of 1e-5 or 1e-4 mm"
+ },
+ "releaseNote": "A few more fillets along a curved edge ending under an overhang, which failed at some sizes in no order, now build.",
+ "why": "notes/fillet-overhang-cut-surplus-1471.md. PR 810's leave-out repairs most of the rows; the rest refuse after it with no further try. The refusal is now a SurplusRefusal, and makeElementFillet's very last try (Request::lastTries), where the fillet would fail, asks the round under the overhang once more with the fuzzy ladder (1e-5, 1e-4, each with and without the round copied). Every check is as before, so nothing that builds today changes."
+}

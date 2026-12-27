@@ -4524,6 +4524,111 @@ class ScoopRimUnderALipTest(unittest.TestCase):
             self.assertAlmostEqual(volume, results[0], delta=1e-6 * results[0])
 
 
+class SplineScoopRimUnderALipTest(unittest.TestCase):
+    """ops#1471: a round along the rim of a scoop with a B-spline wall, on a convex corner cylinder,
+    that ends under a lip a strip's width from the cylinder's tangent lines. What the round removes
+    came out of OCCT's cut with the whole piece in it, at strip widths in no order; and with that
+    left out the result could have a vertex of tolerance over 0.01 mm. Both refused."""
+
+    @staticmethod
+    def ceiling(shape):
+        # The lip's underside: the planar faces at z 20 facing down
+        return sum(
+            f.Area
+            for f in shape.Faces
+            if f.Surface.TypeId == "Part::GeomPlane"
+            and abs(f.CenterOfMass.z - 20) < 1e-7
+            and f.normalAt(*f.Surface.parameter(f.CenterOfMass)).z < -0.999
+        )
+
+    @staticmethod
+    def model(r, strip, slope):
+        # A block of 40, z 0..22, its corner rounded r 10; a scoop 12 deep below z 20, cut along the
+        # corner's diagonal u by a biquadratic wall u = h(s, dz) (s across it, dz below z 20). Its rim
+        # ends on the cylinder strip * r short of the tangent lines, with du/ds = slope there; the U
+        # closes 12 below z 20
+        axis, u, w = V(30, 30, 0), V(1, 1, 0).normalize(), V(-1, 1, 0).normalize()
+        p = [V(0, 0, 0), V(40, 0, 0), V(40, 30, 0), V(30, 40, 0), V(0, 40, 0)]
+        outline = Part.Wire(
+            [
+                Part.makePolygon(p[:3]),
+                Part.Arc(p[2], axis + u * 10, p[3]).toShape(),
+                Part.makePolygon([p[3], p[4], p[0]]),
+            ]
+        )
+        block = Part.Face(outline).extrude(V(0, 0, 22))
+        angle = math.pi / 4 - strip * r / 10
+        across, along = 10 * math.sin(angle), 10 * math.cos(angle)
+        c = slope / (2 * across)
+        h0 = along - c * across**2
+        a = (10 - h0 - 0.09 * 12) / 12**2
+
+        def point(i, j):
+            t, z = -12 + 12 * i, 4 + 9 * j
+            dz = 20 - z
+            return axis + u * (h0 + c * t * t + 0.09 * dz + a * dz * dz) + w * t + V(0, 0, z)
+
+        def poles(f0, fm, f1):
+            # A quadratic's poles from its values at 0, 1/2 and 1
+            return [f0, fm * 2 - (f0 + f1) * 0.5, f1]
+
+        rows = [poles(*[point(i, j) for j in range(3)]) for i in range(3)]
+        net = [list(n) for n in zip(*[poles(*[rows[i][j] for i in range(3)]) for j in range(3)])]
+        wall = Part.BSplineSurface()
+        wall.buildFromPolesMultsKnots(net, [3, 3], [3, 3], [0, 1], [0, 1], False, False, 2, 2)
+        scoop = wall.toShape().extrude(u * 40)
+        scoop = scoop.common(Part.makeBox(200, 200, 16, V(-50, -50, 4)))
+        base = block.cut(scoop)
+        kinds = ["Part::GeomBSplineSurface", "Part::GeomCylinder"]
+        rim = [
+            e
+            for e in base.Edges
+            if sorted(f.Surface.TypeId for f in base.ancestorsOfType(e, Part.Face)) == kinds
+        ]
+        assert len(rim) == 1, "the scoop's rim on the cylinder is one edge"
+        return base, rim
+
+    def rounded(self, r, strip, slope):
+        base, rim = self.model(r, strip, slope)
+        out = base.makeFillet(r, rim)
+        self.assertTrue(out.isValid())
+        self.assertEqual(len(out.Solids), 1)
+        # The lip's underside grows over what the round removed, by less than a band r wide
+        grown = self.ceiling(out) - self.ceiling(base)
+        self.assertGreater(grown, 0)
+        self.assertLess(grown, rim[0].Length * r)
+        self.assertLessEqual(max(v.Tolerance for v in out.Vertexes), 1e-2)
+        return base.Volume - out.Volume, len(out.Faces)
+
+    def testEveryStripWidthBuilds(self):
+        # The rim gets shorter as the strip widens: what the round removes falls steadily
+        removed, faces = [], set()
+        for k in range(4, 14):  # strips of 2.0 to 6.5 % of the radius
+            with self.subTest(strip=k * 0.005):
+                volume, count = self.rounded(1.0, k * 0.005, 1.5)
+                removed.append(volume)
+                faces.add(count)
+        self.assertEqual(len(removed), 10)
+        self.assertEqual(len(faces), 1)
+        for before, after in zip(removed, removed[1:]):
+            self.assertGreater(before, after)
+        for i in range(1, 9):
+            self.assertAlmostEqual(removed[i], (removed[i - 1] + removed[i + 1]) / 2, delta=2e-4)
+
+    def testOtherRadiiAndSlopes(self):
+        for r, strip, slope in (
+            (1.0, 0.029, 1.5),
+            (1.0, 0.06, 1.55),
+            (1.0, 0.025, 1.6),
+            (2.0, 0.05, 1.4),
+            (2.0, 0.07, 1.5),
+            (0.7, 0.05, 1.6),
+        ):
+            with self.subTest(r=r, strip=strip, slope=slope):
+                volume, _ = self.rounded(r, strip, slope)
+                self.assertGreater(volume, 0)
+
+
 class CurvedWallEndTest(unittest.TestCase):
     """A full round of a curved wall's flat end (ops#640, the native replica's #150; Onshape's FR1,
     exact): the end's two straight edges lie between the end face and a cylinder, and rounds of

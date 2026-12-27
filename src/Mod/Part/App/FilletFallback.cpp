@@ -245,6 +245,11 @@ struct NotTheShape: Refusal
 struct BooleanRefusal: Refusal
 {};
 
+/// A round under an overhang refused after its cut of what the round removes held a part of the
+/// piece the round keeps (ops#1471): asked again with fuzzy Booleans under Request::lastTries
+struct SurplusRefusal: Refusal
+{};
+
 [[noreturn]] void refuseBoolean(const std::string& reason)
 {
     throw BooleanRefusal {{reason}};
@@ -24093,6 +24098,12 @@ TopoDS_Shape constructUnderOverhangWith(
             return std::abs(before - after - removes) <= 1e-2 * removes + 1e-6 * std::abs(before);
         };
         if (!balances(volume)) {
+            // Most of the piece in what the round removes: no concave edge's fill, but the piece
+            // handed back by the Boolean (ops#1471)
+            const bool surplus = volume - (before - after) > 0.5 * std::abs(before);
+            FC_LOG("under an overhang: what the round removes does not balance: "
+                   << countSolids(group.tool) << " solid(s), " << describe(volume) << " for "
+                   << describe(before - after) << " of " << describe(before));
             // ops#1254: a cut of more than one solid, some of which hold material the round
             // keeps, is no addition but the Boolean misclassifying near-coincident faces (the
             // ops#1053 sign: the tool comes out with most of the piece in it). What the round
@@ -24152,6 +24163,11 @@ TopoDS_Shape constructUnderOverhangWith(
                 }
             }
             if (!balances(volume)) {
+                if (leftOut && surplus) {
+                    throw SurplusRefusal {
+                        {std::string("a round under an overhang adds material (a concave edge)") + surplusNote}
+                    };
+                }
                 refuse("a round under an overhang adds material (a concave edge)");
             }
         }
@@ -24402,6 +24418,56 @@ TopoDS_Shape constructUnderOverhangWith(
     return shape;
 }
 
+/** constructUnderOverhangWith() with its Booleans at each of overhangFuzzies in turn: the first
+ * that builds, mapped by \a mapper, else nothing. \a after: the refusal it follows, for the log */
+std::optional<TopoDS_Shape> underOverhangFuzzily(
+    const TopoDS_Shape& baseShape,
+    const std::vector<TopoDS_Shape>& edges,
+    const Request& request,
+    ShapeMapper& mapper,
+    const std::string& after
+)
+{
+    // ops#1245: then the same values with the round copied before the cut (last, so that a
+    // result built today by one of the first tries stays as it is)
+    for (const bool copyRound : {false, true}) {
+        for (const double fuzzy : overhangFuzzies) {
+            stopIfCancelled();
+            try {
+                // Each try on a mapper of its own, so that nothing a refused try mapped is kept
+                ShapeMapper attempt;
+                TopoDS_Shape shape = constructUnderOverhangWith(
+                    baseShape,
+                    edges,
+                    request,
+                    attempt,
+                    fuzzy,
+                    copyRound
+                );
+                mapper = std::move(attempt);
+                FC_LOG("under an overhang: built with a fuzzy value of "
+                       << fuzzy << (copyRound ? ", the round copied," : "")
+                       << " after: " << after);
+                return shape;
+            }
+            catch (const Refusal& again) {
+                FC_LOG("under an overhang: with a fuzzy value of "
+                       << fuzzy << (copyRound ? ", the round copied," : "") << " too: "
+                       << again.reason);
+            }
+            catch (const Standard_Failure& e) {
+                FC_LOG("under an overhang: with a fuzzy value of "
+                       << fuzzy << (copyRound ? ", the round copied," : "")
+                       << " too: OCCT: " << e.GetMessageString());
+            }
+            catch (const Base::Exception& e) {
+                FC_LOG("under an overhang: with a fuzzy value of " << fuzzy << " too: " << e.what());
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 /** constructUnderOverhangWith(), and where its Booleans' results refused it (BooleanRefusal,
  * ops#1053), once more with its Booleans at
  * each of overhangFuzzies in turn. Along a free-form rim ending a hair from a cylinder's tangent
@@ -24458,48 +24524,18 @@ TopoDS_Shape constructUnderOverhang(
     catch (const BooleanRefusal& refusal) {
         // (Only a refusal its Booleans' results decide: one before any Boolean, by the inner
         // maker, the rolling ball, the volume balance or the piece's walls, refuses again the same.
-        // ops#1254: so does one after solids of a cut were left out, which refused at the balance
-        // before and gets no further tries)
+        // ops#1254: one after solids of a cut were left out refused at the balance before. Its
+        // further tries come after every other route: SurplusRefusal, ops#1471)
         if (!fuzzyBuilt) {
             throw;
         }
         if (dropped) {
-            refuse(refusal.reason);
+            throw SurplusRefusal {{refusal.reason + surplusNote}};
         }
-        // ops#1245: then the same values with the round copied before the cut (last, so that a
-        // result built today by one of the first tries stays as it is)
-        for (const bool copyRound : {false, true}) {
-            for (const double fuzzy : overhangFuzzies) {
-                stopIfCancelled();
-                try {
-                    // Each try on a mapper of its own, so that nothing a refused try mapped is kept
-                    ShapeMapper attempt;
-                    TopoDS_Shape shape = constructUnderOverhangWith(
-                        baseShape,
-                        edges,
-                        request,
-                        attempt,
-                        fuzzy,
-                        copyRound
-                    );
-                    mapper = std::move(attempt);
-                    *fuzzyBuilt = true;
-                    FC_LOG("under an overhang: built with a fuzzy value of "
-                           << fuzzy << (copyRound ? ", the round copied," : "")
-                           << " after: " << refusal.reason);
-                    return shape;
-                }
-                catch (const Refusal& again) {
-                    FC_LOG("under an overhang: with a fuzzy value of "
-                           << fuzzy << (copyRound ? ", the round copied," : "") << " too: "
-                           << again.reason);
-                }
-                catch (const Standard_Failure& e) {
-                    FC_LOG("under an overhang: with a fuzzy value of "
-                           << fuzzy << (copyRound ? ", the round copied," : "")
-                           << " too: OCCT: " << e.GetMessageString());
-                }
-            }
+        if (const auto shape
+            = underOverhangFuzzily(baseShape, edges, request, mapper, refusal.reason)) {
+            *fuzzyBuilt = true;
+            return *shape;
         }
         // ops#1471 F081 lens: last, the ball's own spandrel as the tool, where OCCT's round on the
         // piece left a vertex whose tolerance grew (the cap merged over it gets a trim that does
@@ -37998,6 +38034,7 @@ bool constructSolid(
     // A round that ends against a planar face facing it (under an overhang): OCCT's own round on
     // the piece of the base in front of that face. Where it doesn't apply, the reason above stands
     std::string second;
+    bool surplus = false;
     try {
         auto mapper = std::make_shared<ShapeMapper>();
         bool fuzzyBuilt = false;
@@ -38032,6 +38069,10 @@ bool constructSolid(
         return true;
     }
     catch (const NoOverhang&) {
+    }
+    catch (const SurplusRefusal& refusal) {
+        second = refusal.reason;
+        surplus = true;
     }
     catch (const Refusal& refusal) {
         second = refusal.reason;
@@ -38167,6 +38208,37 @@ bool constructSolid(
                 *reason = mouthWhy;
             }
             return false;
+        }
+    }
+    // ops#1471: a round under an overhang whose cut handed back the piece it was cut from, and
+    // which refused all the same with that left out: with fuzzy Booleans, under
+    // Request::lastTries, which comes after every other route
+    if (surplus && request.lastTries) {
+        try {
+            auto mapper = std::make_shared<ShapeMapper>();
+            if (const auto shape = underOverhangFuzzily(base, edges, request, *mapper, second)) {
+                TopTools_IndexedMapOfShape selected;
+                for (const auto& edge : edges) {
+                    selected.Add(edge);
+                }
+                out.shape = *shape;
+                out.mapper = mapper;
+                out.edges = selected.Extent();
+                out.corners = 0;
+                out.newRule = true;
+                out.fuzzy = true;
+                out.fuzzyRemoval = true;
+                return true;
+            }
+        }
+        catch (const Standard_Failure& e) {
+            FC_LOG("under an overhang: the last tries: OCCT: " << e.GetMessageString());
+        }
+        catch (const Base::Exception& e) {
+            FC_LOG("under an overhang: the last tries: " << e.what());
+        }
+        catch (const std::exception& e) {
+            FC_LOG("under an overhang: the last tries: " << e.what());
         }
     }
     // The cause the user can act on first, where there is one (ops#640)

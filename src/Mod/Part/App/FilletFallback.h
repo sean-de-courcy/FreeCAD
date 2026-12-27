@@ -180,7 +180,8 @@ struct Request
     /// try, where OCCT failed and every route refused with that reason
     bool contactFuzzy = false;
     /// The rules that are asked only after every other route has refused (ops#1471): set only by
-    /// makeElementFillet()'s very last try, where a refusal named one of them (cornerTouchNote)
+    /// makeElementFillet()'s very last try, where a refusal named one of them (cornerTouchNote,
+    /// surplusNote)
     bool lastTries = false;
     /// A chamfer by equal distances whose every edge is a closed contour of its own, one of them
     /// of varying angle (variesAlongLoneEdge()): the construction takes a closed ellipse between
@@ -454,8 +455,10 @@ constexpr const char* contactLeftRefusal
     = "a tool's face on a face next to its edge is left in the result";
 
 /// What a refusal says where Request::lastTries may build it (ops#1471): a piece of a dress-up that
-/// a wall's surface cuts off meets another wall at a corner of the two only (F047)
+/// a wall's surface cuts off meets another wall at a corner of the two only (F047) ...
 constexpr const char* cornerTouchNote = " (it only touches that wall at a corner)";
+/// ... or the cut of what a round under an overhang removes held a part of the body it keeps
+constexpr const char* surplusNote = " (after its cut held a part of the body the round keeps)";
 
 /// The refusal where a varying-angle chamfer's two offsets (both legs w at the reference station)
 /// cannot be solved: the chamfer fails at every WidthAt, never OCCT's width all round (ops#1216)

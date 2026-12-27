@@ -117,6 +117,7 @@ from parttests.FilletFallbackTest import (
     RoundOverASliverTest,
     RoundUnderALipTest,  # ops#640
     ScoopRimUnderALipTest,  # ops#1053
+    SplineScoopRimUnderALipTest,  # ops#1471
     RoundAlongASplineEdgeTest,
     SeveralSolidsTest,
     WallOnAChamferedRimTest,

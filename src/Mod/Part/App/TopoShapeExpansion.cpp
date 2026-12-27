@@ -10039,7 +10039,13 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                                     << (out.constructed ? std::string() : ": " + out.reason));
                             out.constructed = false;
                             out.construction = FilletFallback::Construction();
+                            // (But for what the very last try is asked by, ops#1471)
+                            const bool surplus = out.reason.find(FilletFallback::surplusNote)
+                                != std::string::npos;
                             out.reason = widerReason;
+                            if (surplus) {
+                                out.reason += FilletFallback::surplusNote;
+                            }
                         }
                     }
                 }
@@ -10236,7 +10242,8 @@ bool lastTriesBuild(
 )
 {
     if (openDressUps > 1 || asked.constructed || !asked.limitAsked
-        || asked.reason.find(FilletFallback::cornerTouchNote) == std::string::npos) {
+        || (asked.reason.find(FilletFallback::cornerTouchNote) == std::string::npos
+            && asked.reason.find(FilletFallback::surplusNote) == std::string::npos)) {
         return false;
     }
     if (invalidMaker
