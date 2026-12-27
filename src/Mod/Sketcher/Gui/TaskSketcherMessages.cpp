@@ -54,6 +54,7 @@ TaskSketcherMessages::TaskSketcherMessages(ViewProviderSketch* sketchView)
     , sketchView(sketchView)
 {
     createSettingsButtonActions();
+    createRepeatedLink();
 
     // FreeCAD-CH (ops#640 polish P4): Onshape's sketch dialog checkboxes, under the solver's
     // message and in Onshape's order. Disable imprinting is the sketch's own (a property, one undo
@@ -161,27 +162,35 @@ void TaskSketcherMessages::updateTitleColour(const QString& state)
                              : QString());
 }
 
+// With the box, not at the first repeat: the card (chshell/formspecs/sketcher.py) moves the status
+// line's widgets into its own row as the dialog opens, before the first solve (ops#1515)
+void TaskSketcherMessages::createRepeatedLink()
+{
+    auto* status = findChild<Gui::UrlLabel*>(QStringLiteral("labelStatusLink"));
+    auto* row = status && status->parentWidget() ? qobject_cast<QBoxLayout*>(status->parentWidget()->layout())
+                                                 : nullptr;
+    if (!row) {
+        return;
+    }
+    repeatedLink = new Gui::UrlLabel(status->parentWidget());
+    repeatedLink->setObjectName(QStringLiteral("repeatedConstraintsLink"));
+    repeatedLink->setLaunchExternal(false);
+    repeatedLink->setUrl(QStringLiteral("#repeated"));
+    repeatedLink->setStyleSheet(QStringLiteral("color: palette(mid);"));
+    repeatedLink->setToolTip(tr("Constraints that repeat what the others impose and agree with "
+                                "them. Selects these constraints."));
+    row->insertWidget(row->indexOf(status) + 1, repeatedLink);
+    repeatedLink->hide();
+    connect(repeatedLink, &Gui::UrlLabel::linkClicked, this, [](const QString&) {
+        Gui::Application::Instance->commandManager().runCommandByName(
+            "Sketcher_SelectRedundantConstraints");
+    });
+}
+
 void TaskSketcherMessages::updateRepeatedLink(const QString& state)
 {
     if (!repeatedLink) {
-        auto* status = findChild<Gui::UrlLabel*>(QStringLiteral("labelStatusLink"));
-        auto* row = status && status->parentWidget() ? qobject_cast<QBoxLayout*>(status->parentWidget()->layout())
-                                                     : nullptr;
-        if (!row) {
-            return;
-        }
-        repeatedLink = new Gui::UrlLabel(status->parentWidget());
-        repeatedLink->setObjectName(QStringLiteral("repeatedConstraintsLink"));
-        repeatedLink->setLaunchExternal(false);
-        repeatedLink->setUrl(QStringLiteral("#repeated"));
-        repeatedLink->setStyleSheet(QStringLiteral("color: palette(mid);"));
-        repeatedLink->setToolTip(tr("Constraints that repeat what the others impose and agree with "
-                                    "them. Selects these constraints."));
-        row->insertWidget(row->indexOf(status) + 1, repeatedLink);
-        connect(repeatedLink, &Gui::UrlLabel::linkClicked, this, [](const QString&) {
-            Gui::Application::Instance->commandManager().runCommandByName(
-                "Sketcher_SelectRedundantConstraints");
-        });
+        return;
     }
     const Sketcher::SketchObject* sketch = sketchView->getSketchObject();
     const int repeats = static_cast<int>(sketch->getLastRedundant().size());

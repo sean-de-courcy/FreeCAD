@@ -38,9 +38,18 @@ spec(
     # Attach Sketch arms the field by looking for it inside its box (armSketchPlaneField)
     rest("?fieldAttachmentSupport"),
     # the solver's message (empty while only freedoms are left), its link ("4 degrees of freedom",
-    # which selects what is free), then FreeCAD's keymap's Update and Settings buttons, or
-    # Onshape's keymap's "..." (the lists, Update, the settings)
-    row("", "labelStatus", "labelStatusLink", "manualUpdate", "TaskSolverMessages/settingsButton", "?sketchMoreButton"),
+    # which selects what is free), the link to the repeats that hold (Onshape's keymap, only while
+    # there are any), then FreeCAD's keymap's Update and Settings buttons, or Onshape's keymap's
+    # "..." (the lists, Update, the settings)
+    row(
+        "",
+        "labelStatus",
+        "labelStatusLink",
+        "repeatedConstraintsLink",
+        "manualUpdate",
+        "TaskSolverMessages/settingsButton",
+        "?sketchMoreButton",
+    ),
     block("disableImprinting"),
     block("showConstraints"),
     block("showExpressions"),
