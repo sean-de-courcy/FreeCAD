@@ -621,6 +621,31 @@ bool isSketchElement(const Data::DecodedMappedName& name, char type)
         && std::isdigit(static_cast<unsigned char>(ids.front()[1])) != 0;
 }
 
+// Whether an edge with this direction, in its feature's space, runs as the sketch line it is named
+// after. The name alone does not tell: a refine that merges the line's edge with its mirror image
+// keeps the name on an edge that can run the other way
+bool runsAsSketchLine(const App::DocumentObject* object,
+                      const Data::DecodedMappedSection& section,
+                      const Base::Vector3d& direction)
+{
+    const auto* sketch = freecad_cast<const SketchObject*>(object);
+    if (!sketch) {
+        return false;
+    }
+    const std::string id = section.referenceIDs.front().substr(1);
+    for (const Part::Geometry* geo : sketch->getInternalGeometry()) {
+        const auto* line = freecad_cast<const Part::GeomLineSegment*>(geo);
+        if (!line || std::to_string(GeometryFacade::getId(geo)) != id) {
+            continue;
+        }
+        Base::Vector3d drawn;
+        sketch->Placement.getValue().getRotation().multVec(line->getEndPoint() - line->getStartPoint(),
+                                                           drawn);
+        return drawn * direction > (1.0 - 1e-6) * drawn.Length() * direction.Length();
+    }
+    return false;
+}
+
 }  // namespace
 
 // The rules are measured (notes/sketcher-saddle-start-2-1455.md, O3e to O3g): an edge that is a
@@ -654,6 +679,12 @@ int SketchObject::externalEdgeSense(int geoId) const
     if (!feature || !element || std::strcmp(element.getType(), "Edge") != 0) {
         return 0;
     }
+    // other objects (a Part::Mirroring) can keep a Pad's names on edges no rule was read on
+    static const Base::Type partDesignFeature = Base::Type::fromName("PartDesign::Feature");
+    if (!source->isDerivedFrom<SketchObject>() && !source->isDerivedFrom<Part::BodyBase>()
+        && (partDesignFeature.isBad() || !source->isDerivedFrom(partDesignFeature))) {
+        return 0;
+    }
 
     try {
         const Part::TopoShape& shape = feature->Shape.getShape();
@@ -670,8 +701,9 @@ int SketchObject::externalEdgeSense(int geoId) const
         const Base::Vector3d edgeDirection(along.X(), along.Y(), along.Z());
 
         // whether the stored line runs as the edge does; it should, a view across is not a line of it
-        Base::Vector3d seen;
-        Placement.getValue().getRotation().inverse().multVec(edgeDirection, seen);
+        Base::Vector3d seen;  // moved from the source's container into this sketch's, as the rebuild does
+        externalFrame(source, subs[entry]).getRotation().multVec(edgeDirection, seen);
+        Placement.getValue().getRotation().inverse().multVec(seen, seen);
         seen.z = 0.0;
         const Base::Vector3d stored = line->getEndPoint() - line->getStartPoint();
         const double cosine = seen * stored / (seen.Length() * stored.Length());
@@ -679,6 +711,11 @@ int SketchObject::externalEdgeSense(int geoId) const
             return 0;
         }
         const int storedAsEdge = cosine > 0.0 ? 1 : -1;
+
+        Base::Vector3d own = edgeDirection;  // in the feature's space: a Body adds its placement
+        if (source->isDerivedFrom<Part::BodyBase>()) {
+            feature->Placement.getValue().getRotation().inverse().multVec(edgeDirection, own);
+        }
 
         const Data::MappedName mapped = shape.getMappedName(element);
         if (!mapped) {
@@ -719,7 +756,7 @@ int SketchObject::externalEdgeSense(int geoId) const
                 }
                 found = true;
             }
-            return found ? storedAsEdge : 0;
+            return found && runsAsSketchLine(sketch, first, own) ? storedAsEdge : 0;
         }
 
         const bool copied = isSection(first, Part::OpCodes::Extrude, 'E', Data::MAPPER_FLAG_PROJECTION);
@@ -731,7 +768,9 @@ int SketchObject::externalEdgeSense(int geoId) const
             return 0;
         }
         if (copied) {
-            return storedAsEdge;
+            const Data::DecodedMappedSection& line =
+                Data::MappedName::getDecodedMappedName(first.linkedNames.front()).front();
+            return runsAsSketchLine(madeBy(source, line), line, own) ? storedAsEdge : 0;
         }
         // swept: along the feature's own direction, or it is not the edge the rule was read on
         const auto* direction =
@@ -740,10 +779,6 @@ int SketchObject::externalEdgeSense(int geoId) const
             freecad_cast<const App::PropertyBool*>(prism->getPropertyByName("Reversed"));
         if (!direction || !reversed) {
             return 0;
-        }
-        Base::Vector3d own = edgeDirection;  // in the feature's space: a Body adds its placement
-        if (source->isDerivedFrom<Part::BodyBase>()) {
-            feature->Placement.getValue().getRotation().inverse().multVec(edgeDirection, own);
         }
         const Base::Vector3d sweep = direction->getValue() * (reversed->getValue() ? -1.0 : 1.0);
         return own * sweep > (1.0 - 1e-6) * sweep.Length() && sweep.Length() > 0.0 ? -storedAsEdge : 0;

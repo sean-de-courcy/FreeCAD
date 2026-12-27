@@ -325,6 +325,51 @@ class TestSketchSaddleStart(unittest.TestCase):
                 self._accepted(sk)
                 self._assertLines(sk, ((0, 0), want))
 
+    # T24b: the source's Body turned about the origin, the sketch outside it, the Body or its Pad as the
+    # source: the stored line and Onshape's side turn with it (review, PR 1)
+    def testT24bTurnedBody(self):
+        rows = ((((0, 0), (10, 0)), 1), (((0, 0), (0, 10)), -1))
+        for deg in (90, 180, 270):
+            for edge, sense in rows:
+                for whole in (False, True):
+                    with self.subTest(turn=deg, edge=edge, body=whole):
+                        _, pad = self._pad()
+                        body = pad.getParentGeoFeatureGroup()
+                        body.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(0, -1, 0), deg))
+                        self.doc.recompute()
+                        index = [
+                            i
+                            for i, e in enumerate(pad.Shape.Edges)
+                            if all(
+                                min((v.Point - V(x, 0, z)).Length for x, z in edge) < 1e-6
+                                for v in e.Vertexes
+                            )
+                        ]
+                        self.assertEqual(len(index), 1)
+                        if whole:
+                            want = pad.Shape.Edges[index[0]].copy()
+                            want.Placement = body.Placement.multiply(want.Placement)
+                            index = [
+                                i
+                                for i, e in enumerate(body.Shape.Edges)
+                                if (e.CenterOfMass - want.CenterOfMass).Length < 1e-6
+                            ]
+                        sk = self.doc.addObject("Sketcher::SketchObject", "Ext")
+                        sk.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(1, 0, 0), 90))
+                        self.doc.recompute()
+                        sk.addExternal((body if whole else pad).Name, "Edge%d" % (index[0] + 1))
+                        t = math.radians(deg)
+                        u = V(edge[1][0], edge[1][1], 0)
+                        u = V(
+                            u.x * math.cos(t) - u.y * math.sin(t),
+                            u.x * math.sin(t) + u.y * math.cos(t),
+                            0,
+                        )
+                        self._stored(sk, (0, 0), (u.x, u.y))
+                        self._hold(sk, (0, 0), (-u.y, u.x), 1, 1, C("Parallel", 0, -3))
+                        self._accepted(sk)
+                        self._assertLines(sk, ((0, 0), (sense * u.x, sense * u.y)))
+
     # T25: the same on a Pad turned over, a two-sided and a symmetric one, and on a Pocket's edge: the
     # line ends against the stored edge
     def testT25SweptEdgeOfOtherPrisms(self):
@@ -408,7 +453,49 @@ class TestSketchSaddleStart(unittest.TestCase):
             self.assertTrue(made.isValid(), made.State)
             return made
 
+        def mirrored():
+            # the near cap's edge and its image are one edge, named after the profile's line and
+            # running against it
+            _, pad = self._pad()
+            body = pad.getParentGeoFeatureGroup()
+            made = body.newObject("PartDesign::Mirrored", "Mirrored")
+            made.Originals = [pad]
+            made.MirrorPlane = (body.Origin.OriginFeatures[5], [""])
+            made.Refine = True
+            body.Tip = made
+            self.doc.recompute()
+            self.assertTrue(made.isValid(), made.State)
+            return made
+
+        def partMirror():
+            _, pad = self._pad()
+            made = self.doc.addObject("Part::Mirroring", "Mirror")
+            made.Source = pad.getParentGeoFeatureGroup()
+            made.Normal = V(1, 0, 0)
+            self.doc.recompute()
+            self.assertTrue(made.isValid(), made.State)
+            return made
+
+        def symmetricPocket():
+            _, pad = self._pad(((-10, 0), (20, 0)), SideType="Symmetric", Length=40)
+            body = pad.getParentGeoFeatureGroup()
+            profile = body.newObject("Sketcher::SketchObject", "Hole")
+            corners = [(0, 0), (5, 0), (5, 5), (0, 5)]
+            for i in range(4):
+                a, b = corners[i], corners[(i + 1) % 4]
+                profile.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)))
+            cut = body.newObject("PartDesign::Pocket", "Pocket")
+            cut.Profile = profile
+            cut.SideType = "Symmetric"
+            cut.Length = 60
+            self.doc.recompute()
+            self.assertTrue(cut.isValid(), cut.State)
+            return cut
+
         cases = (
+            ("mirrored, refined", mirrored, (-10, 0), (10, 0)),
+            ("Part mirror", partMirror, (-10, 0), (0, 0)),
+            ("symmetric pocket", symmetricPocket, (0, -20), (0, 20)),
             ("taper", lambda: self._pad(TaperAngle=5)[1], (0, 0), (10, 0)),
             (
                 "custom",
@@ -428,6 +515,16 @@ class TestSketchSaddleStart(unittest.TestCase):
                 p, q = (a.x, a.y), (a.x + across.x, a.y + across.y)
                 self._hold(sk, p, q, 1, 1, C("Parallel", 0, -3))
                 self._solvedAround(sk, (p, q))
+
+    # T26c: a line held to an edge that is known and to one that is not: not turned
+    def testT26cKnownBesideUnknown(self):
+        _, pad = self._pad()
+        sk = self._onXZ(pad, (0, 0), (10, 0))
+        bare = self.doc.addObject("Part::Feature", "Bare")
+        bare.Shape = Part.LineSegment(V(0, 0, 20), V(10, 0, 20)).toShape()
+        sk.addExternal(bare.Name, "Edge1")
+        self._hold(sk, (0, 0), (0, 10), 1, 1, C("Parallel", 0, -4), C("Parallel", 0, -3))
+        self._solvedAround(sk, ((0, 0), (0, 10)))
 
     # T26b: a line with another hung on it is not turned alone on an edge: Onshape carries both, a
     # single turn could mirror the second one silently. Solved around with the warning

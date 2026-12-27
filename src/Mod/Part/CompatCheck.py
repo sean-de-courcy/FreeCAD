@@ -310,6 +310,15 @@ RESULT_CHANGES = [
         "corner a hair off is no longer solved around with a warning: it keeps every "
         "constraint, and an edited dimension moves the geometry (fork PR 807)",
     },
+    {
+        "release": 19,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "text": "two lines drawn at exactly the wrong right angle for their Parallel or Perpendicular "
+        "are turned to the side Onshape takes and keep their lengths, and a line held to a Pad's or "
+        "Pocket's edge that turned exactly 90 or 270 degrees follows it instead of staying as drawn "
+        "with a warning (fork PR @PR@)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
