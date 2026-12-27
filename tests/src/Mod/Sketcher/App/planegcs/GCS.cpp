@@ -275,3 +275,205 @@ TEST_F(GCSTest, repeatedRedundancyTrialIsMadeWithAPointOnABSpline)  // NOLINT
     System()->getConflicting(conflicting);
     EXPECT_EQ(conflicting, (GCS::VEC_I {1, 2}));
 }
+
+// FreeCAD-CH (ops#1455): on a rung of the ladder a diagnosis makes no trial solve when its dependent
+// equations contradict each other to first order
+class GCSFirstOrderTest: public GCSTest
+{
+protected:
+    // a point placed by x, y and its distance from the origin, (3, 4) and 5 as drawn
+    void addPlacedPoint()
+    {
+        GCS::Point origin(&zero, &zero);
+        GCS::Point point(&x, &y);
+        System()->addConstraintEqual(&x, &width, 1);
+        System()->addConstraintEqual(&y, &height, 2);
+        System()->addConstraintP2PDistance(origin, point, &radius, 3);
+        GCS::VEC_pD unknowns {&x, &y};
+        System()->declareUnknowns(unknowns);
+    }
+
+    void expectAsDrawn() const
+    {
+        EXPECT_EQ(x, 3.0);
+        EXPECT_EQ(y, 4.0);
+    }
+
+    // the same point placed by its distances from two slanted lines through the origin and its
+    // distance from it, turned by `turn`. The curved equation is among the independent ones here
+    void addSlantedPoint(double turn)
+    {
+        const double angle = std::atan2(4.0, 3.0) + turn;
+        width = std::fabs(5.0 * std::sin(angle - quarter));
+        height = std::fabs(5.0 * std::sin(angle + quarter));
+        GCS::Point origin(&zero, &zero);
+        GCS::Point point(&x, &y);
+        GCS::Line rising;
+        rising.p1 = origin;
+        rising.p2 = GCS::Point(&one, &one);
+        GCS::Line falling;
+        falling.p1 = origin;
+        falling.p2 = GCS::Point(&minusOne, &one);
+        System()->addConstraintP2LDistance(point, rising, &width, true, 1);
+        System()->addConstraintP2LDistance(point, falling, &height, false, 2);
+        System()->addConstraintP2PDistance(origin, point, &radius, 3);
+        GCS::VEC_pD unknowns {&x, &y};
+        System()->declareUnknowns(unknowns);
+    }
+
+    const double quarter = std::atan(1.0);  // 45 degrees
+    double x = 3.0;
+    double y = 4.0;
+    double zero = 0.0;
+    double one = 1.0;
+    double minusOne = -1.0;
+    double width = 3.0;
+    double height = 4.0;
+    double radius = 5.0;
+};
+
+TEST_F(GCSFirstOrderTest, contradictionGetsNoTrial)  // NOLINT
+{
+    radius = 5.5;
+    addPlacedPoint();
+    System()->setTrialOnlyToFirstOrder(true);
+
+    System()->initSolution();
+
+    EXPECT_EQ(System()->getRedundancyTrials(), 0);
+    EXPECT_EQ(System()->getTrialsRefused(), 1);
+    EXPECT_TRUE(System()->hasConflicting());
+    EXPECT_FALSE(System()->hasRedundant());
+    expectAsDrawn();
+}
+
+TEST_F(GCSFirstOrderTest, contradictionGetsItsTrialByDefault)  // NOLINT
+{
+    radius = 5.5;
+    addPlacedPoint();
+
+    System()->initSolution();
+
+    EXPECT_GT(System()->getRedundancyTrials(), 0);
+    EXPECT_EQ(System()->getTrialsRefused(), 0);
+    EXPECT_TRUE(System()->hasConflicting());
+    expectAsDrawn();
+}
+
+TEST_F(GCSFirstOrderTest, nonlinearTieGetsItsTrial)  // NOLINT
+{
+    // the point turned about the origin: x and y change together, the radius stays. To first order
+    // they miss it by 5 (1 - cos(turn)), here about 0.3
+    const double angle = std::atan2(4.0, 3.0) + 0.35;
+    width = 5.0 * std::cos(angle);
+    height = 5.0 * std::sin(angle);
+    addPlacedPoint();
+    System()->setTrialOnlyToFirstOrder(true);
+
+    System()->initSolution();
+
+    EXPECT_GT(System()->getRedundancyTrials(), 0);
+    EXPECT_EQ(System()->getTrialsRefused(), 0);
+    EXPECT_FALSE(System()->hasConflicting());
+    EXPECT_TRUE(System()->hasRedundant());
+    expectAsDrawn();
+}
+
+TEST_F(GCSFirstOrderTest, curvedIndependentEquationGetsItsTrial)  // NOLINT
+{
+    addSlantedPoint(75.0 * quarter / 45.0);
+    System()->setTrialOnlyToFirstOrder(true);
+
+    System()->initSolution();
+
+    EXPECT_GT(System()->getRedundancyTrials(), 0);
+    EXPECT_EQ(System()->getTrialsRefused(), 0);
+    expectAsDrawn();
+}
+
+TEST_F(GCSFirstOrderTest, changedIndependentEquationGetsNoTrial)  // NOLINT
+{
+    // the step moves the point to x = 3.5, where the radius is still missed; it is put back
+    width = 3.5;
+    addPlacedPoint();
+    System()->setTrialOnlyToFirstOrder(true);
+
+    System()->initSolution();
+
+    EXPECT_EQ(System()->getRedundancyTrials(), 0);
+    EXPECT_EQ(System()->getTrialsRefused(), 1);
+    EXPECT_TRUE(System()->hasConflicting());
+    expectAsDrawn();
+}
+
+TEST_F(GCSFirstOrderTest, repeatChangedWithItsOriginalGetsItsTrial)  // NOLINT
+{
+    width = 3.75;
+    addPlacedPoint();
+    radius = std::hypot(3.75, 4.0);
+    System()->addConstraintEqual(&x, &width, 4);
+    System()->setTrialOnlyToFirstOrder(true);
+
+    System()->initSolution();
+
+    EXPECT_GT(System()->getRedundancyTrials(), 0);
+    EXPECT_EQ(System()->getTrialsRefused(), 0);
+    EXPECT_FALSE(System()->hasConflicting());
+    expectAsDrawn();
+}
+
+TEST_F(GCSFirstOrderTest, mostlyClosedGapGetsItsTrial)  // NOLINT
+{
+    // turned as above, and the radius off by 0.02 besides: the step closes most of the gap, not all.
+    // The dimensions do contradict each other, but the trial says so
+    const double angle = std::atan2(4.0, 3.0) + 0.35;
+    width = 5.0 * std::cos(angle);
+    height = 5.0 * std::sin(angle);
+    radius = 5.02;
+    addPlacedPoint();
+    System()->setTrialOnlyToFirstOrder(true);
+
+    System()->initSolution();
+
+    EXPECT_GT(System()->getRedundancyTrials(), 0);
+    EXPECT_EQ(System()->getTrialsRefused(), 0);
+    EXPECT_TRUE(System()->hasConflicting());
+    expectAsDrawn();
+}
+
+TEST_F(GCSFirstOrderTest, contradictionBesideAPointOnABSplineGetsItsTrial)  // NOLINT
+{
+    // the constraint keeps the span it was last evaluated in: the check must not evaluate it elsewhere
+    std::array<double, 6> poles {0.0, 0.0, 1.0, 2.0, 3.0, 0.0};
+    std::array<double, 3> weights {1.0, 1.0, 1.0};
+    std::array<double, 2> knots {0.0, 1.0};
+    GCS::BSpline spline;
+    spline.degree = 2;
+    spline.periodic = false;
+    spline.mult = {3, 3};
+    for (std::size_t i = 0; i < weights.size(); ++i) {
+        spline.poles.emplace_back(&poles[2 * i], &poles[2 * i + 1]);
+        spline.weights.push_back(&weights[i]);
+    }
+    for (double& knot : knots) {
+        spline.knots.push_back(&knot);
+    }
+    spline.setupFlattenedKnots();
+    double px = 1.3;
+    double py = 0.9;
+    double param = 0.5;
+    GCS::Point point(&px, &py);
+    radius = 5.5;
+    addPlacedPoint();
+    System()->addConstraintPointOnBSpline(point, spline, &param, 4);
+    GCS::VEC_pD unknowns {&x, &y, &px, &py, &param};
+    System()->declareUnknowns(unknowns);
+    System()->setTrialOnlyToFirstOrder(true);
+
+    System()->initSolution();
+
+    EXPECT_GT(System()->getRedundancyTrials(), 0);
+    EXPECT_EQ(System()->getTrialsRefused(), 0);
+    EXPECT_TRUE(System()->hasConflicting());
+    expectAsDrawn();
+}

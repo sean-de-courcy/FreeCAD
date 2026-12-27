@@ -151,6 +151,12 @@ private:
     // SketchObject::solve only for its retry after a solution misses the 1e-7 bar, never reset by clear()
     bool redundancyByEquation = false;
 
+    // FreeCAD-CH (ops#1455): a diagnosis makes no trial solve when the dependent groups contradict
+    // each other to first order (contradictsToFirstOrder()). Only while Sketch::solveHolding() diagnoses a rung
+    bool trialOnlyToFirstOrder = false;
+    // how many diagnoses made no trial for that reason, never reset
+    int trialsRefused = 0;
+
     // FreeCAD-CH (ops#1455): how many trial solves the diagnoses made; only the unit tests read it
     int redundancyTrials = 0;
 
@@ -759,6 +765,15 @@ public:
     void setRedundancyByEquation(bool byEquation)
     {
         redundancyByEquation = byEquation;
+    }
+
+    void setTrialOnlyToFirstOrder(bool only)
+    {
+        trialOnlyToFirstOrder = only;
+    }
+    int getTrialsRefused() const
+    {
+        return trialsRefused;
     }
 
     void invalidatedDiagnosis();

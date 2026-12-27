@@ -5694,7 +5694,8 @@ bool Sketch::followExternals(const std::map<int, const Part::Geometry*>& externa
 
 int Sketch::solveHolding(
     const std::function<bool(int geoId, PointPos pos, int index)>& isFree,
-    const std::map<int, double>& allowedErrors
+    const std::map<int, double>& allowedErrors,
+    bool fullTrial
 )
 {
     if (isInitMove) {
@@ -5772,6 +5773,7 @@ int Sketch::solveHolding(
             {
                 system.maxIterRedundant = maxIter;
                 system.sketchSizeMultiplierRedundant = multiplier;
+                system.setTrialOnlyToFirstOrder(false);
             }
         } trialGuard {GCSsys, GCSsys.maxIterRedundant, GCSsys.sketchSizeMultiplierRedundant};
         const double size = static_cast<double>(unknowns.size());
@@ -5783,6 +5785,7 @@ int Sketch::solveHolding(
             : std::max(5, static_cast<int>(100.0 * std::pow(150.0 / size, 3)));
         GCSsys.sketchSizeMultiplierRedundant = false;
         GCSsys.maxIterRedundant = std::min(effective, bySize);
+        GCSsys.setTrialOnlyToFirstOrder(!whole && !fullTrial);
         GCSsys.initSolution(defaultSolverRedundant);
     }
     // Least motion, exactly: every free parameter of geometry is held weakly where it is drawn, and

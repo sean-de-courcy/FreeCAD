@@ -1417,7 +1417,11 @@ protected:
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
     /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run.
     /// \a newcomer: the index of the constraint the user has just added, or -1
-    int solveLadder(const std::vector<Constraint*>& constraints, int newcomer = -1);
+    /// \a fullTrial: as for Sketch::solveHolding()
+    int solveLadder(const std::vector<Constraint*>& constraints, int newcomer = -1, bool fullTrial = true);
+    /// FreeCAD-CH (ops#1455): the ladder, then today's solve; when both fail and a rung was diagnosed
+    /// without its trial, the ladder once more with the trials. Returns 0 when one of them solved
+    int solveLadderOrPlain(const std::vector<Constraint*>& constraints, int newcomer);
     /// FreeCAD-CH (ops#1455): puts the entity a just added constraint moves where Onshape puts it;
     /// true when that solved the sketch, false with the solver as it was
     bool placeNewcomer(const std::vector<Constraint*>& constraints, int newcomer);
