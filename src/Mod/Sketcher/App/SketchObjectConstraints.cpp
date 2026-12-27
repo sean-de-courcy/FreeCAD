@@ -1428,10 +1428,12 @@ std::vector<Pose> newcomerPoses(
 
     const bool one = c.Type == Horizontal || c.Type == Vertical;
     const bool two = c.Type == Parallel || c.Type == Perpendicular || c.Type == Equal;
+    const bool angle = c.Type == Angle;
     if (c.Type == Coincident || c.Type == PointOnObject || c.Type == Tangent) {
         return pointAndCirclePoses(sketch, solver, constraints, c);
     }
-    if (!(one || two) || c.FirstPos != PointPos::none || c.SecondPos != PointPos::none
+    if (!(one || two || angle)
+        || (!angle && (c.FirstPos != PointPos::none || c.SecondPos != PointPos::none))
         || c.Third != GeoEnum::GeoUndef || c.First < 0
         || (one ? c.Second != GeoEnum::GeoUndef : c.Second < 0 || c.Second == c.First)) {
         return {};
@@ -1456,7 +1458,7 @@ std::vector<Pose> newcomerPoses(
         const Part::Geometry* geo = sketch.getGeometry(geoId);
         return geo && geo->is<Part::GeomLineSegment>();
     };
-    if (!isLine(c.First) || (two && !isLine(c.Second))) {
+    if (!isLine(c.First) || (!one && !isLine(c.Second))) {
         return pointAndCirclePoses(sketch, solver, constraints, c);
     }
 
@@ -1505,9 +1507,31 @@ std::vector<Pose> newcomerPoses(
                           later.start,
                           later.start + older.direction * std::copysign(later.length, cosine))};
     }
-    // Perpendicular: rigidly about the crossing of the two lines' extensions
+    // Perpendicular and Angle: rigidly about the crossing of the two lines' extensions
     if (!(std::abs(sine) > angular)) {
         return {};
+    }
+    Base::Vector3d turned;
+    if (angle) {
+        // The value is counted counter-clockwise from First to Second, each line seen from the end
+        // the dimension names (SF-B9). Which of the two lines is First says only which way that is:
+        // the tool swaps them so that the value is positive. So the later line turns here as well
+        const double value = c.Second == later.geoId ? c.getValue() : -c.getValue();
+        if (!(std::abs(std::sin(value)) > angular)) {
+            return {};  // no fact says how lines are turned parallel by an angle
+        }
+        const double sense = (c.FirstPos == PointPos::end) == (c.SecondPos == PointPos::end) ? 1.0
+                                                                                              : -1.0;
+        turned = Base::Vector3d(
+                     older.direction.x * std::cos(value) - older.direction.y * std::sin(value),
+                     older.direction.x * std::sin(value) + older.direction.y * std::cos(value),
+                     0.0
+                 )
+            * sense;
+    }
+    else {
+        const double side = std::copysign(1.0, sine);
+        turned = Base::Vector3d(-older.direction.y * side, older.direction.x * side, 0.0);
     }
     // where the crossing is on the later line, measured along it from its start
     const Base::Vector3d apart = later.start - older.start;
@@ -1519,8 +1543,6 @@ std::vector<Pose> newcomerPoses(
         return {};
     }
     const Base::Vector3d crossing = later.start + later.direction * toCrossing;
-    const double side = std::copysign(1.0, sine);
-    const Base::Vector3d turned(-older.direction.y * side, older.direction.x * side, 0.0);
     const Base::Vector3d start = crossing - turned * toCrossing;
     return {posedLine(later.geoId, start, start + turned * later.length)};
 }
@@ -2445,6 +2467,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 
 int SketchObject::setDatum(int ConstrId, double Datum)
 {
+    const bool first = std::exchange(firstDatum, false);  // FreeCAD-CH (ops#1455): this call only
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
 
@@ -2473,6 +2496,9 @@ int SketchObject::setDatum(int ConstrId, double Datum)
 
     this->Constraints.setValues(std::move(newVals));
 
+    if (first && type != Tangent && type != Perpendicular) {  // FreeCAD-CH (ops#1455)
+        pendingNewcomer = ConstrId;
+    }
     int err = solve();
 
     if (err)

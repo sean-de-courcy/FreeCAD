@@ -64,6 +64,7 @@
 #include <Precision.hxx>
 #include <cmath>
 #include <numeric>
+#include <set>
 #include <regex>
 
 
@@ -291,6 +292,7 @@ void SketcherGui::askDatumValues(
         for (int id : ids) {
             EditDatumDialog dialog(transactionID, sketch, id);
             dialog.setCommitOnAccept(false);
+            dialog.setFirstDatum(newConstraints);
             if (dialog.exec() != QDialog::Accepted || !dialog.isSuccess()) {
                 // Cancel and a failed value have aborted already, as the dialog always did.
                 Gui::Command::abortCommand(transactionID);
@@ -302,9 +304,11 @@ void SketcherGui::askDatumValues(
     }
 
     bool kept = false;
+    std::set<int> answered;  // Shift+Tab comes back to a field: its value is then an edit
     std::size_t current = 0;
     while (current < ids.size()) {
         EditDatumDialog field(transactionID, sketch, ids[current]);
+        field.setFirstDatum(newConstraints && answered.insert(ids[current]).second);
         int result = field.execInPlace(current + 1 < ids.size(), current > 0);
         if (result == EditDatumDialog::InPlaceNext) {
             ++current;
@@ -351,6 +355,11 @@ EditDatumDialog::~EditDatumDialog()
 void EditDatumDialog::setCommitOnAccept(bool commit)
 {
     commitOnAccept = commit;
+}
+
+void EditDatumDialog::setFirstDatum(bool first)
+{
+    firstDatum = first;
 }
 
 void EditDatumDialog::setupValueEdit(QString& title, QString& label)
@@ -943,13 +952,16 @@ void EditDatumDialog::applyValue()
         }
         auto unitString = Base::Tools::escapeQuotesFromString(quantity.getUnit().getString());
         const double oldDatum = Constr->getValue();
-        Gui::cmdAppObjectArgs(
-            sketch,
-            "setDatum(%i,App.Units.Quantity('%.12g %s'))",
-            ConstrNbr,
-            quantity.getValue(),
-            unitString
-        );
+        {
+            const Sketcher::SketchObject::FirstDatumScope typed(*sketch, firstDatum);
+            Gui::cmdAppObjectArgs(
+                sketch,
+                "setDatum(%i,App.Units.Quantity('%.12g %s'))",
+                ConstrNbr,
+                quantity.getValue(),
+                unitString
+            );
+        }
 
         try {
             if (fromEditor) {
@@ -969,6 +981,8 @@ void EditDatumDialog::applyValue()
         }
         catch (const Base::Exception&) {
             // No link (e.g. a cyclic one): put the value back, so that Esc keeps the old one.
+            // FreeCAD-CH (ops#1455): a line its first value turned turns back
+            const Sketcher::SketchObject::FirstDatumScope back(*sketch, firstDatum);
             sketch->setDatum(ConstrNbr, oldDatum);
             throw;
         }
@@ -1005,6 +1019,7 @@ void EditDatumDialog::applyValue()
 
     performAutoScale(newDatum);
 
+    const Sketcher::SketchObject::FirstDatumScope typed(*sketch, firstDatum);
     Gui::cmdAppObjectArgs(
         sketch,
         "setDatum(%i,App.Units.Quantity('%.8g %s'))",
@@ -1097,6 +1112,7 @@ void EditDatumDialog::accepted()
 
                     performAutoScale(newDatum);
 
+                    const Sketcher::SketchObject::FirstDatumScope typed(*sketch, firstDatum);
                     Gui::cmdAppObjectArgs(
                         sketch,
                         "setDatum(%i,App.Units.Quantity('%.8g %s'))",

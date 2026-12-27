@@ -129,6 +129,174 @@ class TestSketchNewcomer(unittest.TestCase):
         self.assertLine(older, (0, 0), (20, 0), EXACT)
         self.assertLine(later, (20, 0), (20, math.hypot(15, 12)))
 
+    # an angle's first value turns the later line about the crossing, its length kept (SF-B9)
+
+    @staticmethod
+    def ray(crossing, degrees, *along):
+        """The points at these distances from the crossing."""
+        a = math.radians(degrees)
+        return [(crossing[0] + s * math.cos(a), crossing[1] + s * math.sin(a)) for s in along]
+
+    def testAnAngleTurnsTheLaterLineAboutTheCrossing(self):
+        # B at 3-4-5 through (30, 30), its start 15 from there and its end 35
+        crossing = (30, 30)
+        for typed in (True, False):  # the value typed for the placed angle, or added with it
+            older = self.line((40, 30), (60, 30))
+            later = self.line((39, 42), (51, 58))
+            if typed:
+                drawn = C("Angle", older, 1, later, 1, math.atan2(4, 3))
+                angle = self.sk.addConstraint(drawn)
+                self.assertLine(later, (39, 42), (51, 58), EXACT)
+                self.sk.setDatumAsUser(angle, App.Units.Quantity("20 deg"))
+            else:
+                angle = self.sk.addConstraintAsUser(
+                    C("Angle", older, 1, later, 1, math.radians(20))
+                )
+            self.assertLine(older, (40, 30), (60, 30), EXACT)
+            self.assertLine(later, *self.ray(crossing, 20, 15, 35))
+            self.assertAlmostEqual(self.sk.Constraints[angle].Value, math.radians(20), places=9)
+
+    def testAnAngleKeepsTheEndsItNames(self):
+        # The later line below the older one, so the tool names it First; one or both lines drawn
+        # towards the crossing, so the angle is seen from their ends
+        for older_out, later_out in ((True, True), (True, False), (False, True), (False, False)):
+            with self.subTest(older_out=older_out, later_out=later_out):
+                near, far = (10, 0), (30, 0)
+                older = self.line(near, far) if older_out else self.line(far, near)
+                near, far = self.ray((0, 0), -53, 5, 25)
+                later = self.line(near, far) if later_out else self.line(far, near)
+                angle = self.sk.addConstraint(
+                    C(
+                        "Angle",
+                        later,
+                        1 if later_out else 2,
+                        older,
+                        1 if older_out else 2,
+                        math.radians(53),
+                    )
+                )
+                self.sk.setDatumAsUser(angle, math.radians(110))
+                ends = ((10, 0), (30, 0)) if older_out else ((30, 0), (10, 0))
+                self.assertLine(older, *ends, EXACT)
+                near, far = self.ray((0, 0), -110, 5, 25)
+                self.assertLine(later, *((near, far) if later_out else (far, near)))
+
+    def testAnAngleAtACornerTurnsAboutTheCorner(self):
+        older = self.line((0, 0), (20, 0))
+        later = self.line((20, 0), (35, 20))
+        self.sk.addConstraint(C("Coincident", older, 2, later, 1))
+        angle = self.sk.addConstraint(C("Angle", later, 1, older, 2, math.pi - math.atan2(4, 3)))
+        self.sk.setDatumAsUser(angle, math.radians(100))
+        self.assertLine(older, (0, 0), (20, 0), EXACT)
+        self.assertLine(later, (20, 0), self.ray((20, 0), 80, 25)[0])
+
+    def assertDatumAsFromAScript(self, build, value, first="setDatumAsUser"):
+        """The first value of the last constraint gives the script's result to the bit."""
+        results = []
+        for add in ("setDatum", first):
+            sketch = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+            build(sketch)
+            sketch.solve()
+            drawn = self.places(sketch)
+            getattr(sketch, add)(len(sketch.Constraints) - 1, value)
+            results.append(self.places(sketch))
+        self.assertEqual(results[0], results[1])
+        self.assertNotEqual(results[1], drawn, "the case must move something")
+
+    def testAFirstValueNoFactCoversIsAsBefore(self):
+        def pair(sketch):
+            self.line((0, 0), (20, 0), sketch)
+            self.line((3, 4), (12, 16), sketch)
+
+        def drawn(extra=()):
+            def build(sketch):
+                pair(sketch)
+                sketch.addConstraint(list(extra))
+                sketch.addConstraint(C("Angle", 0, 1, 1, 1, math.atan2(4, 3)))
+
+            return build
+
+        def far(sketch):  # three degrees apart, 30 apart
+            rise = 40 * math.tan(math.radians(3))
+            self.line((0, 0), (40, 0), sketch)
+            self.line((0, 30), (40, 30 + rise), sketch)
+            sketch.addConstraint(C("Angle", 0, 1, 1, 1, math.radians(3)))
+
+        def one_line(sketch):
+            self.line((3, 4), (12, 16), sketch)
+            sketch.addConstraint(C("Angle", 0, math.atan2(4, 3)))
+
+        def length(sketch):
+            self.line((3, 4), (12, 16), sketch)
+            sketch.addConstraint(C("Distance", 0, 15.0))
+
+        def axis(sketch):
+            self.line((3, 4), (12, 16), sketch)
+            sketch.addConstraint(C("Angle", -1, 1, 0, 1, math.atan2(4, 3)))
+
+        held = [C("Block", 1)]  # the later line can't turn
+        for name, build, value in (
+            ("parallel", drawn(), math.pi),
+            ("held", drawn(held), math.radians(20)),
+            ("far crossing", far, math.radians(20)),
+            ("one line", one_line, math.radians(20)),
+            ("a length", length, 20.0),
+            ("an axis", axis, math.radians(20)),
+        ):
+            with self.subTest(name):
+                self.assertDatumAsFromAScript(build, value)
+
+    def testALaterValueIsAsBefore(self):
+        # the same first pose, reached by the value typed and by an angle added with it: an edit
+        # then gives both the same to the bit, and is no turn about the crossing
+        results = []
+        for typed in (True, False):
+            sketch = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+            self.line((0, 0), (20, 0), sketch)
+            self.line((3, 4), (12, 16), sketch)
+            if typed:
+                sketch.addConstraint(C("Angle", 0, 1, 1, 1, math.atan2(4, 3)))
+                sketch.setDatumAsUser(0, math.radians(20))
+            else:
+                sketch.addConstraintAsUser(C("Angle", 0, 1, 1, 1, math.radians(20)))
+            first = self.places(sketch)
+            sketch.setDatum(0, math.radians(70))
+            results.append((first, self.places(sketch)))
+        self.assertEqual(results[0], results[1])
+        start = sketch.Geometry[1].StartPoint
+        at_70 = self.ray((0, 0), 70, 5)[0]
+        self.assertGreater((start - V(*at_70, 0)).Length, 0.01, "Expected no turn about the crossing")
+
+    def testTheMeasuredValuePutBackTurnsTheLineBack(self):
+        # as the field does when the link to a typed alias fails
+        older = self.line((0, 0), (20, 0))
+        later = self.line((3, 4), (12, 16))
+        angle = self.sk.addConstraint(C("Angle", older, 1, later, 1, math.atan2(4, 3)))
+        for value in (math.radians(20), math.atan2(4, 3)):
+            self.sk.setDatumAsUser(angle, value)
+        self.assertLine(older, (0, 0), (20, 0), EXACT)
+        self.assertLine(later, (3, 4), (12, 16))
+
+    def testARefusedFirstValueLeavesNothingBehind(self):
+        # a value refused before any solve must not make the next edit a first value
+        def build(sketch):
+            self.line((0, 0), (20, 0), sketch)
+            self.line((3, 4), (12, 16), sketch)
+            sketch.addConstraint(C("Angle", 0, 1, 1, 1, math.atan2(4, 3)))
+
+        def refused_first(sketch):
+            build(sketch)
+            with self.assertRaises(ValueError):
+                sketch.setDatumAsUser(7, 1.0)
+
+        self.assertDatumAsFromAScript(refused_first, math.radians(20), first="setDatum")
+        plain = self.doc.addObject("Sketcher::SketchObject", "Plain")
+        build(plain)
+        plain.setDatum(0, math.radians(20))
+        refused_first(self.sk)
+        self.sk.setDatum(0, math.radians(20))
+        self.assertEqual(self.places(self.sk), self.places(plain))
+
     # Equal: the longer line takes the shorter's length, its start stays (GS9)
 
     def testEqualShortensTheLongerLine(self):

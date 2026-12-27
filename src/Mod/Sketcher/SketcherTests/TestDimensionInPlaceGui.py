@@ -655,6 +655,91 @@ class TestDimensionInPlaceGui(SketcherGuiTestCase):
         self.assertAlmostEqual(math.atan2(direction.y, direction.x), math.radians(45), places=9)
         self.assert_one_undo_step()
 
+    def place_crossing_angle(self, value, *, in_place=True):
+        """Line 0 along x, line 1 at 3-4-5 with its start 5 and its end 10 from their crossing,
+        the origin; the Angle tool on both, answered with this value."""
+        self.set_param(SKETCHER_PARAMS, "Bool", "DimensionValueInPlace", in_place)
+        self.sketch.addGeometry(Part.LineSegment(V(2, 0, 0), V(12, 0, 0)), False)
+        self.sketch.addGeometry(Part.LineSegment(V(3, 4, 0), V(6, 8, 0)), False)
+        self.doc.recompute()
+        self.start_edit()
+        if in_place:
+            state = self.answer_fields([{"text": value, "key": QtCore.Qt.Key_Return}])
+        else:
+            state = self.answer_dialogs([value])
+        self.run_with_selection(["Edge1", "Edge2"], "Sketcher_ConstrainAngle")
+        if in_place:
+            self.wait_answered(state, 1)
+        else:
+            self.assertTrue(self.wait_until(lambda: state["answered"], 6000), "Expected the dialog")
+
+    def assert_turned_about_the_origin(self, degrees):
+        cos, sin = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+        older, later = self.sketch.Geometry[:2]
+        self.assert_point(older.StartPoint, 2, 0)
+        self.assert_point(older.EndPoint, 12, 0)
+        self.assert_point(later.StartPoint, 5 * cos, 5 * sin, 1e-6)
+        self.assert_point(later.EndPoint, 10 * cos, 10 * sin, 1e-6)
+
+    def test_d61_first_angle_turns_the_later_line_about_the_crossing(self):
+        """D61 (ops#1455, Onshape fact SF-B9): the first value typed for a new Angle turns the
+        later line about the crossing, its length kept; the value typed when it is edited is solved
+        as a script's setDatum is."""
+        self.place_crossing_angle("30")
+        self.assert_turned_about_the_origin(30)
+        self.assert_one_undo_step()
+
+        script = self.doc.addObject("Sketcher::SketchObject", "Script")
+        for line in self.sketch.Geometry:
+            script.addGeometry(line, False)
+        script.addConstraint(self.sketch.Constraints[0])
+        script.setDatum(0, math.radians(70))
+        self.edit_from_list(0, "70 deg", accept=True)
+        self.assertAlmostEqual(self.sketch.Constraints[0].Value, math.radians(70), places=9)
+        for edited, expected in zip(self.sketch.Geometry, script.Geometry):
+            for end in ("StartPoint", "EndPoint"):
+                point = getattr(expected, end)
+                self.assert_point(getattr(edited, end), point.x, point.y, 1e-6)
+
+    def test_d62_first_angle_typed_as_an_alias_turns_the_later_line(self):
+        """D62: as D61, with a spreadsheet alias typed as the first value; it stays linked."""
+        self.add_sheet("30 deg", alias="turn")
+        self.place_crossing_angle("Sheet.turn")
+        self.assert_turned_about_the_origin(30)
+        self.assertIn("turn", " ".join(self.expressions().values()))
+        self.doc.recompute()
+        self.assert_turned_about_the_origin(30)
+
+    def test_d63_first_angle_in_the_dialog_turns_the_later_line(self):
+        """D63: as D61, with the value typed in the dialog."""
+        self.place_crossing_angle("30 deg", in_place=False)
+        self.assert_turned_about_the_origin(30)
+        self.assert_one_undo_step()
+
+    def test_d64_failed_link_then_escape_leaves_the_later_line_as_drawn(self):
+        """D64: as D18, with an Angle: its first value, 30 degrees from a cell that reads this
+        sketch, has turned the line when the link fails. Esc keeps the line as it was drawn."""
+        sketch = self.sketch
+        sketch.addGeometry(Part.LineSegment(V(2, 0, 0), V(12, 0, 0)), False)
+        sketch.addGeometry(Part.LineSegment(V(3, 4, 0), V(6, 8, 0)), False)
+        sketch.addConstraint(Sketcher.Constraint("Distance", 0, 10.0))
+        sketch.renameConstraint(0, "a")
+        self.doc.recompute()
+        sheet = self.add_sheet("=Sketch.Constraints.a / 1 mm * 3 deg", alias="turn")
+        self.assertAlmostEqual(sheet.turn.Value, 30.0)
+        self.start_edit()
+        state = self.answer_fields(
+            [
+                {"text": "Sheet.turn", "key": QtCore.Qt.Key_Return},
+                {"key": QtCore.Qt.Key_Escape},
+            ]
+        )
+        self.run_with_selection(["Edge1", "Edge2"], "Sketcher_ConstrainAngle")
+        self.wait_answered(state, 2)
+        self.assertTrue(state["seen"][0]["open_after"], "Expected the link to fail")
+        self.assertAlmostEqual(self.sketch.Constraints[-1].Value, math.atan2(4, 3), places=7)
+        self.assert_turned_about_the_origin(math.degrees(math.atan2(4, 3)))
+
     # D13-D16 -----------------------------------------------------------------------------------
 
     def test_d13_double_click_edits_in_place(self):
