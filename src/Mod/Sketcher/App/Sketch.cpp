@@ -187,6 +187,7 @@ void Sketch::clear()
     internalAlignmentGeometryMap.clear();
     tangentContactPoints.clear();
     tangentAtHeldPointFound = false;
+    heldTangentMetAsDrawn = false;
 
     // deleting the geometry copied into this sketch
     for (auto geom : Geoms) {
@@ -3511,10 +3512,17 @@ void Sketch::buildTangentContactPoints(
     // FreeCAD-CH (ops#1471, notes/fillet-runon-arc-in-pieces-1471.md D0): with no such end,
     //  (v)   the first point of a PointOnObject on one of the curves that (i)-(iv) hold on the
     //        other: a circle through an outside vertex that lies on the outside line it touches.
-    // Every point held on both curves is in a PointOnObject on one of them, or shares the class of an
-    // end: at most one of the two is external, and nothing else holds a point on an internal curve.
+    // The angle at such a point is far sharper than the edge form's gap: a circle that slid along the
+    // line by s crosses it by s^2 / 2r and is s / r off at the point. A sketch solved before (v) can be
+    // saved so, and there an edit of something else must not move the circle, nor find it unmet. So
+    // when each of these Tangents is met as drawn to the edge form's bar, but not at the point, they
+    // stay in the edge form (HeldTangents::UnlessMet; SketchObject::solve asks for the point when that
+    // does not solve). An edit of what holds the point leaves one unmet.
+    // A point that an endpoint-to-curve Tangent or Perpendicular alone holds on a curve is not looked
+    // for: such a pair keeps the edge form.
     tangentContactPoints.clear();
     tangentAtHeldPointFound = false;
+    heldTangentMetAsDrawn = false;
 
     const int geoCount = static_cast<int>(Geoms.size());
     const int pointCount = static_cast<int>(Points.size());
@@ -3639,6 +3647,30 @@ void Sketch::buildTangentContactPoints(
         return false;
     };
 
+    // the gap or overlap the edge form of the Tangent sees between two curves as drawn
+    auto edgeMiss = [&](int first, int second) {
+        if (Geoms[first].type == Line) {
+            std::swap(first, second);
+        }
+        auto radiusOf = [this](int curve) {
+            const GeoDef& def = Geoms[curve];
+            return def.type == Arc ? *Arcs[def.index].rad : *Circles[def.index].rad;
+        };
+        const int centre = Geoms[first].midPointId;
+        if (Geoms[second].type == Line) {
+            return std::abs(distanceToCurve(centre, second) - radiusOf(first));
+        }
+        const GCS::Point& c1 = Points[centre];
+        const GCS::Point& c2 = Points[Geoms[second].midPointId];
+        const double apart = std::hypot(*c1.x - *c2.x, *c1.y - *c2.y);
+        const double r1 = radiusOf(first);
+        const double r2 = radiusOf(second);
+        return std::min(std::abs(apart - (r1 + r2)), std::abs(apart - std::abs(r1 - r2)));
+    };
+
+    std::vector<std::pair<const Constraint*, int>> atThirdPoint;  // (v)
+    bool metAsDrawn = true;
+    bool metAtThePoint = true;
     for (size_t i : tangents) {
         const Constraint* constr = constraintList[i];
         const int first = toIndex(constr->First);
@@ -3651,7 +3683,10 @@ void Sketch::buildTangentContactPoints(
                 }
             }
         }
-        if (contact < 0 && tangentsAtHeldPoints) {
+        if (contact >= 0) {
+            tangentContactPoints.emplace(constr, contact);
+        }
+        else if (heldTangents != HeldTangents::Never) {
             // never a centre of the pair: held on a curve too, it is no place the curves touch
             auto isCentreOf = [&](int point, int curve) {
                 const int centre = Geoms[curve].type == Line ? -1 : Geoms[curve].midPointId;
@@ -3661,16 +3696,28 @@ void Sketch::buildTangentContactPoints(
                 if ((onCurve == first || onCurve == second) && !isCentreOf(point, first)
                     && !isCentreOf(point, second)
                     && heldOn(point, onCurve == first ? second : first)) {
-                    contact = point;
-                    tangentAtHeldPointFound = true;
+                    constexpr double bar = 1e-7;  // what a repeated constraint may miss by (ops#656)
+                    const double angle = GCSsys.calculateAngleViaPoint(
+                        *getGCSCurveByGeoId(first), *getGCSCurveByGeoId(second), Points[point]);
+                    metAsDrawn = metAsDrawn && distanceToCurve(point, first) <= bar
+                        && distanceToCurve(point, second) <= bar && edgeMiss(first, second) <= bar;
+                    metAtThePoint = metAtThePoint
+                        && std::abs(std::remainder(angle, std::numbers::pi)) <= bar;
+                    atThirdPoint.emplace_back(constr, point);
                     break;
                 }
             }
         }
-        if (contact >= 0) {
-            tangentContactPoints.emplace(constr, contact);
-        }
     }
+    if (atThirdPoint.empty()) {
+        return;
+    }
+    if (heldTangents == HeldTangents::UnlessMet && metAsDrawn && !metAtThePoint) {
+        heldTangentMetAsDrawn = true;
+        return;
+    }
+    tangentAtHeldPointFound = true;
+    tangentContactPoints.insert(atThirdPoint.begin(), atThirdPoint.end());
 }
 
 int Sketch::addTangentAtContactPoint(

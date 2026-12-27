@@ -212,17 +212,28 @@ public:
         redundancyByEquation = byEquation;
         GCSsys.setRedundancyByEquation(byEquation);
     }
-    /// FreeCAD-CH (ops#1471): whether the next setUpSketch gives a Tangent at a third point held on
-    /// both of its curves (buildTangentContactPoints, (v)), not only at an end of one of them.
-    /// SketchObject::solve clears it for a sketch that does not solve so
-    void setTangentsAtHeldPoints(bool atHeldPoints)
+    /// FreeCAD-CH (ops#1471): when a set-up gives a Tangent at a third point held on both of its curves
+    /// (buildTangentContactPoints, (v)), not only at an end of one of them. UnlessMet: not when every
+    /// such Tangent is met as drawn to the edge form's bar, though not at the point
+    enum class HeldTangents
     {
-        tangentsAtHeldPoints = atHeldPoints;
+        UnlessMet,
+        Always,
+        Never
+    };
+    void setTangentsAtHeldPoints(HeldTangents when)
+    {
+        heldTangents = when;
     }
-    /// whether the last setUpSketch found such a Tangent
+    /// whether the last setUpSketch gave such a Tangent at its point
     bool hasTangentAtHeldPoint() const
     {
         return tangentAtHeldPointFound;
+    }
+    /// whether it found such Tangents and left them in the edge form, met as drawn
+    bool hasHeldTangentMetAsDrawn() const
+    {
+        return heldTangentMetAsDrawn;
     }
 
     // Inline methods
@@ -730,8 +741,9 @@ private:
     /// FreeCAD-CH (ops#1453): the edge-to-edge Tangents whose curves already share a held point,
     /// with the solver point their tangency is given at. Built once per setUpSketch.
     std::map<const Constraint*, int> tangentContactPoints;
-    bool tangentsAtHeldPoints = true;      // FreeCAD-CH (ops#1471), never reset by clear()
-    bool tangentAtHeldPointFound = false;  // set by buildTangentContactPoints()
+    HeldTangents heldTangents = HeldTangents::UnlessMet;  // ops#1471, never reset by clear()
+    bool tangentAtHeldPointFound = false;                 // set by buildTangentContactPoints()
+    bool heldTangentMetAsDrawn = false;                   // the same
     void buildTangentContactPoints(
         const std::vector<Constraint*>& constraintList,
         const std::vector<bool>& unenforceableConstraints

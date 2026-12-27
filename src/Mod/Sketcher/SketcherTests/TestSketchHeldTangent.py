@@ -109,14 +109,14 @@ class TestSketchHeldTangent(unittest.TestCase):
         for q in ((4, 2), (1, 2), (1, 3)):
             for pair in (False, True):
                 with self.subTest(q=q, pair=pair):
-                    if pair and self._radius(*q) <= 2:
-                        self.skipTest("the second circle does not reach its points")
                     sk = self._tangentCircle(q, pair)
                     self._assertClean(sk)
                     self.assertEqual(sk.solve(), 0)
                     self.assertEqual(sk.DoF, 0)
                     r = self._radius(*q)
                     self._assertCircle(sk, 0, V(r, 0, 0), r, AT_REST)
+                    if pair:
+                        self._assertCircle(sk, 1, V(10 + math.sqrt(r * r - 4), 0, 0), r, AT_REST)
                 self._again()
 
     def testTheSavedConstraintStaysAnEdgeTangent(self):
@@ -211,7 +211,7 @@ class TestSketchHeldTangent(unittest.TestCase):
                 self._assertCircle(sk, 1, V(2, radius, 0), radius)
 
     def testTwoCirclesTouchAtAnOutsidePoint(self):
-        """Circle -5 (outside, radius 3 at (-3, 0)) and an inside circle through (0, 0) and (1, 2)."""
+        """Circle -3 (outside, radius 3 at (-3, 0)) and an inside circle through (0, 0) and (1, 2)."""
         ring = self._feature("Ring", Part.Circle(V(-3, 0, 0), V(0, 0, 1), 3).toShape())
         vertex = self._feature("Vertex", Part.Vertex(V(0, 0, 0)))
         far = self._feature("Far", Part.Vertex(V(1, 2, 0)))
@@ -230,6 +230,91 @@ class TestSketchHeldTangent(unittest.TestCase):
         self._assertClean(sk)
         r = self._radius(1.005, 2)
         self._assertCircle(sk, 0, V(r - 0.005, 0, 0), r)
+
+    def testArcThroughThePoint(self):
+        """An arc through V that ends elsewhere: its ends stay free along it."""
+        sk = self._sketch((1, 2))
+        sk.delGeometry(0)
+        circle = Part.Circle(V(2.5, 0, 0), V(0, 0, 1), 2.5)
+        sk.addGeometry(Part.ArcOfCircle(circle, math.radians(100), math.radians(250)), False)
+        sk.addConstraint(
+            [C("PointOnObject", -4, 1, 0), C("PointOnObject", -5, 1, 0), C("Tangent", -3, 0)]
+        )
+        self._move(self.wall, App.Placement(V(-0.005, 0, 0), App.Rotation()))
+        self._assertClean(sk)
+        self.assertEqual(sk.solve(), 0)
+        self.assertEqual(sk.DoF, 2)
+        r = self._radius(1.005, 2)
+        self._assertCircle(sk, 0, V(r - 0.005, 0, 0), r)
+
+    def testCircleInsideAnOutsideCircle(self):
+        """The outside circle, radius 8 about (8, 0), has the inside one within it, touching at V."""
+        ring = self._feature("Ring", Part.Circle(V(8, 0, 0), V(0, 0, 1), 8).toShape())
+        vertex = self._feature("Vertex", Part.Vertex(V(0, 0, 0)))
+        self._feature("Far", Part.Vertex(V(1, 2, 0)))
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        sk.addExternal("Ring", "Edge1")
+        sk.addExternal("Vertex", "Vertex1")
+        sk.addExternal("Far", "Vertex1")
+        sk.addGeometry(Part.Circle(V(2.5, 0, 0), V(0, 0, 1), 2.5), False)
+        sk.addConstraint(
+            [C("PointOnObject", -4, 1, 0), C("PointOnObject", -5, 1, 0), C("Tangent", 0, -3)]
+        )
+        self.doc.recompute()
+        self._assertClean(sk)
+        self._move([ring, vertex], App.Placement(V(-0.005, 0, 0), App.Rotation()))
+        self._assertClean(sk)
+        r = self._radius(1.005, 2)
+        self._assertCircle(sk, 0, V(r - 0.005, 0, 0), r)
+
+    # a sketch saved before this rule: the circle slid along the wall, across it by under 1e-7
+
+    def _slid(self, s):
+        """The sketch of the circle through V and Q = (1, 2) with its centre slid by s along the
+        wall, and two parallel lines 10 apart. Written without a solve, as a file has it."""
+        sk = self._sketch((1, 2))
+        center = V(2.5 - 2 * s, s, 0)
+        lines = [
+            Part.LineSegment(V(0, 100, 0), V(20, 100, 0)),
+            Part.LineSegment(V(0, 110, 0), V(20, 110, 0)),
+        ]
+        sk.Geometry = [Part.Circle(center, V(0, 0, 1), center.Length)] + lines
+        sk.Constraints = [
+            C("PointOnObject", -4, 1, 0),
+            C("PointOnObject", -5, 1, 0),
+            C("Tangent", -3, 0),
+            C("Parallel", 1, 2),
+            C("Distance", 1, 1, 2, 10.0),
+        ]
+        return sk, center
+
+    def testAnEditElsewhereLeavesASlidCircle(self):
+        """The edit of the lines' distance moves the line named first and nothing else. A recompute may
+        settle the circle, as before this rule, by no more than it had slid."""
+        for s in (1e-6, 1e-4, 3e-4):
+            with self.subTest(s=s):
+                sk, center = self._slid(s)
+                sk.setDatum(4, 15.0)
+                self._assertCircle(sk, 0, center, center.Length, 1e-12)
+                for i in range(2):
+                    self.doc.recompute()
+                    self.assertEqual(sk.State, ["Up-to-date"], sk.getStatusString())
+                    self._assertCircle(sk, 0, center, center.Length, 3 * s)
+                    for line, y in ((1, 95), (2, 110)):
+                        ends = (sk.Geometry[line].StartPoint, sk.Geometry[line].EndPoint)
+                        self.assertLess((ends[0] - V(0, y, 0)).Length, 1e-9)
+                        self.assertLess((ends[1] - V(20, y, 0)).Length, 1e-9)
+            self._again()
+
+    def testAnEditOfTheWallSettlesASlidCircle(self):
+        for s in (1e-6, 3e-4):
+            with self.subTest(s=s):
+                sk, _ = self._slid(s)
+                self._move(self.wall, App.Placement(V(-0.005, 0, 0), App.Rotation()))
+                self._assertClean(sk)
+                self._assertTouchesAtV(sk, (1, 2), 0.005, False, False)
+            self._again()
 
     # what solved before still solves: the rule steps back
 
@@ -256,6 +341,39 @@ class TestSketchHeldTangent(unittest.TestCase):
                 self._assertCircle(sk, 0, V(math.sqrt(r * r - s * s), s, 0), r, 1e-7)
             self._again()
 
+    def testSteppingBackKeepsWhatElseSolves(self):
+        """Beside the nearly tangent circle: a square whose side shrinks to 0.1, and a reference
+        dimension. Neither the solve given up nor the edge form's own checks may touch them."""
+        r, s = 2.5, 2e-4
+        sk = self._sketch((4, 2))
+        corners = [V(100, 0, 0), V(200, 0, 0), V(200, 100, 0), V(100, 100, 0)]
+        sk.addGeometry([Part.LineSegment(corners[i], corners[(i + 1) % 4]) for i in range(4)])
+        sk.addConstraint([C("Coincident", 1 + i, 2, 1 + (i + 1) % 4, 1) for i in range(4)])
+        sk.addConstraint([C("Perpendicular", 1 + i, 2 + i) for i in range(3)])
+        width = sk.addConstraint(C("Distance", 1, 100.0))
+        sk.addConstraint(C("Distance", 2, 100.0))
+        reference = sk.addConstraint(C("Distance", 3, 100.0))
+        sk.setDriving(reference, False)
+        sk.addConstraint(
+            [
+                C("PointOnObject", -4, 1, 0),
+                C("Radius", 0, r),
+                C("DistanceY", -4, 1, 0, 3, s),
+                C("Tangent", -3, 0),
+            ]
+        )
+        self.doc.recompute()
+        for value in (0.1, 0.01, 50.0):
+            with self.subTest(value=value):
+                sk.setDatum(width, value)
+                self.doc.recompute()
+                self.assertEqual(sk.State, ["Up-to-date"], sk.getStatusString())
+                self.assertEqual(list(sk.ConflictingConstraints), [])
+                self.assertLess(abs(sk.Geometry[1].length() - value), 1e-7)
+                self.assertLess(abs(sk.Geometry[2].length() - 100), 1e-7)
+                self.assertLess(abs(sk.Constraints[reference].Value - value), 1e-7)
+                self._assertCircle(sk, 0, V(math.sqrt(r * r - s * s), s, 0), r, 1e-7)
+
     def testPointBesideTheLineIsNotTheContact(self):
         """V a tenth beside the wall: the circle touches the wall at another place, as any Tangent."""
         sk = self._sketch((4, 2))
@@ -270,8 +388,10 @@ class TestSketchHeldTangent(unittest.TestCase):
         self.doc.recompute()
         self._assertClean(sk)
         self._assertCircle(sk, 0, V(2.5 - t, 2 * t, 0), 2.6 - t)
-        self._move(self.wall + self.far, App.Placement(V(-0.105, 0, 0), App.Rotation()))
+        self.wall[0].Placement = App.Placement(V(-0.105, 0, 0), App.Rotation())
+        self._move(self.wall[1:] + self.far, App.Placement(V(-0.005, 0, 0), App.Rotation()))
         self._assertClean(sk)
+        self._assertCircle(sk, 0, V(2.495 - t, 2 * t, 0), 2.6 - t)
 
     def testContradictionIsStillNamed(self):
         """Through V, Tangent to the wall at V, with a radius the second point Q does not allow."""

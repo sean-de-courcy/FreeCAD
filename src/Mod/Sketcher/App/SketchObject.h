@@ -1662,8 +1662,8 @@ private:
     // FreeCAD-CH (ops#1455): NewcomerScope's state. Never saved
     int newcomerScopes {0};    // how many are open, one in another
     int newcomerAdds {0};      // the constraints added since the outer one opened
-    /// FreeCAD-CH (ops#1471): the next solve() gives no Tangent at a third held point
-    bool pendingEdgeTangents {false};
+    /// FreeCAD-CH (ops#1471): how the next solve() gives a Tangent at a third held point
+    Sketch::HeldTangents pendingHeldTangents {Sketch::HeldTangents::UnlessMet};
     int pendingNewcomer {-1};  // the constraint the next solve() takes as the user's, or -1
     bool firstDatum {false};   // FirstDatumScope: the next setDatum() is the user's first value
     // FreeCAD-CH (ops#1523): the same as the file was saved, until the first solve
