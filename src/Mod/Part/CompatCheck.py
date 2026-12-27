@@ -319,6 +319,14 @@ RESULT_CHANGES = [
         "Pocket's edge that turned exactly 90 or 270 degrees follows it instead of staying as drawn "
         "with a warning, except on the sides of a rectangle drawn as a loop (fork PR 817)",
     },
+    {
+        "release": 19,
+        "issue": "ops#1509",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a fully constrained sketch whose references all turn together, by more than about "
+        "80 degrees in one edit, turns with them; an arc or a line could land on the mirrored side "
+        "of its reference with no message, or the solve failed",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

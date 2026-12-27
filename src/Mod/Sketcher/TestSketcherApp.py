@@ -73,6 +73,7 @@ from SketcherTests.TestSketchRedundancy import TestSketchRedundancy  # FreeCAD-C
 from SketcherTests.TestSketchFalseConflict import TestSketchFalseConflict  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTrimDimensions import TestSketchTrimDimensions  # FreeCAD-CH, ops#1455 4a
 from SketcherTests.TestSketchEditSweep import TestSketchEditSweep  # FreeCAD-CH, ops#1455 B1
+from SketcherTests.TestSketchEditSweep import TestSketchCarriedStart  # FreeCAD-CH, ops#1509
 from SketcherTests.TestSketchExternalFrames import TestSketchExternalFrames  # FreeCAD-CH, ops#1455 1b r3
 from SketcherTests.TestSketchSolveRepeatable import TestSketchSolveRepeatable  # FreeCAD-CH, ops#940
 from SketcherTests.TestSketchPattern import (  # FreeCAD-CH, Onshape's sketch patterns
