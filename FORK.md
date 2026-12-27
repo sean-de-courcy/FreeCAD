@@ -768,8 +768,15 @@ names it.
 | `fix/i1455-quiet-picks` | fix | ops#1455 | - | `cand/train9` `a333d467ec` | (fork PR 842) | never (fork fix; a wrong or repeated pick, and a cut, say nothing loud) |
 | `fix/i1523-edge-through-zero` | fix | ops#1523 | - | `cand/train9` `a333d467ec` | (fork PR 843) | never (fork fix; a line with an Angle keeps its length when a changed dimension would turn it round) |
 | `cand/train10` | infra | ops#1303 | - | `cand/train9` `a333d467ec` (fork PR 830) | - | never (train 10: 823, 825, 826, 827, 829, 837, 838, 839, 841, 842, 843) |
-| `fix/i1460-orphan-alias` | fix | ops#1506 | - | `cand/train10` `6968c97033` | (fork PR ?) | never (fork fix; a face a boolean leaves without history gets its source's name as a second name, which only the solver's lookup by source reads; replaces fork PR 777; saved names unchanged) |
-| `fix/i1471-kink-on-1460` | fix | ops#1471 | - | `fix/i1460-orphan-alias` | (fork PR ?) | never (fork fix; the exact construction over a slight corner is the fork's own: asked again with the wider scope when the plain request refuses) |
+| `fix/i1471-overhang-cut-surplus` | fix | ops#1471 | - | `cand/train10` `6968c97033` | (fork PR 848) | never (fork fix; the fallback's trims are the fork's own: a lip's round beside a corner, a false "fills a recess", the last rounds under an overhang) |
+| `fix/i1455-region-grown-pick` | fix | ops#1455 | - | `cand/train10` `6968c97033` | (fork PR 828) | never (fork fix; an edge on a pad's cap keeps its reference when the sketch region gains an edge) |
+| `fix/i1455-piece-border` | fix | ops#1455 | - | fork PR 828 | (fork PR 847) | never (fork fix; a sketch keeps its piece of a cut edge when the border to the next piece moves into it) |
+| `fix/i1512-moved-reference` | fix | ops#1512 | - | `cand/train10` `6968c97033` | (fork PR 846) | never (fork fix; a figure stays on its side of a used edge that moves past it) |
+| `fix/i1455-first-order-check` | fix | ops#1455 | - | `cand/train10` `6968c97033` | (fork PR 848) | never (fork fix; a changed dimension skips the trial solve of dimensions that plainly contradict each other) |
+| `fix/i1460-orphan-alias` | fix | ops#1506 | - | `cand/train10` `6968c97033` | (fork PR 848) | never (fork fix; a face a boolean leaves without history gets its source's name as a second name, which only the solver's lookup by source reads; replaces fork PR 777; saved names unchanged) |
+| `fix/i1471-kink-on-1460` | fix | ops#1471 | - | `fix/i1460-orphan-alias` | (fork PR 848) | never (fork fix; the exact construction over a slight corner is the fork's own: asked again with the wider scope when the plain request refuses) |
+| `infra/1512-quiet-flip-cases` | test | ops#1510, ops#1512 | - | `cand/train10` `6968c97033` | (fork PR 845) | never (fork tests: ten cases of figures that may flip quietly) |
+| `cand/train11` | infra | ops#1455 | - | `cand/train10` `6968c97033` (fork PR 844) | (fork PR 848) | never (train 11: 828, 845, 846, 847, and the parts without a PR of their own: ops#1471, ops#1455, ops#1506) |
 
 ## Fork-only commits in carried topics
 

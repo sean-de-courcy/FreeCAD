@@ -478,7 +478,7 @@ RESULT_CHANGES = [
         "records": ("OrphanSourceName",),
         "text": "a reference to a face, or to an edge of it, that a cut or join gave a new name "
         "although it is still the source's face (or a piece of it) finds it by the source's "
-        "name, where it broke or was guessed; saved names stay as they are (fork PR ?)",
+        "name, where it broke or was guessed; saved names stay as they are (fork PR 848)",
     },
     {
         "release": 20,
@@ -523,7 +523,7 @@ RESULT_CHANGES = [
         "records": ("FilletFlushEndOverSlightCorner",),
         "text": "a fillet at a wall's foot that ends flush on the border of the floor also builds "
         "where the picked edges bend slightly (under 5.7 degrees), where it was refused "
-        "(\"an end face parallel to the edge\") (fork PR ?)",
+        "(\"an end face parallel to the edge\") (fork PR 848)",
     },
     {
         "release": 20,
@@ -565,7 +565,7 @@ RESULT_CHANGES = [
         "text": "a fillet on a lip lower than its radius, whose piece past the lip meets the next "
         "face's edge at their common corner only, builds where it was refused as cut off in front "
         "of another wall; and a fillet beside a free-form face is no longer refused as filling a "
-        "recess when both cuts that check it failed (fork PR %%PR%%)",
+        "recess when both cuts that check it failed (fork PR 848)",
     },
     {
         "release": 20,
@@ -574,7 +574,7 @@ RESULT_CHANGES = [
         "records": ("OverhangCutSurplus",),
         "text": "a fillet along a free-form edge that ends under an overhang builds where it still "
         "failed after the part its cut gave back was left out: every Boolean of that round runs "
-        "again with a fuzzy value of 1e-5 or 1e-4 mm (fork PR %%PR%%)",
+        "again with a fuzzy value of 1e-5 or 1e-4 mm (fork PR 848)",
     },
     {
         "release": 20,
