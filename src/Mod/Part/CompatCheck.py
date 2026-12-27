@@ -34,7 +34,8 @@ reference solver's guess records and a sketch's degrees of freedom are left out 
 changes those by design), and so are other saved properties (a recompute changes no input). Objects touched for a reason other than the migration (saved
 touched, a link stamp, an expression run at the restore, a shape that failed to restore, an edit by
 `onDocumentRestored`), objects depending on another document's unsaved change or on a partially
-loaded older document, their dependants and frozen objects are listed as not compared.
+loaded older document, and their dependants are listed as not compared. A frozen object keeps its
+saved result, and what depends on it is compared.
 
 `FREECAD_COMPAT_CHECK=0` turns the check off (the gate's passes 1-4 set it)."""
 
@@ -882,6 +883,12 @@ def _cacheEntry(key):
     return entry
 
 
+def _leftSome(entry):
+    """Whether a cache entry's "same" left objects out: its "left", or, in an entry from before that
+    field, that it does not vouch for every object (ops#1527)."""
+    return bool(entry.get("left", entry.get("complete") is False))
+
+
 def _build():
     """This build's revision, which tells builds of one release apart ("" when it has none), as
     Document::restore compares a file's ProgramVersion (ops#1491)."""
@@ -891,7 +898,7 @@ def _build():
 
 def _storeCache(
     key, verdict, copy=None, partial=None, objects=None, complete=None, limited=(), build=None,
-    left=False,
+    left=None,
 ):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
@@ -908,8 +915,8 @@ def _storeCache(
         entry["partial"] = sorted(partial)
     if limited:
         entry["limited"] = sorted(limited)
-    if left:
-        entry["left"] = True  # "same", but for objects the file itself leaves out (OWN_REASONS)
+    if left is not None:
+        entry["left"] = left  # "same", but for objects the file itself leaves out (OWN_REASONS)
     if objects is not None:
         entry["objects"] = sorted(objects)
     if complete is not None:
@@ -993,7 +1000,7 @@ def snapshot(doc):
             state["cached"] = cached.get("verdict")
             state["copy"] = cached.get("copy")
             if state["cached"] == "same":
-                if cached.get("left"):
+                if _leftSome(cached):
                     _leftOut(path)
                 else:
                     _carriedThrough(path)
@@ -1673,7 +1680,7 @@ def noteRecovered(path):
             return
         key = fileKey(path)
         cached = _cacheEntry(key) or {}
-        if cached.get("verdict") == "same" and not cached.get("left"):
+        if cached.get("verdict") == "same" and not _leftSome(cached):
             return
         if cached.get("verdict") == "differ" and os.path.isfile(cached.get("copy") or ""):
             return

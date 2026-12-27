@@ -27,6 +27,7 @@ this build's, so the open treats it as a file of the previous release. The stand
 change (probe P3's): the cylinder moved down to z = 1 between the snapshot and the recompute, so the
 hole is 3 deep and the cut's volume falls by pi (one more unit of the r 1 hole)."""
 
+import json
 import math
 import os
 import re
@@ -1971,6 +1972,45 @@ class CompatCheckTest(unittest.TestCase):
 
         # Act, Assert
         self._assertLeftOutKeepsTheFile(path, ["Cut", "Tool"])
+
+    def testAnEntryFromBeforeTheFieldKeepsTheFileAtASave(self):
+        """A cached "same" that does not vouch for every object and has no "left", as a build
+        before that field wrote it, keeps the file at the first save; one that compared every
+        object, by a build with no revision, does not (ops#1527)."""
+        for left in (True, False):
+            with self.subTest(left=left):
+                # Arrange
+                path = self._saved("CompatCheckEntry", folder=os.path.join(self.dir, str(left)))
+                if left:
+                    _editDocumentXml(
+                        path,
+                        lambda text: re.sub(
+                            r'(<Object type=[^>]*name="Tool" )', r'\1Touched="1" ', text
+                        ),
+                    )
+                with mock.patch.object(CompatCheck, "_build", lambda: ""):
+                    doc, log = self._open(path)
+                    App.closeDocument(doc.Name)
+                entry = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
+                self.assertEqual(
+                    (entry["verdict"], entry["complete"], entry["left"]), ("same", False, left), log
+                )
+                if left:
+                    data = CompatCheck._loadCache()
+                    del data["entries"][entry["path"]]["left"]
+                    with open(CompatCheck.cachePath(), "w", encoding="utf-8") as fh:
+                        json.dump(data, fh)
+
+                # Act
+                doc, _ = self._open(path)
+
+                # Assert
+                if left:
+                    self._assertSaveKeepsTheFile(doc, path)
+                else:
+                    doc.save()
+                    self.assertFalse(os.path.exists(self._legacyFolder(path)))
+                App.closeDocument(doc.Name)
 
     def testAFrozenObjectsDependantIsCompared(self):
         """A frozen object keeps its saved result, and what depends on it is compared: a changed
