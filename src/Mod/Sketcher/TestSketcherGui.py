@@ -46,6 +46,7 @@ from SketcherTests.TestSketchOnshapeToolsGui import (  # FreeCAD-CH, ops#640 (C-
     TestSketchToggleDrivingGui,
     TestSketchSlopedLineDimensionGui,
     TestSketchTangentArcGui,
+    TestSketchChainEndGui,
     TestSketchFilletFieldsGui,
     TestSketchBSplineRightClickGui,  # FreeCAD-CH, ops#1425
     TestSketchSplitCircleGui,  # FreeCAD-CH, ops#656 F3
@@ -119,6 +120,7 @@ from SketcherTests.TestSketchSaddleStartGui import TestSketchSaddleStartGui  # F
     and TestSketchToggleDrivingGui
     and TestSketchSlopedLineDimensionGui
     and TestSketchTangentArcGui
+    and TestSketchChainEndGui
     and TestSketchFilletFieldsGui
     and TestSketchBSplineRightClickGui
     and TestSketchModelFacesGui

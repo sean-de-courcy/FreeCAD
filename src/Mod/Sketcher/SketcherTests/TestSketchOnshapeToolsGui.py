@@ -402,6 +402,106 @@ class TestSketchTangentArcGui(SketchToolsTestCase):
         self.assert_tangent_arc()
 
 
+class TestSketchChainEndGui(SketchToolsTestCase):
+    """A double-click ends a chain of lines and keeps the tool (Onshape, GA3-21; ops#1455)."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_param(SKETCHER, "Bool", "ContinuousCreationMode", True)
+
+    def tearDown(self):
+        try:
+            FreeCADGui.ActiveDocument.resetEdit()
+            self.flush_gui(60)
+        finally:
+            super().tearDown()
+
+    def test_a_double_click_ends_the_chain_and_keeps_the_tool(self):
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreatePolyline")
+        self.flush_gui(150)
+        self.click_at(1, 1)
+        self.click_at(9, 1)
+        self.click_at(9, 7)
+        self.click_at(9, 7)  # the double-click's second
+        self.assertEqual(self.sketch.GeometryCount, 2, "the second click drew something")
+        self.click_at(2, 9)  # a new chain starts here: no line yet
+        self.assertEqual(self.sketch.GeometryCount, 2, "the chain went on")
+        self.click_at(6, 9)
+        self.assertTrue(
+            self.wait_until(lambda: self.sketch.GeometryCount == 3, 2000), "the tool was left"
+        )
+        line = self.sketch.Geometry[2]
+        self.assert_near(line.StartPoint, 2, 9, "the new chain's start")
+        self.assert_near(line.EndPoint, 6, 9, "its first end")
+        joined = [c for c in self.sketch.Constraints if c.Type == "Coincident"]
+        self.assertEqual([{c.First, c.Second} for c in joined], [{0, 1}])
+
+    def double_click_at(self, x, y, times=2):
+        """Two presses at one place with nothing between them, as fast as a hand's or faster"""
+        point = self.screen_point(x, y)
+        self.move(self.viewport, point)
+        for _ in range(times):
+            for kind, held in (
+                (QtCore.QEvent.MouseButtonPress, QtCore.Qt.LeftButton),
+                (QtCore.QEvent.MouseMove, QtCore.Qt.LeftButton),
+                (QtCore.QEvent.MouseButtonRelease, QtCore.Qt.NoButton),
+            ):
+                moved = kind == QtCore.QEvent.MouseMove
+                at = point + QtCore.QPoint(1, 0) if moved else point  # a hand's pixel
+                button = QtCore.Qt.NoButton if moved else QtCore.Qt.LeftButton
+                self.send_mouse(self.viewport, kind, at, button, held)
+        self.flush_gui(100)
+
+    def test_a_double_click_ends_a_chain_whose_end_was_straightened(self):
+        """A line drawn 1.7 degrees off level becomes Horizontal, so its end leaves the cursor"""
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreatePolyline")
+        self.flush_gui(150)
+        self.click_at(-9, 1)
+        self.move_to(8, 1.5)
+        self.double_click_at(8, 1.5)
+        self.assertEqual(self.sketch.GeometryCount, 1)
+        self.assertIn("Horizontal", [c.Type for c in self.sketch.Constraints])
+        self.click_at(3, 7)
+        self.assertEqual(self.sketch.GeometryCount, 1, "the chain went on")
+
+    def test_a_double_click_that_closes_a_chain_starts_no_other(self):
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreatePolyline")
+        self.flush_gui(150)
+        self.click_at(1, 1)
+        self.click_at(9, 2)
+        self.click_at(5, 8)
+        self.move_to(1, 1)
+        self.double_click_at(1, 1)
+        self.assertEqual(self.sketch.GeometryCount, 3)
+        self.click_at(-6, 5)  # a new chain's first point
+        self.assertEqual(self.sketch.GeometryCount, 3, "a chain hung from the closing point")
+
+    def test_a_triple_click_starts_no_other_chain(self):
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreatePolyline")
+        self.flush_gui(150)
+        self.click_at(1, 1)
+        self.move_to(9, 4)
+        self.double_click_at(9, 4, times=3)
+        self.click_at(-6, 5)  # a new chain's first point
+        self.assertEqual(self.sketch.GeometryCount, 1, "the third click began a chain")
+
+    def test_a_double_click_leaves_the_tool_without_continuous_creation(self):
+        self.set_param(SKETCHER, "Bool", "ContinuousCreationMode", False)
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreatePolyline")
+        self.flush_gui(150)
+        self.click_at(1, 1)
+        self.move_to(9, 4)
+        self.double_click_at(9, 4)
+        self.click_at(-6, 5)
+        self.click_at(-2, 8)
+        self.assertEqual(self.sketch.GeometryCount, 1)
+
+
 class TestSketchFilletFieldsGui(SketchToolsTestCase):
     """Rank 42. Designed geometry: a right-angle corner at (2, 2), line 0 to (12, 2) and line 1 to
     (2, 12), their starts coincident."""
