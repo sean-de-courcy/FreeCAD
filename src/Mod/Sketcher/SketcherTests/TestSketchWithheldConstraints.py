@@ -112,7 +112,8 @@ class TestSketchWithheldConstraints(unittest.TestCase):
 
     def _older(self, edges, gone):
         doc, _ = self._new(edges)
-        path = self._path("older")
+        # a name of its own: opening the path of an open document returns that document
+        path = self._path("older" + "".join(edges))
         as_older_file(self._save(doc, "designed"), path, gone)
         return path
 
