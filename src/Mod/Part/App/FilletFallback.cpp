@@ -1549,7 +1549,7 @@ struct Tool
         /// tool before in the plane the two tools share, the section that enters this one
         bool onward = false;
         double entering = 0.0;
-        Bnd_Box enteringBox;  // the box of that section: what enters lies within it
+        Bnd_Box enteringBox {};  // the box of that section: what enters lies within it
     };
     std::vector<PassOn> passOn;
     /// The end faces (not planes) whose surfaces trim the tool: a strip that runs off its face
