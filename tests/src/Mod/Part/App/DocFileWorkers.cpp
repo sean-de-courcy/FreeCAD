@@ -14,6 +14,10 @@
 #include <string>
 #include <vector>
 
+#include <BRep_Builder.hxx>
+#include <TopoDS_Compound.hxx>
+#include <TopoDS_Iterator.hxx>
+
 #include <zlib.h>
 
 #include <App/Application.h>
@@ -294,6 +298,27 @@ struct Opened
     Entries savedAgain;
 };
 
+/// Uses that much of the stack, and returns the frames it took
+std::size_t useStack(std::size_t bytes)
+{
+    volatile char frame[4096];
+    frame[0] = 1;
+    frame[sizeof(frame) - 1] = 0;
+    const std::size_t below = bytes > sizeof(frame) ? useStack(bytes - sizeof(frame)) : 0;
+    return below + frame[0] + frame[sizeof(frame) - 1];
+}
+
+/// The compounds on the way to the innermost one
+int nesting(TopoDS_Shape shape)
+{
+    int depth = 0;
+    while (!shape.IsNull() && shape.ShapeType() == TopAbs_COMPOUND) {
+        ++depth;
+        shape = TopoDS_Iterator(shape).Value();
+    }
+    return depth;
+}
+
 }  // namespace
 
 class DocFileWorkersTest: public ::testing::Test, public PartTestHelpers::PartTestHelperClass
@@ -412,6 +437,65 @@ protected:
     std::string _path;
     std::size_t _onWorkers = 0;
 };
+
+TEST_F(DocFileWorkersTest, aWorkerHasTheStackOfTheMainThread)
+{
+    // 6 MB of its 8: macOS gives a thread 512 KB if not asked, Windows 1 MB
+    std::size_t frames = 0;
+    Base::DocFileWorkers workers(1);
+    const auto job = workers.submit([&frames] { frames = useStack(std::size_t(6) << 20); });
+    EXPECT_TRUE(workers.wait(*job));
+    EXPECT_EQ(frames, 1536U);
+}
+
+TEST_F(DocFileWorkersTest, withoutThreadsTheCallerDoesTheWork)
+{
+    // As when the system refuses the threads or their stack
+    bool ran = false;
+    Base::DocFileWorkers workers(0);
+    const auto job = workers.submit([&ran] { ran = true; });
+    EXPECT_FALSE(workers.wait(*job));
+    EXPECT_FALSE(ran);
+}
+
+TEST_F(DocFileWorkersTest, aDeeplyNestedCompoundIsSavedAndRead)
+{
+    // The writer calls itself once per level: a worker thread ran out of stack where the main
+    // thread did not. Windows' main thread, with 1 MB, writes up to about 5700 levels
+    constexpr int depth = 4000;
+    BRep_Builder builder;
+    const TopoDS_Shape box = _boxes[0]->Shape.getValue();
+    TopoDS_Shape nested = box;
+    for (int i = 0; i < depth; ++i) {
+        TopoDS_Compound level;
+        builder.MakeCompound(level);
+        builder.Add(level, nested);
+        builder.Add(level, box);
+        nested = level;
+    }
+    for (int i = 0; i < 4; ++i) {
+        _doc->addObject<Part::Feature>("Deep")->Shape.setValue(nested);
+    }
+    const auto serial = saved("0");
+    const auto workers = saved("4");
+    EXPECT_GE(_onWorkers, shapesWithContent(serial));
+    expectSame(serial, workers);
+
+    for (const char* threads : {"0", "4"}) {
+        SCOPED_TRACE(threads);
+        Threads setting(threads);
+        auto* doc = App::GetApplication().openDocument(_path.c_str());
+        int found = 0;
+        for (auto* object : doc->getObjectsOfType<Part::Feature>()) {
+            if (std::string(object->getNameInDocument()).starts_with("Deep")) {
+                ++found;
+                EXPECT_EQ(nesting(object->Shape.getValue()), depth);
+            }
+        }
+        EXPECT_EQ(found, 4);
+        App::GetApplication().closeDocument(doc->getName());
+    }
+}
 
 TEST_F(DocFileWorkersTest, saveWritesTheSameEntries)
 {

@@ -13,9 +13,15 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
+#include <vector>
+
+#include <boost/thread/thread.hpp>
 
 #ifdef _MSC_VER
 # include <eh.h>
+#else
+# include <sys/resource.h>
 #endif
 
 #include "DocFileWorkers.h"
@@ -154,7 +160,27 @@ std::string environmentValue(const char* name)
 #endif
 }
 
+/* A worker's stack: 8 MB, what the main thread has on macOS and by default on Linux (1 MB on
+ * Windows), or more where the user gave the main thread more. Only what is used takes memory. */
+std::size_t stackSize()
+{
+    constexpr std::size_t least = std::size_t(8) << 20;
+#ifndef _MSC_VER
+    constexpr std::size_t most = std::size_t(64) << 20;  // of "unlimited", too
+    rlimit limit {};
+    if (getrlimit(RLIMIT_STACK, &limit) == 0) {
+        return static_cast<std::size_t>(std::clamp<rlim_t>(limit.rlim_cur, least, most));
+    }
+#endif
+    return least;
+}
+
 }  // namespace
+
+struct DocFileWorkers::Threads
+{
+    std::vector<boost::thread> list;  // std::thread takes no stack size
+};
 
 std::size_t Base::docFileWorkerMembersForTesting()
 {
@@ -184,13 +210,20 @@ DocFileWorkers::Setting DocFileWorkers::setting()
 }
 
 DocFileWorkers::DocFileWorkers(unsigned threads)
+    : _threads(std::make_unique<Threads>())
 {
     ConsoleGates::instance().close();
     const int error = errno;
     try {
-        _threads.reserve(threads);
+        const std::size_t wanted = stackSize();
+        boost::thread::attributes attributes;
+        attributes.set_stack_size(wanted);
+        if (attributes.get_stack_size() < wanted) {
+            return;  // refused, without an error: the calling thread does the work
+        }
+        _threads->list.reserve(threads);
         for (unsigned i = 0; i < threads; ++i) {
-            _threads.emplace_back(&DocFileWorkers::run, this);
+            _threads->list.emplace_back(attributes, [this] { run(); });
         }
     }
     catch (const std::exception&) {
@@ -208,7 +241,7 @@ DocFileWorkers::~DocFileWorkers()
         _queue.clear();
     }
     _submitted.notify_all();
-    for (auto& thread : _threads) {
+    for (auto& thread : _threads->list) {
         thread.join();
     }
     ConsoleGates::instance().open();
@@ -218,7 +251,7 @@ DocFileWorkers::JobPtr DocFileWorkers::submit(std::function<void()> work)
 {
     auto job = std::make_shared<Job>();
     job->work = std::move(work);
-    if (_threads.empty()) {
+    if (_threads->list.empty()) {
         job->done = true;
         job->failed = true;
         return job;

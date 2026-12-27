@@ -10,8 +10,6 @@
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <thread>
-#include <vector>
 
 namespace Base
 {
@@ -69,6 +67,10 @@ public:
     bool wait(const Job& job);
 
 private:
+    /// The threads, each with at least the main thread's stack: the readers and writers of shapes
+    /// call themselves once per level of a nested compound, and macOS gives a thread 512 KB
+    struct Threads;
+
     void run();
 
     std::mutex _mutex;
@@ -76,7 +78,7 @@ private:
     std::condition_variable _finished;
     std::deque<JobPtr> _queue;
     bool _stop = false;
-    std::vector<std::thread> _threads;
+    std::unique_ptr<Threads> _threads;
 };
 
 /// The jobs that worker threads have finished without failing since the program started
