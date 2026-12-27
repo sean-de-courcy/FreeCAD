@@ -90,6 +90,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchPatternGui.py
           SketcherTests/TestSketchCancelGui.py
           SketcherTests/TestSketchEditModifiedGui.py
+          SketcherTests/TestSketchReleaseGui.py
           SketcherTests/TestSketchDxfGui.py
     )
 endif(BUILD_GUI)

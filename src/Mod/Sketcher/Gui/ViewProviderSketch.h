@@ -1249,8 +1249,16 @@ private:
     unsigned long long changeStamp = 1;
     /// changeStamp when internalFaceAt()'s last recompute ended; 0: none in this edit
     unsigned long long recomputedStamp = 0;
-    /// Draws the regions from the solved geometry while in edit (no property written)
+    /// Draws the regions from the solved geometry while in edit, if they are stale (no property
+    /// written). Whoever reads the regions drawn calls it first
     void redrawRegionsInEdit();
+    /** FreeCAD-CH (ops#1455): draws them in the pause after the edit instead of within it (they
+     * were most of what letting go after a drag cost). Each solve and mouse move starts the wait
+     * anew; it goes on while a mouse button is down, and is longer while a tool is active, whose
+     * next click would wait for them.
+     */
+    void redrawRegionsSoon();
+    std::unique_ptr<QTimer> regionsTimer;
     /// FreeCAD-CH (selection parity SQ11): the regions selected in edit mode, shaded in the edit
     /// root (unpickable); rebuilt on each selection change
     Gui::CoinPtr<SoSwitch> pcSelectedRegionsRoot;

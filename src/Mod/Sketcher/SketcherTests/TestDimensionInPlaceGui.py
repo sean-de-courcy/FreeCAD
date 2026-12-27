@@ -2048,6 +2048,8 @@ class TestDimensionInPlaceGui(SketcherGuiTestCase):
         self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit())
         self.assert_point(self.sketch.Geometry[0].EndPoint, 25, 0)
         self.assertTrue(any(abs(p[0] - 25) < 1e-4 for p in self.drawn_points()))
+        # The regions are drawn in the pause after the edit (ops#1455)
+        self.wait_until(lambda: abs((self.drawn_region_box() or (0, 0, 0))[2] - 25) < 1e-4, 3000)
         box = self.drawn_region_box()
         self.assertIsNotNone(box, "Expected the region still drawn")
         self.assertAlmostEqual(box[2], 25.0, places=4, msg=f"region drawn as {box}")

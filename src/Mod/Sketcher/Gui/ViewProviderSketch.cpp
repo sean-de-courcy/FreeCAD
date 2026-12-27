@@ -943,6 +943,7 @@ void ViewProviderSketch::deactivateHandler()
         sketchHandler->deactivate();
         sketchHandler = nullptr;
         setModelPicking(getEditViewer(), true);
+        redrawRegionsSoon();  // FreeCAD-CH (ops#1455): the tool's longer wait ends
     }
     setSketchMode(STATUS_NONE);
 }
@@ -2148,6 +2149,9 @@ bool ViewProviderSketch::mouseMove(const SbVec2s& cursorPos, Gui::View3DInventor
 
     if (!isInEditMode()) {
         return false;
+    }
+    if (regionsTimer && regionsTimer->isActive()) {
+        redrawRegionsSoon();  // FreeCAD-CH (ops#1455): not while the pointer moves
     }
 
     // ignore small moves after selection
@@ -4481,11 +4485,43 @@ void ViewProviderSketch::slotSolverUpdate()
         }
         if (mdi && mdi->isDerivedFrom<Gui::View3DInventor>()) {
             draw(false, true);
-            redrawRegionsInEdit();  // FreeCAD-CH (ops#1392 B0)
+            redrawRegionsSoon();  // FreeCAD-CH (ops#1392 B0, ops#1455)
         }
 
         signalConstraintsChanged();
     }
+}
+
+void ViewProviderSketch::redrawRegionsSoon()
+{
+    // A recompute of this sketch draws its new InternalShape itself (updateData)
+    if (!regionsStale || !isInEditMode() || isRestoring() || getSketchObject()->isRecomputing()) {
+        return;
+    }
+    if (!regionsTimer) {
+        regionsTimer = std::make_unique<QTimer>();
+        regionsTimer->setSingleShot(true);
+        QObject::connect(regionsTimer.get(), &QTimer::timeout, [this]() {
+            if (!regionsStale || !isInEditMode()) {
+                return;
+            }
+            const bool pressed = QApplication::mouseButtons() != Qt::NoButton
+                || (Mode != STATUS_NONE && Mode != STATUS_SKETCH_UseHandler);
+            const App::Document* doc = getSketchObject()->getDocument();
+            if (pressed || !doc || doc->testStatus(App::Document::Recomputing)) {
+                redrawRegionsSoon();
+                return;
+            }
+            const bool hovered = hoveredRegion > 0;
+            redrawRegionsInEdit();
+            if (hovered && hoveredRegion == 0) {
+                updateColor();  // its curves were drawn hovered; the next move finds it again
+            }
+        });
+    }
+    constexpr int pauseMs = 150;
+    constexpr int pauseInToolMs = 500;
+    regionsTimer->start(sketchHandler ? pauseInToolMs : pauseMs);
 }
 
 void ViewProviderSketch::redrawRegionsInEdit()
@@ -4503,6 +4539,9 @@ void ViewProviderSketch::redrawRegionsInEdit()
         return;
     }
     regionsStale = false;
+    // The number of builds, for the tests (ops#1455): one per edit, none within it
+    constexpr const char* builds = "sketchRegionBuilds";
+    Gui::getMainWindow()->setProperty(builds, Gui::getMainWindow()->property(builds).toInt() + 1);
     try {
         std::vector<Part::TopoShape> edges;
         for (auto geo : sketch->getInternalGeometry()) {
@@ -5248,6 +5287,7 @@ void ViewProviderSketch::unsetEdit(int ModNum)
     // FreeCAD-CH (ops#1392 B0): an edit left without a recompute (Cancel) shows the regions of
     // the saved InternalShape again, not those drawn from the edit's solved geometry
     regionsStale = false;
+    regionsTimer.reset();
     if (regionsPreviewed) {
         regionsPreviewed = false;
         previewRegions.Nullify();
@@ -5304,6 +5344,11 @@ void ViewProviderSketch::unsetEdit(int ModNum)
                 }
             }
         }
+
+        // FreeCAD-CH (ops#1455): the Cancel's undo solved the sketch; its regions can't wait for
+        // the pause, which would end after the edit
+        redrawRegionsInEdit();
+        regionsTimer.reset();
 
         editCoinManager = nullptr;
         snapManager = nullptr;
@@ -6690,6 +6735,17 @@ void ViewProviderSketch::updateSelectedRegions()
 {
     if (!isInEditMode() || !editCoinManager) {
         return;
+    }
+    // FreeCAD-CH (ops#1455): regions still waiting to be drawn are drawn now if one is selected
+    // (its index is the new regions'); any other selection change leaves them to the pause
+    if (regionsStale) {
+        const auto picked =
+            Gui::Selection().getSelection(editDocName.c_str(), Gui::ResolveMode::NoResolve);
+        if (std::ranges::any_of(picked, [](const auto& sel) {
+                return sel.SubName && std::strstr(sel.SubName, "InternalFace");
+            })) {
+            redrawRegionsInEdit();
+        }
     }
     // In edit after a solve, the regions drawn are redrawRegionsInEdit()'s (ops#1392 B0)
     const TopoDS_Shape& shape =
