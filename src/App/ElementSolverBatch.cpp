@@ -172,15 +172,39 @@ SolverProfile& solverProfile()
     return profile;
 }
 
+// A target shape's names of one type by twin key, then by topLinkedDigest(): each element's
+// index and the name's own sections (elementTwinCentroid()). A name without a digest is `loose`:
+// tested against every name of its twin key.
+struct TwinGroup
+{
+    std::unordered_map<std::size_t, std::vector<std::pair<int, std::string>>> byDigest;
+    std::vector<std::pair<int, std::string>> loose;
+    bool operator==(const TwinGroup&) const = default;
+};
+using TwinIndex = std::unordered_map<std::string, TwinGroup>;
+
+// A twin index the running solve keeps for its target (ops#1303), with the element map it was read
+// from. A map shared with a copy of the shape and written through the copy changes no property of
+// the target, so the batch isn't marked stale: the map's address and size tell.
+struct KeptTwinIndex
+{
+    TwinIndex index;
+    const void* map = nullptr;
+    std::size_t size = 0;
+};
+
 // The running solveElementReferences()' measured fingerprints (batchElementFingerprint(),
-// ElementSolverEdits.h), innermost first
+// ElementSolverEdits.h) and its target's twin indexes by type (elementTwinCentroid()), innermost
+// first
 struct BatchFingerprints
 {
     const PropertyContainer* target = nullptr;
     std::map<std::string, Data::ElementFingerprint>* measured = nullptr;
+    std::map<std::string, KeptTwinIndex> twins;
     // A property of the target changed since they were measured
     bool stale = false;
-    // FREECAD_CH_FINGERPRINT_SHORTCUTS=verify: each one used is measured again and compared
+    // FREECAD_CH_FINGERPRINT_SHORTCUTS=verify: each one used is measured (each index built) again
+    // and compared
     bool verify = false;
     BatchFingerprints* previous = nullptr;
 };
@@ -1536,9 +1560,10 @@ bool shapeAwaitsFrame(const GeoFeature* geo)
 
 // A reference's record as the solve reads it: mapped to where the element is now when the
 // target's chain moved as one piece (decision 218, the entry's rigid motion)
-Data::ElementFingerprint recordOf(const SolverEntry& entry, const std::string& text, double angle)
+Data::ElementFingerprint recordOf(const SolverEntry& entry,
+                                  Data::ElementFingerprint record,
+                                  double angle)
 {
-    auto record = Data::ElementFingerprint::fromString(text);
     if (record.isValid() && entry.rigid) {
         record = record.transformed(*entry.rigid, angle);
     }
@@ -1961,6 +1986,15 @@ bool solveElementReferences(DocumentObject* feature,
     // The target's frame now and the solver's tolerances, for the entries' frames (ops#557): read
     // at the first record that has a frame
     bool frameRead = false;
+    // The target's bounding box diagonal, for the frames here and the solves below: one measurement
+    // of the one shape (ops#1303)
+    std::optional<double> targetDiagonal;
+    auto diagonalOf = [&targetDiagonal](const Data::ComplexGeoData& data) {
+        if (!targetDiagonal) {
+            targetDiagonal = data.getBoundBox().CalcDiagonalLength();
+        }
+        return *targetDiagonal;
+    };
     std::optional<Base::Placement> frameNow;
     double frameDiagonal = 0.0;
     Data::GeometryTolerances frameTolerances;
@@ -2006,7 +2040,7 @@ bool solveElementReferences(DocumentObject* feature,
                 const PropertyComplexGeoData* prop = geo->getPropertyOfGeometry();
                 if (const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr) {
                     frameNow = data->getPlacement();
-                    frameDiagonal = data->getBoundBox().CalcDiagonalLength();
+                    frameDiagonal = diagonalOf(*data);
                     double unusedGap = 0.0;
                     readTolerances(unusedGap, frameTolerances, frameDistance);
                 }
@@ -2015,7 +2049,7 @@ bool solveElementReferences(DocumentObject* feature,
                 // The chain moved as one piece (decision 218): the record is read mapped to where
                 // the element is now, and the frame's check (211) is skipped. A feature-held
                 // record maps by its frames, a Body-held one (body coordinates) by the motion
-                const auto saved = Data::ElementFingerprint::fromString(record);
+                const auto& saved = entry.guessed ? entry.probeRecord() : entry.oldRecord();
                 std::optional<Data::ElementFingerprint::PieceMotion> piece;
                 if (saved.isValid() && !saved.sources.empty() && (saved.frame || targetIsBody)) {
                     if (!sourcesRead) {
@@ -2281,7 +2315,7 @@ bool solveElementReferences(DocumentObject* feature,
         MissingPlace place;
         const std::string& index = entry.oldIndex;
         place.exists = geo->getElementFingerprint(index.c_str(), place.now);
-        place.saved = recordOf(entry, entry.oldFingerprint, tolerances.angle);
+        place.saved = recordOf(entry, entry.oldRecord(), tolerances.angle);
         if (place.saved.isValid() && entry.frame) {
             place.saved = place.saved.transformed(*entry.frame, tolerances.angle);  // ops#557
         }
@@ -2377,7 +2411,7 @@ bool solveElementReferences(DocumentObject* feature,
         MitreTie tie;
         tie.map = replacementsOf(Data::NameAncestry::makerTag(oldName));
         if (!tie.map
-            || !Data::mitreLost(recordOf(entry, entry.oldFingerprint, tolerances.angle),
+            || !Data::mitreLost(recordOf(entry, entry.oldRecord(), tolerances.angle),
                                 oldName,
                                 *tie.map,
                                 &tie.why,
@@ -2403,7 +2437,7 @@ bool solveElementReferences(DocumentObject* feature,
         if (entry.kind == SolverEntry::Kind::Exact) {
             // Nothing where it was, neither its element nor another (a reorder empties no place;
             // a name that moved to another element is rule 3's, not an edit)
-            auto saved = Data::ElementFingerprint::fromString(entry.oldFingerprint);
+            const auto& saved = entry.oldRecord();
             Data::ElementFingerprint now;
             if (!saved.isValid() || !geo->getElementFingerprint(entry.oldIndex.c_str(), now)
                 || Data::atSamePlace(saved, now, diagonal, tolerances, continuationDistance)) {
@@ -2540,7 +2574,7 @@ bool solveElementReferences(DocumentObject* feature,
         }
         auto [it, added] = passThroughs.emplace(&entry, PassThrough::None);
         if (added) {
-            const auto saved = Data::ElementFingerprint::fromString(entry.oldFingerprint);
+            const auto& saved = entry.oldRecord();
             if (chainFailure && !takenUnderFailures(saved.marks, chainFailures)) {
                 it->second = PassThrough::Failure;
             }
@@ -2556,7 +2590,7 @@ bool solveElementReferences(DocumentObject* feature,
     // saved inside point (r2); within it, no other element of its type lies on the saved surface
     // or curve inside the saved extent (a split or an island is no proof).
     auto passThroughKeeps = [&](const SolverEntry& entry, PassThrough rule, const std::string& index) {
-        const auto saved = Data::ElementFingerprint::fromString(entry.oldFingerprint);
+        const auto& saved = entry.oldRecord();
         const auto& now = fingerprintOf(index);
         if (!saved.isValid() || !now.isValid()) {
             return false;
@@ -2603,7 +2637,7 @@ bool solveElementReferences(DocumentObject* feature,
     auto passThroughEvidence = [&](const SolverEntry& entry, PassThrough rule) {
         if (rule == PassThrough::Failure) {
             // The nearest failure the record wasn't taken under
-            const auto saved = Data::ElementFingerprint::fromString(entry.oldFingerprint);
+            const auto& saved = entry.oldRecord();
             const DocumentObject* failure = chainFailure;
             for (const auto& link : readChain()) {
                 if (link.failed && !takenUnderFailures(saved.marks, {link.object->getID()})) {
@@ -2614,7 +2648,7 @@ bool solveElementReferences(DocumentObject* feature,
             return "'" + std::string(failure->Label.getValue())
                 + "' failed and passes its base through: kept only where it was";
         }
-        const auto saved = Data::ElementFingerprint::fromString(entry.oldFingerprint);
+        const auto& saved = entry.oldRecord();
         for (const auto& link : readChain()) {
             if (Data::passThroughWorldSwitched(saved.marks, {{link.object->getID(), link.suppressed}})) {
                 return "'" + std::string(link.object->Label.getValue()) + "' was "
@@ -2687,7 +2721,7 @@ bool solveElementReferences(DocumentObject* feature,
             sameSource = solverParameters()->GetBool("Tier1SameSource", true);
             if (auto prop = geo->getPropertyOfGeometry()) {
                 if (auto data = prop->getComplexData()) {
-                    diagonal = data->getBoundBox().CalcDiagonalLength();
+                    diagonal = diagonalOf(*data);
                     if (data->Tag != 0 && data->getElementMapSize() == 0) {
                         maplessTag = std::to_string(data->Tag);
                     }
@@ -2728,7 +2762,7 @@ bool solveElementReferences(DocumentObject* feature,
                 }
                 bool back = false;
                 // (read mapped when the chain moved as one piece, decision 218)
-                const auto original = recordOf(*entry, entry->probeFingerprint(), tolerances.angle);
+                const auto original = recordOf(*entry, entry->probeRecord(), tolerances.angle);
                 if (!original.isValid()) {
                     // By its name alone: not on a pass-through (ops#549); an element held is
                     // never taken back without its fingerprint
@@ -2839,7 +2873,7 @@ bool solveElementReferences(DocumentObject* feature,
                 return false;
             }
             if (!entry.oldFingerprint.empty()) {
-                const auto record = recordOf(entry, entry.oldFingerprint, tolerances.angle);
+                const auto record = recordOf(entry, entry.oldRecord(), tolerances.angle);
                 if (record.isValid() && record.twinCount >= 2) {
                     return false;
                 }
@@ -2926,7 +2960,7 @@ bool solveElementReferences(DocumentObject* feature,
                 if (entry->oldFingerprint.empty()) {
                     continue;
                 }
-                auto saved = recordOf(*entry, entry->oldFingerprint, tolerances.angle);
+                auto saved = recordOf(*entry, entry->oldRecord(), tolerances.angle);
                 if (saved.isValid() && entry->frame) {
                     saved = saved.transformed(*entry->frame, tolerances.angle);
                 }
@@ -2994,7 +3028,7 @@ bool solveElementReferences(DocumentObject* feature,
                 if (e->oldFingerprint.empty()) {
                     continue;
                 }
-                const auto saved = recordOf(*e, e->oldFingerprint, tolerances.angle);
+                const auto saved = recordOf(*e, e->oldRecord(), tolerances.angle);
                 // Another element of its type where it was. Solving the owner (its pools) costs
                 // more than this scan.
                 auto occupied = [&]() {
@@ -3026,7 +3060,7 @@ bool solveElementReferences(DocumentObject* feature,
                 }
                 // The target's frame moved (ops#557): the element is looked for where it was
                 // globally, the record mapped into the current frame
-                auto saved = recordOf(*entry, entry->oldFingerprint, tolerances.angle);
+                auto saved = recordOf(*entry, entry->oldRecord(), tolerances.angle);
                 if (saved.isValid() && entry->frame) {
                     saved = saved.transformed(*entry->frame, tolerances.angle);
                 }
@@ -3100,8 +3134,7 @@ bool solveElementReferences(DocumentObject* feature,
                 std::optional<std::vector<std::string>> oldPlaces;
                 bool twoPlaces = false;
                 if (entry->turned) {
-                    const auto old = Data::ElementFingerprint::fromString(entry->oldFingerprint)
-                                         .transformed(*entry->turned, tolerances.angle);
+                    const auto old = entry->oldRecord().transformed(*entry->turned, tolerances.angle);
                     oldPlaces = elementsAt(old, hit, false);
                     const bool hitThere
                         = Data::atSamePlace(old, now, diagonal, tolerances, continuationDistance);
@@ -3275,8 +3308,7 @@ bool solveElementReferences(DocumentObject* feature,
                 // without sources, only where anything sits where it was
                 bool turnedThere = false;
                 if (entry->turned && saved.isValid()) {
-                    const auto old = Data::ElementFingerprint::fromString(entry->oldFingerprint)
-                                         .transformed(*entry->turned, tolerances.angle);
+                    const auto old = entry->oldRecord().transformed(*entry->turned, tolerances.angle);
                     const auto others = elementsAt(old, index, true);
                     turnedThere = entry->turnFollowed || !others || !others->empty()
                         || (exists
@@ -3571,11 +3603,11 @@ bool solveElementReferences(DocumentObject* feature,
                 item.policy = Data::SolvePolicy::One;
                 item.listHolder = true;
             }
-            item.fingerprint = recordOf(*entry, entry->oldFingerprint, tolerances.angle);
+            item.fingerprint = recordOf(*entry, entry->oldRecord(), tolerances.angle);
             item.frame = entry->frame;
             if (entry->turned) {
                 // Where it was: the stored record mapped by T, beside the followed one
-                const auto stored = Data::ElementFingerprint::fromString(entry->oldFingerprint);
+                const auto& stored = entry->oldRecord();
                 Data::SolveInput::Entry::Turn turn;
                 turn.oldPlace = stored.isValid()
                     ? stored.transformed(*entry->turned, tolerances.angle)
@@ -3886,7 +3918,9 @@ bool solveElementReferences(DocumentObject* feature,
                     // for it. The element agreeing with the original's fingerprint, the reference
                     // holds it plainly: no record, no warning, nothing reported, as if never moved.
                     const auto original =
-                        recordOf(entry, entry.guess.origFingerprint, tolerances.angle);
+                        recordOf(entry,
+                                 Data::ElementFingerprint::fromString(entry.guess.origFingerprint),
+                                 tolerances.angle);
                     const auto now = fingerprintOf(outcome.element);
                     if (original.isValid() && now.isValid()
                         && fingerprintsAgree(original, now, diagonal)) {
@@ -4312,20 +4346,13 @@ std::optional<std::size_t> topLinkedDigest(const std::string& own)
     return hash;
 }
 
-// A target shape's names of one type by twin key, then by topLinkedDigest(): each element's
-// index and the name's own sections (elementTwinCentroid()). A name without a digest is `loose`:
-// tested against every name of its twin key.
-struct TwinGroup
-{
-    std::unordered_map<std::size_t, std::vector<std::pair<int, std::string>>> byDigest;
-    std::vector<std::pair<int, std::string>> loose;
-};
-using TwinIndex = std::unordered_map<std::string, TwinGroup>;
 thread_local int twinIndexDepth = 0;
+std::atomic<std::size_t> twinIndexBuilds {0};
 thread_local std::map<std::pair<const Data::ComplexGeoData*, std::string>, TwinIndex> twinIndexes;
 
 TwinIndex makeTwinIndex(const Data::ComplexGeoData* data, const char* type)
 {
+    twinIndexBuilds.fetch_add(1, std::memory_order_relaxed);
     TwinIndex index;
     const auto elements = data->countSubElements(type);
     for (unsigned long i = 1; i <= elements; ++i) {
@@ -4343,11 +4370,72 @@ TwinIndex makeTwinIndex(const Data::ComplexGeoData* data, const char* type)
     }
     return index;
 }
+
+// The address of \a data's element map: elementMap() is protected, and reached through a derived
+// class's member pointer
+const void* elementMapAddress(const Data::ComplexGeoData& data)
+{
+    struct Access: Data::ComplexGeoData
+    {
+        static const void* of(const Data::ComplexGeoData& data)
+        {
+            return (data.*(&Access::elementMap))(false).get();
+        }
+    };
+    return Access::of(data);
+}
+
+// The target's twin index the running solve keeps, built at its first use. What a property's own
+// TwinIndexScope kept was built again for every property into the target (ops#1303).
+const TwinIndex& keptTwinIndex(BatchFingerprints& batch,
+                               const GeoFeature* geo,
+                               const Data::ComplexGeoData* data,
+                               const char* type)
+{
+    const std::size_t size = data->getElementMapSize();
+    const void* map = elementMapAddress(*data);
+    auto [it, added] = batch.twins.try_emplace(type);
+    KeptTwinIndex& kept = it->second;
+    if (added || kept.map != map || kept.size != size) {
+        kept.index = makeTwinIndex(data, type);
+        kept.map = map;
+        kept.size = size;
+    }
+    else if (batch.verify) {
+        TwinIndex fresh = makeTwinIndex(data, type);
+        if (fresh != kept.index) {
+            FC_ERR("fingerprint shortcuts: the kept twin index of " << geo->getFullName() << "'s "
+                                                                    << type << "s differs");
+            kept.index = std::move(fresh);
+        }
+    }
+    return kept.index;
+}
 }  // namespace
+
+struct RunningSolveForTesting::Private
+{
+    std::map<std::string, Data::ElementFingerprint> measured;
+    BatchFingerprintsScope scope;
+    explicit Private(const GeoFeature* target)
+        : scope(target, &measured)
+    {}
+};
+
+RunningSolveForTesting::RunningSolveForTesting(const GeoFeature* target)
+    : d(std::make_unique<Private>(target))
+{}
+
+RunningSolveForTesting::~RunningSolveForTesting() = default;
 
 std::optional<std::size_t> twinDigestForTesting(const std::string& name)
 {
     return topLinkedDigest(ownSections(name));
+}
+
+std::size_t twinIndexBuildCountForTesting()
+{
+    return twinIndexBuilds.load(std::memory_order_relaxed);
 }
 
 TwinIndexScope::TwinIndexScope()
@@ -4399,11 +4487,15 @@ bool elementTwinCentroid(const GeoFeature* geo, const char* element, Base::Vecto
     // for child-mapped elements only. Reading the pool's way here cost 3 times more again (round
     // 3), and no model was found where the difference decides; a count that differs is a trade
     // (loud), the ORD pieces' desync D3's (round 2's cloud review, F4).
-    // The names of its type by twin key (makeTwinIndex()), kept while a TwinIndexScope lives: each
-    // reference of a list tests only the names that share a key with one of its own
+    // The names of its type by twin key (makeTwinIndex()), kept by the running solve for its own
+    // target (ops#1303), else while a TwinIndexScope lives: each reference of a list tests only
+    // the names that share a key with one of its own
     TwinIndex local;
     const TwinIndex* byKey = &local;
-    if (twinIndexDepth > 0) {
+    if (auto batch = batchOf(geo)) {
+        byKey = &keptTwinIndex(*batch, geo, data, indexed.getType());
+    }
+    else if (twinIndexDepth > 0) {
         const auto slot = std::make_pair(data, std::string(indexed.getType()));
         auto it = twinIndexes.find(slot);
         if (it == twinIndexes.end()) {

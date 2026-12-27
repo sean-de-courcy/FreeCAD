@@ -848,6 +848,9 @@ public:
         if (level == Base::LogStyle::Warning) {
             warnings.push_back(msg);
         }
+        else if (level == Base::LogStyle::Error) {
+            errors.push_back(msg);
+        }
     }
     const char* name() override
     {
@@ -866,6 +869,7 @@ public:
     }
 
     std::vector<std::string> warnings;
+    std::vector<std::string> errors;
 };
 
 // A sketch face's name, and a piece of it: the name followed by a MOD section (ops#7).
@@ -2045,4 +2049,244 @@ TEST_F(FeaturePartTest, matchSimilarNamesTakesTheSameNameInTheOtherForm)
     ASSERT_EQ(found.size(), 1U);
     EXPECT_EQ(found.front().index, Data::IndexedName("Face", 1));
     EXPECT_FALSE(ambiguous);
+}
+
+namespace
+{
+// A twin of a group: a face generated from the faces g1 and g2, told apart by its rank alone
+Data::MappedName twinName(int rank)
+{
+    return Data::MappedName(Data::MappedName::makeEncodedSection(
+        std::vector<std::string> {},
+        std::vector<Data::MappedName> {faceName("g1"), faceName("g2")},
+        6,
+        "CUT",
+        rank,
+        'F',
+        0,
+        {"GEN"},
+        std::vector<Data::MappedName> {}
+    ));
+}
+
+// A box whose first \a twins faces are one group of twins
+TopoShape twinBox(int twins)
+{
+    TopoShape box(App::HistoryAlgorithm::V2, BRepPrimAPI_MakeBox(1.0, 2.0, 3.0).Shape(), 7L);
+    for (int i = 0; i < twins; ++i) {
+        box.setElementName(Data::IndexedName("Face", i + 1), twinName(i), 7L);
+    }
+    return box;
+}
+
+int twinCountOf(const Part::Feature* feature)
+{
+    Base::Vector3d centroid;
+    int count = 0;
+    App::elementTwinCentroid(feature, "Face1", centroid, count);
+    return count;
+}
+}  // namespace
+
+TEST_F(FeaturePartTest, twinIndexKeptByTheRunningSolve)
+{
+    // Arrange (ops#1303)
+    //   one target, asked twice as two properties' record refreshes ask, each in its own scope
+    auto source = _doc->addObject<Part::Feature>("Source");
+    source->Shape.setValue(twinBox(2));
+    const auto builds = [](auto&& asked) {
+        const std::size_t before = App::twinIndexBuildCountForTesting();
+        asked();
+        return App::twinIndexBuildCountForTesting() - before;
+    };
+    const auto askTwice = [&] {
+        for (int i = 0; i < 2; ++i) {
+            App::TwinIndexScope property;
+            EXPECT_EQ(twinCountOf(source), 2);
+        }
+    };
+
+    // Act and assert
+    EXPECT_EQ(builds(askTwice), 2);  // no solve running: once per property
+    App::RunningSolveForTesting solve(source);
+    EXPECT_EQ(builds(askTwice), 1);
+}
+
+TEST_F(FeaturePartTest, twinIndexDroppedWhenTheTargetChanges)
+{
+    // Arrange (ops#1303)
+    //   the target's shape is set while its solve runs (a handler): a kept index would give 2
+    auto source = _doc->addObject<Part::Feature>("Source");
+    source->Shape.setValue(twinBox(2));
+    App::RunningSolveForTesting solve(source);
+    ASSERT_EQ(twinCountOf(source), 2);
+
+    // Act
+    source->Shape.setValue(twinBox(3));
+
+    // Assert
+    EXPECT_EQ(twinCountOf(source), 3);
+}
+
+TEST_F(FeaturePartTest, twinIndexReadAgainWhenASharedMapIsWritten)
+{
+    // Arrange (ops#1303)
+    //   a copy of the target's shape shares its element map: a name written through the copy
+    //   changes no property of the target
+    auto source = _doc->addObject<Part::Feature>("Source");
+    source->Shape.setValue(twinBox(2));
+    App::RunningSolveForTesting solve(source);
+    ASSERT_EQ(twinCountOf(source), 2);
+
+    // Act
+    TopoShape copy = source->Shape.getShape();
+    copy.setElementName(Data::IndexedName("Face", 3), twinName(2), 7L);
+
+    // Assert
+    ASSERT_EQ(source->Shape.getShape().getElementMapSize(), 3U) << "the setup: a shared map";
+    EXPECT_EQ(twinCountOf(source), 3);
+}
+
+TEST_F(FeaturePartTest, twinIndexVerifyBuildsAgainAndAgrees)
+{
+    // Arrange (ops#1303)
+    //   FREECAD_CH_FINGERPRINT_SHORTCUTS=verify: a fresh index at every use, compared
+    auto source = _doc->addObject<Part::Feature>("Source");
+    source->Shape.setValue(twinBox(2));
+    qputenv("FREECAD_CH_FINGERPRINT_SHORTCUTS", "verify");
+    App::RunningSolveForTesting solve(source);
+    qunsetenv("FREECAD_CH_FINGERPRINT_SHORTCUTS");
+    WarningCollector collector;
+    const std::size_t before = App::twinIndexBuildCountForTesting();
+
+    // Act
+    const int first = twinCountOf(source);
+    const int second = twinCountOf(source);
+
+    // Assert
+    EXPECT_EQ(first, 2);
+    EXPECT_EQ(second, 2);
+    EXPECT_EQ(App::twinIndexBuildCountForTesting() - before, 2U);
+    EXPECT_TRUE(collector.errors.empty()) << collector.errors.front();
+}
+
+TEST_F(FeaturePartTest, solverEntryParsesEachHeldLevelsOwnRecord)
+{
+    // Arrange (ops#1303)
+    //   a guessed entry with two levels held before its re-picks, each with its own record
+    const auto recordAt = [](double x) {
+        Data::ElementFingerprint record;
+        TopoShape box(BRepPrimAPI_MakeBox(gp_Pnt(x, 0.0, 0.0), 1.0, 2.0, 3.0).Shape());
+        EXPECT_TRUE(Part::Feature::getElementFingerprint(box, "Face1", record));
+        return record.toString();
+    };
+    App::SolverEntry entry;
+    entry.oldFingerprint = recordAt(30.0);
+    entry.guess.origFingerprint = recordAt(20.0);
+    entry.guess.held.resize(2);
+    entry.guess.held[0].fingerprint = recordAt(0.0);
+    entry.guess.held[1].fingerprint = recordAt(10.0);
+
+    // Act and assert
+    EXPECT_EQ(entry.oldRecord().toString(), entry.oldFingerprint);
+    for (const int level : {-1, 0, 1, 0, -1}) {
+        entry.heldLevel = level;
+        EXPECT_EQ(entry.probeRecord().toString(), entry.probeFingerprint()) << level;
+    }
+}
+
+namespace
+{
+// A feature with a geometry mark and a world of its own, as a record's marks read them
+class MarkedFeature: public Part::Feature
+{
+public:
+    MarkedFeature(long mark, bool passes)
+        : _mark(mark)
+        , _passes(passes)
+    {}
+    long elementIdMark() const override
+    {
+        return _mark;
+    }
+    bool passesBaseThrough() const override
+    {
+        return _passes;
+    }
+
+private:
+    long _mark;
+    bool _passes;
+};
+}  // namespace
+
+TEST_F(FeaturePartTest, setterRewritesARecordOfTheSameText)
+{
+    // Arrange (ops#1303)
+    //   the target and an object of another document it links share an ID, in two worlds with two
+    //   geometry marks. The record measured again reads the same, but a setter's refresh keeps the
+    //   record's worlds (keepWorld()), which lists the ID's highest mark in both: the refresh's
+    //   shortcut for an equal text is the solve's alone.
+    const auto folder = std::filesystem::path(App::Application::getTempFileName("marks"));
+    std::filesystem::create_directories(folder);
+    auto source = new MarkedFeature(5, false);
+    _doc->addObject(source, "Marked");
+    source->Shape.setValue(twinBox(1));
+    //   a document's IDs start at a random number (Document.cpp): one that starts a little below
+    std::string otherName;
+    App::Document* other = nullptr;
+    App::DocumentObject* same = nullptr;
+    for (int i = 0; i < 500 && !same; ++i) {
+        otherName = App::GetApplication().getUniqueDocumentName("other");
+        other = App::GetApplication().newDocument(otherName.c_str(), "testUser");
+        long id = other->addObject("App::DocumentObjectGroup", "Probe")->getID();
+        if (id >= source->getID() || id < source->getID() - 500) {
+            App::GetApplication().closeDocument(otherName.c_str());
+            continue;
+        }
+        while (id < source->getID() - 1) {
+            id = other->addObject("App::DocumentObjectGroup", "Probe")->getID();
+        }
+        same = new MarkedFeature(7, true);
+        other->addObject(same, "Same");
+    }
+    ASSERT_NE(same, nullptr) << "the setup";
+    ASSERT_EQ(same->getID(), source->getID()) << "the setup";
+    ASSERT_TRUE(other->saveAs((folder / "other.FCStd").string().c_str()));
+    ASSERT_TRUE(_doc->saveAs((folder / "doc.FCStd").string().c_str()));
+    auto link = freecad_cast<App::PropertyXLink*>(
+        source->addDynamicProperty("App::PropertyXLink", "Other")
+    );
+    link->setValue(same);
+    auto user = _doc->addObject<Part::Feature>("User");
+    auto list = freecad_cast<App::PropertyLinkSubList*>(
+        user->addDynamicProperty("App::PropertyLinkSubList", "Refs")
+    );
+    const auto marksOfID = [&] {
+        std::vector<std::pair<long, bool>> marks;
+        const auto text = list->getElementFingerprints().at(0);
+        for (const auto& mark : Data::ElementFingerprint::fromString(text).marks) {
+            if (mark.tag == source->getID()) {
+                marks.emplace_back(mark.mark, mark.suppressed);
+            }
+        }
+        return marks;
+    };
+    using Marks = std::vector<std::pair<long, bool>>;
+    list->setValue(source, std::vector<std::string> {"Face1"});
+    EXPECT_EQ(marksOfID(), (Marks {{5, false}, {7, true}})) << "the setup";
+
+    //   as a finished recompute leaves them: a record is held while its target is touched
+    for (App::DocumentObject* object : {static_cast<App::DocumentObject*>(source), same}) {
+        object->purgeTouched();
+    }
+
+    // Act: a refresh outside a solve, as a setter's or a recompute's end
+    list->updateElementFingerprints();
+
+    // Assert
+    EXPECT_EQ(marksOfID(), (Marks {{7, false}, {7, true}}));
+    App::GetApplication().closeDocument(otherName.c_str());
+    std::error_code ignored;
+    std::filesystem::remove_all(folder, ignored);
 }
