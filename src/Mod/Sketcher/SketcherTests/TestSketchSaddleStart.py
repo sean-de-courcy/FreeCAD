@@ -176,13 +176,13 @@ class TestSketchSaddleStart(unittest.TestCase):
     # in the sketch, and the Pad's turn about the origin turns them in it.
 
     @staticmethod
-    def _rectangle(sketch, x0, x1, y1=10, loop=False):
+    def _rectangle(sketch, x0, x1, y1=10):
         """Four lines from (x0, 0) to (x1, y1): opposite sides run the same way, as in Onshape's
-        rectangles, or head to tail, as FreeCAD's tools draw them (O3i)"""
+        rectangles (O3i); FreeCAD's tools draw them head to tail (T26d)"""
         corners = [(x0, 0), (x1, 0), (x1, y1), (x0, y1)]
         for i in range(4):
             a, b = corners[i], corners[(i + 1) % 4]
-            if i > 1 and not loop:
+            if i > 1:
                 a, b = b, a
             sketch.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)))
 
