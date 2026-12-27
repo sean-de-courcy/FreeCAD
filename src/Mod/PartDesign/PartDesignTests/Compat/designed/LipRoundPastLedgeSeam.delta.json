@@ -31,7 +31,7 @@
    "PartDesign Fillet and Part Fillet that fail today because the piece a wall's surface cuts off the round touches another wall's foot over at most a thousandth of its length along its own",
    "PartDesign Fillet beside a free-form face that fails today as filling a recess, because OCCT's cut failed both ways"
   ],
-  "release": "20",
+  "release": "21",
   "text": "a fillet on a lip lower than its radius builds where the piece past the lip only meets the next face at their common corner; a fillet beside a free-form face is no longer refused as filling a recess when both cuts that check it failed"
  },
  "releaseNote": "Some fillets on narrow lips and beside curved faces, which failed after a small change of a size, now build.",

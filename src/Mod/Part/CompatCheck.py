@@ -74,6 +74,7 @@ RELEASE_TAGS = {
     18: "fork-2.4.0",
     19: "fork-2.4.1",
     20: "fork-2.4.2",
+    21: "fork-2.4.3",
 }
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
@@ -459,7 +460,7 @@ RESULT_CHANGES = [
         "and follows the edit (fork PR 818)",
     },
     {
-        "release": 20,
+        "release": 21,
         "issue": "ops#1506",
         "types": (
             "Part::Chamfer",
@@ -518,7 +519,7 @@ RESULT_CHANGES = [
         "failed or, in Part, ended on the wall (fork PR 808)",
     },
     {
-        "release": 20,
+        "release": 21,
         "issue": "ops#1471",
         "types": ("Part::Fillet", "PartDesign::Fillet"),
         "records": ("FilletFlushEndOverSlightCorner",),
@@ -559,7 +560,7 @@ RESULT_CHANGES = [
         "refused (ops#1523)",
     },
     {
-        "release": 20,
+        "release": 21,
         "issue": "ops#1471",
         "types": ("Part::Fillet", "PartDesign::Fillet"),
         "records": ("LipRoundPastLedgeSeam",),
@@ -569,7 +570,7 @@ RESULT_CHANGES = [
         "recess when both cuts that check it failed (fork PR 848)",
     },
     {
-        "release": 20,
+        "release": 21,
         "issue": "ops#1471",
         "types": ("Part::Fillet", "PartDesign::Fillet"),
         "records": ("OverhangCutSurplus",),
@@ -578,7 +579,7 @@ RESULT_CHANGES = [
         "again with a fuzzy value of 1e-5 or 1e-4 mm (fork PR 848)",
     },
     {
-        "release": 20,
+        "release": 21,
         "issue": "ops#1455",
         "types": (
             "Part::Chamfer",
@@ -601,7 +602,7 @@ RESULT_CHANGES = [
         "by its place with a warning (fork PR 828)",
     },
     {
-        "release": 20,
+        "release": 21,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
         "records": ("PieceBorderMoved",),
@@ -610,7 +611,7 @@ RESULT_CHANGES = [
         "(fork PR 847)",
     },
     {
-        "release": 20,
+        "release": 21,
         "issue": "ops#1512",
         "types": ("Sketcher::SketchObject",),
         "text": "a figure held by a distance to a point of a used edge stays on its own side when the "
