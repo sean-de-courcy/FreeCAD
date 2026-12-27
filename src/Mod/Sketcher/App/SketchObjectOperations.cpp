@@ -406,6 +406,10 @@ static bool followFilletCorner(
             return (isFilleted(c->First) && isLine(c->First))
                 || (isFilleted(c->Second) && isLine(c->Second));
         }
+        // an arc's own sweep would move its other end
+        if (c->Type == Sketcher::Angle) {
+            return isFilleted(c->First) && c->Second == GeoEnum::GeoUndef && !isLine(c->First);
+        }
         // the middle of an arc that gets shorter
         return c->Type == Sketcher::Midpoint && isFilleted(c->Second);
     };
