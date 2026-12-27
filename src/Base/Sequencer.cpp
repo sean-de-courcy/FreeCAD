@@ -22,6 +22,7 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <atomic>
 #include <mutex>
 #include <vector>
 #include <algorithm>
@@ -182,8 +183,32 @@ bool SequencerBase::isRunning() const
 
 bool SequencerBase::wasCanceled() const
 {
+    const bool canceled = cancelRequested();
+    if (canceled) {
+        noteStop();
+    }
+    return canceled;
+}
+
+bool SequencerBase::cancelRequested() const
+{
     std::lock_guard<std::recursive_mutex> locker(SequencerP::mutex);
     return this->_bCanceled;
+}
+
+namespace
+{
+std::atomic<unsigned long> stops {0};  // FreeCAD-CH (ops#1517)
+}
+
+unsigned long SequencerBase::stopCount()
+{
+    return stops;
+}
+
+void SequencerBase::noteStop()
+{
+    ++stops;
 }
 
 void SequencerBase::tryToCancel()

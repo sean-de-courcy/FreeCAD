@@ -1196,6 +1196,51 @@ class CompatCheckTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self._legacyFolder(path)))
         self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)))
         self.assertFalse(any(k.startswith("ForkCH.Upgrade.") for k in doc.Meta))
+        self._assertSaveKeepsTheFile(doc, path)
+
+    def _assertSaveKeepsTheFile(self, doc, path):
+        """A save after a check that wasn't carried through (ops#1517) first keeps the file as it
+        was, byte for byte; the next save keeps nothing more."""
+        with open(path, "rb") as fh:
+            before = fh.read()
+        folder = self._legacyFolder(path)
+        name = os.path.basename(path)
+        for save in ("first", "second"):
+            doc.save()
+            self.assertEqual(_savedRelease(path), App.getForkRelease())
+            self.assertTrue(os.path.isdir(folder), f"{save} save: no legacy copy")
+            self.assertEqual(sorted(os.listdir(folder)), sorted([name, CompatCheck.LEGACY_RECORD]))
+            with open(os.path.join(folder, name), "rb") as fh:
+                self.assertEqual(fh.read(), before, f"{save} save")
+
+    def testAFailedCheckKeepsTheFileAtAnyDocumentsSave(self):
+        """The check fails before it compares anything (its record of the file raises): not checked.
+        The document is closed unsaved, which copies nothing; another document's Save As onto the
+        file then keeps it first (ops#1517)."""
+        # Arrange
+        path = self._saved()
+        with open(path, "rb") as fh:
+            before = fh.read()
+        self.addCleanup(setattr, CompatCheck, "_recordHeld", CompatCheck._recordHeld)
+
+        def fail(*args, **kwargs):
+            raise RuntimeError("by the test")
+
+        CompatCheck._recordHeld = fail
+
+        # Act
+        doc, _ = self._open(path)
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "not checked")
+        App.closeDocument(doc.Name)
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        other = App.newDocument("CompatCheckOther")
+        other.saveCopy(os.path.join(self.dir, "elsewhere.FCStd"))
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        other.saveAs(path)
+
+        # Assert
+        with open(os.path.join(self._legacyFolder(path), os.path.basename(path)), "rb") as fh:
+            self.assertEqual(fh.read(), before)
 
     def testTimeLimitStopIsNotChecked(self):
         """A feature the time limit for one feature's geometry stops at the check (a limit that
@@ -1265,6 +1310,10 @@ class CompatCheckTest(unittest.TestCase):
         if cached is not None:
             self.assertEqual(cached["verdict"], CompatCheck.SAME_IN_PART, cached)
             self.assertIn("Late", cached["partial"])
+        # And it says so, and a save keeps the file (ops#1517)
+        self.assertEqual(report["verdict"], CompatCheck.SAME_IN_PART)
+        self.assertNotRegex(log, r"(?m): same$")
+        self._assertSaveKeepsTheFile(doc, path)
 
     def testTimeLimitStopInALinkedFileIsNotChecked(self):
         """The dependant of a time-limit stop in another file (review nc1493 1): a file whose

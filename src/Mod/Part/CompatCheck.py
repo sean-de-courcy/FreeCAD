@@ -517,9 +517,17 @@ SAME_IN_PART = "same in part"
 
 _state = {}  # document name -> what the hooks found, for one openDocuments call
 
+# The files of an older release opened here whose check has not been carried through (ops#1517), by
+# canonical path: {"path", "release", "key", "files"}. Entered before anything of the check can
+# fail, taken out only by a verdict for every object the check compares, or by a legacy copy. A
+# save would replace such a file by results nobody compared, under this release's stamp, so
+# keepBeforeSave() copies it first. "files" is the open's list of older files, for the copy's set
+_pending = {}
+_opened = []
+
 # The check's report of each document since this session started, by document name: "verdict"
-# ("same", "differ", "differ, warned before", "legacy", "not checked"), "lines" (what the report
-# view showed), and for a difference "objects" {name: summary line}, "copy" and "explained" (the
+# ("same", "same in part", "differ", "differ, warned before", "legacy", "not checked"), "lines"
+# (what the report view showed), and for a difference "objects" {name: summary line}, "copy" and "explained" (the
 # registry's texts). E2's dialog and the tests read it.
 reports = {}
 _PREFIX = "Compatibility check: "
@@ -904,7 +912,11 @@ def snapshot(doc):
         release = App.getForkRelease(doc)
         if release < BETA_RELEASE or release >= App.getForkRelease() or _underHome(path):
             return SKIP
+        pending = {"path": path, "release": release, "key": None, "files": _opened}
+        _pending[_canonical(path)] = pending
         key = fileKey(path)
+        pending["key"] = key
+        _opened.append({"path": path, "release": release, "key": key})
         state = {"path": path, "release": release, "key": key, "label": doc.Label}
         _state[doc.Name] = state
         reports[doc.Name] = {"lines": [], "verdict": "not checked", "path": _canonical(path)}
@@ -914,6 +926,7 @@ def snapshot(doc):
             state["cached"] = cached.get("verdict")
             state["copy"] = cached.get("copy")
             if state["cached"] == "same":
+                _carriedThrough(path)
                 if cached.get("complete") is True and _build() and cached.get("build") == _build():
                     # Every result the file holds is what this build computes (ops#1491); an
                     # entry from before the fields, one with objects left out, or one of another
@@ -1024,6 +1037,7 @@ def restored(checked, migrated):
             if partial is not None and partial <= set(notCompared) | state["barClosure"]:
                 # Every object the last check couldn't compare is left out again, and the rest
                 # were compared then: nothing to check, and no recompute for the check
+                _carriedThrough(doc.FileName)
                 continue
             if beforeRecompute is not None:
                 beforeRecompute(doc)
@@ -1035,10 +1049,25 @@ def restored(checked, migrated):
     return still
 
 
-def finish(checked, migrated):
+def finish(checked, migrated, stoppedDocs=()):
     """After the recompute at the open: compare and report each checked document; reset the
-    modified flag of a migrated document the cache vouches for."""
+    modified flag of a migrated document the cache vouches for. `stoppedDocs`: the names of the
+    documents whose recompute was not carried through (an Esc, an error); one that reads from such
+    a document is no more checked than it (ops#1517)."""
+    global _opened
     try:
+        halted = set(stoppedDocs)
+        for name in checked:
+            if name in _state and name in App.listDocuments():
+                if stopped(App.getDocument(name), _state[name].get("notCompared", ())):
+                    halted.add(name)
+        for name in checked:
+            if name in _state and name in App.listDocuments():
+                _state[name]["halted"] = name in halted or bool(halted) and any(
+                    dep.Document is not None and dep.Document.Name in halted
+                    for obj in App.getDocument(name).Objects
+                    for dep in obj.OutListRecursive
+                )
         # What the time limit stopped in each checked document, before any is judged: a dependant
         # in another document is left out with it (review nc1493 1)
         limitedAll = set()
@@ -1086,6 +1115,7 @@ def finish(checked, migrated):
                     _warn(f"'{state.get('label', name)}': no copy ({type(e).__name__}: {e})")
     finally:
         _state.clear()
+        _opened = []  # the pending files of this open keep its list
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1193,6 +1223,7 @@ def _warnedBefore(doc, state, objects):
         state["recopy"] = list(objects)
     else:
         _report(doc.Name, copy=copy)
+        _carriedThrough(state["path"])
 
 
 def _touchAll(doc):
@@ -1209,6 +1240,7 @@ def _recopy(doc, state):
     folder): the file on disk is still as it was (the cache key matched), so it is copied now."""
     objects = state["recopy"]
     copy, where = _legacyCopy(doc, state)
+    _carriedThrough(state["path"])
     _report(doc.Name, copy=copy)
     if copy:
         _warn(f"  the file as it was is kept as {copy}", doc.Name)
@@ -1227,12 +1259,11 @@ def _finishOne(doc, state):
     )
     # how many shapes the recompute changed (measured): the tests read it
     _report(doc.Name, measured=len(state["measured"]))
-    halted = stopped(doc)
-    if halted:
+    if state.get("halted"):
         _report(doc.Name, verdict="not checked")
         _warn(
-            f"'{doc.Label}' not checked: its recompute was stopped ({', '.join(halted[:5])}); it is "
-            f"checked again at its next open",
+            f"'{doc.Label}' not checked: its recompute was stopped. Closed without saving, it is "
+            f"checked again at its next open; a save keeps the file as it was first",
             doc.Name,
         )
         return
@@ -1276,8 +1307,19 @@ def _finishOne(doc, state):
             doc.Name,
         )
     if not found:
-        _report(doc.Name, verdict="same", notCompared=notCompared)
-        _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same", doc.Name)
+        if limitedClosure:
+            _report(doc.Name, verdict=SAME_IN_PART, notCompared=notCompared)
+            _warn(
+                f"Checked '{doc.Label}' (saved by {old}) against {new}: same, but for "
+                f"{len(limitedClosure)} objects not checked (the time limit for one feature's "
+                f"geometry). Closed without saving, it tries them again at its next open: raise "
+                f"{TIME_LIMIT_MARK} before; a save keeps the file as it was first",
+                doc.Name,
+            )
+        else:
+            _carriedThrough(state["path"])
+            _report(doc.Name, verdict="same", notCompared=notCompared)
+            _say(f"Checked '{doc.Label}' (saved by {old}) against {new}: same", doc.Name)
         if state.get("cacheable", True):
             _storeCache(state["key"], "same", complete=not notCompared)
         else:
@@ -1294,6 +1336,7 @@ def _finishOne(doc, state):
         _resetModified(doc)
         return
     copy, where = _legacyCopy(doc, state)
+    _carriedThrough(state["path"])  # copied, or flagged NoLegacyCopy below
     labels = []
     types = set()
     objects = {}
@@ -1450,16 +1493,68 @@ def _copySet(folder, files):
     return copies
 
 
-def _legacyCopy(doc, state):
+def _carriedThrough(path):
+    """The check of the file `path` came to its end: a save needs no copy of it any more"""
+    _pending.pop(_canonical(path), None)
+
+
+def notCarriedThrough(path):
+    """Whether the file `path` was opened here and its check did not come to its end (ops#1517)"""
+    return bool(path) and _canonical(path) in _pending
+
+
+def keepBeforeSave(path):
+    """Document::saveToFile() calls this before it writes to `path`, for any document: a file whose
+    check was not carried through is first kept as a legacy copy (ops#1517). Returns "" when the save
+    may go on, else why it is refused: no copy could be made. Refused once: the document is then
+    flagged NoLegacyCopy, so that the GUI asks at the next save and a script's goes on."""
+    if not _pending:
+        return ""
+    place = _canonical(path)
+    pending = _pending.get(place)
+    if pending is None:
+        return ""
+    if pending.get("refused") or not os.path.isfile(path):
+        del _pending[place]
+        return ""
+    try:
+        key = pending["key"]
+        if key is None or not _unchanged(path, key):
+            now = fileKey(path)
+            if key is not None and key["sha256"] != now["sha256"]:
+                # Another version by now, not the file opened: the save guard has its own copies
+                del _pending[place]
+                return ""
+            pending["key"] = now
+        copy, where = _legacyCopy(None, pending, pending["files"])
+    except Exception as e:
+        copy, where = None, f"{type(e).__name__}: {e}"
+    if copy:
+        del _pending[place]
+        _warn(
+            f"the check of '{os.path.basename(path)}' (saved by {releaseName(pending['release'])}) "
+            f"was not carried through: the file as it was is kept as {copy}"
+        )
+        return ""
+    pending["refused"] = True
+    why = f"no copy of the file as it was could be made ({where})"
+    for doc in App.listDocuments().values():
+        if doc.FileName and _canonical(doc.FileName) == place:
+            _flag(doc, "NoLegacyCopy", why)
+    return f"its check against {buildName()} was not carried through, and {why}. Save again to replace it"
+
+
+def _legacyCopy(doc, state, others=None):
     """The file as it was, with every other older-release document of the open from its folder
-    (their relative links resolve among the copies). Beside the file first, in the user's FreeCAD
-    folder if that fails. Returns (copy path or None, why not)."""
+    (their relative links resolve among the copies; `others`, or those of the open under way).
+    Beside the file first, in the user's FreeCAD folder if that fails. Returns (copy path or None,
+    why not)."""
     path = state["path"]
     if not _unchanged(path, state["key"]):
         return None, "the file changed on disk since it was read"
     folder = os.path.dirname(os.path.abspath(path))
     files = [(path, state["release"])]
-    for other in _state.values():
+    for other in _state.values() if others is None else others:
         p = other.get("path")
         if (
             p
@@ -1497,18 +1592,24 @@ def _legacyCopy(doc, state):
 # ---------------------------------------------------------------------------------------------
 
 
-# The status a stopped recompute leaves on the feature it stopped (Document::_recomputeFeature's
-# catch of Base::AbortException: an Esc on the progress bar)
+# The status a stopped recompute leaves on the feature it stopped: Document::_recomputeFeature's
+# catch of Base::AbortException (an Esc on the progress bar), and what a geometry call that Esc
+# stopped says, somewhere in the feature's error (KernelBudget's, the booleans')
 ABORT_STATUSES = ("User abort",)
+ABORT_MARKS = ("User aborted", " was stopped with Esc after ")
 
 
-def stopped(doc):
-    """The objects of `doc` whose recompute the user stopped (ABORT_STATUSES): a stopped recompute
-    checks nothing (review pr323e-r3 R3-1)."""
+def stopped(doc, already=()):
+    """The objects of `doc` whose recompute the user stopped, by their status, but those in
+    `already` (not run, so their status is the file's): a stopped recompute checks nothing (review
+    pr323e-r3 R3-1). The open also counts the stops, which not every feature reports (finish())."""
     found = []
     for obj in doc.Objects:
+        if obj.Name in already:
+            continue
         try:
-            if obj.getStatusString() in ABORT_STATUSES:
+            status = obj.getStatusString()
+            if status in ABORT_STATUSES or any(mark in status for mark in ABORT_MARKS):
                 found.append(obj.Name)
         except Exception:
             pass
@@ -1767,7 +1868,7 @@ def checkDocument(doc):
     limited = timeLimited(doc, notCompared, invalidBefore)
     _withDependants(doc, limited, notCompared, LIMIT_REASON)
     notCompared.update(stillTouched(doc, notCompared, invalidBefore))
-    halted = stopped(doc)
+    halted = stopped(doc, notCompared)
     if halted:
         notCompared.update({o.Name: "the recompute was stopped" for o in doc.Objects})
     return {

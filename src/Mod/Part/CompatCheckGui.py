@@ -29,7 +29,8 @@
   the file as it was went; Select / Reopen as saved / OK) and a notification entry each; only the
   entry for a document edited since its check (a macro's open, shown at the next GUI open);
 - "differ, warned before": a notification entry;
-- "legacy" (a legacy copy, or reopened as saved): a notification entry.
+- "legacy" (a legacy copy, or reopened as saved): a notification entry;
+- a check not carried through (stopped, failed, or the time limit; ops#1517): a notification entry.
 FreeCADCmd shows CompatCheck's report lines only."""
 
 import FreeCAD as App
@@ -112,6 +113,16 @@ def afterOpen():
         elif verdict == "legacy":
             message = App.getCompatFlag(doc, "LegacyCopy") or (lines[0] if lines else "")
             _notify(doc, message)
+        elif CompatCheck.notCarriedThrough(doc.FileName):
+            _notify(
+                doc,
+                lines[-1]
+                if lines
+                else _translate(
+                    "not checked against this build. Closed without saving, it is checked again at "
+                    "its next open; a save keeps the file as it was first"
+                ),
+            )
     if differ and _modalAllowed():
         dialog = UpgradeDialog(differ)
         dialog.exec()

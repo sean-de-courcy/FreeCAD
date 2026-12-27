@@ -180,7 +180,7 @@ void SequencerBar::checkAbort()
     if (d->bar->thread() != QThread::currentThread()) {
         return;
     }
-    if (!wasCanceled()) {
+    if (!cancelRequested()) {
         if (d->checkAbortTime.elapsed() < 500) {
             return;
         }
@@ -208,7 +208,7 @@ void SequencerBar::nextStep(bool canAbort)
     QThread* currentThread = QThread::currentThread();
     QThread* thr = d->bar->thread();  // this is the main thread
     if (thr != currentThread) {
-        if (wasCanceled() && canAbort) {
+        if (cancelRequested() && canAbort) {
             abort();
         }
         else {
@@ -216,7 +216,7 @@ void SequencerBar::nextStep(bool canAbort)
         }
     }
     else {
-        if (wasCanceled() && canAbort) {
+        if (cancelRequested() && canAbort) {
             // restore cursor
             pause();
             bool ok = d->bar->canAbort();
@@ -382,6 +382,7 @@ void SequencerBar::abort()
 {
     // resets
     resetData();
+    noteStop();  // FreeCAD-CH (ops#1517)
     Base::AbortException exc("User aborted");
     throw exc;
 }
@@ -463,7 +464,7 @@ void ProgressBar::setUserEnabled(bool enabled)
     if (!enabled) {
         QProgressBar::setVisible(false);
     }
-    else if (sequencer->isRunning() && !sequencer->wasCanceled()) {
+    else if (sequencer->isRunning() && !sequencer->cancelRequested()) {
         QProgressBar::setVisible(true);
     }
 }
@@ -538,7 +539,7 @@ void ProgressBar::aboutToShow()
 
 void ProgressBar::delayedShow()
 {
-    if (!isVisible() && !sequencer->wasCanceled() && sequencer->isRunning()) {
+    if (!isVisible() && !sequencer->cancelRequested() && sequencer->isRunning()) {
         show();
     }
 }

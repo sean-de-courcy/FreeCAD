@@ -89,6 +89,7 @@
 #include <Base/FileInfo.h>
 #include <Base/GeometryPyCXX.h>
 #include <Base/Interpreter.h>
+#include <Base/Sequencer.h>
 #include <Base/MatrixPy.h>
 #include <Base/QuantityPy.h>
 #include <Base/ParameterPy.h>
@@ -1333,10 +1334,14 @@ std::set<std::string> compatRestored(const std::vector<Document*>& checked,
     return still;
 }
 
-void compatFinish(const std::vector<Document*>& checked, const std::vector<Document*>& migrated)
+// `stopped`: the documents whose recompute was not carried through (ops#1517)
+void compatFinish(const std::vector<Document*>& checked,
+                  const std::vector<Document*>& migrated,
+                  const std::vector<Document*>& stopped)
 {
     Base::PyGILStateLocker lock;
-    PyObject* args = Py_BuildValue("(NN)", namesOf(checked), namesOf(migrated));
+    PyObject* args =
+        Py_BuildValue("(NNN)", namesOf(checked), namesOf(migrated), namesOf(stopped));
     PyObject* result = callCompatCheck("finish", args);
     Py_XDECREF(args);
     Py_XDECREF(result);
@@ -1399,7 +1404,7 @@ static void recomputeAtOpen(const std::vector<DocumentT>& opened,
     }
     if (checked.empty() && migrated.empty()) {
         if (asked) {
-            compatFinish({}, {});  // clears what snapshot() kept (review pr323e-r1 R1-2)
+            compatFinish({}, {}, {});  // clears what snapshot() kept (review pr323e-r1 R1-2)
         }
         return;
     }
@@ -1435,12 +1440,18 @@ static void recomputeAtOpen(const std::vector<DocumentT>& opened,
     }
     const std::set<Document*> checkedSet(checked.begin(), checked.end());
     std::vector<Document*> migratedClean;  // migrated without a recompute error
+    std::vector<Document*> stoppedDocs;    // whose recompute was not carried through (ops#1517)
     for (auto doc : docs) {
         if (members.count(doc) == 0) {
             continue;  // open before, or not one of ours: not recomputed here
         }
         const auto start = std::chrono::steady_clock::now();
         bool hasError = false;
+        // An Esc is known by the count, not by the errors: a stopped geometry call has several
+        // wordings, some features take a fallback and none, and a "No" to the bar's question comes
+        // after the call has given up (ops#1517)
+        const unsigned long stopsBefore = Base::SequencerBase::stopCount();
+        bool stopped = false;
         try {
             // Its own objects only: a touched object of another open document is the user's
             // state, not this open's (review pr323e-r1 R1-4); the members it depends on were
@@ -1469,8 +1480,12 @@ static void recomputeAtOpen(const std::vector<DocumentT>& opened,
         catch (Base::Exception& e) {
             e.reportException();
             hasError = true;
+            stopped = true;
         }
-        if (!hasError && checkedSet.count(doc) == 0) {
+        if (stopped || Base::SequencerBase::stopCount() != stopsBefore) {
+            stoppedDocs.push_back(doc);
+        }
+        else if (!hasError && checkedSet.count(doc) == 0) {
             migratedClean.push_back(doc);
         }
         // The GUI's "Recompute now?" would only repeat it
@@ -1484,7 +1499,7 @@ static void recomputeAtOpen(const std::vector<DocumentT>& opened,
                             hasError ? " (with errors)" : "");
     }
     if (asked || !checked.empty()) {
-        compatFinish(checked, migratedClean);
+        compatFinish(checked, migratedClean, stoppedDocs);
     }
 }
 

@@ -146,9 +146,19 @@ public:
     /** Returns true if the sequencer is running, otherwise returns false. */
     bool isRunning() const;
     /**
-     * Returns true if the pending operation was canceled.
+     * Returns true if the pending operation was canceled. FreeCAD-CH (ops#1517): for a computation,
+     * which gives up when it is told so: a "true" counts as a stop (stopCount()).
      */
     bool wasCanceled() const;
+    /// The same for the progress displays, which ask only to show or to confirm it: not counted
+    bool cancelRequested() const;
+    /**
+     * FreeCAD-CH (ops#1517): how often a cancel has stopped something in this session: a
+     * computation that asked wasCanceled(), or a confirmed abort. A caller compares it before and
+     * after its work to know whether all of it was done, whatever error the stopped part reported,
+     * or none, and whether the user then answered "No".
+     */
+    static unsigned long stopCount();
 
     /// Check if the  operation is aborted by user
     virtual void checkAbort()
@@ -203,6 +213,8 @@ protected:
      * cancel. If you decide to continue this method must be called.
      */
     void rejectCancel();
+    /// Counts a stop (stopCount()): the displays' abort()
+    static void noteStop();
 
 protected:
     /** construction */

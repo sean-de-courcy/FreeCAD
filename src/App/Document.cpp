@@ -4321,8 +4321,45 @@ bool Document::save()
     return false;
 }
 
+namespace
+{
+/* FreeCAD-CH (ops#1517): an older release's file whose upgrade check was not carried through (an
+ * Esc, the time limit, an error) is kept as a legacy copy before anything is written over it, by
+ * whichever document and command. CompatCheck knows those files; nothing was opened with a check
+ * when its module isn't loaded. Without a copy the first save is refused; the next one goes on, asked
+ * about in the GUI (NoLegacyCopy). */
+void keepUncheckedFile(const Document* doc, const char* filename)
+{
+    std::string why;
+    {
+        Base::PyGILStateLocker lock;
+        PyObject* modules = PyImport_GetModuleDict();  // borrowed, as the module below
+        PyObject* module = modules ? PyDict_GetItemString(modules, "CompatCheck") : nullptr;
+        if (!module) {
+            return;
+        }
+        PyObject* result = PyObject_CallMethod(module, "keepBeforeSave", "s", filename);
+        if (!result) {
+            Base::PyException e;
+            e.reportException();
+            return;
+        }
+        if (const char* text = PyUnicode_Check(result) ? PyUnicode_AsUTF8(result) : nullptr) {
+            why = text;
+        }
+        PyErr_Clear();
+        Py_DECREF(result);
+    }
+    if (!why.empty()) {
+        throw Base::FileException(("'" + doc->Label.getStrValue() + "' is not saved: " + why).c_str(),
+                                  Base::FileInfo(filename));
+    }
+}
+}  // namespace
+
 bool Document::saveToFile(const char* filename) const
 {
+    keepUncheckedFile(this, filename);
     signalStartSave(*this, filename);
     // FreeCAD-CH (ops#640, folder sync item 3): a file used from outside the team folder is
     // missing on the other computer; say so here, not when the other person opens it
