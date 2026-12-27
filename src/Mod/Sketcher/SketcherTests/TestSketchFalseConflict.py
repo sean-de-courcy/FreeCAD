@@ -289,12 +289,35 @@ class TestSketchFalseConflict(unittest.TestCase):
 
     def testB2DisagreeingRepeatRefused(self):
         """A Radius on arc 2 at the circle's radius + 1e-6 repeats the circle through the
-        two-equation Coincident and disagrees: refused by the diagnosis, as before the fix
-        (over-constrained, so the retry is never reached; every
-        constraint of the sector but the two Parallels, Horizontal(5) and the chord in conflict)."""
+        two-equation Coincident and disagrees: refused by the diagnosis, as before the fix. A
+        conflict is found either way, so the retry is never reached (it is asked only at -2, with
+        no conflict). Which code names it differs by platform: -4 on Windows (DoF below 0), -3 on
+        macOS (not below 0); both take the same path. At -4 every constraint of the sector but the
+        two Parallels, Horizontal(5) and the chord is in conflict. The sketch goes on with a
+        Warning, drawn as it was."""
         s0, sk = self._t3(arc_radius=32.0 + 1e-6)
-        self.assertEqual(sk.solve(), -4)
-        self.assertEqual(
-            list(sk.ConflictingConstraints),
-            [1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15, 16, 17, 18, 19, 20, 22],
-        )
+        drawn = self._points(sk)
+        code = sk.solve()
+        self.assertIn(code, (-3, -4))
+        conflicting = list(sk.ConflictingConstraints)
+        self.assertNotEqual(conflicting, [])
+        if code == -4:
+            self.assertEqual(
+                conflicting,
+                [1, 2, 3, 4, 5, 7, 8, 9, 11, 12, 13, 15, 16, 17, 18, 19, 20, 22],
+            )
+        self.doc.recompute()
+        self.assertIn("Warning", sk.State)
+        self.assertNotIn("Invalid", sk.State)
+        # nothing moves by more than the disagreement (1e-6) could ask for
+        for before, after in zip(drawn, self._points(sk), strict=True):
+            self.assertLess((after - before).Length, 1e-5)
+
+    def _points(self, sk):
+        """The start and end of every line and arc of the sketch."""
+        return [
+            point
+            for g in sk.Geometry
+            if hasattr(g, "StartPoint")
+            for point in (g.StartPoint, g.EndPoint)
+        ]
