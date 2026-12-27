@@ -1297,7 +1297,8 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             }
         };
         runSolve();
-        if (lastSolverStatus != 0) {// solving
+        const int firstStatus = lastSolverStatus;
+        if (firstStatus != 0 && err != -2) {// solving
             err = -1;
         }
         else if (err == -2) {
@@ -1308,8 +1309,8 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             // must hold at the solution; one that does not is a contradiction and stays an error.
             // The bar is 1e-7 (mm or rad), well under the solver's own 1e-5: an angle 1e-6 rad
             // off is 4 um at 4 m and is refused, as a conflict would be (skeptic, 11-10).
-            const bool allHold =
-                std::all_of(lastRedundant.begin(), lastRedundant.end(), [&](int tag) {
+            const bool allHold = firstStatus == 0
+                && std::all_of(lastRedundant.begin(), lastRedundant.end(), [&](int tag) {
                     const double residual = solvedSketch.calculateConstraintError(tag);
                     return std::abs(residual) < 1e-7;  // false for NaN
                 });
@@ -1324,6 +1325,8 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 // group, and solve again. Accepted only if every driving constraint holds to
                 // 1e-7 (one equation of a repeat stays in the solve, where least squares could
                 // absorb a disagreement); otherwise today's path, which sets the sketch up anew.
+                // A first solve that failed comes here too: a left-out equation off by more than
+                // the solver's 1e-5 at the solution fails every algorithm (System::solve).
                 // The flag lives only for this block, thrown out of or not: moveGeometries and the
                 // auto-constraint trials set up without a reset.
                 struct FlagOff
@@ -1372,7 +1375,9 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                     retried = true;
                 }
                 else {
-                    lastSolverStatus = 0;  // err stays -2: solved around below
+                    // solved around below, as the first solve left it
+                    lastSolverStatus = firstStatus;
+                    err = firstStatus == 0 ? -2 : -1;
                 }
             }
         }

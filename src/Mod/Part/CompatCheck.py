@@ -318,6 +318,14 @@ RESULT_CHANGES = [
         "matching corner of the mirrored side has one, if the sizes allow a closed profile "
         "(fork PR 814)",
     },
+    {
+        "release": 19,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a sketch with repeated constraints whose solve failed after a larger edit, though a "
+        "solution exists, is no longer solved around with a warning: it keeps every constraint "
+        "and follows the edit (fork PR 815)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

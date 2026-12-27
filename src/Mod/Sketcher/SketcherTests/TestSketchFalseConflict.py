@@ -249,6 +249,89 @@ class TestSketchFalseConflict(unittest.TestCase):
         self.assertEqual(list(sk.PartiallyRedundantConstraints), [])
         self._check_t3(sk, 32.0)
 
+    def _t3_grown(self, sk, s0, d):
+        """Both circles of T3 grown by `d` in one step; solved on the drawn side, every constraint
+        kept: the corners, the chord, the inner ends, and both arcs sweeping the sector."""
+        s0.setDatum(2, App.Units.Quantity("%.9g mm" % (32.0 + d)))
+        s0.setDatum(3, App.Units.Quantity("%.9g mm" % (30.0 + d)))
+        self.doc.recompute()
+        self.assertNotIn("Warning", sk.State)
+        self.assertNotIn("Invalid", sk.State)
+        self.assertEqual(list(sk.ConflictingConstraints), [])
+        self._check_t3(sk, 32.0 + d)
+        g = sk.Geometry
+        self.assertAlmostEqual(g[0].StartPoint.Length, 30.0 + d, delta=EXACT)
+        self.assertAlmostEqual(g[1].StartPoint.Length, 30.0 + d, delta=EXACT)
+        self.assertGreater(g[0].EndPoint.y, 0)
+        self.assertGreater(g[1].EndPoint.x, 0)
+        self.assertAlmostEqual(g[1].EndPoint.y, 0, delta=EXACT)
+        sweep = 2 * math.asin(2.0 / (2 * (32.0 + d)))
+        for arc in (g[2], g[3]):
+            self.assertAlmostEqual(arc.LastParameter - arc.FirstParameter, sweep, delta=EXACT)
+
+    def testB2FailedFirstSolveIsRetried(self):
+        """Both circles grow in one step: with both equations of Coincident 13 left out its gap is
+        over 1e-5 and the first solve fails. Red before (Warning, nothing moved) at 1.2, 1.25,
+        1.45, 1.5 and 3.9 on Windows; which sizes fail follows the solver's path, so a grid."""
+        for d in (0.5, 1.2, 1.25, 1.45, 1.5, 2.5, 3.9, 5.0):
+            with self.subTest(d=d):
+                s0, sk = self._t3()
+                self._t3_grown(sk, s0, d)
+                self.assertEqual(sk.solve(), 0)
+                self.doc.removeObject(sk.Name)
+                self.doc.removeObject(s0.Name)
+
+    def testB2FailedFirstSolveKeepsTheRestOnItsSide(self):
+        """The same retry beside a free triangle whose third side changes in the same edit: the
+        triangle's apex stays above its base."""
+        for d in (1.2, 1.45, 3.9):
+            with self.subTest(d=d):
+                s0, sk = self._t3()
+                o, p, q = V(200, 0, 0), V(210, 0, 0), V(204, 9, 0)
+                a, b, c = (
+                    sk.addGeometry(Part.LineSegment(m, n)) for m, n in ((o, p), (p, q), (q, o))
+                )
+                sk.addConstraint(
+                    [
+                        Sketcher.Constraint("Coincident", a, 2, b, 1),
+                        Sketcher.Constraint("Coincident", b, 2, c, 1),
+                        Sketcher.Constraint("Coincident", c, 2, a, 1),
+                        Sketcher.Constraint("Horizontal", a),
+                        Sketcher.Constraint("Distance", a, 1, a, 2, 10.0),
+                        Sketcher.Constraint("Distance", c, 1, c, 2, (q - o).Length),
+                    ]
+                )
+                side = sk.addConstraint(Sketcher.Constraint("Distance", b, 1, b, 2, (q - p).Length))
+                self.doc.recompute()
+                sk.setDatum(side, 18.0)
+                self._t3_grown(sk, s0, d)
+                self.assertAlmostEqual(sk.Geometry[b].length(), 18.0, delta=EXACT)
+                self.assertAlmostEqual(sk.Geometry[a].length(), 10.0, delta=EXACT)
+                self.assertGreater(sk.Geometry[b].EndPoint.y, sk.Geometry[a].EndPoint.y + 1.0)
+                self.doc.removeObject(sk.Name)
+                self.doc.removeObject(s0.Name)
+
+    def testB2FailedFirstSolveThatHasNoSolution(self):
+        """Lengths no triangle has (10, 9 and 30) beside T3: the retry fails too, and the sketch
+        is solved around with a Warning as before; the sector stays right."""
+        s0, sk = self._t3()
+        o, p, q = V(200, 0, 0), V(210, 0, 0), V(203, 8, 0)
+        a, b, c = (sk.addGeometry(Part.LineSegment(m, n)) for m, n in ((o, p), (p, q), (q, o)))
+        sk.addConstraint(
+            [
+                Sketcher.Constraint("Coincident", a, 2, b, 1),
+                Sketcher.Constraint("Coincident", b, 2, c, 1),
+                Sketcher.Constraint("Coincident", c, 2, a, 1),
+                Sketcher.Constraint("Distance", a, 1, a, 2, 10.0),
+                Sketcher.Constraint("Distance", c, 1, c, 2, 9.0),
+                Sketcher.Constraint("Distance", b, 1, b, 2, 30.0),
+            ]
+        )
+        self.doc.recompute()
+        self.assertIn("Warning", sk.State)
+        self.assertNotEqual(sk.solve(), 0)
+        self._check_t3(sk, 32.0)
+
     def _t3_with_angle_cycle(self, eps):
         """T3 and, apart from it, three lines of 10 from (0, -50) at 0, 30 and 90 deg whose angles
         disagree by `eps` deg (ops#656's cycle): Horizontal, 30, 60 + eps, Perpendicular."""
