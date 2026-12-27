@@ -408,7 +408,7 @@ class TestSketchHeldTangent(unittest.TestCase):
         self.doc.recompute()
         self.assertEqual(sk.solve(), 0)
         self.assertEqual(sk.DoF, 1)
-        self.assertEqual(sk.moveGeometry(0, 3, V(4, 1, 0), False), 0)
+        sk.moveGeometry(0, 3, V(4, 1, 0), False)  # raises ValueError when it fails
         circle = sk.Geometry[0]
         self.assertLess(abs(circle.Center.y), 1e-7)
         self.assertLess(abs(circle.Center.x - circle.Radius), 1e-7)
