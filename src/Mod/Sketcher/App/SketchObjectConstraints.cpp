@@ -1746,8 +1746,13 @@ bool SketchObject::closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>
 // FreeCAD-CH (ops#1455): a point that Trim left for a dimension of a cut-away end can stop a solve that
 // works without it: a corner's edge that a wider step takes through zero length, with a point on its
 // line, has no way round in the least squares nor in the ramp, though a solution is there. So, only after
-// all else failed, the sketch is solved without those points (as it was before Trim kept them) and then,
-// from there, with them. True when every constraint is met to 1e-7, those the second diagnosis calls
+// all else failed, or met the constraints by shrinking a curve to a point, the sketch is solved without
+// those points (as it was before Trim kept them) and then, from there, with them. Without them the edge
+// can still end up reversed on its own line, where the angle is at its jump from pi to -pi: rounding
+// decides whether it turns back or is met by an edge of nearly no length, so the same edit was refused
+// on one machine and not on another. The first try therefore holds the lines under those points at
+// their drawn length: they move and never pass through zero. Where a length has to change, the try
+// without that follows. True when every constraint is met to 1e-7, those the second diagnosis calls
 // repeats included, and no angle is met by shrinking lines (the code after a solve would take the plain
 // solve again, which failed). Otherwise the solver is set up from the drawn geometry again, and the
 // reference dimensions, which every solve writes, have their values back.
@@ -1759,6 +1764,7 @@ static bool solveTrimPointsLast(const SketchObject& sketch, Sketch& solver)
     }
     const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
     std::set<int> skipped;
+    std::set<int> cutLines;
     for (int i = 0; i < static_cast<int>(constraints.size()); ++i) {
         const Constraint* c = constraints[i];
         for (int k = 0; c->hasElement(k); ++k) {
@@ -1766,7 +1772,23 @@ static bool solveTrimPointsLast(const SketchObject& sketch, Sketch& solver)
             const int geoId = c->getGeoId(k);
             if (geoId >= 0 && sketch.getGeometryId(geoId, id) == 0 && points.contains(id)) {
                 skipped.insert(i);
+                if (c->Type == PointOnObject && k == 0 && c->Second >= 0) {
+                    cutLines.insert(c->Second);
+                }
             }
+        }
+    }
+    // the drawn lengths, after the sketch's own constraints so that the indices stay
+    std::vector<std::unique_ptr<Constraint>> lengths;
+    std::vector<Constraint*> withLengths = constraints;
+    for (int geoId : cutLines) {
+        if (const auto* line = dynamic_cast<const Part::GeomLineSegment*>(sketch.getGeometry(geoId))) {
+            auto length = std::make_unique<Constraint>();
+            length->Type = Sketcher::Distance;
+            length->First = geoId;
+            length->setValue((line->getEndPoint() - line->getStartPoint()).Length());
+            withLengths.push_back(length.get());
+            lengths.push_back(std::move(length));
         }
     }
     std::vector<std::pair<Constraint*, double>> references;
@@ -1786,14 +1808,18 @@ static bool solveTrimPointsLast(const SketchObject& sketch, Sketch& solver)
         }
         return true;
     };
-    auto solves = [&](const std::vector<Part::Geometry*>& geometry, const std::set<int>& without) {
+    auto solves = [&](const std::vector<Part::Geometry*>& geometry,
+                      const std::vector<Constraint*>& imposed,
+                      const std::set<int>& without) {
         solver.setSkippedConstraints(without);
-        const int dof =
-            solver.setUpSketch(geometry, constraints, sketch.getExternalGeometryCount());
+        const int dof = solver.setUpSketch(geometry, imposed, sketch.getExternalGeometryCount());
         return dof >= 0 && !solver.hasMalformedConstraints() && !solver.hasConflicts()
             && solver.solve() == GCS::Success && !collapsesACurve(sketch, solver);
     };
-    if (solves(sketch.getCompleteGeometry(), skipped)) {
+    auto solvesInTurn = [&](const std::vector<Constraint*>& first) {
+        if (!solves(sketch.getCompleteGeometry(), first, skipped)) {
+            return false;
+        }
         std::vector<std::unique_ptr<Part::Geometry>> placed;
         for (Part::Geometry* geo : solver.extractGeometry()) {
             placed.emplace_back(geo);
@@ -1802,17 +1828,27 @@ static bool solveTrimPointsLast(const SketchObject& sketch, Sketch& solver)
         for (std::size_t i = 0; i < placed.size() && i < start.size(); ++i) {
             start[i] = placed[i].get();
         }
-        if (solves(start, {}) && everyConstraintIsMet()
-            && meetsAnAngleByShrinking(sketch, solver).level == Shrunk::No) {
+        return solves(start, constraints, {}) && everyConstraintIsMet()
+            && meetsAnAngleByShrinking(sketch, solver).level == Shrunk::No;
+    };
+    auto setUpAsDrawn = [&]() {
+        for (const auto& [constraint, value] : references) {
+            constraint->setValue(value);
+        }
+        solver.setSkippedConstraints({});
+        solver.setUpSketch(
+            sketch.getCompleteGeometry(), constraints, sketch.getExternalGeometryCount());
+    };
+    try {
+        if ((!lengths.empty() && solvesInTurn(withLengths)) || solvesInTurn(constraints)) {
             return true;
         }
     }
-    for (const auto& [constraint, value] : references) {
-        constraint->setValue(value);
+    catch (...) {
+        setUpAsDrawn();  // the solver points at the lengths above, which end here
+        throw;
     }
-    solver.setSkippedConstraints({});
-    solver.setUpSketch(
-        sketch.getCompleteGeometry(), constraints, sketch.getExternalGeometryCount());
+    setUpAsDrawn();
     return false;
 }
 
@@ -2086,8 +2122,15 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         else if (err == 0
                  && (shrunk.level != Shrunk::No || collapsesACurve(*this, solvedSketch))) {
             // solved by shrinking a curve to a point: a conflict too (PL1d); when nothing can be
-            // left out to keep the curve, the solution stands as before
-            if (!solveAroundConflict({})) {
+            // left out to keep the curve, the solution stands as before. FreeCAD-CH (ops#1455): with a
+            // point that Trim left, the solve without it first can keep the curve and every constraint;
+            // not traded for a figure that flipped, since the user was warned before
+            if (solveTrimPointsLast(*this, solvedSketch)
+                && !leavesTheDrawnSide(*this, solvedSketch)) {
+                lastSolverStatus = 0;
+                solvedAsIs = false;  // a plain solve does not repeat it
+            }
+            else if (!solveAroundConflict({})) {
                 solvedSketch.setSkippedConstraints({});
                 solvedSketch.setUpSketch(
                     getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());

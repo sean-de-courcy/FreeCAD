@@ -6,6 +6,7 @@
 
 import math
 import os
+import random
 import tempfile
 import unittest
 
@@ -785,11 +786,17 @@ class TestSketchTrimOrphan(unittest.TestCase):
 
     # A rectangle at the origin, its far corner cut off by a line at `q` from the origin (normal at 55 degrees);
     # the line's right end, 32 along it, is dimensioned from the origin and is cut away.
-    def _cutCorner(self, w=44.0, h=26.0, q=43.0):
+    # `nudge` (relative) moves the drawn ends as rounding on another machine would.
+    def _cutCorner(self, w=44.0, h=26.0, q=43.0, nudge=0.0, seed=0):
+        noise = random.Random(seed)
+
+        def line(*ends):
+            return _ls(*(v * (1 + nudge * noise.uniform(-1, 1)) for v in ends))
+
         c, s = math.cos(math.radians(55)), math.sin(math.radians(55))
         self._add(
-            _ls(0, 0, w, 0), _ls(w, 0, w, h), _ls(w, h, 0, h), _ls(0, h, 0, 0),
-            _ls(q * c + 32 * s, q * s - 32 * c, q * c - 32 * s, q * s + 32 * c),
+            line(0, 0, w, 0), line(w, 0, w, h), line(w, h, 0, h), line(0, h, 0, 0),
+            line(q * c + 32 * s, q * s - 32 * c, q * c - 32 * s, q * s + 32 * c),
         )
         self.sk.addConstraint([C("Coincident", i, 2, (i + 1) % 4, 1) for i in range(4)])
         self.sk.addConstraint(
@@ -841,6 +848,45 @@ class TestSketchTrimOrphan(unittest.TestCase):
             point = self.sk.Geometry[self._points()[-1]]
             self.assertAlmostEqual(math.hypot(point.X, point.Y), math.hypot(43, 32), delta=1e-5)
             self.sk.deleteAllGeometry()
+
+    # The same edit from starts that differ by rounding, and at other widths: that used to decide whether the edit was
+    # refused, since the solver could shrink the slanted edge to a point and the edited width was then left out.
+    def testLargeEditDoesNotDependOnRounding(self):
+        for width in (36.0, 34.0, 31.0, 30.0):
+            for seed, nudge in enumerate((0.0, 1e-12, 1e-12, 1e-11, 1e-10, 1e-10, 1e-9, 1e-9)):
+                with self.subTest(width=width, seed=seed, nudge=nudge):
+                    self._cutCorner(nudge=nudge, seed=seed)
+                    self._set("w", width)
+                    line, point = self.sk.Geometry[4], self.sk.Geometry[-1]
+                    self.assertAlmostEqual(line.StartPoint.x, width, delta=1e-5)
+                    self.assertLess(line.EndPoint.x, line.StartPoint.x)  # not turned round
+                    self.assertGreater(line.length(), 1e-3)
+                    self.assertAlmostEqual(math.hypot(point.X, point.Y), math.hypot(43, 32), delta=1e-5)
+                self.sk.deleteAllGeometry()
+
+    # Two horizontal lines made perpendicular can only be met by a line of no length. The constraint is left out, and
+    # the lines keep their lengths: in a sketch with no point left by Trim, and beside one where that point's line
+    # could be solved on its own.
+    def testConflictBesideADimensionedCutEndIsStillNamed(self):
+        for cut in (False, True):
+            with self.subTest(cut=cut):
+                if cut:
+                    self._cutCorner()
+                    self.assertEqual(self.sk.solve(), 0)
+                corner = [(g.StartPoint, g.EndPoint) for g in self.sk.Geometry if hasattr(g, "EndPoint")]
+                a, b = self._add(_ls(60, 0, 70, 0), _ls(60, 5, 72, 5))
+                self.sk.addConstraint([C("Horizontal", a), C("Horizontal", b)])
+                self.assertEqual(self.sk.solve(), 0)
+                self.sk.addConstraint(C("Perpendicular", a, b))
+                self.sk.solve()
+                self.Doc.recompute()
+                self.assertNotEqual(list(self.sk.ConflictingConstraints), [])
+                self.assertAlmostEqual(self.sk.Geometry[a].length(), 10, delta=1e-5)
+                self.assertAlmostEqual(self.sk.Geometry[b].length(), 12, delta=1e-5)
+                for (start, end), g in zip(corner, self.sk.Geometry):
+                    self.assertLess(g.StartPoint.distanceToPoint(start), 1e-6)
+                    self.assertLess(g.EndPoint.distanceToPoint(end), 1e-6)
+                self.sk.deleteAllGeometry()
 
     # A dimension no geometry can meet is still refused: the line cannot be further off than the dimensioned point.
     def testImpossibleEditWithADimensionedCutEndIsRefused(self):
