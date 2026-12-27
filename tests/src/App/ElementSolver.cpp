@@ -13360,7 +13360,7 @@ struct RegionPad
         }
         return section({}, names, 5, "MKR", 0, 'F', {"LOW", "NDU"});
     }
-    static std::string far(const std::string& profile)
+    static std::string farCap(const std::string& profile)
     {
         return section({}, {profile}, 6, "XTR", 0, 'F', {"PRJ"});
     }
@@ -13420,7 +13420,7 @@ TEST(SolveOwner, regionGainedAnEdgeKeepsItsCapsEdge)
     RegionPad p;
     const auto grown = RegionPad::region({1, 2, 3, 4, 9});
     const auto start = p.edgeOn(grown);
-    const auto end = p.edgeOn(RegionPad::far(grown));
+    const auto end = p.edgeOn(RegionPad::farCap(grown));
     const auto old = RegionPad::region({1, 2, 3, 4});
 
     auto outcome = Data::solveOwner(p.input(p.edgeOn(old), {end, start}))[0];
@@ -13428,7 +13428,7 @@ TEST(SolveOwner, regionGainedAnEdgeKeepsItsCapsEdge)
     EXPECT_EQ(outcome.element, "Edge2");
     EXPECT_EQ(outcome.tier, 1);
 
-    outcome = Data::solveOwner(p.input(p.edgeOn(RegionPad::far(old)), {end, start}))[0];
+    outcome = Data::solveOwner(p.input(p.edgeOn(RegionPad::farCap(old)), {end, start}))[0];
     EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
     EXPECT_EQ(outcome.element, "Edge1");
     EXPECT_EQ(outcome.tier, 1);
@@ -13511,7 +13511,7 @@ TEST(SolveOwner, regionHoldingTheOldEdgesMayBeAnother)
         for (bool end : {false, true}) {
             const auto cap = [end](const std::vector<int>& edges) {
                 const auto region = RegionPad::region(edges);
-                return end ? RegionPad::far(region) : region;
+                return end ? RegionPad::farCap(region) : region;
             };
             const auto outcome = Data::solveOwner(
                 p.input(p.edgeOn(cap({1, 2})), {p.edgeOn(cap(c.now))}, {c.run}, c.mark)
