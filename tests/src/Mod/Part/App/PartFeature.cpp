@@ -2276,6 +2276,11 @@ TEST_F(FeaturePartTest, setterRewritesARecordOfTheSameText)
     list->setValue(source, std::vector<std::string> {"Face1"});
     EXPECT_EQ(marksOfID(), (Marks {{5, false}, {7, true}})) << "the setup";
 
+    //   as a finished recompute leaves them: a record is held while its target is touched
+    for (App::DocumentObject* object : {static_cast<App::DocumentObject*>(source), same}) {
+        object->purgeTouched();
+    }
+
     // Act: a refresh outside a solve, as a setter's or a recompute's end
     list->updateElementFingerprints();
 
