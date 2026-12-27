@@ -2411,7 +2411,8 @@ UpgradedSave askBeforeSavingUpgraded(App::Document* doc, bool canSaveAs)
         box.setWindowTitle(QObject::tr("No Copy of the File as It Was"));
         box.setText(
             QObject::tr(
-                "'%1' computes differently in this build, and %2. Saving it in place replaces "
+                "'%1' computes differently in this build, or was not fully checked against it, and "
+                "%2. Saving it in place replaces "
                 "the file as it was."
             )
                 .arg(label, QString::fromStdString(noCopy))

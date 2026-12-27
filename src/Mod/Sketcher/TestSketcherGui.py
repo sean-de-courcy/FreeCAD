@@ -46,12 +46,14 @@ from SketcherTests.TestSketchOnshapeToolsGui import (  # FreeCAD-CH, ops#640 (C-
     TestSketchToggleDrivingGui,
     TestSketchSlopedLineDimensionGui,
     TestSketchTangentArcGui,
+    TestSketchChainEndGui,
     TestSketchFilletFieldsGui,
     TestSketchBSplineRightClickGui,  # FreeCAD-CH, ops#1425
     TestSketchSplitCircleGui,  # FreeCAD-CH, ops#656 F3
     TestSketchSplitCirclePicksGui,  # FreeCAD-CH, sketcher 3 (hand-check 6)
     TestSketchSplitIntersectionGui,  # FreeCAD-CH, sketcher 3 (hand-check 6)
     TestSketchTrimCrossingGui,  # FreeCAD-CH, sketcher 4 (Onshape SK19-SK22, SK24)
+    TestSketchTrimOrphanGui,  # FreeCAD-CH, ops#1455 rule G
     TestSketchTrimPointsGui,  # FreeCAD-CH, sketcher 4 (Onshape SK23-SK25)
     TestSketchExtendGui,  # FreeCAD-CH, sketch tools 2 (Onshape GA3-25)
     TestSketchTrimDragGui,  # FreeCAD-CH, sketch tools 2 (Onshape GA3-25)
@@ -76,6 +78,7 @@ from SketcherTests.TestSketchRound4Gui import (  # FreeCAD-CH, ops#640 (sketch r
 )
 from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH, ops#640 (round 5)
 from SketcherTests.TestSketchEditModifiedGui import TestSketchEditModifiedGui  # FreeCAD-CH, ops#1395
+from SketcherTests.TestSketchReleaseGui import TestSketchReleaseGui  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchSaddleStartGui import TestSketchSaddleStartGui  # FreeCAD-CH, ops#1455
 
 # Use the module so that code checkers don't complain (flake8)
@@ -119,6 +122,7 @@ from SketcherTests.TestSketchSaddleStartGui import TestSketchSaddleStartGui  # F
     and TestSketchToggleDrivingGui
     and TestSketchSlopedLineDimensionGui
     and TestSketchTangentArcGui
+    and TestSketchChainEndGui
     and TestSketchFilletFieldsGui
     and TestSketchBSplineRightClickGui
     and TestSketchModelFacesGui
@@ -137,5 +141,6 @@ from SketcherTests.TestSketchSaddleStartGui import TestSketchSaddleStartGui  # F
     and TestSketchOtherPartSnapGui
     and TestSketchCancelGui
     and TestSketchEditModifiedGui
+    and TestSketchReleaseGui
     else False
 )

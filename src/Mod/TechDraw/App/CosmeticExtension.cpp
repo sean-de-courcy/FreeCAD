@@ -104,14 +104,11 @@ void CosmeticExtension::refreshAllCosmetic()
 //if you are creating a CV based on calculations of mirrored geometry, you need to
 //mirror again before creation.
 
-// this is never called!
 /// remove all the cosmetic vertices in the property list
 void CosmeticExtension::clearCosmeticVertexes()
 {
-    std::vector<TechDraw::CosmeticVertex*> cVerts = CosmeticVertexes.getValues();
-    for (auto& vert : cVerts) {
-        delete vert;
-    }
+    // FreeCAD-CH (ops#1521): not deleted here, as removeCosmetic...() doesn't: a script's wrapper
+    // and the property's copy for an undo still refer to them
     std::vector<CosmeticVertex*> noVerts;
     CosmeticVertexes.setValues(noVerts);
 }
@@ -274,14 +271,10 @@ void CosmeticExtension::removeCosmeticVertex(const std::vector<std::string>& del
 
 //********** Cosmetic Edge *****************************************************
 
-// this is never called!
 /// remove all the cosmetic edges for this view
 void CosmeticExtension::clearCosmeticEdges()
 {
-    std::vector<TechDraw::CosmeticEdge*> cEdges = CosmeticEdges.getValues();
-    for (auto& edge : cEdges) {
-        delete edge;
-    }
+    // Not deleted here: see clearCosmeticVertexes()
     std::vector<CosmeticEdge*> noEdges;
     CosmeticEdges.setValues(noEdges);
 }
@@ -422,13 +415,9 @@ void CosmeticExtension::removeCosmeticEdge(const std::vector<std::string>& delTa
 
 //********** Center Line *******************************************************
 
-// this is never called!
 void CosmeticExtension::clearCenterLines()
 {
-    std::vector<TechDraw::CenterLine*> cLines = CenterLines.getValues();
-    for (auto& line : cLines) {
-        delete line;
-    }
+    // Not deleted here: see clearCosmeticVertexes()
     std::vector<CenterLine*> noLines;
     CenterLines.setValues(noLines);
 }

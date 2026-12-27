@@ -52,6 +52,7 @@
 #include <App/Document.h>
 #include <App/ProjectFile.h>
 #include <Base/Exception.h>
+#include <Base/Interpreter.h>
 #include <Gui/Application.h>
 #include <Gui/Command.h>
 #include <Gui/Dialogs/DlgCheckableMessageBox.h>
@@ -244,6 +245,29 @@ void DocumentRecovery::closeEvent(QCloseEvent* e)
     e->accept();
 }
 
+namespace
+{
+/* FreeCAD-CH (ops#1517): the recovered document takes the place of the file at its path, which can be
+ * an older release's whose upgrade check the crash cut off, or that was stopped before it: the
+ * snapshot does not say. CompatCheck reads the file and keeps it at the first save if so. */
+void noteRecoveredFile(const char* path)
+{
+    Base::PyGILStateLocker lock;
+    PyObject* module = PyImport_ImportModule("CompatCheck");
+    if (!module) {
+        PyErr_Clear();  // a build without Part checks nothing
+        return;
+    }
+    PyObject* result = PyObject_CallMethod(module, "noteRecovered", "s", path);
+    if (!result) {
+        Base::PyException e;
+        e.reportException();
+    }
+    Py_XDECREF(result);
+    Py_DECREF(module);
+}
+}  // namespace
+
 void DocumentRecovery::accept()
 {
     Q_D(DocumentRecovery);
@@ -316,6 +340,7 @@ void DocumentRecovery::accept()
                 if (gdoc) {
                     gdoc->setModified(true);
                 }
+                noteRecoveredFile(docs[i]->FileName.getValue());
 
                 info.status = DocumentRecoveryPrivate::Success;
                 if (item) {

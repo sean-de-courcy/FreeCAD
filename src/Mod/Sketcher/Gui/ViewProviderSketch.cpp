@@ -64,6 +64,7 @@
 #include <cstring>
 #include <limits>
 #include <numbers>
+#include <sstream>
 
 #include <fmt/format.h>
 
@@ -102,6 +103,7 @@
 #include <Mod/Sketcher/App/GeometryFacade.h>
 #include <Mod/Part/App/TopoShape.h>  // FreeCAD-CH (ops#1392 B0)
 #include <Mod/Sketcher/App/ParkedReference.h>
+#include <Mod/Sketcher/App/SketchImprint.h>  // FreeCAD-CH (ops#1455)
 #include <Mod/Sketcher/App/SketchObject.h>
 #include <Mod/Sketcher/App/SolverGeometryExtension.h>
 
@@ -121,6 +123,7 @@
 #include "ViewProviderSketch.h"
 #include "ViewProviderSketchGeometryExtension.h"
 
+#include <BinTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <Precision.hxx>
@@ -186,6 +189,38 @@ std::map<const ViewProviderSketch*, std::string>& cancelChecks()
 {
     static std::map<const ViewProviderSketch*, std::string> checks;
     return checks;
+}
+
+/// What the regions drawn in edit are built from (regionsBuiltFrom, FreeCAD-CH ops#1455)
+std::string regionInputs(
+    const Sketcher::SketchObject& sketch,
+    const std::vector<Part::TopoShape>& edges,
+    double deviation,
+    double angularDeflection
+)
+{
+    if (Sketcher::hasImprint(sketch)) {
+        return {};
+    }
+    std::ostringstream out(std::ios::binary);
+    const auto number = [&out](const auto& value) {
+        out.write(reinterpret_cast<const char*>(&value), sizeof(value));
+    };
+    number(deviation);
+    number(angularDeflection);
+    number(sketch.MakeInternals.getValue());
+    number(sketch._InternalFaceVersion.getValue());
+    BRep_Builder builder;
+    TopoDS_Compound all;
+    builder.MakeCompound(all);
+    for (const auto& edge : edges) {
+        if (edge.isNull()) {
+            return {};
+        }
+        builder.Add(all, edge.getShape());
+    }
+    BinTools::Write(all, out, false, false, BinTools_FormatVersion_CURRENT);
+    return out ? out.str() : std::string();
 }
 
 bool isFiniteVector(const SbVec3f& vector)
@@ -861,6 +896,7 @@ ViewProviderSketch::ViewProviderSketch()
 ViewProviderSketch::~ViewProviderSketch()
 {
     connectionToolWidget.disconnect();
+    connectChangedObject.disconnect();  // the application's signal outlives a closed document's
     pcSketchFaces->onHoverHighlight = nullptr;  // FreeCAD-CH (ops#640 polish P7)
 }
 
@@ -942,6 +978,7 @@ void ViewProviderSketch::deactivateHandler()
         sketchHandler->deactivate();
         sketchHandler = nullptr;
         setModelPicking(getEditViewer(), true);
+        redrawRegionsSoon();  // FreeCAD-CH (ops#1455): the tool's longer wait ends
     }
     setSketchMode(STATUS_NONE);
 }
@@ -2147,6 +2184,9 @@ bool ViewProviderSketch::mouseMove(const SbVec2s& cursorPos, Gui::View3DInventor
 
     if (!isInEditMode()) {
         return false;
+    }
+    if (regionsTimer && regionsTimer->isActive()) {
+        redrawRegionsSoon();  // FreeCAD-CH (ops#1455): not while the pointer moves
     }
 
     // ignore small moves after selection
@@ -4448,6 +4488,7 @@ void ViewProviderSketch::slotSolverUpdate()
     if (!isInEditMode()) {
         return;
     }
+    ++changeStamp;  // FreeCAD-CH (ops#1455): a solve can change with no property written
 
     // FreeCAD-CH (ops#640, rank 45): a constraint that conflicts is refused, not shown collapsed
     checkAddedConstraint(*this);
@@ -4479,11 +4520,43 @@ void ViewProviderSketch::slotSolverUpdate()
         }
         if (mdi && mdi->isDerivedFrom<Gui::View3DInventor>()) {
             draw(false, true);
-            redrawRegionsInEdit();  // FreeCAD-CH (ops#1392 B0)
+            redrawRegionsSoon();  // FreeCAD-CH (ops#1392 B0, ops#1455)
         }
 
         signalConstraintsChanged();
     }
+}
+
+void ViewProviderSketch::redrawRegionsSoon()
+{
+    // A recompute of this sketch draws its new InternalShape itself (updateData)
+    if (!regionsStale || !isInEditMode() || isRestoring() || getSketchObject()->isRecomputing()) {
+        return;
+    }
+    if (!regionsTimer) {
+        regionsTimer = std::make_unique<QTimer>();
+        regionsTimer->setSingleShot(true);
+        QObject::connect(regionsTimer.get(), &QTimer::timeout, [this]() {
+            if (!regionsStale || !isInEditMode()) {
+                return;
+            }
+            const bool pressed = QApplication::mouseButtons() != Qt::NoButton
+                || (Mode != STATUS_NONE && Mode != STATUS_SKETCH_UseHandler);
+            const App::Document* doc = getSketchObject()->getDocument();
+            if (pressed || !doc || doc->testStatus(App::Document::Recomputing)) {
+                redrawRegionsSoon();
+                return;
+            }
+            const bool hovered = hoveredRegion > 0;
+            redrawRegionsInEdit();
+            if (hovered && hoveredRegion == 0) {
+                updateColor();  // its curves were drawn hovered; the next move finds it again
+            }
+        });
+    }
+    constexpr int pauseMs = 150;
+    constexpr int pauseInToolMs = 500;
+    regionsTimer->start(sketchHandler ? pauseInToolMs : pauseMs);
 }
 
 void ViewProviderSketch::redrawRegionsInEdit()
@@ -4519,6 +4592,19 @@ void ViewProviderSketch::redrawRegionsInEdit()
                 edges.emplace_back(geo->toShape());
             }
         }
+        // FreeCAD-CH (ops#1455): the regions drawn were built from the same curves
+        std::string inputs =
+            regionInputs(*sketch, edges, Deviation.getValue(), AngularDeflection.getValue());
+        if (regionsPreviewed && !inputs.empty() && inputs == regionsBuiltFrom) {
+            // As after a build: a deleted construction curve renumbers the hovered ones
+            hoveredRegion = 0;
+            hoveredRegionCurves.clear();
+            return;
+        }
+        regionsBuiltFrom.clear();
+        // The number of builds, for the tests (ops#1455): one per edit, none within it
+        constexpr const char* builds = "sketchRegionBuilds";
+        Gui::getMainWindow()->setProperty(builds, Gui::getMainWindow()->property(builds).toInt() + 1);
         Part::TopoShape regions;
         if (!edges.empty()) {
             Part::TopoShape wires(0);
@@ -4528,6 +4614,7 @@ void ViewProviderSketch::redrawRegionsInEdit()
         setupCoinGeometry(regions.getShape(), pcSketchFaces, Deviation.getValue(), AngularDeflection.getValue());
         regionsPreviewed = true;
         previewRegions = regions.getShape();
+        regionsBuiltFrom = std::move(inputs);
         // As for a new InternalShape (updateData): the selected regions' shading follows the
         // regions drawn (b0 review 4), and the next move finds the hovered one (picking
         // recomputes a touched sketch first, internalFaceAt)
@@ -4956,6 +5043,11 @@ bool ViewProviderSketch::setEdit(int ModNum)
         std::bind(&ViewProviderSketch::slotRedoDocument, this, sp::_1));
     connectSolverUpdate = getSketchObject()
             ->signalSolverUpdate.connect(boost::bind(&ViewProviderSketch::slotSolverUpdate, this));
+    // FreeCAD-CH (ops#1455): any object's, since a recompute also reads external sources,
+    // the support and the objects its expressions name
+    recomputedStamp = 0;
+    connectChangedObject = App::GetApplication().signalChangedObject.connect(
+        [this](const App::DocumentObject&, const App::Property&) { ++changeStamp; });
     //NOLINTEND
 
 
@@ -5145,6 +5237,27 @@ void ViewProviderSketch::UpdateSolverInformation()
     // solved): Onshape's banner text (PL1d)
     const bool solvedAround = getSketchObject()->getLastSolvedAroundConflict();
     const QString couldNotSolve = tr("Sketch could not be solved.") + QLatin1String(" ");
+    // FreeCAD-CH (ops#1455): under Onshape's keymap a conflict has this one title, and its link
+    // names what the solve left out before it counts the rest of the group. It says "not applied",
+    // not "the last one added": after an edit the solve can leave out an older constraint
+    const bool onshape = Gui::ForkKeymap::isOnshape();
+    auto conflictText = [&](const std::vector<int>& group) {
+        std::vector<int> leftOut;
+        if (onshape && solvedAround) {
+            for (int index : getSketchObject()->getLastNotApplied()) {
+                leftOut.push_back(index + 1);
+            }
+        }
+        if (leftOut.empty()) {
+            return QStringLiteral("(%1)").arg(intListHelper(group));
+        }
+        const int others = static_cast<int>(std::ranges::count_if(group, [&](int number) {
+            return std::ranges::find(leftOut, number) == leftOut.end();
+        }));
+        const QString named = tr("%1 not applied").arg(intListHelper(leftOut));
+        return QStringLiteral("(%1)").arg(
+            others > 0 ? tr("%1; %2 more in conflict").arg(named).arg(others) : named);
+    };
 
     if (getSketchObject()->Geometry.getSize() == 0 &&
         getSketchObject()->ExternalGeo.getSize() <= 2) { // X- and Y-Axis
@@ -5162,9 +5275,10 @@ void ViewProviderSketch::UpdateSolverInformation()
     else if (dofs < 0 || hasConflicts) {// over-constrained sketch
         signalSetUp(
             QStringLiteral("conflicting_constraints"),
-            solvedAround ? couldNotSolve : tr("Over-constrained:") + QLatin1String(" "),
+            solvedAround || onshape ? couldNotSolve
+                                    : tr("Over-constrained:") + QLatin1String(" "),
             QStringLiteral("#conflicting"),
-            QStringLiteral("(%1)").arg(intListHelper(getSketchObject()->getLastConflicting())));
+            conflictText(getSketchObject()->getLastConflicting()));
     }
     else if (hasMalformed) {// malformed constraints
         signalSetUp(QStringLiteral("malformed_constraints"),
@@ -5179,16 +5293,17 @@ void ViewProviderSketch::UpdateSolverInformation()
              && !(Gui::ForkKeymap::isOnshape() && !solvedAround && solverMarks().quietRepeats)) {
         signalSetUp(
             QStringLiteral("redundant_constraints"),
-            solvedAround ? couldNotSolve : tr("Redundant constraints:") + QLatin1String(" "),
+            solvedAround || onshape ? couldNotSolve
+                                    : tr("Redundant constraints:") + QLatin1String(" "),
             QStringLiteral("#redundant"),
-            QStringLiteral("(%1)").arg(intListHelper(getSketchObject()->getLastRedundant())));
+            conflictText(getSketchObject()->getLastRedundant()));
     }
     else if (hasPartiallyRedundant) {
         signalSetUp(QStringLiteral("partially_redundant_constraints"),
-                    tr("Partially redundant:") + QLatin1String(" "),
+                    solvedAround ? couldNotSolve
+                                 : tr("Partially redundant:") + QLatin1String(" "),
                     QStringLiteral("#partiallyredundant"),
-                    QStringLiteral("(%1)").arg(
-                        intListHelper(getSketchObject()->getLastPartiallyRedundant())));
+                    conflictText(getSketchObject()->getLastPartiallyRedundant()));
     }
     else if (getSketchObject()->getLastSolverStatus() != 0) {
         signalSetUp(QStringLiteral("solver_failed"),
@@ -5218,6 +5333,7 @@ void ViewProviderSketch::unsetEdit(int ModNum)
     // FreeCAD-CH (ops#1392 B0): an edit left without a recompute (Cancel) shows the regions of
     // the saved InternalShape again, not those drawn from the edit's solved geometry
     regionsStale = false;
+    regionsTimer.reset();
     if (regionsPreviewed) {
         regionsPreviewed = false;
         previewRegions.Nullify();
@@ -5275,6 +5391,11 @@ void ViewProviderSketch::unsetEdit(int ModNum)
             }
         }
 
+        // FreeCAD-CH (ops#1455): the Cancel's undo solved the sketch; its regions can't wait for
+        // the pause, which would end after the edit
+        redrawRegionsInEdit();
+        regionsTimer.reset();
+
         editCoinManager = nullptr;
         snapManager = nullptr;
         preselection.reset();
@@ -5322,6 +5443,7 @@ void ViewProviderSketch::unsetEdit(int ModNum)
     connectRedoDocument.disconnect();
     connectSolverUpdate.disconnect();
     connectConstraintAdded.disconnect();
+    connectChangedObject.disconnect();
 
     unsetupActiveAndInEdit();
 
@@ -5624,6 +5746,9 @@ bool ViewProviderSketch::onDelete(const std::vector<std::string>& subList)
 
         const auto& constraints = getSketchObject()->Constraints.getValues();
 
+        // FreeCAD-CH (ops#1455): the points Trim left that this deletion may leave with nothing on them
+        const std::set<long> usedTrimPoints = getSketchObject()->getUsedTrimPointIds();
+
         std::set<int> delInternalGeometries, delExternalGeometries, delCoincidents, delConstraints;
         // go through the selected subelements
         for (std::vector<std::string>::const_iterator it = SubNames.begin(); it != SubNames.end();
@@ -5779,6 +5904,14 @@ bool ViewProviderSketch::onDelete(const std::vector<std::string>& subList)
             catch (const Base::Exception& e) {
                 Base::Console().developerError("ViewProviderSketch", "%s\n", e.what());
             }
+        }
+
+        // FreeCAD-CH (ops#1455): a point Trim left goes with the last constraint on it
+        try {
+            SketcherGui::deleteLooseTrimPoints(getSketchObject(), usedTrimPoints);
+        }
+        catch (const Base::Exception& e) {
+            Base::Console().developerError("ViewProviderSketch", "%s\n", e.what());
         }
 
         // FreeCAD-CH (ops#634): a constraint's helper (a model pick's link) goes with its last
@@ -6623,9 +6756,12 @@ int ViewProviderSketch::internalFaceAt(double x, double y)
         return 0;
     }
     // InternalShape is built on recompute; a sketch edited since (a solve, a Python edit) is
-    // recomputed first, so its regions are the ones on screen
-    if (sketch->isTouched() || sketch->mustExecute()) {
+    // recomputed first, so its regions are the ones on screen. Once per change (ops#1455): the
+    // recompute leaves the sketch touched, for its dependents, so every mouse move over a blank
+    // spot recomputed it again
+    if (recomputedStamp != changeStamp && (sketch->isTouched() || sketch->mustExecute())) {
         sketch->recomputeFeature();
+        recomputedStamp = changeStamp;
     }
     const TopoDS_Shape& shape = sketch->InternalShape.getValue();
     if (shape.IsNull()) {
@@ -6656,6 +6792,17 @@ void ViewProviderSketch::updateSelectedRegions()
 {
     if (!isInEditMode() || !editCoinManager) {
         return;
+    }
+    // FreeCAD-CH (ops#1455): regions still waiting to be drawn are drawn now if one is selected
+    // (its index is the new regions'); any other selection change leaves them to the pause
+    if (regionsStale) {
+        const auto picked =
+            Gui::Selection().getSelection(editDocName.c_str(), Gui::ResolveMode::NoResolve);
+        if (std::ranges::any_of(picked, [](const auto& sel) {
+                return sel.SubName && std::strstr(sel.SubName, "InternalFace");
+            })) {
+            redrawRegionsInEdit();
+        }
     }
     // In edit after a solve, the regions drawn are redrawRegionsInEdit()'s (ops#1392 B0)
     const TopoDS_Shape& shape =

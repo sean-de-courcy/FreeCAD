@@ -29,7 +29,8 @@
   the file as it was went; Select / Reopen as saved / OK) and a notification entry each; only the
   entry for a document edited since its check (a macro's open, shown at the next GUI open);
 - "differ, warned before": a notification entry;
-- "legacy" (a legacy copy, or reopened as saved): a notification entry.
+- "legacy" (a legacy copy, or reopened as saved): a notification entry;
+- a check not carried through (stopped, failed, or the time limit; ops#1517): a notification entry.
 FreeCADCmd shows CompatCheck's report lines only."""
 
 import FreeCAD as App
@@ -104,7 +105,7 @@ def afterOpen():
         verdict = report.get("verdict")
         lines = report.get("lines") or []
         if verdict == "differ":
-            _notify(doc, lines[0] if lines else _translate("computes differently in this build"))
+            _notify(doc, _headline(report) or _translate("computes differently in this build"))
             if not _late(doc, report):
                 differ.append((doc, report))
         elif verdict == "differ, warned before":
@@ -112,6 +113,18 @@ def afterOpen():
         elif verdict == "legacy":
             message = App.getCompatFlag(doc, "LegacyCopy") or (lines[0] if lines else "")
             _notify(doc, message)
+        elif verdict in ("not checked", CompatCheck.SAME_IN_PART) and (
+            lines or CompatCheck.notCarriedThrough(doc.FileName)
+        ):
+            _notify(
+                doc,
+                lines[-1]
+                if lines
+                else _translate(
+                    "not checked against this build. Closed without saving, it is checked again at "
+                    "its next open; a save keeps the file as it was first"
+                ),
+            )
     if differ and _modalAllowed():
         dialog = UpgradeDialog(differ)
         dialog.exec()
@@ -128,10 +141,16 @@ def _reopen(name):
     afterOpen()  # the reopened document's own notification
 
 
-def _summaryText(doc, report):
-    """The dialog's text above the table: the first report line, the explanations, the copy."""
+def _headline(report):
+    """What a document that computes differently is told first: not a line about what was left
+    out, which may come before it (ops#1520)."""
     lines = report.get("lines") or []
-    parts = [lines[0] if lines else f"'{doc.Label}' computes differently in this build."]
+    return report.get("headline") or (lines[0] if lines else "")
+
+
+def _summaryText(doc, report):
+    """The dialog's text above the table: the headline, the explanations, the copy."""
+    parts = [_headline(report) or f"'{doc.Label}' computes differently in this build."]
     explained = report.get("explained") or []
     if explained:
         parts.append(_translate("Why:") + "\n" + "\n".join(f"- {t}" for t in explained))

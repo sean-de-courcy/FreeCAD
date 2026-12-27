@@ -42,6 +42,7 @@ Designed models, each built by the test:
 
 Off screen: QT_QPA_PLATFORM=offscreen, a fresh FREECAD_USER_HOME (notes/build.md)."""
 
+import math
 import unittest
 
 import FreeCAD as App
@@ -50,6 +51,9 @@ from PySide import QtWidgets
 
 from PartDesignTests.Scenarios import models
 from PartDesignTests.TestExpressionFieldsGui import pump, taskButton, waitFor
+from PartDesignTests.TestStudio import edgeAt
+from PartDesignTests.TestStudioFeatureGui import StudioDialog
+from PartDesignTests.TestStudioList import newStudio
 
 CHAMFERED_BOX = 1000 - (12 * 4 + 8 * 5 / 6)
 
@@ -224,3 +228,253 @@ class TestStalePreviewGui(unittest.TestCase):
                 self.assertNotIn("Invalid", pocket.State)
                 self.assertGreater(drawn(shape), 0)
                 self.assertGreater(drawn(tool), 0)
+
+
+def inTheScene(feature):
+    """Whether the feature's preview shapes are reached in the active 3D view, through every switch
+    as it is set."""
+    from pivy import coin
+
+    search = coin.SoSearchAction()
+    search.setType(coin.SoType.fromName("SoPreviewShape"))
+    search.setInterest(coin.SoSearchAction.ALL)
+    search.setSearchingAll(False)
+    search.apply(Gui.ActiveDocument.ActiveView.getSceneGraph())
+    root = feature.ViewObject.RootNode
+    paths = search.getPaths()
+    return any(paths[i].containsNode(root) for i in range(paths.getLength()))
+
+
+class TestStudioDressUpPreviewGui(StudioDialog, unittest.TestCase):
+    """The preview of a Fillet or Chamfer of a part studio (ops#1456): a studio feature, outside
+    every part, with no shape of its own; its preview was that empty shape.
+
+    Designed model: newStudio's boxes A (x 0..10), B (x 20..30) and C (x 40..50), 10 mm each way.
+    A fillet r of one 10 mm edge makes one face, a quarter cylinder: pi / 2 * r * 10 mm^2; a chamfer
+    d one flat face: sqrt(2) * d * 10 mm^2. The faces lie at the picked edge, y and z at the box's
+    front top (y from 0, z up to 10)."""
+
+    def setUp(self):
+        self.openStudio(*newStudio("StudioDressUpPreview"))
+
+    def frontTop(self, part):
+        x = {"A": 0, "B": 20, "C": 40}[part]
+        pad = self.body(part + "Pad")
+        return pad, edgeAt(pad, (x, 0, 10), (x + 10, 0, 10))
+
+    def new(self, command, part="A"):
+        """The command on part's front top edge; the studio feature, its dialog open."""
+        Gui.Selection.clearSelection()
+        pad, edge = self.frontTop(part)
+        self.assertIsNotNone(edge)
+        Gui.Selection.addSelection(self.doc.Name, pad.Name, edge)
+        Gui.runCommand(command)
+        self.waitForPanel()
+        owner = Gui.getDocument(self.doc.Name).getInEdit().Object
+        self.assertTrue(owner.Shape.isNull(), "a studio feature has no shape of its own")
+        return owner
+
+    def pick(self, part):
+        """A pick of part's front top edge while the dialog is open."""
+        pad, edge = self.frontTop(part)
+        Gui.Selection.addSelection(self.doc.Name, pad.Name, edge)
+        pump(0.5)
+
+    def put(self, field, value):
+        widget = self.visible(QtWidgets.QWidget, field)
+        self.assertIsNotNone(widget, field)
+        widget.setProperty("rawValue", float(value))
+        pump(0.3)
+
+    def assertPreview(self, owner, areas):
+        """The preview is a face of each area, drawn in the 3D view."""
+        found = [] if owner.PreviewShape.isNull() else owner.PreviewShape.Faces
+        self.assertEqual(
+            sorted(round(f.Area, 3) for f in found), sorted(round(a, 3) for a in areas)
+        )
+        self.assertGreater(drawn(previewNodes(owner)[0]), 0, "the preview isn't drawn")
+        self.assertTrue(inTheScene(owner), "the preview isn't in the view")
+        good = tuple(round(c, 3) for c in owner.ViewObject.PreviewColor[:3])
+        self.assertEqual(color(previewNodes(owner)[0]), good)
+
+    def testFillet(self):
+        """Shown when the dialog opens, and with each radius, at the edge; the radius that fits no
+        box (30 mm) shows none, the next good one does again; OK leaves the part rounded."""
+        owner = self.new("PartDesign_Fillet")
+        band = lambda r: math.pi / 2 * r * 10
+        self.assertPreview(owner, [band(owner.Radius.Value)])
+        for radius in (2, 3):
+            self.put("filletRadius", radius)
+            self.assertPreview(owner, [band(radius)])
+            box = owner.PreviewShape.BoundBox
+            for value, expected in (
+                (box.XMin, 0), (box.XMax, 10), (box.YMin, 0), (box.YMax, radius),
+                (box.ZMin, 10 - radius), (box.ZMax, 10),
+            ):
+                self.assertAlmostEqual(value, expected, delta=0.01)
+        self.put("filletRadius", 30)
+        self.assertEqual(drawn(previewNodes(owner)[0]), 0, "a failed fillet shows a preview")
+        self.put("filletRadius", 2)
+        self.assertPreview(owner, [band(2)])
+        self.close(ok=True)
+        self.assertVolumes(A=1000 - 4 * (1 - math.pi / 4) * 10, B=1000)
+
+    def testChamfer(self):
+        owner = self.new("PartDesign_Chamfer")
+        flat = lambda d: math.sqrt(2) * d * 10
+        self.assertPreview(owner, [flat(owner.Size.Value)])
+        self.put("chamferSize", 2)
+        self.assertPreview(owner, [flat(2)])
+        self.close(ok=True)
+        self.assertVolumes(A=1000 - 2 * 10)
+
+    def testEachPickShowsAndCancelLeavesNothing(self):
+        """An edge of part B picked too: a face on each part; picked again: A's only. Cancel: no
+        feature, the parts as they were."""
+        before = self.objects()
+        owner = self.new("PartDesign_Fillet")
+        self.put("filletRadius", 2)
+        band = math.pi * 10
+        self.pick("B")
+        self.assertPreview(owner, [band, band])
+        self.assertAlmostEqual(owner.PreviewShape.BoundBox.XMax, 30, delta=0.01)
+        self.pick("B")
+        self.assertPreview(owner, [band])
+        self.close(ok=False)
+        self.assertEqual(self.objects(), before)
+        self.assertVolumes(A=1000, B=1000, C=1000)
+
+    def testAMovedPart(self):
+        """The preview lies on the part where it stands: A moved 5 up and turned 90 about z."""
+        self.body("A").Placement = App.Placement(
+            App.Vector(0, 0, 5), App.Rotation(App.Vector(0, 0, 1), 90)
+        )
+        self.doc.recompute()
+        owner = self.new("PartDesign_Fillet")
+        self.put("filletRadius", 2)
+        self.assertPreview(owner, [math.pi * 10])
+        box = owner.PreviewShape.BoundBox
+        for value, expected in ((box.XMin, -2), (box.XMax, 0), (box.YMin, 0), (box.YMax, 10), (box.ZMax, 15)):
+            self.assertAlmostEqual(value, expected, delta=0.01)
+
+    def testEditedAgain(self):
+        """A finished fillet's dialog shows its preview at once, and follows the radius."""
+        owner = self.new("PartDesign_Fillet")
+        self.close(ok=True)
+        self.doc.openTransaction("Edit")
+        Gui.getDocument(self.doc.Name).setEdit(owner.Name)
+        self.waitForPanel()
+        self.assertPreview(owner, [math.pi / 2 * owner.Radius.Value * 10])
+        self.put("filletRadius", 3)
+        self.assertPreview(owner, [math.pi / 2 * 30])
+
+    def edit(self, owner):
+        self.doc.openTransaction("Edit")
+        Gui.getDocument(self.doc.Name).setEdit(owner.Name)
+        self.waitForPanel()
+
+    def testEditedAfterItsPartMoved(self):
+        """OK at 2 mm, or an edit to 3 mm cancelled; A moved 5 up; edited again: the preview is the
+        2 mm face, on A where it stands now (the closed dialog's was kept, and drawn there)."""
+        owner = self.new("PartDesign_Fillet")
+        self.put("filletRadius", 2)
+        self.close(ok=True)
+        pump(0.5)
+        height = 10
+        for cancelled in (False, True):
+            with self.subTest(cancelled=cancelled):
+                if cancelled:
+                    self.edit(owner)
+                    self.put("filletRadius", 3)
+                    self.close(ok=False)
+                    pump(0.5)
+                height += 5
+                self.body("A").Placement = App.Placement(App.Vector(0, 0, height - 10), App.Rotation())
+                self.doc.recompute()
+                pump(0.5)
+                self.edit(owner)
+                self.assertPreview(owner, [math.pi * 10])
+                self.assertAlmostEqual(owner.PreviewShape.BoundBox.ZMax, height, delta=0.01)
+                self.assertAlmostEqual(owner.PreviewShape.BoundBox.ZMin, height - 2, delta=0.01)
+                self.close(ok=False)
+                pump(0.5)
+
+    def testNoPreviewKeptAfterTheDialog(self):
+        """With the dialog closed, a new radius computes the fillet and no preview."""
+        owner = self.new("PartDesign_Fillet")
+        self.put("filletRadius", 2)
+        self.close(ok=True)
+        pump(0.5)
+        owner.Radius = 4
+        self.doc.recompute()
+        pump(0.5)
+        self.assertVolumes(A=1000 - 16 * (1 - math.pi / 4) * 10)
+        areas = [] if owner.PreviewShape.isNull() else [f.Area for f in owner.PreviewShape.Faces]
+        self.assertNotIn(round(math.pi / 2 * 40, 3), [round(a, 3) for a in areas])
+
+    def testUndoInTheDialog(self):
+        """Undo in the open dialog takes the radius back, and the preview with it."""
+        owner = self.new("PartDesign_Fillet")
+        self.put("filletRadius", 2)
+        self.put("filletRadius", 3)
+        self.assertPreview(owner, [math.pi / 2 * 30])
+        Gui.runCommand("Std_Undo")
+        self.assertTrue(waitFor(lambda: abs(owner.Radius.Value - 2) < 1e-6), owner.Radius)
+        pump(0.5)
+        self.waitForPanel()
+        self.assertPreview(owner, [math.pi * 10])
+
+    def testPreviewSwitchedOnAfterAChange(self):
+        """The preview off when the dialog opens (the preference; the FreeCAD layout has its box):
+        ticked after a new radius, it shows that radius, not the finished feature's."""
+        general = App.ParamGet("User parameter:BaseApp/Preferences/General")
+        preview = App.ParamGet("User parameter:BaseApp/Preferences/Mod/PartDesign/Preview")
+        keymap = general.GetString("Keymap", "")
+        general.SetString("Keymap", "FreeCAD")
+        preview.SetBool("ShowTransparentPreview", False)
+        try:
+            pump(0.3)
+            owner = self.new("PartDesign_Fillet")
+            # In a group of the panel that may be folded
+            boxes = Gui.getMainWindow().findChildren(
+                QtWidgets.QCheckBox, "showTransparentPreviewCheckBox"
+            )
+            self.assertEqual(len(boxes), 1)
+            box = boxes[0]
+            self.assertFalse(box.isHidden())
+            self.assertFalse(box.isChecked())
+            self.put("filletRadius", 3)
+            box.setChecked(True)
+            pump(0.3)
+            self.assertPreview(owner, [math.pi / 2 * 30])
+            box.setChecked(False)
+            self.put("filletRadius", 2)
+            box.setChecked(True)
+            pump(0.3)
+            self.assertPreview(owner, [math.pi * 10])
+            self.close(ok=False)
+        finally:
+            preview.RemBool("ShowTransparentPreview")
+            if keymap:
+                general.SetString("Keymap", keymap)
+            else:
+                general.RemString("Keymap")
+            pump(0.3)
+
+    def testOneComputePerChange(self):
+        """A new radius computes the feature once, preview and all (P3)."""
+        owner = self.new("PartDesign_Fillet")
+        computed = []
+
+        class Observer:
+            def slotRecomputedObject(self, obj):
+                computed.append(obj.Name)
+
+        observer = Observer()
+        App.addDocumentObserver(observer)
+        try:
+            self.put("filletRadius", 2)
+        finally:
+            App.removeDocumentObserver(observer)
+        self.assertEqual(computed.count(owner.Name), 1, computed)
+        self.assertPreview(owner, [math.pi * 10])

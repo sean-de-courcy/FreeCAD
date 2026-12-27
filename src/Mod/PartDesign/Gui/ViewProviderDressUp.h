@@ -69,6 +69,8 @@ public:
 
 protected:
     bool setEdit(int ModNum) override;
+    /// FreeCAD-CH (ops#1456): a studio dress-up's computes keep no preview after its dialog
+    void unsetEdit(int ModNum) override;
 };
 
 

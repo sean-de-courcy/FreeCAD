@@ -6,17 +6,23 @@ and the save prompts of a `LegacyCopy` and a `NoLegacyCopy` document. The model 
 result change are CompatCheckTest's (designed geometry: a box cut by a cylinder, filleted; the
 cylinder made higher between the snapshot and the recompute)."""
 
+import contextlib
 import os
 import shutil
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 import FreeCAD as App
 import FreeCADGui as Gui
-from PySide import QtWidgets
+import Part
+from PySide import QtCore, QtWidgets
+from PySide6 import QtTest
 
 import CompatCheck
 import CompatCheckGui
+import CompatRecord
 from parttests import CompatCheckTest as compatTests
 from parttests import ForkReleaseGuiTest as forkReleaseGuiTests
 
@@ -40,6 +46,52 @@ def _blockCopies(test, path):
     with open(blocker, "w") as fh:
         fh.write("in the way\n")
     test.addCleanup(os.remove, blocker)
+
+
+class SlowCopy:
+    """A Part::FeaturePython with its Source's shape, 40 ms late"""
+
+    ran = 0
+
+    def __init__(self, obj):
+        obj.addProperty("App::PropertyLink", "Source")
+        obj.Proxy = self
+
+    def execute(self, obj):
+        time.sleep(0.04)
+        SlowCopy.ran += 1
+        obj.Shape = obj.Source.Shape.copy()
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
+class MadeFace(SlowCopy):
+    """A Part::FeaturePython whose face Part makes from a wire, as a Pad's, with its own progress"""
+
+    def __init__(self, obj):
+        obj.Proxy = self
+
+    def execute(self, obj):
+        obj.Shape = Part.makeFace(Part.makePlane(2, 1).OuterWire, "Part::FaceMakerSimple")
+
+
+class EscAndFail(SlowCopy):
+    """A Part::FeaturePython that fails, as a geometry call does that Esc stops; the third one run
+    gets the Esc"""
+
+    def __init__(self, obj):
+        obj.Proxy = self
+
+    def execute(self, obj):
+        SlowCopy.ran += 1
+        if SlowCopy.ran == 3:
+            window = Gui.getMainWindow().windowHandle()
+            QtTest.QTest.keyClick(window, QtCore.Qt.Key_Escape)
+        raise RuntimeError("stopped, in the test's words")
 
 
 class CompatCheckGuiTest(unittest.TestCase):
@@ -84,6 +136,145 @@ class CompatCheckGuiTest(unittest.TestCase):
                 return doc, seen
         self.fail("not open: " + path)
 
+    # -- a check stopped with Esc (ops#1517) ---------------------------------------------------
+
+    def _slowDocument(self, name, count=50):
+        """A chain of `count` slow copies of a box"""
+        doc = App.newDocument(name)
+        last = doc.addObject("Part::Box", "Box")
+        for i in range(count):
+            copy = doc.addObject("Part::FeaturePython", f"Copy{i}")
+            SlowCopy(copy)
+            copy.Source = last
+            last = copy
+        doc.recompute()
+        return doc
+
+    @contextlib.contextmanager
+    def _escAt(self, count):
+        """Esc, a key sent to the window, once `count` slow copies ran"""
+        window = Gui.getMainWindow()
+        timer = QtCore.QTimer()
+        sent = []
+        SlowCopy.ran = 0
+
+        def press():
+            if not sent and SlowCopy.ran >= count:
+                sent.append(SlowCopy.ran)
+                QtTest.QTest.keyClick(window.windowHandle(), QtCore.Qt.Key_Escape)
+
+        timer.timeout.connect(press)
+        timer.start(10)
+        try:
+            yield sent
+        finally:
+            timer.stop()
+
+    def testEscAtTheCheckThenASaveKeepsTheFile(self):
+        """Esc and Yes during the recompute of the check: not checked, a notification, no copy; a
+        save first keeps the file as it was."""
+        # Arrange
+        doc = self._slowDocument("CompatCheckEsc")
+        path = os.path.join(self.dir, "CompatCheckEsc.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        compatTests._setRelease(path, App.getForkRelease() - 1)
+        before = _readBytes(path)
+        told = []
+        self.addCleanup(setattr, CompatCheckGui, "_notify", CompatCheckGui._notify)
+        CompatCheckGui._notify = lambda d, text: told.append(text)
+
+        # Act
+        with self._escAt(3) as sent:
+            doc, seen = self._loaded(path, "Yes")
+
+        # Assert
+        self.assertEqual(len(sent), 1, "no Esc sent")
+        self.assertEqual([text for _, text, _, _ in seen], ["Abort the operation?"])
+        self.assertIn("Touched", doc.getObject("Copy49").State, "the recompute was not stopped")
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "not checked")
+        self.assertEqual(len(told), 1, told)
+        self.assertIn("stopped", told[0])
+        legacy = compatTests.CompatCheckTest._legacyFolder(path)
+        self.assertFalse(os.path.exists(legacy))
+        _waitWritable(path)
+        doc.save()
+        self.assertEqual(_readBytes(os.path.join(legacy, "CompatCheckEsc.FCStd")), before)
+
+    def testEscStopsARecomputeAfterAFaceWasMade(self):
+        """The face maker's own progress ends inside the recompute's: Esc works after it all the same"""
+        doc = self._slowDocument("CompatCheckEscCut")
+        face = doc.addObject("Part::FeaturePython", "MadeFace")
+        MadeFace(face)
+        doc.getObject("Copy0").Source = face
+        doc.recompute()
+        for obj in doc.Objects:
+            obj.touch()
+        with self._escAt(5) as sent, self.answering("Yes") as seen:
+            doc.recompute()
+        self.assertEqual(len(sent), 1, "no Esc sent")
+        self.assertEqual([text for _, text, _, _ in seen], ["Abort the operation?"])
+        self.assertIn("Touched", doc.getObject("Copy49").State, "the recompute went on")
+
+    def testEscIsAskedAboutWhenTheFeatureItStoppedFails(self):
+        """Ten features that fail, an Esc in the third: the question comes before the fourth runs"""
+        doc = App.newDocument("CompatCheckEscFail")
+        for i in range(10):
+            EscAndFail(doc.addObject("Part::FeaturePython", f"Fail{i}"))
+        SlowCopy.ran = 0
+        with self.answering("Yes") as seen:
+            doc.recompute()
+        self.assertEqual([text for _, text, _, _ in seen], ["Abort the operation?"])
+        self.assertEqual(SlowCopy.ran, 3)
+
+    def testAStoppedCheckIsMadeAtTheNextOpen(self):
+        doc = self._slowDocument("CompatCheckEscAgain")
+        path = os.path.join(self.dir, "CompatCheckEscAgain.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        compatTests._setRelease(path, App.getForkRelease() - 1)
+        with self._escAt(3):
+            doc, _ = self._loaded(path, "Yes")
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "not checked")
+        App.closeDocument(doc.Name)
+        doc, _ = self._loaded(path)
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "same")
+        _waitWritable(path)
+        doc.save()
+        self.assertFalse(os.path.exists(compatTests.CompatCheckTest._legacyFolder(path)))
+
+    def testAnUncheckedFileThatCantBeKeptIsRefusedOnce(self):
+        """No copy can be made: the first save writes nothing and says why; at the next one the GUI
+        asks (NoLegacyCopy)"""
+        path = self._saved()
+        _blockCopies(self, path)
+        before = _readBytes(path)
+        self.addCleanup(setattr, CompatCheck, "_recordHeld", CompatCheck._recordHeld)
+        CompatCheck._recordHeld = None  # not callable: the check fails
+        doc = App.openDocument(path)
+        _waitWritable(path)
+        with self.assertRaisesRegex(Exception, "not carried through"):
+            doc.save()
+        self.assertEqual(_readBytes(path), before)
+        self.assertIn("no copy", App.getCompatFlag(doc, "NoLegacyCopy"))
+        doc.save()
+        self.assertNotEqual(_readBytes(path), before)
+
+    def testTheCopyIsTriedAgainAfterARefusal(self):
+        path = self._saved()
+        folder = compatTests.CompatCheckTest._legacyFolder(path)
+        _blockCopies(self, path)
+        before = _readBytes(path)
+        self.addCleanup(setattr, CompatCheck, "_recordHeld", CompatCheck._recordHeld)
+        CompatCheck._recordHeld = None
+        doc = App.openDocument(path)
+        _waitWritable(path)
+        with self.assertRaisesRegex(Exception, "not carried through"):
+            doc.save()
+        os.remove(folder)  # the test's own file, in the folder's way
+        doc.save()
+        self.assertEqual(_readBytes(os.path.join(folder, os.path.basename(path))), before)
+
     # -- the dialog ---------------------------------------------------------------------------
 
     def testDialogShowsWhatChangedAndSelects(self):
@@ -93,6 +284,9 @@ class CompatCheckGuiTest(unittest.TestCase):
         # Arrange
         path = self._saved()
         self._standIn()
+        listed = mock.patch.object(CompatCheck, "RESULT_CHANGES", [])  # a listed fillet change explains it
+        listed.start()
+        self.addCleanup(listed.stop)
         doc = App.openDocument(path)  # App's open: the check runs, no GUI hook
         report = CompatCheck.reports[doc.Name]
         self.assertEqual(report["verdict"], "differ")
@@ -118,6 +312,35 @@ class CompatCheckGuiTest(unittest.TestCase):
         dialog.reopenButton.click()
         self.assertEqual(dialog.reopen, doc.Name)
         Gui.Selection.clearSelection()
+
+    def testTheDifferenceIsToldBeforeWhatCouldNotBeRead(self):
+        """An object that can't be read is reported before the difference in another one; the
+        notification and the dialog still start with the difference (ops#1520)."""
+        # Arrange
+        path = self._saved()
+        self._standIn()
+        record = CompatRecord._object
+
+        def read(obj, *args, **kwargs):
+            if obj.Name == "Tool":
+                raise ValueError("by the test")
+            return record(obj, *args, **kwargs)
+
+        with mock.patch.object(CompatRecord, "_object", read):
+            doc = App.openDocument(path)
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(report["verdict"], "differ")
+        self.assertIn("could not be read", report["lines"][0])
+
+        # Act
+        dialog = CompatCheckGui.UpgradeDialog([(doc, report)])
+        with mock.patch.object(CompatCheckGui, "_notify") as notify:
+            with mock.patch.object(CompatCheckGui, "_modalAllowed", return_value=False):
+                CompatCheckGui.afterOpen()
+
+        # Assert
+        self.assertTrue(dialog.text.text().startswith(report["headline"]), dialog.text.text())
+        notify.assert_called_once_with(doc, report["headline"])
 
     def testOneDialogForTheDocumentsOfAnOpen(self):
         """Two documents that compute differently: one dialog with a list of both; picking the

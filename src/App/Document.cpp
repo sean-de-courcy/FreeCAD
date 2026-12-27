@@ -4163,6 +4163,42 @@ std::vector<std::string> Document::conflictCopies() const
     return copies;
 }
 
+namespace
+{
+/* FreeCAD-CH (ops#1517): an older release's file whose upgrade check was not carried through (an
+ * Esc, the time limit, an error) is kept as a legacy copy before anything is written over it, by
+ * whichever document and command. CompatCheck knows those files; nothing was opened with a check
+ * when its module isn't loaded. Without a copy the first save is refused; the next one goes on, asked
+ * about in the GUI (NoLegacyCopy). */
+void keepUncheckedFile(const Document* doc, const char* filename)
+{
+    std::string why;
+    {
+        Base::PyGILStateLocker lock;
+        PyObject* modules = PyImport_GetModuleDict();  // borrowed, as the module below
+        PyObject* module = modules ? PyDict_GetItemString(modules, "CompatCheck") : nullptr;
+        if (!module) {
+            return;
+        }
+        PyObject* result = PyObject_CallMethod(module, "keepBeforeSave", "s", filename);
+        if (!result) {
+            Base::PyException e;
+            e.reportException();
+            return;
+        }
+        if (const char* text = PyUnicode_Check(result) ? PyUnicode_AsUTF8(result) : nullptr) {
+            why = text;
+        }
+        PyErr_Clear();
+        Py_DECREF(result);
+    }
+    if (!why.empty()) {
+        throw Base::FileException(("'" + doc->Label.getStrValue() + "' is not saved: " + why).c_str(),
+                                  Base::FileInfo(filename));
+    }
+}
+}  // namespace
+
 std::string Document::resolveConflictCopy(const std::string& path, const std::string& choice)
 {
     const auto copies = conflictCopies();
@@ -4218,6 +4254,7 @@ std::string Document::resolveConflictCopy(const std::string& path, const std::st
                     "The file changed again while it was kept: nothing replaced", file);
             }
         }
+        keepUncheckedFile(this, file.c_str());
         replaceFileWith(*other, file);
         restore();
         return kept;
@@ -4323,6 +4360,7 @@ bool Document::save()
 
 bool Document::saveToFile(const char* filename) const
 {
+    keepUncheckedFile(this, filename);
     signalStartSave(*this, filename);
     // FreeCAD-CH (ops#640, folder sync item 3): a file used from outside the team folder is
     // missing on the other computer; say so here, not when the other person opens it
@@ -5739,6 +5777,11 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                                 inObj->enforceRecompute();
                             }
                             enforcePathReadersPastHeld(obj, *continuation);
+                            // FreeCAD-CH (ops#1517): a step like any other. An Esc that stopped its
+                            // geometry is asked about now: it would stop every later feature's too
+                            if (seq) {
+                                seq->next(true);
+                            }
                             continue;
                         }
                         // FreeCAD-CH (ops#579): its dependants don't leave the queue, as upstream
@@ -5769,6 +5812,9 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                         failDependantsOutside(obj);
                         if (continuation) {
                             enforcePathReadersPastHeld(obj, *continuation);
+                        }
+                        if (seq) {
+                            seq->next(true);  // as above (ops#1517)
                         }
                         continue;
                     }
@@ -5842,6 +5888,8 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
     }
     catch (Base::Exception& e) {
         e.reportException();
+        // Objects are left that did not run: the caller of the upgrade check must know (ops#1517)
+        Base::SequencerBase::noteStop();
     }
 
     // FreeCAD-CH (ops#1491): a refusal held for a retry that didn't come (a user abort, Esc, the
@@ -6008,6 +6056,7 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
     }
     if (!failedNow.empty()) {
         if (!testStatus(Status::IgnoreErrorOnRecompute)) {
+            std::set<const DocumentObject*> reportedNow;
             for (auto it : topoSortedObjects) {
                 if (it->isError() && failedNow.contains(it)) {
                     const char* text = getErrorDescription(it);
@@ -6017,6 +6066,25 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                             continue;
                         }
                         printed->second = text;
+                        // FreeCAD-CH (ops#1455): one fault, one message. An object that failed
+                        // only because it links to a failed one, whose own error this
+                        // recompute has just reported (topological order: before this one), goes
+                        // to the log; the tree marks both
+                        reportedNow.insert(it);
+                        const std::string own(text);
+                        const auto inputs = it->getOutList();
+                        const bool followsFrom = std::ranges::any_of(inputs, [&](auto input) {
+                            if (!input->isError() || !reportedNow.contains(input)) {
+                                return false;
+                            }
+                            const std::string label(input->Label.getValue());
+                            return own == "'" + label + "' has an error"
+                                || own.ends_with(" links to '" + label + "', which has an error");
+                        });
+                        if (followsFrom) {
+                            FC_LOG(it->getFullName() << ": " << own);
+                            continue;
+                        }
                         Base::Console().error("%s: %s\n", it->Label.getValue(), text);
                     }
                 }
@@ -6491,6 +6559,7 @@ int Document::_recomputeFeature(DocumentObject* Feat, std::vector<DocumentObject
         e.reportException();
         FC_LOG("Failed to recompute " << Feat->getFullName() << ": " << e.what());
         d->addRecomputeLog("User abort", Feat);
+        Base::SequencerBase::noteStop();  // ends the recompute too (ops#1517)
         return -1;
     }
     catch (const Base::MemoryException& e) {

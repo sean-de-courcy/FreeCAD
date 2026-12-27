@@ -37,11 +37,14 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchSaddleStart.py
     SketcherTests/TestSketchRedundancy.py
     SketcherTests/TestSketchFalseConflict.py
+    SketcherTests/TestSketchRepeats.py
     SketcherTests/TestSketchTwinCorner.py
     SketcherTests/TestSketchEditSweep.py
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchTrimDimensions.py
+    SketcherTests/TestSketchTrimOrphan.py
+    SketcherTests/TestSketchFilletCornerPoint.py
     SketcherTests/TestSketchPierce.py
     SketcherTests/TestSketchExtend.py
     SketcherTests/TestSketchPattern.py
@@ -89,6 +92,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchPatternGui.py
           SketcherTests/TestSketchCancelGui.py
           SketcherTests/TestSketchEditModifiedGui.py
+          SketcherTests/TestSketchReleaseGui.py
           SketcherTests/TestSketchDxfGui.py
     )
 endif(BUILD_GUI)

@@ -1196,6 +1196,286 @@ class CompatCheckTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self._legacyFolder(path)))
         self.assertIsNone(CompatCheck._cacheEntry(CompatCheck.fileKey(path)))
         self.assertFalse(any(k.startswith("ForkCH.Upgrade.") for k in doc.Meta))
+        self._assertSaveKeepsTheFile(doc, path)
+
+    def _assertSaveKeepsTheFile(self, doc, path):
+        """A save after a check that wasn't carried through (ops#1517) first keeps the file as it
+        was, byte for byte; the next save keeps nothing more."""
+        with open(path, "rb") as fh:
+            before = fh.read()
+        folder = self._legacyFolder(path)
+        name = os.path.basename(path)
+        for save in ("first", "second"):
+            doc.save()
+            self.assertEqual(_savedRelease(path), App.getForkRelease())
+            self.assertTrue(os.path.isdir(folder), f"{save} save: no legacy copy")
+            self.assertEqual(sorted(os.listdir(folder)), sorted([name, CompatCheck.LEGACY_RECORD]))
+            with open(os.path.join(folder, name), "rb") as fh:
+                self.assertEqual(fh.read(), before, f"{save} save")
+
+    def testAFailedCheckKeepsTheFileAtAnyDocumentsSave(self):
+        """The check fails before it compares anything (its record of the file raises): not checked.
+        The document is closed unsaved, which copies nothing; another document's Save As onto the
+        file then keeps it first (ops#1517)."""
+        # Arrange
+        path = self._saved()
+        with open(path, "rb") as fh:
+            before = fh.read()
+        self.addCleanup(setattr, CompatCheck, "_recordHeld", CompatCheck._recordHeld)
+
+        def fail(*args, **kwargs):
+            raise RuntimeError("by the test")
+
+        CompatCheck._recordHeld = fail
+
+        # Act
+        doc, _ = self._open(path)
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "not checked")
+        App.closeDocument(doc.Name)
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        other = App.newDocument("CompatCheckOther")
+        other.saveCopy(os.path.join(self.dir, "elsewhere.FCStd"))
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        other.saveAs(path)
+
+        # Assert
+        with open(os.path.join(self._legacyFolder(path), os.path.basename(path)), "rb") as fh:
+            self.assertEqual(fh.read(), before)
+
+    def _uncheckedPair(self):
+        """The paths of two older files of one folder, opened by one call, whose checks failed"""
+        paths = [self._saved("CompatCheckPairA"), self._saved("CompatCheckPairB")]
+        self.addCleanup(setattr, CompatCheck, "_recordHeld", CompatCheck._recordHeld)
+        CompatCheck._recordHeld = None  # not callable: the check fails
+        return paths
+
+    def testFilesCopiedTogetherAreCopiedOnce(self):
+        """The copy of a file brings the open's other files of its folder: their own saves copy
+        nothing more (ops#1517)"""
+        # Arrange: one open of both, a link document would do the same
+        paths = self._uncheckedPair()
+        finish = CompatCheck.finish
+        CompatCheck.finish = lambda *args: None  # the two opens count as one
+        try:
+            docs = [App.openDocument(path) for path in paths]
+        finally:
+            CompatCheck.finish = finish
+        finish([], [])
+
+        # Act
+        for doc in docs:
+            doc.save()
+
+        # Assert
+        names = sorted([os.path.basename(p) for p in paths] + [CompatCheck.LEGACY_RECORD])
+        self.assertEqual(sorted(os.listdir(self._legacyFolder(paths[0]))), names)
+
+    def testARecoveredDocumentKeepsTheOlderFile(self):
+        """After a crash the recovered document stands at the path of a file no check vouches for:
+        a save keeps the file. One that was found the same is replaced without a copy."""
+        for name, checked in (("CompatCheckCrashed", False), ("CompatCheckCrashedSame", True)):
+            with self.subTest(name):
+                path = self._saved(name, folder=os.path.join(self.dir, name))
+                if checked:
+                    doc, _ = self._open(path)
+                    self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "same")
+                    App.closeDocument(doc.Name)
+                CompatCheck.noteRecovered(path)
+                App.newDocument(name + "Recovered").saveAs(path)
+                self.assertEqual(os.path.exists(self._legacyFolder(path)), not checked)
+
+    def _savedJoint(self):
+        """A Body with a box of 10 x 6 x 4, a link to it, and an object that refers to the link's
+        "PartOrigin", as a joint fixed to a part's origin does: that name leads to a null shape.
+        Beside them Block, a cube of 3. Saved by the release before."""
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        doc = App.newDocument("CompatCheckJoint")
+        body = doc.addObject("PartDesign::Body", "Body")
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        link = doc.addObject("App::Link", "Link")
+        link.LinkedObject = body
+        joint = doc.addObject("App::FeaturePython", "Joint")
+        joint.addProperty("App::PropertyXLinkSub", "Reference1")
+        joint.Reference1 = (link, ["", "PartOrigin"])
+        block = doc.addObject("Part::Box", "Block")
+        block.Length, block.Width, block.Height = 3, 3, 3
+        doc.recompute()
+        self.assertTrue(link.getSubObject("PartOrigin").isNull())
+        path = os.path.join(self.dir, "CompatCheckJoint.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+        return path
+
+    def testAReferenceWithoutGeometryIsCompared(self):
+        """A joint fixed to a part's origin does not end the check of its document (ops#1520): the
+        reference is recorded as one without geometry, as a face that is gone is, apart from one
+        marked broken, and the document is the same."""
+        # Arrange
+        path = self._savedJoint()
+
+        # Act
+        doc, log = self._open(path)
+        verdict = CompatCheck.reports[doc.Name]["verdict"]
+        refs = CompatRecord.record(doc)["objects"]["Joint"]["refs"]
+        gone = CompatRecord._reference(doc.Link, "Face99", doc)
+        broken = CompatRecord._reference(doc.Link, "?Face1", doc)
+
+        # Assert
+        self.assertEqual(verdict, "same", log)
+        self.assertEqual([r["key"] for r in refs.values()], [{"null": True}])
+        self.assertEqual(gone["key"], {"null": True})
+        self.assertEqual(broken["key"], {"broken": True})
+
+    def testAnObjectThatCannotBeReadCostsItsOwnComparison(self):
+        """One object whose reading raises is named as not checked; the others are compared: the
+        same but for it, checked again at the next open; or a difference, when another object's
+        result changed (ops#1520)."""
+        # Arrange: reading Joint raises, at the open's record, at the recompute's, or at both
+        path = self._savedJoint()
+        record = CompatRecord._object
+        passes = {"n": 0}
+
+        def reading(which):
+            def read(obj, *args, **kwargs):
+                if obj.Name == "Joint":
+                    passes["n"] += 1
+                    if passes["n"] in which:
+                        raise ValueError("by the test")
+                return record(obj, *args, **kwargs)
+
+            passes["n"] = 0
+            return mock.patch.object(CompatRecord, "_object", read)
+
+        for which in ((1,), (2,), (1, 2)):
+            with self.subTest(which), reading(which):
+                # Act
+                doc, log = self._open(path)
+
+                # Assert
+                self.assertEqual(passes["n"], 2)
+                report = CompatCheck.reports[doc.Name]
+                self.assertEqual(report["verdict"], CompatCheck.SAME_IN_PART, log)
+                self.assertEqual(report["unread"], {"Joint": "ValueError: by the test"})
+                self.assertEqual(list(report["notCompared"]), ["Joint"])
+                self.assertIn("Joint not checked: it could not be read (ValueError", log)
+                self.assertIn("same, but for 1 objects not checked (could not be read)", log)
+                self.assertNotIn("GeometryTimeLimit", log)
+                entry = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
+                self.assertEqual(entry["partial"], ["Joint"])
+                App.closeDocument(doc.Name)
+                os.remove(self.cache)  # each a full check
+        with reading((1, 2)):
+            CompatCheck.beforeRecompute = lambda d: setattr(d.Block, "Height", 4)
+            doc, log = self._open(path)
+            report = CompatCheck.reports[doc.Name]
+            self.assertEqual(report["verdict"], "differ", log)
+            self.assertIn("Block", report["objects"])
+            self.assertIn("Joint not checked", log)
+            self.assertIn("computes differently", report["headline"])
+
+    def _jointUnread(self):
+        """Reading Joint raises while this patch is on."""
+        record = CompatRecord._object
+
+        def read(obj, *args, **kwargs):
+            if obj.Name == "Joint":
+                raise ValueError("by the test")
+            return record(obj, *args, **kwargs)
+
+        return mock.patch.object(CompatRecord, "_object", read)
+
+    def testAnObjectStillUnreadCostsNoRecompute(self):
+        """The next open of a file the same but for an object that still can't be read says so,
+        recomputes nothing for the check, and leaves the file to be kept at a save (ops#1520)."""
+        # Arrange
+        path = self._savedJoint()
+        recomputed = []
+        with self._jointUnread():
+            doc, _ = self._open(path)
+            App.closeDocument(doc.Name)
+            CompatCheck.beforeRecompute = recomputed.append
+
+            # Act
+            doc, log = self._open(path)
+
+        # Assert
+        self.assertEqual(recomputed, [])
+        self.assertIn("Joint not checked: it could not be read (ValueError", log)
+        self.assertIn("1 objects not checked (could not be read); a save", log.splitlines()[-1])
+        self.assertTrue(CompatCheck.notCarriedThrough(path))
+        self._assertSaveKeepsTheFile(doc, path)
+
+    def testTwoBuildsDoNotVouchForAFileTogether(self):
+        """A file whose objects two builds of this release compared, each a part of them, is the
+        same, but this build vouches for its own part only (ops#1491, ops#1520)."""
+        path = self._savedJoint()
+        for first, vouches in (("other", False), ("this", True)):
+            with self.subTest(first):
+                with mock.patch.object(CompatCheck, "_build", lambda b=first: b):
+                    with self._jointUnread():
+                        doc, _ = self._open(path)
+                        App.closeDocument(doc.Name)
+                with mock.patch.object(CompatCheck, "_build", lambda: "this"):
+                    doc, log = self._open(path)
+                    self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "same", log)
+                    App.closeDocument(doc.Name)
+                entry = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
+                self.assertIs(entry["complete"], vouches)
+                os.remove(self.cache)
+
+    def testAnUnreadObjectKeepsTheFileAtASave(self):
+        """A save of a document found the same but for an object that couldn't be read keeps the
+        older file first (ops#1517, ops#1520)."""
+        path = self._savedJoint()
+        with self._jointUnread():
+            doc, log = self._open(path)
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], CompatCheck.SAME_IN_PART, log)
+        self._assertSaveKeepsTheFile(doc, path)
+
+    def testAShapeThatCannotBeMeasuredCostsItsOwnComparison(self):
+        """A shape whose measuring raises is its own object's loss (ops#1520): Block's result
+        changes and can't be measured, or its exact box can't, and the rest is the same."""
+        # Arrange
+        path = self._savedJoint()
+        entries = CompatRecord.shapeEntries
+
+        def measure(shapes):
+            if any(abs(s.Volume - 36) < 1e-6 for s in shapes if not s.isNull()):
+                raise ValueError("by the test")
+            return entries(shapes)
+
+        CompatCheck.beforeRecompute = lambda d: setattr(d.Block, "Height", 4)
+
+        fails = mock.Mock(side_effect=ValueError("by the test"))
+        for name, stand in (("shapeEntries", measure), ("boxExactOf", fails)):
+            with self.subTest(name):
+                # Act
+                with mock.patch.object(CompatRecord, name, stand):
+                    doc, log = self._open(path)
+
+                # Assert
+                report = CompatCheck.reports[doc.Name]
+                self.assertEqual(report["verdict"], CompatCheck.SAME_IN_PART, log)
+                self.assertEqual(list(report["unread"]), ["Block"])
+                App.closeDocument(doc.Name)
+                os.remove(self.cache)
+
+    def testARecordRaisesUnlessToldOtherwise(self):
+        """The corpus's records leave no object out quietly: without `failed`, reading raises
+        (ops#1520)."""
+        doc = App.newDocument("CompatCheckRaises")
+        doc.addObject("Part::Box", "Box")
+        failed = {}
+        with mock.patch.object(CompatRecord, "_object", side_effect=ValueError("by the test")):
+            with self.assertRaises(ValueError):
+                CompatRecord.record(doc)
+            self.assertEqual(CompatRecord.record(doc, failed=failed)["objects"], {})
+        self.assertEqual(failed, {"Box": "ValueError: by the test"})
 
     def testTimeLimitStopIsNotChecked(self):
         """A feature the time limit for one feature's geometry stops at the check (a limit that
@@ -1265,6 +1545,10 @@ class CompatCheckTest(unittest.TestCase):
         if cached is not None:
             self.assertEqual(cached["verdict"], CompatCheck.SAME_IN_PART, cached)
             self.assertIn("Late", cached["partial"])
+        # And it says so, and a save keeps the file (ops#1517)
+        self.assertEqual(report["verdict"], CompatCheck.SAME_IN_PART)
+        self.assertNotRegex(log, r"(?m): same$")
+        self._assertSaveKeepsTheFile(doc, path)
 
     def testTimeLimitStopInALinkedFileIsNotChecked(self):
         """The dependant of a time-limit stop in another file (review nc1493 1): a file whose

@@ -25,7 +25,9 @@
 #pragma once
 
 #include <QApplication>
+#include <QElapsedTimer>
 
+#include <Precision.hxx>
 #include <Inventor/events/SoKeyboardEvent.h>
 #include <boost/math/special_functions/fpclassify.hpp>
 
@@ -1106,7 +1108,19 @@ public:
      */
     bool pressButton(Base::Vector2d onSketchPos) override
     {
-        if (state() == SelectMode::SeekSecond && !geoEltIds.empty() && isAtLastEnd(onSketchPos)) {
+        // FreeCAD-CH (ops#1455): a double-click's second press, by the first press's place: the
+        // end it placed may have moved from the cursor (a Horizontal it took, a typed length)
+        doubleClicked = sincePress.isValid()
+            && sincePress.elapsed() < QApplication::doubleClickInterval()
+            && (onSketchPos - lastPress).Length() < tangentArcBackRadius();
+        lastPress = onSketchPos;
+        sincePress.start();
+        chainEnded = chainEnded && doubleClicked;
+        if (chainEnded && state() == SelectMode::SeekFirst) {
+            return true;  // an earlier press of the same run ended the chain: this starts no other
+        }
+        if (state() == SelectMode::SeekSecond && !geoEltIds.empty()
+            && (doubleClicked || isAtLastEnd(onSketchPos))) {
             tangentArcDrag = true;
             tangentArcDragSwitched = false;
             tangentArcDragPress = onSketchPos;
@@ -1121,6 +1135,16 @@ public:
             tangentArcDrag = false;
             const bool dragged = tangentArcDragSwitched;
             tangentArcDragSwitched = false;
+            // FreeCAD-CH (ops#1455): a click on the end just placed, a double-click's second,
+            // ends the chain and keeps the tool, as Onshape's does (GA3-21) and as the old
+            // handler above did. It may delete this handler: nothing after it.
+            if (!dragged
+                && (doubleClicked
+                    || (tangentArcDragPress - points.back()).Length() < Precision::Confusion())) {
+                chainEnded = true;
+                quit();
+                return true;
+            }
             // the press, replayed: at the release point (the arc's end) when dragged. It may end
             // the polyline and delete this handler, so nothing after it.
             return DrawSketchHandlerPolyLineBase::pressButton(
@@ -1387,6 +1411,10 @@ private:
                 setConstructionMethod(ConstructionMethod::Line);
             }
 
+            // FreeCAD-CH (ops#1455): a double-click's second press waited while this one was worked
+            // on (a solve): counted from here, and from onReset()'s end when the chain closed
+            sincePress.restart();
+            chainEnded = isClosed;
             if (!isClosed) {
                 setAngleSnapping(true, getLastPoint());
                 resetSeekSecond = true;
@@ -1518,6 +1546,9 @@ private:
 
         setConstructionMethod(ConstructionMethod::Line);
         ensureFocus();
+        if (sincePress.isValid()) {
+            sincePress.restart();  // FreeCAD-CH (ops#1455): the recompute above took its time
+        }
     }
 
     void undoLastPoint()
@@ -1667,6 +1698,11 @@ private:
     bool tangentArcDrag = false;  // a press on the end, not released yet
     bool tangentArcDragSwitched = false;
     Base::Vector2d tangentArcDragPress;
+    // FreeCAD-CH (ops#1455): the last press, to know a double-click's second
+    QElapsedTimer sincePress;
+    Base::Vector2d lastPress;
+    bool doubleClicked = false;
+    bool chainEnded = false;  // the last press closed the chain, or ended it by a double-click
     bool tangentArcHover = App::GetApplication()
                                .GetParameterGroupByPath(
                                    "User parameter:BaseApp/Preferences/Mod/Sketcher/Tools"
@@ -1714,8 +1750,10 @@ private:
         const double distance = (onSketchPos - end).Length();
         // (the state changes before a toggle: setConstructionMethod() redraws through here)
         if (tangentArcDrag) {
-            // the click-drag from the end: once away from it, the segment is a tangent arc
-            if (!tangentArcDragSwitched && distance > tangentArcAwayRadius()) {
+            // the click-drag from the end: once away from it, the segment is a tangent arc. From
+            // the press: a double-click's can be off the end (ops#1455)
+            if (!tangentArcDragSwitched
+                && (onSketchPos - tangentArcDragPress).Length() > tangentArcAwayRadius()) {
                 tangentArcDragSwitched = true;
                 tangentArcGesture = TangentArcGesture::Away;
                 if (constructionMethod() == ConstructionMethod::Line) {

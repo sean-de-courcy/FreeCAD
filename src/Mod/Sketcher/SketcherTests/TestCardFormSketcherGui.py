@@ -182,7 +182,14 @@ class TestCardFormSketchGui(CardFormCase):
     and FreeCAD's keymap's lists below, as the dialog made them."""
 
     KEY = "disableImprinting"
-    STATUS = ("labelStatus", "labelStatusLink", "manualUpdate", "settingsButton", "sketchMoreButton")
+    STATUS = (
+        "labelStatus",
+        "labelStatusLink",
+        "repeatedConstraintsLink",
+        "manualUpdate",
+        "settingsButton",
+        "sketchMoreButton",
+    )
     ORDER = [
         ("sketchPlaneBox",),
         STATUS,
@@ -311,6 +318,41 @@ class TestCardFormSketchGui(CardFormCase):
         self.assertTrue(fc.wait_for(lambda: fc.shown("labelStatus") and fc.shown("labelStatusLink"), 10))
         self.assertTrue(fc.wait_for(lambda: fc.card().grip.error, 10), "a conflict doesn't turn the title red")
         self.assertTrue(fc.shown("sketchMoreButton"))
+
+    def testTheRepeatsLinkIsInTheStatusRow(self):
+        """ops#1515: a repeat that holds (Angle 0 on line 0, which is Horizontal) shows a link in the
+        card beside the freedoms, whether it is there when the sketch opens or added after, uncut;
+        a click selects the repeat, and the link goes with it"""
+        name = "repeatedConstraintsLink"
+        self.open()  # the card has the dialog before there is a repeat
+        self.assertFalse(fc.shown(name), "a link with no repeats")
+        for when in ("added in the open sketch", "there when the sketch opens"):
+            with self.subTest(repeat=when):
+                repeat = self.sketch.addConstraint(Sketcher.Constraint("Angle", 0, 0.0))
+                self.doc.recompute()
+                if when.startswith("there"):
+                    self.open()
+                self.assertEqual(list(self.sketch.RedundantConstraints), [repeat + 1])
+                self.assertTrue(fc.wait_for(lambda: fc.shown(name), 10), "no link to the repeat in the card")
+                fc.pump(0.5)  # the card grows to its row after the link shows
+                link = fc.widget(name)
+                self.assertEqual(link.text(), "1 repeated constraint")
+                self.assertEqual(self.status(), "3 degrees of freedom")
+                self.assertEqual(top(name), top("labelStatusLink"), "not on the status line")
+                self.assertEqual(cut("labelStatusLink", name, "sketchMoreButton"), [])
+                self.assertEqual(rows(), self.ORDER)
+                self.assertEqual(fc.problems(), [])
+                Gui.Selection.clearSelection()
+                QtTest.QTest.mouseClick(link, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier, QtCore.QPoint(10, link.height() // 2))
+                fc.pump(0.5)
+                picked = [n for sel in Gui.Selection.getSelectionEx() for n in sel.SubElementNames]
+                self.assertEqual(picked, ["Constraint%d" % (repeat + 1)])
+                Gui.Selection.clearSelection()
+                self.sketch.delConstraint(repeat)
+                self.doc.recompute()
+                self.assertTrue(fc.wait_for(lambda: not fc.shown(name), 10), "the link outlives its repeat")
+                Gui.ActiveDocument.resetEdit()
+                fc.pump(0.3)
 
     def testNothingIsCutOffAtTheCardsEdge(self):
         """The status line ends inside the card with its "..." button, also with the longest
@@ -668,7 +710,7 @@ class TestCardFormSketchGui(CardFormCase):
         for name in ("ExpandedMessagesWidget", "ExpandedConstraintsWidget", "ExpandedElementsWidget"):
             self.prefs.set(SKETCHER, "Bool", name, True)
         form = self.open()
-        self.assertEqual(rows(), [self.STATUS[:4]] + self.ORDER[2:])
+        self.assertEqual(rows(), [self.STATUS[:5]] + self.ORDER[2:])
         self.assertEqual(fc.problems(), [])
         self.assertIsNone(form.more_group)
         self.assertIsNone(fc.widget("sketchMoreButton"))

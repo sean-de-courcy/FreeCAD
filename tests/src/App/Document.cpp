@@ -31,6 +31,7 @@
 #include "App/RecomputeContinuation.h"
 #include "App/StringHasher.h"
 #include "Base/Console.h"
+#include "Base/Sequencer.h"
 #include "Base/Writer.h"
 #include <src/App/InitApplication.h>
 
@@ -375,6 +376,30 @@ private:
     std::string _text;
 };
 }  // namespace
+
+// FreeCAD-CH (ops#1517): recompute() catches what ends it early and returns as usual; the upgrade
+// check must still learn that objects are left that did not run
+TEST_F(DocumentTest, aRecomputeEndedByAnExceptionCountsAsStopped)
+{
+    auto* first = doc()->addObject("App::FeatureTest", "First");
+    auto* second = doc()->addObject("App::FeatureTest", "Second");
+    doc()->recompute();
+    const auto before = Base::SequencerBase::stopCount();
+    first->touch();
+    second->touch();
+    doc()->recompute();
+    EXPECT_EQ(Base::SequencerBase::stopCount(), before);
+
+    first->touch();
+    second->touch();
+    auto connection = doc()->signalRecomputedObject.connect([](const App::DocumentObject&) {
+        throw Base::RuntimeError("by the test");
+    });
+    doc()->recompute();
+    connection.disconnect();
+    EXPECT_GT(Base::SequencerBase::stopCount(), before);
+    EXPECT_TRUE(first->isTouched() || second->isTouched());
+}
 
 TEST_F(DocumentTest, saveAndExportWriteTheForkRelease)
 {

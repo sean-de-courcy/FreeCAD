@@ -1147,3 +1147,14 @@ int SketcherGui::patternOfSelection(const Sketcher::SketchObject* obj)
     }
     return -1;
 }
+
+void SketcherGui::deleteLooseTrimPoints(const Sketcher::SketchObject* obj, const std::set<long>& usedBefore)
+{
+    std::string list;
+    for (int point : obj->getLooseTrimPoints(usedBefore)) {
+        list += (list.empty() ? "" : ",") + std::to_string(point);
+    }
+    if (!list.empty()) {
+        Gui::cmdAppObjectArgs(obj, "delGeometries([%s])", list.c_str());
+    }
+}

@@ -25,6 +25,7 @@
 
 #include <App/Application.h>
 #include <Base/Converter.h>
+#include <Base/Interpreter.h>
 #include <Base/Vector3D.h>
 #include <Mod/TechDraw/App/CosmeticEdgePy.h>
 #include <Mod/TechDraw/App/GeomFormatPy.h>
@@ -345,6 +346,17 @@ GeomFormat::GeomFormat(const int idx,
 
 GeomFormat::~GeomFormat()
 {
+    // FreeCAD-CH (ops#1521): the wrapper getPyObject() made deletes the object it wraps, which is
+    // this one, and its owner (the property) is deleting it already. So the wrapper lets go of it,
+    // as a document object's does: a script that still holds it gets a ReferenceError
+    if (!PythonObject.is(Py::_None())) {
+        Base::PyGILStateLocker lock;
+        auto wrapper = static_cast<GeomFormatPy*>(PythonObject.ptr());
+        if (wrapper->isValid() && wrapper->getGeomFormatPtr() == this) {
+            wrapper->setInvalid();
+        }
+        PythonObject = Py::None();
+    }
 }
 
 void GeomFormat::dump(const char* title) const

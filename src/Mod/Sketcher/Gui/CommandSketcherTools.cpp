@@ -2397,7 +2397,10 @@ void CmdSketcherDeleteAllConstraints::activated(int iMsg)
 
         try {
             openCommand(QT_TRANSLATE_NOOP("Command", "Delete all constraints"));
+            // FreeCAD-CH (ops#1455): the points Trim left go with their last constraint
+            const std::set<long> usedTrimPoints = Obj->getUsedTrimPointIds();
             Gui::cmdAppObjectArgs(Obj, "deleteAllConstraints()");
+            SketcherGui::deleteLooseTrimPoints(Obj, usedTrimPoints);
             // FreeCAD-CH (ops#634): constraints' helpers (model picks' links) go with them
             if (!Obj->unusedImplicitExternals().empty()) {
                 Gui::cmdAppObjectArgs(Obj, "delUnusedImplicitExternals()");

@@ -70,6 +70,7 @@ private:
     /// FreeCAD-CH (ops#1455 PR 4, 1c): under the Onshape keymap, the quiet link to the repeats
     /// that hold, beside the DoF state; hidden otherwise
     void updateRepeatedLink(const QString& state);
+    void createRepeatedLink();
 
 protected:
     ViewProviderSketch* sketchView;

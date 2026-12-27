@@ -1036,7 +1036,8 @@ private:
     void preselectToSelection(const std::stringstream& ss, const Base::Vector3d& pickedPoint, bool toggle);
     /** FreeCAD-CH (selection parity SQ11): the N of the InternalFaceN holding the sketch point
      * (x, y), the smallest if regions nest; 0 for none. A sketch changed in edit since its last
-     * recompute is recomputed first, so a region just drawn is there (as in Onshape).
+     * recompute is recomputed first, so a region just drawn is there (as in Onshape): once per
+     * change, not once per call (changeStamp).
      */
     int internalFaceAt(double x, double y);
     /// shades the InternalFaceN of this sketch that are selected (edit mode)
@@ -1197,6 +1198,7 @@ private:
     fastsignals::connection connectRedoDocument;
     fastsignals::connection connectSolverUpdate;
     fastsignals::connection connectConstraintAdded;
+    fastsignals::connection connectChangedObject;  // FreeCAD-CH (ops#1455): changeStamp
 
     QMetaObject::Connection screenChangeConnection;
 
@@ -1239,8 +1241,30 @@ private:
     /// The regions redrawRegionsInEdit() drew, which the selected regions' shading follows while
     /// regionsPreviewed is set (b0 review 4)
     TopoDS_Shape previewRegions;
-    /// Draws the regions from the solved geometry while in edit (no property written)
+    /** FreeCAD-CH (ops#1455): counts what can change this sketch's recompute while it is edited:
+     * every property written on any object (an external source, a variable) and every solve.
+     * recomputeFeature() leaves the sketch touched, so internalFaceAt() can't tell by that whether
+     * a recompute is due: it is when the stamp moved since the last one ended.
+     */
+    unsigned long long changeStamp = 1;
+    /// changeStamp when internalFaceAt()'s last recompute ended; 0: none in this edit
+    unsigned long long recomputedStamp = 0;
+    /// Draws the regions from the solved geometry while in edit, if they are stale (no property
+    /// written). Whoever reads the regions drawn calls it first
     void redrawRegionsInEdit();
+    /** FreeCAD-CH (ops#1455): draws them in the pause after the edit instead of within it (they
+     * were most of what letting go after a drag cost). Each solve and mouse move starts the wait
+     * anew; it goes on while a mouse button is down, and is longer while a tool is active, whose
+     * next click would wait for them.
+     */
+    void redrawRegionsSoon();
+    std::unique_ptr<QTimer> regionsTimer;
+    /** FreeCAD-CH (ops#1455): all that previewRegions was built and meshed from, to the bit, so
+     * that a solve that moved nothing builds nothing: the curves' shapes as OCCT writes them, in
+     * order, and the settings buildInternals() and the mesh read. Empty: not known, build (a
+     * sketch on a face whose model edges split its regions, which are the model's to change).
+     */
+    std::string regionsBuiltFrom;
     /// FreeCAD-CH (selection parity SQ11): the regions selected in edit mode, shaded in the edit
     /// root (unpickable); rebuilt on each selection change
     Gui::CoinPtr<SoSwitch> pcSelectedRegionsRoot;

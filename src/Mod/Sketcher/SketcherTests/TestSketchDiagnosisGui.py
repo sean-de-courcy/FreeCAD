@@ -9,6 +9,9 @@ as its current row, and the view is fitted to the conflict's geometry when it is
 list marks the conflicting rows and the ones the solver left out. The FreeCAD keymap keeps
 FreeCAD's marks. Designed sketches only; the expected marks follow from the geometry."""
 
+import os
+import tempfile
+
 import FreeCAD
 import Part
 import Sketcher
@@ -187,6 +190,125 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
             self.assertNotIn("(conflict", rows.item(i).text())
         self.assertTrue(any("not applied" in rows.item(n - 1).text() for n in conflicting),
                         [rows.item(i).text() for i in range(rows.count())])
+
+    def status_link(self):
+        return self.widget(QtWidgets.QLabel, "labelStatusLink").text()
+
+    def testConflictLinkNamesWhatWasLeftOutFirst(self):
+        """The link says which constraint was not applied, then how many more are in the conflict;
+        what it names is what the list marks "not applied". The rectangle is 40
+        wide and its top is then dimensioned 44: that one is left out. (Not a rule: see the next
+        test.)"""
+        self.sketch.delConstraint(self.rectangle())
+        self.sketch.addConstraint(Sketcher.Constraint("Distance", 0, 40.0))
+        top = self.sketch.addConstraint(Sketcher.Constraint("Distance", 2, 44.0)) + 1
+        self.enter()
+        others = len(set(self.sketch.ConflictingConstraints) - {top})
+        self.assertGreater(others, 1)
+        self.assertEqual(self.status_link(), f"({top} not applied; {others} more in conflict)")
+        rows = self.open_constraint_list()
+        marked = [i + 1 for i in range(rows.count()) if "not applied" in rows.item(i).text()]
+        self.assertEqual(marked, [top])
+        self.click_link(self.widget(QtWidgets.QLabel, "labelStatusLink"))
+        self.assertEqual(self.selected_constraints(), sorted(self.sketch.ConflictingConstraints))
+
+    def testAnEditCanLeaveOutTheOlderConstraintToo(self):
+        """A line 10 long with a second, contradicting Distance 12: the 12 is left out. The older
+        one edited to 11: now neither holds as drawn, both are left out, and the link names both"""
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        older = self.sketch.addConstraint(Sketcher.Constraint("Distance", line, 10.0))
+        newer = self.sketch.addConstraint(Sketcher.Constraint("Distance", line, 12.0))
+        self.enter()
+        self.assertEqual(self.status_link(), f"({newer + 1} not applied; 1 more in conflict)")
+        self.sketch.setDatum(older, FreeCAD.Units.Quantity("11 mm"))
+        self.sketch.solve()
+        self.flush_gui(150)
+        self.assertAlmostEqual(self.sketch.Geometry[line].length(), 10.0, places=6)
+        self.assertEqual(self.status_link(), f"({older + 1}, {newer + 1} not applied)")
+
+    # One event, one message (ops#1455) -----------------------------------------------------------
+
+    def report(self):
+        QtWidgets.QApplication.processEvents()
+        for edit in FreeCADGui.getMainWindow().findChildren(QtWidgets.QTextEdit):
+            if edit.metaObject().className() == "Gui::DockWnd::ReportOutput":
+                return edit.toPlainText()
+        self.fail("no Report view")
+
+    def said(self, action, *words):
+        """How often each of `words` comes into the Report view during `action`"""
+        self.flush_gui(100)
+        before = self.report()
+        action()
+        self.flush_gui(300)
+        new = self.report()[len(before):]
+        return [new.count(word) for word in words]
+
+    def touch(self):
+        self.sketch.touch()
+        self.doc.recompute()
+
+    def testAConflictIsReportedOnce(self):
+        self.rectangle()
+        text = "could not be solved"
+        self.assertEqual(self.said(self.doc.recompute, text), [1])
+        self.assertEqual(self.said(self.touch, text), [0], "said again with nothing new")
+        # the feature's own warning stays, whatever the Report view says
+        self.assertIn("Warning", self.sketch.State)
+        self.assertIn(text, self.sketch.getStatusString())
+        # another conflict is news
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", 1))
+        self.assertEqual(self.said(self.doc.recompute, text), [1])
+
+    def testAnAgreeingRepeatIsNotReported(self):
+        self.repeated_line()
+        self.assertEqual(self.said(self.doc.recompute, "redundant"), [0])
+        self.assertEqual(list(self.sketch.RedundantConstraints), [2])
+
+    def testAnOpenProfileUnderAPadIsReportedOnce(self):
+        """The rectangle's top deleted under a Pad: the Pad's error is reported, the Body's, which
+        only says that its Tip has one, is not; both are marked, and both clear"""
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.addObject(self.sketch)
+        self.sketch.delConstraint(self.rectangle())
+        pad = body.newObject("PartDesign::Pad", "Pad")
+        pad.Profile = self.sketch
+        pad.Length = 5
+        self.doc.recompute()
+        self.assertTrue(pad.isValid() and body.isValid())
+        self.sketch.delGeometry(2)
+        pads, bodies = self.said(self.doc.recompute, "Pad: ", "Body: ")
+        self.assertEqual(pads, 1)
+        self.assertFalse(body.isValid(), "the Body no longer follows its Tip's error")
+        self.assertFalse(pad.isValid())
+        self.assertEqual(bodies, 0, "the Body's message repeats the Pad's")
+
+    def testAPadOnASketchThatFailedBeforeTheOpenIsReported(self):
+        """A file saved with a failed sketch (attached flat to a vertex) and opened again: the
+        sketch's error isn't said again, so a new Pad's, which only names the sketch, is"""
+        box = self.doc.addObject("Part::Box", "Box")
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        self.assertEqual(line, 0)
+        self.sketch.AttachmentSupport = [(box, "Vertex1")]
+        self.sketch.MapMode = "FlatFace"
+        self.doc.recompute()
+        self.assertFalse(self.sketch.isValid(), "the fixture's sketch no longer fails")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "FailedSketch.FCStd")
+            name = self.sketch.Name
+            self.doc.saveAs(path)
+            FreeCAD.closeDocument(self.doc.Name)
+            self.doc = FreeCAD.openDocument(path)
+            self.sketch = self.doc.getObject(name)
+            self.assertFalse(self.sketch.isValid(), "the file no longer keeps the failure")
+            pad = self.doc.addObject("PartDesign::Body", "Body").newObject("PartDesign::Pad", "Pad")
+            pad.Profile = self.sketch
+            said = self.said(lambda: self.doc.recompute([pad]), "Pad: ")
+            self.assertFalse(pad.isValid())
+            self.assertIn("which has an error", pad.getStatusString())
+            self.assertEqual(said, [1], "a new failure said nowhere but in the tree")
+            FreeCAD.closeDocument(self.doc.Name)
+            self.doc = FreeCAD.newDocument()
 
     def testConflictLinkBringsTheConflictIntoView(self):
         """C2 off screen: with the camera moved away, the link fits the view to the conflict's

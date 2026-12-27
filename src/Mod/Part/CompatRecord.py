@@ -106,18 +106,27 @@ _FILLET_EDGES = "Part::PropertyFilletEdges"
 # ---------------------------------------------------------------------------------------------
 
 
-def record(doc, names=True, shapes=None, only=None):
+def record(doc, names=True, shapes=None, only=None, failed=None):
     """The record of `doc` as it is now: a dict that `json.dump` writes.
 
     With `shapes` (a dict), each object's shape is not measured: it is put in `shapes` by object
     name and its entry's "shape" is None, for the caller to fill (`shapeEntry`), as the difference
     check at an open does for the shapes that changed (CompatCheck, ops#1449). `only`: the names of
-    the objects to record, all by default."""
+    the objects to record, all by default. An object that can't be read raises; with `failed` (a
+    dict) it is left out instead, and `failed` gets why by its name (ops#1520)."""
     masker = _Masker(doc)
     objects = {}
     for obj in doc.Objects:
-        if only is None or obj.Name in only:
+        if only is not None and obj.Name not in only:
+            continue
+        try:
             objects[obj.Name] = _object(obj, doc, masker, names, shapes)
+        except Exception as e:
+            if failed is None:
+                raise
+            failed[obj.Name] = f"{type(e).__name__}: {e}"
+            if shapes is not None:
+                shapes.pop(obj.Name, None)
     return {"format": FORMAT, "objects": objects}
 
 
@@ -397,8 +406,13 @@ def _reference(target, sub, doc):
     except Exception as e:
         element = None
         entry["error"] = type(e).__name__
-    if element is None or not hasattr(element, "ShapeType") or element.isNull():
+    if element is None or not hasattr(element, "isNull"):
         entry["key"] = {"broken": True}
+    elif element.isNull():
+        # A name that leads to no geometry: a joint's "PartOrigin", which only the Assembly reads,
+        # or an element that is gone (ops#1520). Kept apart from one marked broken ("?"). Asked
+        # first: a null shape has no ShapeType to read, it raises
+        entry["key"] = {"null": True}
     else:
         entry["key"] = elementKey(element)
     return entry

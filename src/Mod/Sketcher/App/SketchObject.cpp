@@ -480,11 +480,12 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         }
     }
     // FreeCAD-CH (ops#656): repeated constraints that agree with the others solved (solve()
-    // returned 0): the sketch goes on, as in Onshape, and the Report view names them
+    // returned 0): the sketch goes on, as in Onshape, and says nothing: the panel links them
+    // quietly, the log names them (ops#1455: a warning at every recompute told of no fault)
     else if (lastHasRedundancies) {
         std::string msg = "Sketch with redundant constraints (they agree, the sketch is solved)\n";
         appendRedundantMsg(lastRedundant, msg);
-        Base::Console().warning(this->getFullLabel(), "%s", msg.c_str());
+        Base::Console().log(this->getFullLabel(), "%s", msg.c_str());
     }
 
     // this is not necessary for sketch representation in edit mode, unless we want to trigger an
@@ -562,8 +563,14 @@ App::DocumentObjectExecReturn* SketchObject::execute()
             doc->setWarning(this,
                             previous && *previous ? std::string(previous) + "\n" + *warning
                                                   : *warning);
+            // The document's recompute reports it, once and again only when its text changes (after
+            // a recompute of the sketch alone: the next one does): a second copy from here came at
+            // every recompute (ops#1455)
+            Base::Console().log(this->getFullLabel(), "%s", warning->c_str());
         }
-        Base::Console().warning(this->getFullLabel(), "%s", warning->c_str());
+        else {
+            Base::Console().warning(this->getFullLabel(), "%s", warning->c_str());
+        }
     }
 
     return App::DocumentObject::StdReturn;

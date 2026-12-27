@@ -100,6 +100,17 @@ PyObject *PropertyGeomFormatList::getPyObject()
     return list;
 }
 
+// FreeCAD-CH (ops#1521): the format of a wrapper, which has none once its view has replaced or
+// deleted it
+static GeomFormat* formatOf(PyObject* item)
+{
+    auto wrapper = static_cast<GeomFormatPy*>(item);
+    if (!wrapper->isValid()) {
+        throw Base::ReferenceError("the view has replaced or deleted this GeomFormat");
+    }
+    return wrapper->getGeomFormatPtr();
+}
+
 void PropertyGeomFormatList::setPyObject(PyObject *value)
 {
     // check container of this property to notify about changes
@@ -119,7 +130,7 @@ void PropertyGeomFormatList::setPyObject(PyObject *value)
                 throw Base::TypeError(error);
             }
 
-            values[i] = static_cast<GeomFormatPy*>(item.ptr())->getGeomFormatPtr();
+            values[i] = formatOf(item.ptr());
         }
 
         setValues(values);
@@ -127,8 +138,7 @@ void PropertyGeomFormatList::setPyObject(PyObject *value)
 //            part2d->acceptGeomFormat();
     }
     else if (PyObject_TypeCheck(value, &(GeomFormatPy::Type))) {
-        GeomFormatPy  *pcObject = static_cast<GeomFormatPy*>(value);
-        setValue(pcObject->getGeomFormatPtr());
+        setValue(formatOf(value));
     }
     else {
         std::string error = std::string("type must be 'GeomFormat' or list of 'GeomFormat', not ");

@@ -122,7 +122,7 @@ void SequencerDialog::nextStep(bool canAbort)
     QThread* currentThread = QThread::currentThread();
     QThread* thr = d->dlg->thread();  // this is the main thread
     if (thr != currentThread) {
-        if (wasCanceled() && canAbort) {
+        if (cancelRequested() && canAbort) {
             abort();
         }
         else {
@@ -130,7 +130,7 @@ void SequencerDialog::nextStep(bool canAbort)
         }
     }
     else {
-        if (wasCanceled() && canAbort) {
+        if (cancelRequested() && canAbort) {
             // restore cursor
             pause();
             bool ok = d->dlg->canAbort();
@@ -283,6 +283,7 @@ void SequencerDialog::abort()
 {
     // resets
     resetData();
+    noteStop();  // FreeCAD-CH (ops#1517)
     Base::AbortException exc("User aborted");
     throw exc;
 }

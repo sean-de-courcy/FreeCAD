@@ -22,6 +22,7 @@ Designed geometry, closed-form expectations:
 """
 
 import math
+import os
 
 import FreeCAD
 import Part
@@ -402,6 +403,106 @@ class TestSketchTangentArcGui(SketchToolsTestCase):
         self.assert_tangent_arc()
 
 
+class TestSketchChainEndGui(SketchToolsTestCase):
+    """A double-click ends a chain of lines and keeps the tool (Onshape, GA3-21; ops#1455)."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_param(SKETCHER, "Bool", "ContinuousCreationMode", True)
+
+    def tearDown(self):
+        try:
+            FreeCADGui.ActiveDocument.resetEdit()
+            self.flush_gui(60)
+        finally:
+            super().tearDown()
+
+    def test_a_double_click_ends_the_chain_and_keeps_the_tool(self):
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreatePolyline")
+        self.flush_gui(150)
+        self.click_at(1, 1)
+        self.click_at(9, 1)
+        self.click_at(9, 7)
+        self.click_at(9, 7)  # the double-click's second
+        self.assertEqual(self.sketch.GeometryCount, 2, "the second click drew something")
+        self.click_at(2, 9)  # a new chain starts here: no line yet
+        self.assertEqual(self.sketch.GeometryCount, 2, "the chain went on")
+        self.click_at(6, 9)
+        self.assertTrue(
+            self.wait_until(lambda: self.sketch.GeometryCount == 3, 2000), "the tool was left"
+        )
+        line = self.sketch.Geometry[2]
+        self.assert_near(line.StartPoint, 2, 9, "the new chain's start")
+        self.assert_near(line.EndPoint, 6, 9, "its first end")
+        joined = [c for c in self.sketch.Constraints if c.Type == "Coincident"]
+        self.assertEqual([{c.First, c.Second} for c in joined], [{0, 1}])
+
+    def double_click_at(self, x, y, times=2):
+        """Two presses at one place with nothing between them, as fast as a hand's or faster"""
+        point = self.screen_point(x, y)
+        self.move(self.viewport, point)
+        for _ in range(times):
+            for kind, held in (
+                (QtCore.QEvent.MouseButtonPress, QtCore.Qt.LeftButton),
+                (QtCore.QEvent.MouseMove, QtCore.Qt.LeftButton),
+                (QtCore.QEvent.MouseButtonRelease, QtCore.Qt.NoButton),
+            ):
+                moved = kind == QtCore.QEvent.MouseMove
+                at = point + QtCore.QPoint(1, 0) if moved else point  # a hand's pixel
+                button = QtCore.Qt.NoButton if moved else QtCore.Qt.LeftButton
+                self.send_mouse(self.viewport, kind, at, button, held)
+        self.flush_gui(100)
+
+    def test_a_double_click_ends_a_chain_whose_end_was_straightened(self):
+        """A line drawn 1.7 degrees off level becomes Horizontal, so its end leaves the cursor"""
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreatePolyline")
+        self.flush_gui(150)
+        self.click_at(-9, 1)
+        self.move_to(8, 1.5)
+        self.double_click_at(8, 1.5)
+        self.assertEqual(self.sketch.GeometryCount, 1)
+        self.assertIn("Horizontal", [c.Type for c in self.sketch.Constraints])
+        self.click_at(3, 7)
+        self.assertEqual(self.sketch.GeometryCount, 1, "the chain went on")
+
+    def test_a_double_click_that_closes_a_chain_starts_no_other(self):
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreatePolyline")
+        self.flush_gui(150)
+        self.click_at(1, 1)
+        self.click_at(9, 2)
+        self.click_at(5, 8)
+        self.move_to(1, 1)
+        self.double_click_at(1, 1)
+        self.assertEqual(self.sketch.GeometryCount, 3)
+        self.click_at(-6, 5)  # a new chain's first point
+        self.assertEqual(self.sketch.GeometryCount, 3, "a chain hung from the closing point")
+
+    def test_a_triple_click_starts_no_other_chain(self):
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreatePolyline")
+        self.flush_gui(150)
+        self.click_at(1, 1)
+        self.move_to(9, 4)
+        self.double_click_at(9, 4, times=3)
+        self.click_at(-6, 5)  # a new chain's first point
+        self.assertEqual(self.sketch.GeometryCount, 1, "the third click began a chain")
+
+    def test_a_double_click_leaves_the_tool_without_continuous_creation(self):
+        self.set_param(SKETCHER, "Bool", "ContinuousCreationMode", False)
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_CreatePolyline")
+        self.flush_gui(150)
+        self.click_at(1, 1)
+        self.move_to(9, 4)
+        self.double_click_at(9, 4)
+        self.click_at(-6, 5)
+        self.click_at(-2, 8)
+        self.assertEqual(self.sketch.GeometryCount, 1)
+
+
 class TestSketchFilletFieldsGui(SketchToolsTestCase):
     """Rank 42. Designed geometry: a right-angle corner at (2, 2), line 0 to (12, 2) and line 1 to
     (2, 12), their starts coincident."""
@@ -530,6 +631,98 @@ class TestSketchFilletFieldsGui(SketchToolsTestCase):
         self.key_click(self.viewport, QtCore.Qt.Key_Escape)
         self.flush_gui(150)
         self.assertEqual(self.arcs(), [])
+
+    def cut_the_dimensioned_corner(self, command):
+        """ops#1455, rule G part 4: the corner is dimensioned from the origin and each line has its length;
+        the tool's "keep corner" box is off."""
+        from PySide6 import QtWidgets
+
+        cons = {
+            "x": Sketcher.Constraint("DistanceX", -1, 1, 0, 1, 2.0),
+            "y": Sketcher.Constraint("DistanceY", -1, 1, 1, 1, 2.0),
+            "w": Sketcher.Constraint("Distance", 0, 10.0),
+            "h": Sketcher.Constraint("Distance", 1, 10.0),
+        }
+        self.sketch.addConstraint([Sketcher.Constraint("Horizontal", 0), Sketcher.Constraint("Vertical", 1)])
+        for name, c in cons.items():
+            self.sketch.renameConstraint(self.sketch.addConstraint(c), name)
+        self.doc.recompute()
+        self.assertEqual(self.sketch.solve(), 0)
+        self.assertEqual(self.sketch.DoF, 0)
+        self.start_tool(command)
+        window = FreeCADGui.getMainWindow()
+        boxes = [b for b in window.findChildren(QtWidgets.QCheckBox, "checkBoxTS1") if b.isVisible()]
+        self.assertEqual(len(boxes), 1, "Expected the tool's keep corner box")
+        if boxes[0].isChecked():
+            boxes[0].click()
+        self.flush_gui(100)
+        self.corner_click()
+        if command == "Sketcher_CreateFillet":
+            self.key_click(self.viewport, QtCore.Qt.Key_Return)
+        self.flush_gui(200)
+
+    def corner_points(self):
+        return [
+            (g.X, g.Y, self.sketch.getConstruction(i))
+            for i, g in enumerate(self.sketch.Geometry)
+            if isinstance(g, Part.Point)
+        ]
+
+    def named(self):
+        return {c.Name: i for i, c in enumerate(self.sketch.Constraints) if c.Name}
+
+    def test_an_unkept_corner_stays_as_a_point_with_its_dimensions(self):
+        self.set_param(TOOLS, "Float", "FilletRadius", 3.0)
+        self.cut_the_dimensioned_corner("Sketcher_CreateFillet")
+        self.assertEqual(len(self.arcs()), 1)
+        points = self.corner_points()
+        self.assertEqual(len(points), 1, f"{self.sketch.Geometry}")
+        self.assertLess(math.hypot(points[0][0] - 2, points[0][1] - 2), 1e-6)
+        self.assertTrue(points[0][2], "Expected a construction point")
+        self.assertEqual(set(self.named()), {"x", "y", "w", "h"})
+        self.assertEqual((self.sketch.solve(), self.sketch.DoF), (0, 0))
+        picture = os.environ.get("FC_TEST_FILLET_PICTURE")
+        if picture:
+            self.view.saveImage(picture, 900, 700, "Current")
+        self.sketch.setDatum(self.named()["w"], FreeCAD.Units.Quantity("8 mm"))
+        self.assertEqual(self.sketch.solve(), 0)
+        self.assertEqual(len(self.lines_ending_at(V(5, 2, 0), V(10, 2, 0))), 1, f"{self.sketch.Geometry}")
+        self.sketch.Document.undo()
+        self.flush_gui(200)
+        self.assertEqual(self.corner_points(), [])
+        self.assertEqual(self.arcs(), [])
+        self.assertEqual(len(self.lines_ending_at(V(2, 2, 0), V(12, 2, 0))), 1, f"{self.sketch.Geometry}")
+        self.assertEqual(set(self.named()), {"x", "y", "w", "h"})
+
+    def test_deleting_the_last_dimension_deletes_the_corner_point(self):
+        self.set_param(TOOLS, "Float", "FilletRadius", 3.0)
+        self.cut_the_dimensioned_corner("Sketcher_CreateFillet")
+        self.key_click(self.viewport, QtCore.Qt.Key_Escape)
+        self.flush_gui(200)
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit(), "Esc left the sketch")
+        for name, left in (("x", 1), ("y", 1), ("w", 1), ("h", 0)):
+            FreeCADGui.Selection.clearSelection()
+            FreeCADGui.Selection.addSelection(self.sketch, f"Constraint{self.named()[name] + 1}")
+            FreeCADGui.runCommand("Std_Delete")
+            self.flush_gui(200)
+            self.assertNotIn(name, self.named())
+            self.assertEqual(len(self.corner_points()), left, f"after {name}")
+        self.assertEqual(len(self.arcs()), 1)
+
+    def test_an_uneven_chamfer_of_an_unkept_corner(self):
+        """3 along the first line from the corner (2, 2) and 3 tan 30 along the other; the lengths still reach
+        the corner. Either line may be the first: the corner's vertex is both lines' end."""
+        self.set_param(TOOLS, "Float", "ChamferDistance", 3.0)
+        self.set_param(TOOLS, "Float", "ChamferAngle", 30.0)
+        self.cut_the_dimensioned_corner("Sketcher_CreateChamfer")
+        self.assertEqual(self.arcs(), [])
+        short = 2 + 3 * math.tan(math.radians(30))
+        right, up = (5, short) if self.lines_ending_at(V(5, 2, 0), V(12, 2, 0), 1e-5) else (short, 5)
+        self.assertEqual(len(self.lines_ending_at(V(right, 2, 0), V(2, up, 0), 1e-5)), 1, f"{self.sketch.Geometry}")
+        self.assertEqual(len(self.lines_ending_at(V(right, 2, 0), V(12, 2, 0), 1e-5)), 1, f"{self.sketch.Geometry}")
+        self.assertEqual(len(self.lines_ending_at(V(2, up, 0), V(2, 12, 0), 1e-5)), 1, f"{self.sketch.Geometry}")
+        self.assertEqual(len(self.corner_points()), 1)
+        self.assertEqual(set(self.named()) & {"x", "y", "w", "h"}, {"x", "y", "w", "h"})
 
     def test_an_even_chamfer_has_the_distance_typed(self):
         self.set_param(TOOLS, "Float", "ChamferDistance", 3.0)
@@ -1058,6 +1251,125 @@ class TestSketchTrimCrossingGui(SketchSplitTestCase):
         circles = [g for g in self.sketch.Geometry if isinstance(g, Part.Circle)]
         self.assertEqual(len(circles), 1, "Expected the circle whole")
         self.assertEqual(self.modals["seen"], [])
+
+
+class TestSketchTrimOrphanGui(SketchSplitTestCase):
+    """ops#1455, rule G: a dimensioned end trimmed away by a click stays as a construction point with
+    its dimension; one undo brings the end back, and deleting the dimension takes the point along."""
+
+    def build(self):
+        self.sketch.addGeometry(Part.LineSegment(V(0, 5, 0), V(10, 5, 0)), False)
+        self.sketch.addGeometry(Part.LineSegment(V(6, 0, 0), V(6, 10, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Block", 1))
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", 0))
+        self.sketch.addConstraint(Sketcher.Constraint("DistanceY", -1, 1, 0, 1, 5.0))
+        i = self.sketch.addConstraint(Sketcher.Constraint("DistanceX", -1, 1, 0, 2, 10.0))
+        self.sketch.renameConstraint(i, "x")
+
+    def points(self):
+        return [
+            (g.X, g.Y, self.sketch.getConstruction(i))
+            for i, g in enumerate(self.sketch.Geometry)
+            if isinstance(g, Part.Point)
+        ]
+
+    def index(self):
+        found = [i for i, c in enumerate(self.sketch.Constraints) if c.Name == "x"]
+        return found[0] if found else None
+
+    def trim_the_end(self):
+        self.modals = self.answer_modals()
+        self.start_edit()
+        FreeCADGui.runCommand("Sketcher_Trimming")
+        self.flush_gui(200)
+        self.trace((9.0, 5), (8.6, 5), (8.2, 5))
+        self.require_preselection()
+        self.click_at(8.2, 5.0)
+        self.flush_gui(200)
+        self.assertTrue(
+            self.has_line(V(0, 5, 0), V(6, 5, 0)), f"Expected the end's piece gone: {self.sketch.Geometry}"
+        )
+
+    def test_the_end_stays_as_a_point_and_one_undo_brings_it_back(self):
+        self.trim_the_end()
+        points = self.points()
+        self.assertEqual(len(points), 1)
+        self.assertLess(math.hypot(points[0][0] - 10, points[0][1] - 5), 1e-6)
+        self.assertTrue(points[0][2], "Expected a construction point")
+        self.assertIsNotNone(self.index(), "Expected the dimension kept")
+        picture = os.environ.get("FC_TEST_TRIM_PICTURE")
+        if picture:
+            self.view.saveImage(picture, 900, 700, "Current")
+        self.sketch.Document.undo()
+        self.flush_gui(200)
+        self.assertTrue(self.has_line(V(0, 5, 0), V(10, 5, 0)), f"{self.sketch.Geometry}")
+        self.assertEqual(self.points(), [])
+        self.assertIsNotNone(self.index())
+        self.assertEqual(self.modals["seen"], [])
+
+    def test_deleting_the_dimension_deletes_the_point(self):
+        self.trim_the_end()
+        # Esc ends the tool, whose gate takes no constraint
+        self.key_click(self.view.graphicsView().viewport(), QtCore.Qt.Key_Escape)
+        self.flush_gui(200)
+        self.assertIsNotNone(FreeCADGui.ActiveDocument.getInEdit(), "Esc left the sketch")
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(self.sketch, f"Constraint{self.index() + 1}")
+        FreeCADGui.runCommand("Std_Delete")
+        self.flush_gui(200)
+        self.assertIsNone(self.index())
+        self.assertEqual(self.points(), [])
+        self.assertTrue(self.has_line(V(0, 5, 0), V(6, 5, 0)), f"{self.sketch.Geometry}")
+
+    def test_deleting_the_constraints_in_the_panel_deletes_the_point(self):
+        """The panel's Delete of all the constraints it lists; the sketch is solved without the point."""
+        from PySide6 import QtWidgets
+
+        self.trim_the_end()
+        panel = FreeCADGui.getMainWindow().findChild(QtWidgets.QListWidget, "listWidgetConstraints")
+        self.assertIsNotNone(panel)
+        self.assertTrue(QtCore.QMetaObject.invokeMethod(panel, "deleteFilterItems", QtCore.Qt.DirectConnection))
+        self.flush_gui(200)
+        self.assertEqual(self.sketch.ConstraintCount, 0)
+        self.assertEqual(self.points(), [])
+        self.assertEqual(self.sketch.DoF, 8)  # two free lines
+
+    def notified(self, text):
+        """The entries of the notification area that hold `text`: a user warning goes only there. The area
+        fills its list when its menu opens, some time after the warning."""
+        from PySide6 import QtWidgets
+
+        area = FreeCADGui.getMainWindow().statusBar().findChild(QtWidgets.QPushButton, "notificationArea")
+        for _ in range(20):
+            area.menu().popup(QtCore.QPoint(0, 0))
+            self.flush_gui(100)
+            trees = area.menu().findChildren(QtWidgets.QTreeWidget)
+            items = [t.topLevelItem(i) for t in trees for i in range(t.topLevelItemCount())]
+            found = [item.text(2) for item in items if text in item.text(2)]
+            area.menu().close()  # empties the list
+            if found:
+                return found
+        return []
+
+    def test_a_constraint_lost_at_a_splines_end_is_reported(self):
+        """A B-spline leaves no point: a tangency of two other curves at its removed end goes, and Trim says so."""
+        spline = Part.BSplineCurve()
+        spline.interpolate([V(0, 0, 0), V(10, 3, 0), V(20, 2, 0), V(30, 0, 0)])
+        sketch = self.doc.addObject("Sketcher::SketchObject", "Spline")
+        sketch.addGeometry(spline)
+        sketch.addGeometry(Part.LineSegment(V(25, -10, 0), V(25, 10, 0)))
+        for y in (5, -5):
+            circle = Part.Circle(V(30, y, 0), V(0, 0, 1), 5)
+            sketch.addGeometry(Part.ArcOfCircle(circle, -math.pi / 3, math.pi / 3))
+        sketch.addConstraint([Sketcher.Constraint("Block", 1), Sketcher.Constraint("Block", 2)])
+        i = sketch.addConstraint(Sketcher.Constraint("TangentViaPoint", 2, 3, 0, 2))
+        sketch.renameConstraint(i, "viaEnd")
+        self.doc.recompute()
+        sketch.trim(0, V(28, 0.6, 0))
+        self.flush_gui(200)
+        self.assertAlmostEqual(sketch.Geometry[0].EndPoint.x, 25.0, delta=1e-6)
+        self.assertNotIn("viaEnd", [c.Name for c in sketch.Constraints])
+        self.assertEqual(len(self.notified("(viaEnd)")), 1)
 
 
 class TestSketchTrimPointsGui(SketchSplitTestCase):

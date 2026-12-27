@@ -1,0 +1,10 @@
+{
+"entries": {
+"CutEdgePieceEndGone|external|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "BROKEN", "expected": "broken", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"CutEdgePieceStretchGone|external|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "BROKEN", "expected": "broken", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"CutEdgeRejoinedEndPiece|external|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "WARNED", "expected": "guessed", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"CutEdgeRejoinedFillet|fillet|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "WARNED", "expected": "guessed", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"CutEdgeRejoinedHalf|external|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "WARNED", "expected": "guessed", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"CutEdgeRejoined|external|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "WARNED", "expected": "guessed", "found_by": "port", "issue": "ops#1455", "tier": "F"}
+}
+}

@@ -18,6 +18,7 @@ import unittest
 import FreeCAD as App
 import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
+from PySide6 import QtTest
 
 from PartDesignTests.TestExpressionFieldsGui import pump, taskButton, waitFor
 
@@ -132,6 +133,25 @@ class TestFileInputRetryGui(unittest.TestCase):
         Gui.Selection.addSelection(self.doc.Name, self.fillet.Name)
         Gui.runCommand("Std_Recompute")
         pump()
+        self.assertRetried()
+
+    def testRecomputeObjectByItsKey(self):
+        """Ctrl+Shift+R, which the error's text names, sent as a key to the window (ops#1518): the
+        command's action must sit on a widget that is shown, not only on the tree the shell hides"""
+        self.fillet.recompute()
+        self.assertAsks()
+        window = Gui.getMainWindow()
+        window.show()
+        window.activateWindow()
+        Gui.Selection.clearSelection()
+        Gui.Selection.addSelection(self.doc.Name, self.fillet.Name)
+        Gui.ActiveDocument.ActiveView.graphicsView().setFocus()
+        pump()
+        modifiers = QtCore.Qt.ControlModifier | QtCore.Qt.ShiftModifier
+        QtTest.QTest.keyClick(window.windowHandle(), QtCore.Qt.Key_R, modifiers)
+        QtTest.QTest.keyRelease(window.windowHandle(), QtCore.Qt.Key_Shift)  # clears the modifiers
+        # Not at once: the tree's "Recompute Object" has the same key, so the shortcut manager waits
+        waitFor(self.fillet.isValid)
         self.assertRetried()
 
     def testRecomputeObjectOnAValidFeature(self):

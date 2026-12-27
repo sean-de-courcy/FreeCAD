@@ -200,8 +200,10 @@ std::size_t overdefinedCount(Sketcher::SketchObject* sketch)
 /// FreeCAD-CH (ops#640): a new dimension that would overdefine the sketch is made driven (a
 /// reference dimension), as Onshape does, instead of leaving the sketch redundant. Each new
 /// dimension is tried as driven, in placement order, and stays so only when that lowers the
-/// solver's count of redundant and conflicting constraints, so a sketch that was already
-/// overdefined keeps its new dimensions as placed.
+/// solver's count of redundant and conflicting constraints or takes no freedom from the sketch as
+/// driving, so a sketch that was already overdefined keeps a new dimension that says something new.
+/// The count alone is not enough (ops#1455): the solver can name one constraint for several
+/// repeats, so beside an older repeat a new one need not raise it.
 void makeOverdefiningDriven(Sketcher::SketchObject* sketch, const std::vector<int>& constrIds)
 {
     std::size_t count = overdefinedCount(sketch);
@@ -214,11 +216,12 @@ void makeOverdefiningDriven(Sketcher::SketchObject* sketch, const std::vector<in
             || !constraints[id]->isDimensional() || !constraints[id]->isDriving) {
             continue;
         }
+        const int freedomDriving = sketch->getLastDoF();
         if (sketch->setDriving(id, false) != 0) {
             continue;
         }
         std::size_t driven = overdefinedCount(sketch);
-        if (driven < count) {
+        if (driven < count || sketch->getLastDoF() <= freedomDriving) {
             count = driven;
             continue;
         }
