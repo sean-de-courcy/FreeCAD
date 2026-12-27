@@ -8904,7 +8904,8 @@ double contractScale()
 /** FilletFallback::contractMeasure() of \a shape against \a from on exact copies of both and of
  * the contour (one copy keeps the faces they share), so that nothing the feature goes on to use is
  * touched, under KernelBudget::UncountedTime, a null-page read caught; never throws. The sizes
- * are as measured against (scaled by the caller). */
+ * are as measured against (scaled by the caller). \a wholeChecked: \a shape has passed a check of all
+ * of it, which contractMeasure() then doesn't repeat. */
 std::string measureContractCopy(
     const TopoDS_Shape& shape,
     const TopoDS_Shape& from,
@@ -8913,7 +8914,8 @@ std::string measureContractCopy(
     double size1,
     double size2,
     int chamferMode,
-    const std::vector<double>& distances
+    const std::vector<double>& distances,
+    bool wholeChecked = false
 )
 {
     // Not counted against the feature's time limit, so no later rung runs differently
@@ -8950,7 +8952,8 @@ std::string measureContractCopy(
                     size1,
                     size2,
                     fillet ? -1 : chamferMode,
-                    distances
+                    distances,
+                    wholeChecked
                 );
             },
             read
@@ -9485,11 +9488,25 @@ std::string contractJudge(
     std::vector<std::string> why;
     try {
         Part::SignalException sig;
-        measures = measureContractCopy(result, inputSolids, context.contour, true, r, r, -1, {});
+        // A verdict that isn't late is on the shape Part::checkDressUp() has just passed, whole; its
+        // solids alone (a base's loose parts left out) are another shape, checked here
+        const bool wholeChecked = !late && result.IsSame(input);
+        measures = measureContractCopy(
+            result,
+            inputSolids,
+            context.contour,
+            true,
+            r,
+            r,
+            -1,
+            {},
+            wholeChecked
+        );
         why = FilletFallback::contractVerdict(measures, r);
         // The repair dropped a fin or loose parts that the input has too: the change in volume is
         // the round's on the shape makeElementFillet returned, so sign and rho are read there;
-        // rails, centre, ball and validity stay on what the feature gets (fx 9)
+        // rails, centre, ball and validity stay on what the feature gets (fx 9). That shape is the
+        // one before the repair, which no check has passed
         if (!late && !context.returned.IsNull() && !context.returned.IsSame(input)
             && std::any_of(why.begin(), why.end(), [](const std::string& w) {
                    return w == "sign" || w == "rho";
@@ -9702,7 +9719,9 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
          vertexMitre,
          refusedScope,
          noMitreScope,
-         name = std::string(what)](const Message_ProgressRange& /*range*/) mutable {
+         name = std::string(what)](const Message_ProgressRange& range) mutable {
+            // ops#1496: the constructions read the run's cancel
+            FilletFallback::CancelScope cancel(range);
             DressUpOutcome& out = *outcome;
             if (vertexMitre) {
                 // ops#1136: where two picked edges meet at a vertex, Onshape's rounds meet in a
@@ -10160,7 +10179,9 @@ bool touchLimitBuilds(
     auto outcome = std::make_shared<DressUpOutcome>();
     KernelBudget::run(
         what,
-        [base = input.getShape(), edges, touch, outcome](const Message_ProgressRange& /*range*/) {
+        [base = input.getShape(), edges, touch, outcome](const Message_ProgressRange& range) {
+            // ops#1496: the constructions read the run's cancel
+            FilletFallback::CancelScope cancel(range);
             outcome->constructed = FilletFallback::construct(
                 base,
                 edges,
@@ -10503,7 +10524,9 @@ bool constructOverKink(
     auto alone = std::make_shared<Alone>();
     KernelBudget::run(
         what,
-        [base = input.getShape(), edges, request, alone](const Message_ProgressRange& /*range*/) {
+        [base = input.getShape(), edges, request, alone](const Message_ProgressRange& range) {
+            // ops#1496: the constructions read the run's cancel
+            FilletFallback::CancelScope cancel(range);
             alone->built = FilletFallback::construct(
                 base,
                 edges,
@@ -11918,7 +11941,9 @@ bool roundMitreRunOns(
         bool built = false;
     };
     auto split = std::make_shared<Split>();
-    auto work = [base = copy.getShape(), plain, request, split](const Message_ProgressRange& /*range*/) {
+    auto work = [base = copy.getShape(), plain, request, split](const Message_ProgressRange& range) {
+        // ops#1496: the constructions read the run's cancel
+        FilletFallback::CancelScope cancel(range);
         split->built = FilletFallback::constructMitreRunOns(
             base,
             plain,
@@ -12403,8 +12428,10 @@ TopoShape& TopoShape::makeElementFillet(
         KernelBudget::run(
             "The fillet",
             [base = input.getShape(), edgeShapes, request = alongContours, alone](
-                const Message_ProgressRange& /*range*/
+                const Message_ProgressRange& range
             ) {
+                // ops#1496: the constructions read the run's cancel
+                FilletFallback::CancelScope cancel(range);
                 alone->built = FilletFallback::construct(
                     base,
                     edgeShapes,
@@ -12464,7 +12491,9 @@ TopoShape& TopoShape::makeElementFillet(
             [base = input.getShape(),
              edgeShapes,
              request = direct,
-             split](const Message_ProgressRange& /*range*/) {
+             split](const Message_ProgressRange& range) {
+                // ops#1496: the constructions read the run's cancel
+                FilletFallback::CancelScope cancel(range);
                 split->built = FilletFallback::constructRims(
                     base,
                     edgeShapes,
@@ -12906,8 +12935,10 @@ TopoShape& TopoShape::makeElementFillet(
                 && KernelBudget::runOptional(
                     "The fillet's exact mitre",
                     [ask, baseCopy, edgeCopies, mitreRequest, mitres, radius1](
-                        const Message_ProgressRange& /*range*/
+                        const Message_ProgressRange& range
                     ) {
+                        // ops#1496: the constructions read the run's cancel
+                        FilletFallback::CancelScope cancel(range);
                         ask->outcome.constructed = FilletFallback::construct(
                             baseCopy,
                             edgeCopies,

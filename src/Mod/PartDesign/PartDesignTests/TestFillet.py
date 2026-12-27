@@ -429,6 +429,16 @@ class TestFillet(unittest.TestCase):
         self.assertFalse(fillet.isValid())
         self.assertEqual(fillet.getStatusString(), "Resulting shape is invalid")
 
+    def testFilletUnderALipOffTheOriginFillsNoRecess(self):
+        # ops#1496: the round under the lip of ops#640 with the model's origin moved; the route
+        # under the overhang built a solid with vertices of tolerance 0.9 mm there, on which the
+        # recess check's cut failed silently, and the feature said it fills a recess. It is built,
+        # or it fails with the route's own reason
+        lip = models.RoundUnderALipTest()
+        base, edges, _, _ = lip.model(lip.ORIGIN09)
+        fillet = self._fillet_on_base(base, edges, lip.R)
+        self.assertNotIn("fills a recess", fillet.getStatusString())
+
     def testFilletLeavesTheBaseTolerancesAlone(self):
         # The rib's top edges rounded, ending against the wall: OCCT's maker raises its input's
         # vertices there to 1e-4, and the base feature's stored shape shares them. The maker runs

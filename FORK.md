@@ -732,7 +732,8 @@ names it.
 | `fix/i1493-limit-not-checked` | fix | ops#1493 | - | `integration` `4a32756a77` | `9fc8b05d48` (fork PR 799), 2026-12-24 | never (fork fix; the check at an open reports a time-limit stop as not checked, with no legacy copy) |
 | `fix/i1303-delete-lock-lookups` | fix | ops#1303 | - | `integration` | `c53f5132df` (fork PR 802), 2026-12-24 | never (fork fix; the delete-lock check answers each Body lookup once per question in a scope, finds a feature's Body through its in-list, skips a stale preview's repeat ask, and reads each history row's key once) |
 | `fix/sketch-false-conflict-1455` | fix | ops#1455 | - | `integration` `54dcdbf09c` | `ced13dd207` (fork PR 801), 2026-12-24 | never (fork fix; a partly dependent constraint is not left out whole in the diagnosis trial, so a solvable sketch is not called conflicting) |
-| `fix/i1497-lone-crossing-sides` | fix | ops#1497 | - | `integration` `f0197e54a5` | (fork PR 805) | never (fork fix; a moved lone crossing keeps its name, warned, when its edge directions are the saved ones) |
+| `fix/i1497-lone-crossing-sides` | fix | ops#1497 | - | `integration` `f0197e54a5` | `29c95f85fa` (fork PR 805), 2026-12-26 | never (fork fix; a moved lone crossing keeps its name, warned, when its edge directions are the saved ones) |
+| `fix/i1496-fillet-tolerance` | fix | ops#1496 | - | `integration` `771aa5cb4c` | (fork PR 806) | never (fork fix; the round under an overhang is the fork's own construction: it refuses a result with a blown-up edge or vertex tolerance, and the constructions read the run's cancel; the contract's verdict, also the fork's own, reuses the feature's check) |
 
 ## Fork-only commits in carried topics
 
