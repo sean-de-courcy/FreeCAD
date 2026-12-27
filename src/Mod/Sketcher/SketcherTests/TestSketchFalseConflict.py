@@ -282,8 +282,8 @@ class TestSketchFalseConflict(unittest.TestCase):
                 self.doc.removeObject(s0.Name)
 
     def testB2FailedFirstSolveKeepsTheRestOnItsSide(self):
-        """The same retry beside a free triangle whose third side changes in the same edit: the
-        triangle's apex stays above its base."""
+        """The same retry beside a free triangle, one side of it changed just before: the triangle
+        keeps its sizes and its apex stays above its base."""
         for d in (1.2, 1.45, 3.9):
             with self.subTest(d=d):
                 s0, sk = self._t3()
@@ -310,6 +310,51 @@ class TestSketchFalseConflict(unittest.TestCase):
                 self.assertGreater(sk.Geometry[b].EndPoint.y, sk.Geometry[a].EndPoint.y + 1.0)
                 self.doc.removeObject(sk.Name)
                 self.doc.removeObject(s0.Name)
+
+    def testB2FailedFirstSolveNeverFlipsSilently(self):
+        """A box hung on T3's outer corner jumps in the same solve as the circles. The solver can
+        then land on the mirrored sector, both arcs the long way round, which meets every
+        constraint: such a retry is refused. Each size ends on the drawn side, or with a Warning
+        and the sector as drawn."""
+        w0, h0, w1, h1 = 10.005, 26.158, 35.579, 88.435
+        for d in (1.8, 1.9, 2.3, 2.4, 2.5, 2.6, 2.8, 3.0, 3.2):
+            with self.subTest(d=d):
+                s0, sk = self._t3()
+                o = sk.Geometry[0].EndPoint
+                p = [o, o + V(w0, 0, 0), o + V(w0, h0, 0), o + V(0, h0, 0)]
+                g = [sk.addGeometry(Part.LineSegment(p[i], p[(i + 1) % 4])) for i in range(4)]
+                sk.addConstraint(
+                    [Sketcher.Constraint("Coincident", g[i], 2, g[(i + 1) % 4], 1) for i in range(4)]
+                    + [
+                        Sketcher.Constraint("Horizontal", g[0]),
+                        Sketcher.Constraint("Horizontal", g[2]),
+                        Sketcher.Constraint("Vertical", g[1]),
+                        Sketcher.Constraint("Vertical", g[3]),
+                        Sketcher.Constraint("Coincident", g[0], 1, 0, 2),
+                    ]
+                )
+                wide = sk.addConstraint(Sketcher.Constraint("Distance", g[0], 1, g[0], 2, w0))
+                high = sk.addConstraint(Sketcher.Constraint("Distance", g[1], 1, g[1], 2, h0))
+                sizes = self.doc.addObject("App::VarSet", "Sizes")
+                for name, value in (("wide", w0), ("high", h0)):
+                    sizes.addProperty("App::PropertyLength", name)
+                    setattr(sizes, name, value)
+                sk.setExpression("Constraints[%d]" % wide, "Sizes.wide")
+                sk.setExpression("Constraints[%d]" % high, "Sizes.high")
+                self.doc.recompute()
+                self.assertNotIn("Warning", sk.State)
+                sizes.wide, sizes.high = w1, h1
+                s0.setDatum(2, App.Units.Quantity("%.9g mm" % (32.0 + d)))
+                s0.setDatum(3, App.Units.Quantity("%.9g mm" % (30.0 + d)))
+                self.doc.recompute()
+                geo = sk.Geometry
+                self.assertGreater(geo[0].EndPoint.y, 0)
+                for arc in (geo[2], geo[3]):
+                    self.assertLess(arc.LastParameter - arc.FirstParameter, 0.1)
+                if "Warning" not in sk.State:
+                    self._check_t3(sk, 32.0 + d)
+                for name in (sk.Name, sizes.Name, s0.Name):
+                    self.doc.removeObject(name)
 
     def testB2FailedFirstSolveThatHasNoSolution(self):
         """Lengths no triangle has (10, 9 and 30) beside T3: the retry fails too, and the sketch

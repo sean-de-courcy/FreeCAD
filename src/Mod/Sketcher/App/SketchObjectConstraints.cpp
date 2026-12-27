@@ -152,6 +152,102 @@ static bool collapsesACurve(const SketchObject& sketch, const Sketch& solved)
     return false;
 }
 
+// FreeCAD-CH (ops#1455): whether the solution lies on another side than the drawn figure: a point of
+// a curve crossed a line that a constraint ties to its curve, or the square to that line at one of
+// its ends, or an arc went from the short way round to the long way (or back) with no Angle of its
+// own. Unsigned distances hold on both sides, so the constraints do not tell. Cautious: it also
+// says so of an edit that rightly takes a point across. Internal lines, arcs, circles and points.
+static bool leavesTheDrawnSide(const SketchObject& sketch, const Sketch& solved)
+{
+    constexpr double onIt = 1e-5;  // drawn or solved this near the divide: no side (mm)
+    const int count = std::min(sketch.getHighestCurveIndex() + 1, solved.getGeometrySize());
+    const auto pointsOf = [&](int geoId) -> std::vector<PointPos> {
+        const Part::Geometry* geo = sketch.getGeometry(geoId);
+        if (dynamic_cast<const Part::GeomLineSegment*>(geo)) {
+            return {PointPos::start, PointPos::end};
+        }
+        if (dynamic_cast<const Part::GeomArcOfCircle*>(geo)) {
+            return {PointPos::start, PointPos::end, PointPos::mid};
+        }
+        if (dynamic_cast<const Part::GeomCircle*>(geo)) {
+            return {PointPos::mid};
+        }
+        if (dynamic_cast<const Part::GeomPoint*>(geo)) {
+            return {PointPos::start};
+        }
+        return {};
+    };
+    const auto changesSign = [&](double drawn, double now) {
+        return std::abs(drawn) > onIt && std::abs(now) > onIt && (drawn < 0) != (now < 0);
+    };
+    // (across the line, along it from its start, along it from its end)
+    const auto sides = [](const Base::Vector3d& start, const Base::Vector3d& end,
+                          const Base::Vector3d& point) -> std::array<double, 3> {
+        Base::Vector3d dir = end - start;
+        if (dir.Length() < onIt) {
+            return {0.0, 0.0, 0.0};
+        }
+        dir.Normalize();
+        const Base::Vector3d fromStart = point - start;
+        return {dir.x * fromStart.y - dir.y * fromStart.x, dir * fromStart, dir * (point - end)};
+    };
+    try {
+        std::set<int> sweepAsked;
+        std::set<std::pair<int, int>> tied;  // a line, another curve
+        for (const Constraint* c : sketch.Constraints.getValues()) {
+            if (!c->isActive || !c->isDriving) {
+                continue;
+            }
+            if (c->Type == Angle && c->Second == GeoEnum::GeoUndef) {
+                sweepAsked.insert(c->First);
+            }
+            for (int line : {c->First, c->Second, c->Third}) {
+                for (int other : {c->First, c->Second, c->Third}) {
+                    if (line != other && line >= 0 && line < count && other >= 0 && other < count
+                        && dynamic_cast<const Part::GeomLineSegment*>(sketch.getGeometry(line))) {
+                        tied.emplace(line, other);
+                    }
+                }
+            }
+        }
+        for (const auto& [line, other] : tied) {
+            for (PointPos pos : pointsOf(other)) {
+                const auto drawn = sides(sketch.getPoint(line, PointPos::start),
+                                         sketch.getPoint(line, PointPos::end),
+                                         sketch.getPoint(other, pos));
+                const auto now = sides(solved.getPoint(line, PointPos::start),
+                                       solved.getPoint(line, PointPos::end),
+                                       solved.getPoint(other, pos));
+                for (std::size_t i = 0; i < drawn.size(); ++i) {
+                    if (changesSign(drawn[i], now[i])) {
+                        return true;
+                    }
+                }
+            }
+        }
+        for (int geoId = 0; geoId < count; ++geoId) {
+            if (sweepAsked.count(geoId)
+                || !dynamic_cast<const Part::GeomArcOfCircle*>(sketch.getGeometry(geoId))) {
+                continue;
+            }
+            // the end's side of the line from the centre through the start: under a half turn or over
+            const double drawn = sides(sketch.getPoint(geoId, PointPos::mid),
+                                       sketch.getPoint(geoId, PointPos::start),
+                                       sketch.getPoint(geoId, PointPos::end))[0];
+            const double now = sides(solved.getPoint(geoId, PointPos::mid),
+                                     solved.getPoint(geoId, PointPos::start),
+                                     solved.getPoint(geoId, PointPos::end))[0];
+            if (changesSign(drawn, now)) {
+                return true;
+            }
+        }
+    }
+    catch (const Base::Exception&) {
+        return true;  // nothing to compare: not taken
+    }
+    return false;
+}
+
 // FreeCAD-CH (ops#658): what a datum constrains, to tell it from another constraint at its index
 static std::array<int, 7> datumIdentity(const Constraint& c)
 {
@@ -1367,6 +1463,11 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                                 && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No;
                         }
                     }
+                }
+                if (accepted && firstStatus != 0 && leavesTheDrawnSide(*this, solvedSketch)) {
+                    // the first solve failed, so the user was warned before: not traded for a
+                    // figure that flipped without a word
+                    accepted = false;
                 }
                 if (accepted) {
                     lastDoF = retryDoF;
