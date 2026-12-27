@@ -3517,7 +3517,7 @@ void Sketch::buildTangentContactPoints(
     // saved so, and there an edit of something else must not move the circle, nor find it unmet. So
     // when each of these Tangents is met as drawn to the edge form's bar, but not at the point, they
     // stay in the edge form (HeldTangents::UnlessMet; SketchObject::solve asks for the point when that
-    // does not solve). An edit of what holds the point leaves one unmet.
+    // does not solve). Outside geometry that moved leaves one unmet as drawn: it is given at the point.
     // A point that an endpoint-to-curve Tangent or Perpendicular alone holds on a curve is not looked
     // for: such a pair keeps the edge form.
     tangentContactPoints.clear();

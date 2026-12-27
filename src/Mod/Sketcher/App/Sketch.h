@@ -225,7 +225,8 @@ public:
     {
         heldTangents = when;
     }
-    /// whether the last setUpSketch gave such a Tangent at its point
+    /// whether the last setUpSketch asked for such a Tangent at its point (one drawn over 45 degrees
+    /// off, or a concentric pair, is given in the edge form all the same)
     bool hasTangentAtHeldPoint() const
     {
         return tangentAtHeldPointFound;

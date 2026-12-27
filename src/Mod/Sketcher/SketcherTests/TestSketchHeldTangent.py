@@ -342,8 +342,8 @@ class TestSketchHeldTangent(unittest.TestCase):
             self._again()
 
     def testSteppingBackKeepsWhatElseSolves(self):
-        """Beside the nearly tangent circle: a square whose side shrinks to 0.1, and a reference
-        dimension. Neither the solve given up nor the edge form's own checks may touch them."""
+        """Beside the nearly tangent circle, which only the edge form solves: a square whose side
+        shrinks to 0.1 and 0.01 and grows again, with a reference dimension on it."""
         r, s = 2.5, 2e-4
         sk = self._sketch((4, 2))
         corners = [V(100, 0, 0), V(200, 0, 0), V(200, 100, 0), V(100, 100, 0)]

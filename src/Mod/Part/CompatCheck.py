@@ -626,7 +626,7 @@ RESULT_CHANGES = [
         "text": "a circle or arc held through a point that lies on the line or circle it is tangent "
         "to touches it at that point after an edit, where it came back up to some micrometres "
         "across it with a warning; the tangency is no longer listed as redundant, and one that is met "
-        "as saved is solved as before (ops#1471)",
+        "as saved, though not at the point, is solved as before (ops#1471)",
     },
 ]
 
