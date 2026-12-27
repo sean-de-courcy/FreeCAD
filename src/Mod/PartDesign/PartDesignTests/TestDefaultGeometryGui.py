@@ -31,12 +31,14 @@ is the scene only: no saved property changes. Under FreeCAD's keymap the stock l
 Designed model: a studio (App::Part) holding parts A and B at its origin, each a 10 x 10 square
 padded 5 on its own XY plane, and a ring revolved about the sketch's V axis in A."""
 
+import math
 import unittest
 
 import FreeCAD as App
 import FreeCADGui as Gui
 
 from pivy import coin
+from PySide import QtCore, QtGui, QtWidgets
 
 from PartDesignTests.Scenarios import models
 from PartDesignTests.TestOriginRaiseGui import KEYMAP, pump, waitFor
@@ -295,3 +297,204 @@ class TestDefaultGeometryGui(unittest.TestCase):
         self.assertFalse(datum.Visibility)
         # A's own Origin was never drawn (ops#1347)
         self.assertFalse(self.bodies["A"].Origin.ViewObject.isVisible())
+
+
+class TestOverlappingPlanesGui(unittest.TestCase):
+    """Where the default planes overlap in the view, the nearest one is hovered and clicked
+    (ops#1454): they are picked on top of everything, which left them no depth, so Top came first.
+
+    Designed scene: a studio with its three planes and no part. Each plane is drawn over the
+    square 8..62 of its two positive axes. Along each view direction below, the line through the
+    first plane's point goes on through the second plane and misses the third."""
+
+    # view direction, point on the nearer plane, its role, the point behind it
+    OVERLAPS = (
+        ((-1, 1, -1), (50, 0, 20), "XZ_Plane", (30, 20, 0)),
+        ((-1, 1, -1), (20, 0, 50), "XZ_Plane", (0, 20, 30)),
+        ((1, -1, -1), (0, 50, 20), "YZ_Plane", (20, 30, 0)),
+        ((1, -1, -1), (0, 20, 50), "YZ_Plane", (20, 0, 30)),
+        ((-1, 1, 1), (20, 20, 0), "XY_Plane", (0, 40, 20)),
+        ((1, -1, 1), (20, 20, 0), "XY_Plane", (40, 0, 20)),
+    )
+
+    def setUp(self):
+        Gui.getMainWindow().show()
+        Gui.activateWorkbench("PartDesignWorkbench")
+        self.doc = models.newDocument("OverlappingPlanesGui")
+        self.studio = self.doc.addObject("App::Part", "Studio")
+        self.studio.Origin.ViewObject.Visibility = True
+        for feature in self.studio.Origin.OriginFeatures:
+            feature.ViewObject.Visibility = feature.Role.endswith("_Plane")
+        self.doc.recompute()
+        App.setActiveDocument(self.doc.Name)
+        Gui.setActiveDocument(self.doc.Name)
+        Gui.activateView("Gui::View3DInventor", True)
+        self.view = Gui.ActiveDocument.ActiveView
+        Gui.Selection.clearSelection()
+        pump()
+        self.view.setCameraType("Orthographic")
+        pump(0.2)
+
+    def tearDown(self):
+        Gui.Selection.clearSelection()
+        App.closeDocument(self.doc.Name)
+        pump()
+
+    def look(self, direction, height=150, scale=1.0):
+        """Turns the view along \a direction, \a height high, with the planes' overlap in the
+        middle. The planes keep their size on the screen: zoomed in they are small in the scene.
+        Off screen nothing is rendered, which would set that, so \a scale does."""
+        for plane in self.studio.Origin.OriginFeatures:
+            if plane.Role.endswith("_Plane"):
+                node = nodes(plane.ViewObject.RootNode, coin.SoScale)[0]
+                node.scaleFactor.setValue(scale, scale, scale)
+        camera = self.view.getCameraNode()
+        target = App.Vector(30, 30, 30) * scale
+        camera.position.setValue(*(target - App.Vector(*direction) * 200))
+        camera.pointAt(coin.SbVec3f(*target), coin.SbVec3f(0, 0, 1))
+        camera.height.setValue(height)
+        # Off screen nothing is rendered, so nothing fits the clipping planes to the scene
+        camera.nearDistance.setValue(1)
+        camera.farDistance.setValue(1000)
+        pump(0.3)
+        self.scale = self.drawnScale()
+
+    def drawnScale(self):
+        """The planes keep their size on the screen: what one of their units is in the scene."""
+        plane = next(f for f in self.studio.Origin.OriginFeatures if f.Role == "XY_Plane")
+        search = coin.SoSearchAction()
+        search.setNode(nodes(plane.ViewObject.RootNode, coin.SoCoordinate3)[0])
+        search.setSearchingAll(True)
+        searching = coin.SoBaseKit.isSearchingChildren()
+        coin.SoBaseKit.setSearchingChildren(True)
+        try:
+            search.apply(self.view.getSceneGraph())
+        finally:
+            coin.SoBaseKit.setSearchingChildren(searching)
+        self.assertIsNotNone(search.getPath())
+        matrix = coin.SoGetMatrixAction(coin.SbViewportRegion(*self.view.getSize()))
+        matrix.apply(search.getPath())
+        return matrix.getMatrix().multVecMatrix(coin.SbVec3f(1, 0, 0)).getValue()[0]
+
+    def at(self, *point):
+        """The widget point over a point given in the planes' units."""
+        x, y = self.view.getPointOnViewport(App.Vector(*point) * self.scale)
+        width, height = self.view.getSize()
+        if width < height:
+            # The viewer shows more in a tall window, which getPointOnViewport leaves out
+            x = width / 2 + (x - width / 2) * width / height
+            y = height / 2 + (y - height / 2) * width / height
+        viewport = self.view.graphicsView().viewport()
+        ratio = viewport.devicePixelRatioF()
+        point = QtCore.QPoint(round(x / ratio), round(viewport.height() - y / ratio))
+        self.assertTrue(viewport.rect().contains(point), point)
+        return point
+
+    def mouse(self, kind, point, button=QtCore.Qt.NoButton, buttons=QtCore.Qt.NoButton):
+        viewport = self.view.graphicsView().viewport()
+        event = QtGui.QMouseEvent(
+            kind,
+            QtCore.QPointF(point),
+            QtCore.QPointF(viewport.mapToGlobal(point)),
+            button,
+            buttons,
+            QtCore.Qt.NoModifier,
+        )
+        QtWidgets.QApplication.sendEvent(viewport, event)
+        pump(0.1)
+
+    def role(self, name, subs):
+        """The plane a (pre)selection names."""
+        obj = self.doc.getObject(name) if name else None
+        if obj is None:
+            return None
+        found = obj.getSubObject(subs[0], 1) if subs and subs[0] else obj
+        return getattr(found, "Role", found.Name)
+
+    def hovered(self, point):
+        self.mouse(QtCore.QEvent.MouseMove, QtCore.QPoint(3, 3))
+        self.mouse(QtCore.QEvent.MouseMove, point)
+        sel = Gui.Selection.getPreselection()
+        return self.role(sel.ObjectName, sel.SubElementNames)
+
+    def clicked(self, point):
+        left = QtCore.Qt.LeftButton
+        Gui.Selection.clearSelection()
+        self.mouse(QtCore.QEvent.MouseMove, point)
+        self.mouse(QtCore.QEvent.MouseButtonPress, point, left, left)
+        self.mouse(QtCore.QEvent.MouseButtonRelease, point, left)
+        pump(0.3)
+        sel = Gui.Selection.getSelectionEx("", 0)
+        self.assertEqual(len(sel), 1, sel)
+        return self.role(sel[0].ObjectName, sel[0].SubElementNames)
+
+    def testAPlaneDrawnLargeLeavesTheOthersTheirs(self):
+        """A plane hovered or selected is drawn over -62..62. From -x, -y and above, Right so drawn
+        lies before Top's (24, 20): Top is picked there, as with nothing hovered or selected."""
+        self.look((1, 1, -1))
+        right, top = self.at(0, 40, 20), self.at(24, 20, 0)
+        self.assertLessEqual((top - self.at(0, -4, 24)).manhattanLength(), 2)
+        self.assertEqual(self.hovered(top), "XY_Plane")
+        self.assertEqual(self.hovered(right), "YZ_Plane")
+        self.mouse(QtCore.QEvent.MouseMove, top)
+        sel = Gui.Selection.getPreselection()
+        self.assertEqual(self.role(sel.ObjectName, sel.SubElementNames), "XY_Plane")
+        self.assertEqual(self.clicked(right), "YZ_Plane")
+        self.assertEqual(self.hovered(top), "XY_Plane")
+
+    def testHoverHoldsAtASquaresEdge(self):
+        """A square's outline is picked from up to 5 pixels away, the plane is then drawn larger,
+        and the mouse, still outside the square, stays on it: every move there gives one answer,
+        and a click takes it. Farther out it is the plane behind, as steadily."""
+        # view direction, point on the nearer plane's edge, the way out, its role, whether the
+        # plane behind (Top) goes on under the 8 pixels outside
+        edges = (
+            ((-1, 1, -1), (40, 0, 8), (0, 0, -1), "XZ_Plane", False),
+            ((-1, 1, -1), (8, 0, 40), (-1, 0, 0), "XZ_Plane", False),
+            ((-1, 2, -1), (40, 0, 8), (0, 0, -1), "XZ_Plane", True),
+            ((2, -1, -1), (0, 40, 8), (0, 0, -1), "YZ_Plane", True),
+            ((1, -1, -1), (0, 40, 8), (0, 0, -1), "YZ_Plane", False),
+        )
+        for direction, edge, out, role, topBehind in edges:
+            self.look(direction)
+            for pixels in (1, 3, 8) if topBehind else (1, 3):
+                with self.subTest(direction=direction, edge=edge, pixels=pixels):
+                    self.checkHoverHolds(edge, out, pixels, "XY_Plane" if pixels == 8 else role)
+
+    def testHoverHoldsZoomedIn(self):
+        """Zoomed in, the planes are small in the scene. In the home view Front's inner edges lie
+        over Right's and Top's, here 0.4 mm before them: the outline of the plane behind, that near
+        in the scene, must not win over Front once Front is hovered."""
+        edges = (((8, 0, 40), (-1, 0, 0)), ((40, 0, 8), (0, 0, -1)))
+        for edge, out in edges:
+            self.look((-1, 1, -1), height=15, scale=0.03)
+            for pixels in (0, 1, 3):
+                with self.subTest(edge=edge, pixels=pixels):
+                    self.checkHoverHolds(edge, out, pixels, "XZ_Plane")
+
+    def checkHoverHolds(self, edge, out, pixels, role):
+        """Four moves of the mouse at one place, so many \a pixels \a out from a point of a square's
+        \a edge, and a click there all give the plane \a role."""
+        start = self.at(*edge)
+        step = self.at(*(a + 10 * b for a, b in zip(edge, out))) - start
+        length = math.hypot(step.x(), step.y())
+        at = start + QtCore.QPoint(
+            round(step.x() * pixels / length), round(step.y() * pixels / length)
+        )
+        Gui.Selection.clearSelection()
+        seen = [self.hovered(at)]
+        for _ in range(3):
+            self.mouse(QtCore.QEvent.MouseMove, at)
+            sel = Gui.Selection.getPreselection()
+            seen.append(self.role(sel.ObjectName, sel.SubElementNames))
+        self.assertEqual(seen, [role] * 4)
+        self.assertEqual(self.clicked(at), role, "clicked")
+
+    def testTheNearestPlaneIsPicked(self):
+        for direction, point, role, behind in self.OVERLAPS:
+            with self.subTest(direction=direction, point=point):
+                self.look(direction)
+                at = self.at(*point)
+                self.assertLessEqual((at - self.at(*behind)).manhattanLength(), 2)
+                self.assertEqual(self.hovered(at), role, "hovered")
+                self.assertEqual(self.clicked(at), role, "clicked")

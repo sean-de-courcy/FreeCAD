@@ -60,10 +60,28 @@ struct Candidate
     bool isAnnotation {false};
     bool hasGate {false};
     bool passesGate {false};
+    /// FreeCAD-CH (ops#1454): the origin plane picked, if it is one
+    const void* plane {nullptr};
 };
 
 GuiExport bool canFinalizeSinglePick(const std::vector<Candidate>& picked);
 GuiExport std::size_t choosePreferredPick(const std::vector<Candidate>& picked);
+
+/// FreeCAD-CH (ops#1454): a pick on an origin plane, how deep it lies in the view, and whether on
+/// the square the plane shows at rest (hovered or selected it is drawn larger)
+struct PlanePick
+{
+    const void* plane {nullptr};
+    float depth {0.F};
+    bool resting {true};
+};
+
+/** The order in which picks on origin planes count: the plane nearest the viewer first, each
+ * plane's picks together and in their order. Planes at one depth (another origin's, in the same
+ * place) keep their order. A plane picked only on what its hover or selection adds to it comes
+ * after the others: what is under the mouse doesn't depend on the plane hovered before
+ */
+GuiExport std::vector<std::size_t> nearestPlaneFirst(const std::vector<PlanePick>& picks);
 
 }  // namespace SelectionPickPolicy
 
