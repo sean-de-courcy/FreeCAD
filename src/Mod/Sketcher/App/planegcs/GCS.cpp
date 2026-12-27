@@ -5219,26 +5219,31 @@ bool System::followMovedParameters(const std::vector<std::pair<double*, double>>
             // The mean of the last half: fewer rounds miss a mirror image in a part of many figures,
             // and the last few alone read too much where the eigenvalues come in conjugate pairs
             constexpr int rounds = 24;
-            constexpr double goldenRatio = 0.6180339887498949;
-            Eigen::VectorXd v(m);
-            for (int i = 0; i < m; ++i) {
-                v[i] = 1.0 + std::fmod(i * goldenRatio, 1.0);  // no period a symmetric sketch could share
-            }
-            v.normalize();
-            double logs = 0.0;
-            for (int i = 0; i < rounds; ++i) {
-                const Eigen::VectorXd back = leastMove(from, -v);
-                const Eigen::VectorXd next = to.jacobian * back - from.jacobian * back;
-                const double size = next.norm();
-                if (size < 1e-14) {
-                    return 0.0;
+            // The golden ratio: no period a symmetric sketch could share. Two of its entries can still
+            // stand as 2 to 3 and cancel in a figure of such sizes, so nothing left asks a second start
+            for (const double stride : {0.6180339887498949, 0.4142135623730950}) {
+                Eigen::VectorXd v(m);
+                for (int i = 0; i < m; ++i) {
+                    v[i] = 1.0 + std::fmod(i * stride, 1.0);
                 }
-                if (i >= rounds / 2) {
-                    logs += std::log(size);
+                v.normalize();
+                double logs = 0.0;
+                bool vanished = false;
+                for (int i = 0; i < rounds && !vanished; ++i) {
+                    const Eigen::VectorXd back = leastMove(from, -v);
+                    const Eigen::VectorXd next = to.jacobian * back - from.jacobian * back;
+                    const double size = next.norm();
+                    vanished = size < 1e-14;
+                    if (i >= rounds / 2) {
+                        logs += std::log(size);
+                    }
+                    v = next / size;
                 }
-                v = next / size;
+                if (!vanished) {
+                    return std::exp(logs / (rounds - rounds / 2));  // NaN: refused by the caller
+                }
             }
-            return std::exp(logs / (rounds - rounds / 2));  // NaN: refused by the caller
+            return 0.0;
         };
         const auto residual = [&]() {
             Eigen::VectorXd missed(m);

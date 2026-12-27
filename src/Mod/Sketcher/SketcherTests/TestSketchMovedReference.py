@@ -330,6 +330,27 @@ class TestSketchMovedReference(unittest.TestCase):
         self.assertAt(up, 120, 25)
         self.assertAt(down, 120, 55)
 
+    def testDimensionChangesRightAfterOpening(self):
+        """the first recompute after opening knows the sizes the sketch was saved with"""
+        g = self.at_distance()
+        self.doc.recompute()
+        last = len(self.sketch.Constraints) - 1
+        variables = self.doc.addObject("App::VarSet", "Variables")
+        variables.addProperty("App::PropertyFloat", "f")
+        self.sketch.setExpression(f"Constraints[{last}]", "20.3 mm + Variables.f * 2 mm")
+        self.edge.setExpression("Constraints[1]", "20 mm + Variables.f * 10 mm")
+        self.edge.setExpression("Constraints[3]", "20 mm + Variables.f * 10 mm")
+        self.doc.recompute()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "moved.FCStd")
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)
+            self.sketch = self.doc.getObject("Figure")
+            self.doc.getObject("Variables").f = 1
+            self.doc.recompute()
+            self.assertAt(g, 120, 30 + math.sqrt(22.3**2 - 400))
+
     # ---- the figure must not change, or must change side ----
 
     def testPlacedFromTheOrigin(self):

@@ -1915,10 +1915,11 @@ bool SketchObject::followMovedReferences(const std::vector<std::unique_ptr<Part:
 
     // a dimension that follows the same variable as the model changes in the same recompute
     std::map<const Constraint*, double> datums;
-    const std::size_t count = std::min(constraints.size(), lastSolvedDatums.size());
+    const auto& known = lastSolvedDatums.empty() ? savedDatums : lastSolvedDatums;  // just opened
+    const std::size_t count = std::min(constraints.size(), known.size());
     for (std::size_t i = 0; i < count; ++i) {
         const Constraint* c = constraints[i];
-        const auto& [identity, solvedWith] = lastSolvedDatums[i];
+        const auto& [identity, solvedWith] = known[i];
         if (!c->isDriving || !c->isActive || !c->isDimensional() || identity != datumIdentity(*c)
             || !std::isfinite(solvedWith) || solvedWith == c->getValue()) {
             continue;

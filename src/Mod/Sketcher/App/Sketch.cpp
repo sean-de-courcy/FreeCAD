@@ -5688,6 +5688,7 @@ bool Sketch::followExternals(const std::map<int, const Part::Geometry*>& externa
         *Parameters[i] = solution[i];
     }
     updateGeometry();
+    updateNonDrivingConstraints();  // a trial solve in accept() writes its own values there
     return false;
 }
 

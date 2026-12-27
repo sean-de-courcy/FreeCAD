@@ -531,7 +531,7 @@ RESULT_CHANGES = [
         "types": ("Sketcher::SketchObject",),
         "text": "a figure held by a distance to a point of a used edge stays on its own side when the "
         "edge moves past it in one edit, as it did in small steps; it could land on the mirrored "
-        "side with no message",
+        "side with no message (fork PR 846)",
     },
 ]
 
