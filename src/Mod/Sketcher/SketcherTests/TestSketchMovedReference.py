@@ -615,11 +615,11 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
         self.assertAt(g, x, y)
         return g
 
-    def assertAt(self, g, x, y):
+    def assertAt(self, g, x, y, warned=False):
         centre = self.sketch.Geometry[g].Center
         self.assertAlmostEqual(centre.x, x, 2)
         self.assertAlmostEqual(centre.y, y, 2)
-        self.assertNotIn("Warning", self.sketch.State)
+        (self.assertIn if warned else self.assertNotIn)("Warning", self.sketch.State)
         self.assertNotIn("Invalid", self.sketch.State)
         self.assertEqual(self.sketch.solve(), 0)
 
@@ -887,7 +887,8 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
         self.sketch = self.doc.getObject("Figure")
 
     def testUsedLineRedrawnAfterOpening(self):
-        """the ends' names are in the file; one without them, as every older one, computes as before"""
+        """the ends' names are in the file; one without them, as every older one, computes as before: on
+        the other side than Onshape, and the sketch is marked with a warning (ops#1455, S26)"""
 
         removed = []
 
@@ -896,13 +897,16 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
             removed.append(count)
             return bare
 
-        for change, place in ((lambda text: text, (10.607, -17.678)), (without, (17.678, -10.607))):
+        for change, place, warned in (
+            (lambda text: text, (10.607, -17.678), False),
+            (without, (17.678, -10.607), True),
+        ):
             with self.subTest(place=place):
                 self.redrawn(False)
                 g = self.besideTheLine()
                 self.reopened(change)
                 self.turn(135)
-                self.assertAt(g, *place)
+                self.assertAt(g, *place, warned)
                 self.tearDown()
                 self.setUp()
         self.assertEqual(removed, [1])
