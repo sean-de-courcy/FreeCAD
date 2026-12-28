@@ -452,6 +452,72 @@ class TestPatternSecondDirectionGui(PatternPanelCase):
         self.assertTrue(pattern.isValid(), pattern.getStatusString())
         self.assertAlmostEqual(self.body.Shape.Volume, 1000, places=4)
 
+    def roof(self):
+        """A Part box outside the Body over copy (1, 0), 20 x 20 x 2 at z 20..22 (x 20..40, y -5..15):
+        in the top view its face lies under that copy's dot at (30, 5, 5) and under (35, 10)."""
+        roof = self.doc.addObject("Part::Box", "Roof")
+        roof.Length, roof.Width, roof.Height = 20, 20, 2
+        roof.Placement.Base = App.Vector(20, -5, 20)
+        self.doc.recompute()
+        return roof
+
+    def mouse(self, kind, x, y, z):
+        """One mouse event on the 3D view at a world point: "move", "press" or "release"."""
+        sx, sy = self.view.getPointOnScreen(App.Vector(x, y, z))
+        _, height = self.view.getSize()
+        scale = self.viewport.devicePixelRatioF()
+        at = QtCore.QPoint(int(round(sx / scale)), int(round((height - sy - 1) / scale)))
+        left, none = QtCore.Qt.LeftButton, QtCore.Qt.NoButton
+        kind, button, buttons = {
+            "move": (QtCore.QEvent.MouseMove, none, none),
+            "press": (QtCore.QEvent.MouseButtonPress, left, left),
+            "release": (QtCore.QEvent.MouseButtonRelease, left, none),
+        }[kind]
+        event = QtGui.QMouseEvent(
+            kind, QtCore.QPointF(at), QtCore.QPointF(self.viewport.mapToGlobal(at)),
+            button, buttons, QtCore.Qt.NoModifier,
+        )
+        QtWidgets.QApplication.sendEvent(self.viewport, event)
+        pump(0.05)
+
+    def testClickingADotSelectsNothingUnderIt(self):
+        """A dot over a selectable face (ops#1447): a click on copy (1, 0)'s dot, with the Roof's
+        face under it in the top view, skips the instance and selects nothing; a click on the
+        Roof away from any dot still selects it."""
+        roof = self.roof()
+        self.runTool("PartDesign_LinearPattern", self.box)
+        pattern = self.only("PartDesign::LinearPattern")
+        self.secondLook()
+        skip = visible(QtWidgets.QCheckBox, "checkSkip")
+        skip.setChecked(True)
+        pump()
+        self.assertEqual(skip.property("dots"), "(1, 0)")
+        Gui.Selection.clearSelection()
+        self.click(30, 5, 22)
+        self.assertEqual(pattern.SkippedInstances, [1, 0])
+        self.assertEqual([s.ObjectName for s in Gui.Selection.getSelectionEx()], [])
+        self.click(38, 13, 22)
+        self.assertEqual([s.ObjectName for s in Gui.Selection.getSelectionEx()], [roof.Name])
+
+    def testUntickingSkipDuringADotPressKeepsSelecting(self):
+        """A dot pressed, Skip unticked before the release (the dots and their callback go):
+        the viewer selects again, so a later click on the Roof selects it."""
+        roof = self.roof()
+        self.runTool("PartDesign_LinearPattern", self.box)
+        self.secondLook()
+        skip = visible(QtWidgets.QCheckBox, "checkSkip")
+        skip.setChecked(True)
+        pump()
+        self.mouse("move", 30, 5, 22)
+        self.mouse("press", 30, 5, 22)
+        skip.setChecked(False)
+        pump()
+        self.mouse("release", 30, 5, 22)
+        pump(0.6)  # past the double-click interval
+        Gui.Selection.clearSelection()
+        self.click(38, 13, 22)
+        self.assertEqual([s.ObjectName for s in Gui.Selection.getSelectionEx()], [roof.Name])
+
     def testClickingACenteredReversedSecondDirectionDot(self):
         """Y count 2 centered and flipped: three rows along Y, at -25, 0 and +25. The flip makes
         direction 2's step -Y, so geometric row j = 0 (one step back) is the +Y row. A click on the

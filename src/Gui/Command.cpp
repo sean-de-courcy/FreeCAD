@@ -2137,6 +2137,8 @@ const char* PythonGroupCommand::getAccel() const
 
 bool PythonGroupCommand::isExclusive() const
 {
+    // C++ callers (a tree context menu building its actions) may not hold the GIL (ops#1447)
+    Base::PyGILStateLocker lock;
     PyObject* item = PyDict_GetItemString(_pcPyResource, "Exclusive");
     if (!item) {
         return false;
@@ -2155,6 +2157,8 @@ bool PythonGroupCommand::isExclusive() const
 
 bool PythonGroupCommand::hasDropDownMenu() const
 {
+    // C++ callers (a tree context menu building its actions) may not hold the GIL (ops#1447)
+    Base::PyGILStateLocker lock;
     PyObject* item = PyDict_GetItemString(_pcPyResource, "DropDownMenu");
     if (!item) {
         return true;
