@@ -3873,11 +3873,7 @@ protected:
             const Part::Geometry* geom = Obj->getGeometry(GeoId2);
 
             if (isLineSegment(*geom)) {
-                auto lineSeg = static_cast<const Part::GeomLineSegment*>(geom);
-                Base::Vector3d pnt1 = lineSeg->getStartPoint();
-                Base::Vector3d pnt2 = lineSeg->getEndPoint();
-                Base::Vector3d d = pnt2 - pnt1;
-                ActDist = std::abs(-pnt.x * d.y + pnt.y * d.x + pnt1.x * pnt2.y - pnt2.x * pnt1.y) / d.Length();
+                ActDist = distanceToLine(pnt, GeoId2);
             }
             else if (isCircle(*geom)) {
                 auto circle = static_cast<const Part::GeomCircle*>(geom);
@@ -4100,6 +4096,52 @@ protected:
         addConstraintIndex();
     }
 
+    /// FreeCAD-CH (ops#1455, item 7): the distance between two parallel lines keeps them parallel, as
+    /// in Onshape (which stores nothing for it). The solver's distance runs from one line's start to
+    /// the other line, so alone it lets a typed value tilt them. Called before the distance is added:
+    /// the tool takes its last constraint for the dimension. Nothing is added where the sketch
+    /// implies the parallel already, or where the distance would not be a driving one.
+    void keepLinesParallel(int pointGeoId, int lineGeoId)
+    {
+        if (constraintCreationMode == Reference
+            || areBothPointsOrSegmentsFixed(Obj, pointGeoId, lineGeoId)) {
+            return;
+        }
+
+        Sketcher::Constraint parallel;
+        parallel.Type = Sketcher::Parallel;
+        parallel.First = lineGeoId;
+        parallel.Second = pointGeoId;
+
+        Sketcher::Constraint distance;
+        distance.Type = Sketcher::Distance;
+        distance.First = pointGeoId;
+        distance.FirstPos = Sketcher::PointPos::start;
+        distance.Second = lineGeoId;
+        distance.setValue(distanceToLine(Obj->getPoint(pointGeoId, Sketcher::PointPos::start), lineGeoId));
+
+        // Each has one equation: both take a degree of freedom, or one of them is implied. In a
+        // sketch in conflict a repeat can take one too, but then the solver names it.
+        const int dof = Obj->diagnoseAdditionalConstraints({});
+        const std::vector<int> conflicting = Obj->getLastConflicting();
+        if (Obj->diagnoseAdditionalConstraints({&parallel, &distance}) != dof - 2
+            || Obj->getLastConflicting() != conflicting) {
+            return;
+        }
+
+        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Parallel',%d,%d))",
+            lineGeoId, pointGeoId);
+    }
+
+    double distanceToLine(const Base::Vector3d& pnt, int lineGeoId) const
+    {
+        auto lineSeg = static_cast<const Part::GeomLineSegment*>(Obj->getGeometry(lineGeoId));
+        Base::Vector3d pnt1 = lineSeg->getStartPoint();
+        Base::Vector3d pnt2 = lineSeg->getEndPoint();
+        Base::Vector3d d = pnt2 - pnt1;
+        return std::abs(-pnt.x * d.y + pnt.y * d.x + pnt1.x * pnt2.y - pnt2.x * pnt1.y) / d.Length();
+    }
+
     void createAngleConstrain(int GeoId1, int GeoId2, Base::Vector2d onSketchPos) {
         Sketcher::PointPos PosId1 = Sketcher::PointPos::none;
         Sketcher::PointPos PosId2 = Sketcher::PointPos::none;
@@ -4112,6 +4154,7 @@ protected:
         if (ActAngle == 0.0) {
             //Here we are sure that GeoIds are lines. So 0.0 means that lines are parallel, we change to distance
             restartCommand(QT_TRANSLATE_NOOP("Command", "Add Distance constraint"));
+            keepLinesParallel(selLine[1].GeoId, selLine[0].GeoId);
             createDistanceConstrain(selLine[1].GeoId, Sketcher::PointPos::start, selLine[0].GeoId, selLine[0].PosId, onSketchPos);
             return;
         }
