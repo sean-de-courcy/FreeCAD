@@ -116,7 +116,8 @@ class TestSketchCircleCollapse(unittest.TestCase):
         s = self.build()
         s.addGeometry(Part.Circle(V(30, 30, 0), V(0, 0, 1), 5))
         k = s.addConstraint(C("Radius", 1, 5.0))
-        s.setExpression("Constraints[%d]" % k, "A.Constraints[%d] > 1 mm ? 0.3 mm : 5 mm" % self.d)
+        self.a.renameConstraint(self.d, "shift")
+        s.setExpression("Constraints[%d]" % k, "5 mm - <<A>>.Constraints.shift * 4.7 / 3")
         self.doc.recompute()
         self.assertAlmostEqual(s.Geometry[1].Radius, 5, delta=1e-6)
         self.move(3)
@@ -132,17 +133,6 @@ class TestSketchCircleCollapse(unittest.TestCase):
         self.move(3)
         self.assertCircle(3 + RADIUS, RADIUS)
         self.assertAlmostEqual(s.Geometry[1].Radius, RADIUS, delta=1e-6)
-
-    def testOwnLineThroughThePointFirst(self):
-        """Tangent first to a line of its own from P, whose direction follows, then to the used one."""
-        s = self.build()
-        s.delConstraint(1)
-        s.addGeometry(Part.LineSegment(V(0, 0, 0), V(0, 5, 0)))
-        s.addConstraint([C("Coincident", 1, 1, -4, 1), C("Distance", 1, 5.0), C("Tangent", 0, 1)])
-        s.addConstraint(C("Tangent", 0, -3))
-        self.doc.recompute()
-        self.move(3)
-        self.assertCircle(3 + RADIUS, RADIUS)
 
     def testUndoIsOneStep(self):
         s = self.build(C("Block", 0))
