@@ -15,6 +15,9 @@ a pocket "Up to face" with no face picked, or a sketch with a malformed constrai
 
 Off screen: QT_QPA_PLATFORM=offscreen, a fresh FREECAD_USER_HOME (notes/build.md)."""
 
+import os
+import stat
+import tempfile
 import unittest
 
 import FreeCAD as App
@@ -37,6 +40,40 @@ def withTree(read):
         except RuntimeError:
             continue
     raise AssertionError("no model tree")
+
+
+class Ring:
+    """A feature that computes, or fails, and its row: the objects it claims, by name."""
+
+    def __init__(self, obj, fails=False):
+        obj.addProperty("App::PropertyStringList", "Claimed")
+        self.fails = fails
+        obj.Proxy = self
+
+    def execute(self, obj):
+        if self.fails:
+            raise RuntimeError("made to fail")
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
+class RingRow:
+    def __init__(self, view):
+        self.obj = view.Object
+        view.Proxy = self
+
+    def claimChildren(self):
+        return [self.obj.Document.getObject(name) for name in self.obj.Claimed]
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
 
 
 def findRow(tree, *path):
@@ -262,6 +299,82 @@ class TestMarksInsideGui(unittest.TestCase):
             self.view.SetBool("ShowSamePlaceWarnings", on)
             pump()
             self.assertEqual(self.inside(), "Inside: 1 warning (Fillet)" if on else "")
+
+    def testTheSamePlaceLevelComesBack(self):
+        """The fillet reads a sketch of a Body that is moved: its warning is then more than "same
+        place", and shows with that preference off. The Body moved back, it is hidden again."""
+        body = models.body(self.doc)
+        pad, fillet = self.guessed(body)
+        other = self.doc.addObject("PartDesign::Body", "Other")
+        away = models.sketch(self.doc, "Away", models.rectangle(50, 0, 60, 10), other)
+        fillet.addProperty("App::PropertyLink", "Reads")
+        fillet.Reads = away
+        self.doc.recompute()
+        self.view.SetBool("ShowSamePlaceWarnings", False)
+        self.open(False)
+        self.assertIn("Warning", fillet.State)
+        self.assertEqual(self.inside(), "")
+        for apart in (True, False):
+            other.Placement = App.Placement(App.Vector(0, 0, 7 if apart else 0), App.Rotation())
+            self.doc.recompute()
+            pump()
+            self.assertEqual("placed apart" in fillet.getStatusString(), apart)
+            self.assertIn("found again in the same place", fillet.getStatusString())
+            self.assertEqual(self.inside(), "Inside: 1 warning (Fillet)" if apart else "")
+
+    def testASketchUnderTwoClosedPadsMarksBoth(self):
+        """M6"""
+        body = models.body(self.doc)
+        sketch = models.sketch(self.doc, "BadSketch", models.rectangle(0, 0, 10, 10), body)
+        sketch.addConstraint(Sketcher.Constraint("Distance", 0, 10))
+        sketch.addConstraint(Sketcher.Constraint("Midpoint", 0, 1, 0))  # malformed (ops#640)
+        for name in ("PadA", "PadB"):
+            models.pad(body, sketch, 10, name)
+        self.doc.recompute()
+        pump()
+        self.assertIn("Invalid", sketch.State)
+        self.open(True)
+        self.open(True, "Body")
+        for name in ("PadA", "PadB"):
+            self.open(False, "Body", name)
+        for name in ("PadA", "PadB"):
+            self.assertEqual(self.inside("Body", name), "Inside: 1 failed (BadSketch)")
+
+    def testARingOfClaimsEnds(self):
+        """M13: Top claims Left, Left claims Right, Right claims Left; Right fails."""
+        for name, fails in (("Top", False), ("Left", False), ("Right", True)):
+            obj = self.doc.addObject("App::FeaturePython", name)
+            Ring(obj, fails)
+            RingRow(obj.ViewObject)
+        self.doc.Right.Claimed = ["Left"]
+        self.doc.Left.Claimed = ["Right"]
+        self.doc.Top.Claimed = ["Left"]
+        self.doc.recompute()
+        pump()
+        self.assertIn("Invalid", self.doc.Right.State)
+        self.open(True)
+        self.open(False, "Top")
+        self.assertEqual(self.inside("Top"), "Inside: 1 failed (Right)")
+
+    def testAReadOnlyDocumentsRowKeepsItsOwnTip(self):
+        """The document's row says that its file is read-only, and what it holds."""
+        self.guessed(models.body(self.doc))
+        folder = tempfile.mkdtemp(prefix="readonly1455-")
+        self.addCleanup(os.rmdir, folder)
+        path = os.path.join(folder, "readonly.FCStd")
+        self.addCleanup(os.remove, path)
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        os.chmod(path, stat.S_IREAD)
+        self.addCleanup(os.chmod, path, stat.S_IREAD | stat.S_IWRITE)
+        self.doc = App.openDocument(path)
+        pump()
+        self.open(False)
+        self.assertEqual(self.inside(), "Inside: 1 warning (Fillet)")
+        tip = withTree(
+            lambda tree: findRow(tree, self.doc.Label)[0].data(0, QtCore.Qt.ToolTipRole)
+        )
+        self.assertEqual(tip.count("read-only file"), 1, tip)
 
     def testAClosedDocumentShowsWhatItHolds(self):
         body = models.body(self.doc)
