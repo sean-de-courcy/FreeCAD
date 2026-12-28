@@ -8719,10 +8719,8 @@ std::string SketchObject::elementKeyOf(int entry) const
 std::string SketchObject::pieceKeyOf(int entry, const App::GuessRecord& guess) const
 {
     const auto& objs = ExternalGeometry.getValues();
-    // `piece`: the joined edge was cut again elsewhere, and two links hold one piece as a guess
-    const bool namesPiece = guess.standsForPiece() || (guess.kind == "piece" && !guess.origName.empty());
     if (entry < 0 || entry >= static_cast<int>(objs.size()) || !objs[entry]
-        || !objs[entry]->isAttachedToDocument() || !namesPiece) {
+        || !objs[entry]->isAttachedToDocument() || !guess.namesPiece()) {
         return {};
     }
     return std::string(objs[entry]->getNameInDocument()) + '.'

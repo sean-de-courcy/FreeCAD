@@ -309,6 +309,83 @@ class TestJoinedHalvesInSketch(unittest.TestCase):
         self.depth(THROUGH, first)
         self.checkParted(*parted)
 
+    def oneNotchOpenAgain(self):
+        """Three pieces joined one notch at a time, then the second notch opened: the first two links
+        hold one piece, each as a guess, and the third is found in its place (ops#1588)."""
+        self.plate([(8, 12)], [(25, 30)])
+        self.use((0, 8), (12, 25), (30, 40))
+        self.depth(SHALLOW, self.notches[0])
+        self.depth(SHALLOW, self.notches[1])
+        self.checkJoined(0, 1, 2)
+        self.depth(THROUGH, self.notches[1])
+        self.checkOneNotchOpen()
+        self.assertIn("Guessed edge", self.user.getStatusString())
+
+    def checkOneNotchOpen(self):
+        self.assertTrue(self.user.isValid(), self.user.getStatusString())
+        pieces = self.pieces()
+        self.assertEqual(self.links(), [pieces[p] for p in ((0, 25), (0, 25), (30, 40))])
+        self.assertEqual(len(self.user.ExternalGeo), 5)
+        self.checkLines({0: (0, 25), 1: (0, 25), 2: (30, 40)})
+
+    def partTheRest(self):
+        """The first notch opened too: each line on its own piece, no guess left."""
+        self.depth(THROUGH, self.notches[0])
+        self.checkParted((0, 8), (12, 25), (30, 40))
+
+    def testReorderedWithOneNotchOpen(self):
+        self.oneNotchOpenAgain()
+        self.user.addGeometry(Part.Circle(V(35, 30), V(0, 0, 1), 2), False)
+        hole = self.body.newObject("PartDesign::Pocket", "Hole")
+        hole.Profile, hole.Length, hole.Reversed = self.user, 3, True
+        self.recompute()
+        self.checkOneNotchOpen()
+        self.body.reorderObject([hole], None, True)
+        self.doc.recompute()
+        self.assertEqual(self.links(), [])
+        self.body.reorderObject([hole], self.notches[-1], True)
+        self.recompute()
+        self.checkOneNotchOpen()
+        self.partTheRest()
+
+    def acceptBoth(self):
+        for k in (0, 1):
+            App.acceptReference(self.user, "ExternalGeometry", k)
+        self.recompute()
+
+    def testAcceptedWithOneNotchOpen(self):
+        self.oneNotchOpenAgain()
+        self.acceptBoth()
+        self.checkOneNotchOpen()
+        self.assertNotIn("Guessed edge", self.user.getStatusString())
+        self.partTheRest()
+
+    def testAcceptedWithOneNotchOpenAndReopened(self):
+        self.oneNotchOpenAgain()
+        self.acceptBoth()
+        self.reopen()
+        self.checkOneNotchOpen()
+        self.recompute()
+        self.checkOneNotchOpen()
+        self.partTheRest()
+
+    def testAcceptedWithOneNotchOpenUndone(self):
+        self.oneNotchOpenAgain()
+        self.step("accept", self.acceptBoth)
+        self.step("part", self.partTheRest)
+        for _ in range(2):
+            self.doc.undo()
+            self.checkOneNotchOpen()
+            self.doc.undo()
+            self.checkOneNotchOpen()
+            self.doc.redo()
+            self.checkOneNotchOpen()
+            self.doc.redo()
+            self.checkParted((0, 8), (12, 25), (30, 40))
+        self.doc.undo()
+        self.doc.undo()
+        self.partTheRest()
+
     def testAPieceBetweenTwoCutsOfOneProfile(self):
         """The middle piece has the walls of one tool at both ends: turned over, the profile has them
         on its other side, so at another size it doesn't come back by its name. It is a guess, the
