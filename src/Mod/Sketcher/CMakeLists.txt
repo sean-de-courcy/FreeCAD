@@ -55,6 +55,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchEndsPass.py
     SketcherTests/TestSketchLoosePoint.py
     SketcherTests/TestSketchSplitOutline.py
+    SketcherTests/TestSketchSideTurns.py
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchFramesAfterUndo.py
     SketcherTests/TestSketchResizedSource.py
