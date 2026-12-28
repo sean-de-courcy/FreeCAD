@@ -786,6 +786,35 @@ RESULT_CHANGES = [
         "its centre and nothing decides its radius; it shrank to a point, or nearly, with no "
         "message (ops#1539)",
     },
+    {
+        "release": 23,
+        "issue": "ops#1486",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TurnedLineAtUsedEdge",),
+        "text": "a sketch line held parallel or perpendicular to a used edge that an edit turns by "
+        "a right angle goes along with the edge where the edge's direction is known; where "
+        "it is not, the line keeps its direction, that constraint is left out and the "
+        "sketch says so, or the sketch says which line may have turned the wrong way. "
+        "Before, the line could turn to either side with no message (ops#1486)",
+    },
+    {
+        "release": 23,
+        "issue": "ops#1549",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("TurnedPartReferences",),
+        "text": "references to faces and edges of a symmetric part that an edit turns are judged "
+        "the same in every session. Before, when a reference to a Part shape had been made "
+        "or read before PartDesign was loaded, they could stay at the old place on the "
+        "turned part with no message, until FreeCAD was started again (ops#1549)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

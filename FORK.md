@@ -805,6 +805,7 @@ names it.
 | `fix/i1547-long-arc-edge-on` | fix | ops#1547 | - | `cand/train14` `77e4dd9858` | - | never (fork fix; the used line of an arc over half a turn, seen edge-on, spans the arc) |
 | `fix/i1531-turn-past-90` | fix | ops#1531, ops#1534 | - | `cand/train14` `b2be0acd67` | - | never (fork fix; a constraint keeps its side of a projected line that its own dimensions turn past 90 degrees, by the saved names of the line's ends) |
 | `cand/train14` | infra | ops#1303 | - | `cand/train13` `1323d193e8` | - | never (train 14: 796, 797, 798, 804, 855, 858, 859, and the parts without a PR of their own: ops#1455, ops#1523, ops#1530, ops#1543, ops#1546, ops#1547) |
+| `cand/train15` | infra | ops#1303 | - | `cand/train14` `2f6ca86f0e` (fork PR 860) | (fork PR 868) | never (train 15: 864, 866, 867, and the parts without a PR of their own: ops#1486, ops#1519, ops#1530, ops#1531, ops#1549, ops#1552, ops#1555, ops#1556, ops#1557, ops#1575; the quiet messages of ops#1455 and fork PR 865 taken out) |
 
 ## Fork-only commits in carried topics
 

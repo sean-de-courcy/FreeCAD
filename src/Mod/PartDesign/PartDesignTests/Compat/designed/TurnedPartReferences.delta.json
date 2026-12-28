@@ -1,0 +1,31 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestTopologicalNamingProblem.testTurnAfterAPartReference",
+   "integration": "silent: after a Part reference made before PartDesign was loaded, references on a turned part stay at the old place",
+   "here": "right: as with PartDesign loaded first"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1549",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1549",
+  "objectTypes": [
+   "PartDesign::CoordinateSystem",
+   "PartDesign::Draft",
+   "PartDesign::Line",
+   "PartDesign::Plane",
+   "PartDesign::Point",
+   "PartDesign::Thickness",
+   "Sketcher::SketchObject"
+  ],
+  "release": "23",
+  "text": "references to faces and edges of a symmetric part that an edit turns are judged the same in every session. Before, when a reference to a Part shape had been made or read before PartDesign was loaded, they could stay at the old place on the turned part with no message, until FreeCAD was started again"
+ },
+ "releaseNote": "References on a symmetric part that you turn no longer stay silently at the old place, which could happen for a whole session depending on what was opened first.",
+ "why": "notes/sketcher-turned-line-silent-1486.md in the ops repo; commit bd6c4b02e4. placementSources() (src/App/ElementSolverBatch.cpp) kept three PartDesign types in statics; asked before the module was loaded they stayed bad for the session. Measured on train 13: 26 of 37 turns of symmetric parts left 2 to 4 references silently at the old place, 0 of 37 with PartDesign loaded first. The object types are those of ops#1546's entry, the other change to how a reference is judged; they are to be replaced by those read from train 16's corpus run. Opening alone changes nothing: 12 designed files saved by fork-2.4.1's code (square and hexagonal bars, turned and not, with a sketch on each flat face) kept every sketch and reference at the first open, with the upgrade check on, and after a recompute (run by hand, 2026-12-28). Two of them were saved with 4 sketches each silently at the old place: a reference already saved at the wrong place is neither put back nor marked. No corpus model is known to change."
+}
