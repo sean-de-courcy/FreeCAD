@@ -356,6 +356,42 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
                     self.assertEqual(self._half(), self._edge(34.0, 90.0, self._height()) < 0)
                 self.sk.deleteAllGeometry()
 
+    # a circle's distance counts from its edge, whether the line passes it by or cuts it
+    def testCircleAtADistance(self):
+        for offset, distance in ((-7.0, 4.0), (7.0, 4.0), (-2.0, 1.0), (2.0, 1.0)):
+            for pinned in (False, True):
+                with self.subTest(offset=offset, pinned=pinned):
+                    self._corner()
+                    q = self.Q + offset
+                    self.sk.addGeometry(Part.Circle(V(q * self.CO, q * self.SI, 0), V(0, 0, 1), 3))
+                    self._named(r=C("Radius", 5, 3.0), d=C("Distance", 5, 2, distance))
+                    if pinned:
+                        self._named(cx=C("DistanceX", -1, 1, 5, 3, q * self.CO))
+                    self._healthy()
+                    for w in (34.0, 44.0, 34.0):
+                        self._set("w", w)
+                        self.assertEqual(self._half(), self._edge(w) < 0)
+                        p = self.sk.Geometry[5].Center
+                        self.assertAlmostEqual(p.x * self.CO + p.y * self.SI, q, delta=TOL)
+                        self.assertAlmostEqual(p.x, q * self.CO, delta=TOL)
+                self.sk.deleteAllGeometry()
+
+    # the distance decides the radius
+    def testCircleOfFreeRadiusAtADistance(self):
+        self._corner()
+        q = self.Q - 9
+        self.sk.addGeometry(Part.Circle(V(q * self.CO, q * self.SI, 0), V(0, 0, 1), 5))
+        self._named(
+            cx=C("DistanceX", -1, 1, 5, 3, q * self.CO),
+            cy=C("DistanceY", -1, 1, 5, 3, q * self.SI),
+            d=C("Distance", 5, 2, 4.0),
+        )
+        self._healthy()
+        for w in (34.0, 44.0):
+            self._set("w", w)
+            self._edge(w)
+            self.assertAlmostEqual(self.sk.Geometry[5].Radius, 5.0, delta=TOL)
+
     def testPointOnTheLine(self):
         self._corner()
         self.sk.addGeometry(Part.Point(V(self.Q * self.CO, self.Q * self.SI, 0)))
