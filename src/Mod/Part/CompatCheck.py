@@ -836,6 +836,18 @@ RESULT_CHANGES = [
         "ends meet there without being joined stays closed, and a fillet as wide as the face "
         "beside it builds (ops#1557, ops#1561)",
     },
+    {
+        "release": 24,
+        "issue": "ops#1551",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("ValueBack",),
+        "text": "a dimension changed and set back while the file is open, or a used line turned and "
+        "turned back, gives the sketch the figure it had, and so the features after it, "
+        "unless a curve or a constraint was added, deleted or moved by hand in between. "
+        "Before, a free part could stay moved, or the figure end on the other side of a point "
+        "or a line. Opening or recomputing a file changes nothing, and a sketch saved on the "
+        "wrong side stays as it is (ops#1551)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
