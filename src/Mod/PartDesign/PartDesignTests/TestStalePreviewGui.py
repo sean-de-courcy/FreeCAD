@@ -424,6 +424,99 @@ class TestStudioDressUpPreviewGui(StudioDialog, unittest.TestCase):
         self.waitForPanel()
         self.assertPreview(owner, [math.pi * 10])
 
+    # ops#1519: a pick on another part makes that part's step. Undone, the pick and the step go
+    def undone(self, command="Std_Undo"):
+        Gui.runCommand(command)
+        pump(0.7)
+        self.waitForPanel()
+
+    def filletOfA(self):
+        """A finished 2 mm fillet of A's edge, and the document's objects."""
+        owner = self.new("PartDesign_Fillet")
+        self.put("filletRadius", 2)
+        self.close(ok=True)
+        pump(0.5)
+        return owner, self.objects()
+
+    @staticmethod
+    def cut(radius):
+        return radius * radius * (1 - math.pi / 4) * 10
+
+    def checkUndoOfAPick(self, ok):
+        owner, before = self.filletOfA()
+        self.edit(owner)
+        picks = list(owner.StudioPickIds)
+        self.pick("B")
+        self.assertIsNotNone(self.body(owner.Name + "_at_B"))
+        self.undone()
+        self.assertEqual(list(owner.StudioPickIds), picks)
+        self.assertEqual(self.objects(), before)
+        self.close(ok=ok)
+        self.assertEqual(self.objects(), before)
+        self.assertVolumes(A=1000 - self.cut(2), B=1000)
+
+    def testUndoOfAPickOnAnotherPartThenOk(self):
+        self.checkUndoOfAPick(ok=True)
+
+    def testUndoOfAPickOnAnotherPartThenCancel(self):
+        self.checkUndoOfAPick(ok=False)
+
+    def testUndoAndRedoOfARadiusAndAPick(self):
+        owner, before = self.filletOfA()
+        self.edit(owner)
+        picks = list(owner.StudioPickIds)
+        self.put("filletRadius", 3)
+        self.pick("B")
+        both = list(owner.StudioPickIds)
+        self.assertEqual(len(both), len(picks) + 1)
+        self.undone()
+        self.assertEqual((owner.Radius.Value, list(owner.StudioPickIds)), (3, picks))
+        self.assertEqual(self.objects(), before)
+        self.undone()
+        self.assertEqual((owner.Radius.Value, list(owner.StudioPickIds)), (2, picks))
+        self.undone("Std_Redo")
+        self.assertEqual((owner.Radius.Value, list(owner.StudioPickIds)), (3, picks))
+        self.undone("Std_Redo")
+        self.assertEqual((owner.Radius.Value, list(owner.StudioPickIds)), (3, both))
+        self.close(ok=True)
+        pump(0.5)
+        self.assertVolumes(A=1000 - self.cut(3), B=1000 - self.cut(3))
+        # and the document's own undo and redo have the dialog as one step
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertEqual(self.objects(), before)
+        self.assertVolumes(A=1000 - self.cut(2), B=1000)
+        self.doc.redo()
+        self.doc.recompute()
+        self.assertVolumes(A=1000 - self.cut(3), B=1000 - self.cut(3))
+
+    def testUndoOfAnUnpick(self):
+        """B's edge clicked again leaves the fillet, and B its step; Ctrl+Z brings both back."""
+        owner = self.new("PartDesign_Fillet")
+        self.put("filletRadius", 2)
+        self.pick("B")
+        self.close(ok=True)
+        pump(0.5)
+        before = self.objects()
+        self.edit(owner)
+        picks = list(owner.StudioPickIds)
+        self.pick("B")
+        self.assertIsNone(self.body(owner.Name + "_at_B"))
+        self.undone()
+        self.assertEqual(list(owner.StudioPickIds), picks)
+        self.assertEqual(self.objects(), before)
+        self.assertEqual(self.body(owner.Name + "_at_B").StudioOwner, owner)
+        self.close(ok=True)
+        pump(0.5)
+        self.assertVolumes(A=1000 - self.cut(2), B=1000 - self.cut(2))
+        # B's step is a new object: the document's undo and redo of the dialog have it too
+        for command in (self.doc.undo, self.doc.redo):
+            command()
+            self.doc.recompute()
+            self.assertEqual(self.objects(), before)
+            self.assertEqual(self.body(owner.Name + "_at_B").StudioOwner, owner)
+            self.assertVolumes(A=1000 - self.cut(2), B=1000 - self.cut(2))
+
     def testPreviewSwitchedOnAfterAChange(self):
         """The preview off when the dialog opens (the preference; the FreeCAD layout has its box):
         ticked after a new radius, it shows that radius, not the finished feature's."""

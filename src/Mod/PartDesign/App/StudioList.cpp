@@ -1258,8 +1258,33 @@ StudioList::Projection StudioList::projectEntries(const std::vector<App::Documen
     return out;
 }
 
+namespace
+{
+int reconciling = 0;  // nested: reconcile() can come back through resyncPartMirrors()
+
+struct Reconciling
+{
+    Reconciling()
+    {
+        ++reconciling;
+    }
+    ~Reconciling()
+    {
+        --reconciling;
+    }
+    Reconciling(const Reconciling&) = delete;
+    Reconciling& operator=(const Reconciling&) = delete;
+};
+}  // namespace
+
+bool StudioList::isReconciling()
+{
+    return reconciling > 0;
+}
+
 bool StudioList::reconcile(std::string* why)
 {
+    const Reconciling scope;
     auto fail = [why](const std::string& text) {
         if (why) {
             *why = text;
