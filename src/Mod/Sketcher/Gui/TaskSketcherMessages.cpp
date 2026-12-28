@@ -23,6 +23,7 @@
  ***************************************************************************/
 
 #include <QAction>
+#include <QApplication>
 #include <QMenu>
 #include <QCheckBox>
 #include <QFrame>
@@ -267,8 +268,13 @@ void TaskSketcherMessages::updateToolTip(const QString& link)
     else if (link == QStringLiteral("#closestmatches")
              && SketcherGui::referencesToMatch(sketchView->getSketchObject()).empty()) {
         // FreeCAD-CH (ops#1455)
+        QStringList numbers;  // the line itself names no more than a few
+        for (int index : sketchView->turnedToAccept()) {
+            numbers.append(QString::number(index + 1));
+        }
         setLinkTooltip(tr("A recompute turned these lines, and they could have turned the other way. "
-                          "Accepts them as they run, in one undo step."));
+                          "Accepts them as they run, in one undo step. Constraints: %1")
+                           .arg(numbers.join(QStringLiteral(", "))));
     }
     else if (link == QStringLiteral("#closestmatches")) {  // FreeCAD-CH (ops#644)
         setLinkTooltip(tr("Each missing reference takes its closest match, in one undo step. "
@@ -327,7 +333,13 @@ void TaskSketcherMessages::onLabelStatusLinkClicked(const QString& str)
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_SelectMalformedConstraints");
     }
     else if (str == QStringLiteral("#closestmatches")) {  // FreeCAD-CH (ops#644)
+        // FreeCAD-CH (ops#1455): once the matches are taken the link can offer to accept turned lines,
+        // which the second click of a double click must not do unread
+        if (sinceMatched.isValid() && !sinceMatched.hasExpired(QApplication::doubleClickInterval())) {
+            return;
+        }
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_UseClosestReferenceMatches");
+        sinceMatched.start();
     }
     else if (str == QStringLiteral("#partiallyredundant")) {
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_SelectPartiallyRedundantConstraints");

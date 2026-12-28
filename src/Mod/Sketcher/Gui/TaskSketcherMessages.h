@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include <QElapsedTimer>
 #include <QPointer>
 
 #include <Gui/TaskView/TaskSolverMessages.h>
@@ -80,6 +81,7 @@ private:
     QPointer<QWidget> titleBox;
     QString lastState;
     QPointer<Gui::UrlLabel> repeatedLink;
+    QElapsedTimer sinceMatched;  // FreeCAD-CH (ops#1455): since the closest matches were last taken
 };
 
 }  // namespace SketcherGui

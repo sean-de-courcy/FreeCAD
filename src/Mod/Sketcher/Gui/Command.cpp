@@ -1256,8 +1256,8 @@ bool CmdSketcherViewSketchNormal::isActive()
 // accepted), in one undo step. The References dialog (Repair References in the tree's menu) still
 // lists every candidate.
 // Where no reference is left to match, it accepts the lines a recompute turned to a guessed side
-// (ops#1455, ops#1486; SketchObject::getTurnedConstraints()): not together with references, since the
-// status line offers one of the two at a time.
+// (ops#1455, ops#1486; SketchObject::getTurnedConstraints()), and only those the status line names: it
+// offers one of the two at a time, and neither beside a conflict or a failed solve.
 DEF_STD_CMD_A(CmdSketcherUseClosestReferenceMatches)
 
 CmdSketcherUseClosestReferenceMatches::CmdSketcherUseClosestReferenceMatches()
@@ -1283,7 +1283,7 @@ void CmdSketcherUseClosestReferenceMatches::activated(int iMsg)
     }
     Sketcher::SketchObject* sketch = vp->getSketchObject();
     std::vector<App::ReferenceRow> rows = referencesToMatch(sketch);
-    const std::vector<int> turned = rows.empty() ? sketch->getTurnedConstraints()
+    const std::vector<int> turned = rows.empty() ? vp->turnedToAccept()
                                                  : std::vector<int>();
     if (rows.empty() && turned.empty()) {
         return;
@@ -1318,7 +1318,13 @@ void CmdSketcherUseClosestReferenceMatches::activated(int iMsg)
         return;
     }
     // in the same step: a matched reference can end the mark of a turned line, which Undo brings back
-    doCommand(Gui, "App.activeDocument().recompute()");
+    try {
+        doCommand(Gui, "App.activeDocument().recompute()");
+    }
+    catch (...) {
+        commitCommand();  // the step holds what was accepted; the error is told as ever
+        throw;
+    }
     commitCommand();
 }
 

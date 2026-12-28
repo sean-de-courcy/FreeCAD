@@ -748,6 +748,9 @@ public:
     static bool showErrorsPreference();
     /// FreeCAD-CH (ops#1455 PR 4): the last solve's marks (see SolverMarks)
     SolverMarks solverMarks() const;
+    /// FreeCAD-CH (ops#1455): the constraints whose turned lines the status line names and offers to
+    /// accept; none while it shows something else (a missing reference, a conflict)
+    std::vector<int> turnedToAccept() const;
     /** FreeCAD-CH (ops#1455 PR 4, 3a): when part of the geometry of these constraints (0-based)
      * lies outside the 3D view, fits the camera to that geometry's box, its orientation kept.
      * Returns whether the camera moved.
@@ -1236,9 +1239,10 @@ private:
     /// FreeCAD-CH (ops#1392 B0): in edit, a solve moved the geometry since the regions were drawn
     /// (InternalShape is written only by a recompute, which a sketch's edit holds)
     bool regionsStale = false;
-    /// FreeCAD-CH (ops#1455): how many constraints had the mark of a turned line when the status line
-    /// was last written
-    std::size_t turnedShown = 0;
+    /// FreeCAD-CH (ops#1455): the constraints that had the mark of a turned line when the status line
+    /// was last written: the line names them, so another set of the same size counts as a change
+    std::vector<int> turnedShown;
+    bool turnedOffered = false;  // the line named them, with the link to accept them
     /// The regions shown are redrawRegionsInEdit()'s, not InternalShape's (put back on unsetEdit)
     bool regionsPreviewed = false;
     /// The regions redrawRegionsInEdit() drew, which the selected regions' shading follows while

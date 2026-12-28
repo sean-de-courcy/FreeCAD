@@ -4479,7 +4479,7 @@ void ViewProviderSketch::updateData(const App::Property* prop) {
     }
     // FreeCAD-CH (ops#1455): the marks of turned lines are set after the last solve, which has
     // already told the status line
-    else if (isInEditMode() && getSketchObject()->getTurnedConstraints().size() != turnedShown) {
+    else if (isInEditMode() && getSketchObject()->getTurnedConstraints() != turnedShown) {
         UpdateSolverInformation();
     }
 
@@ -5230,10 +5230,21 @@ inline QString intListHelper(const std::vector<int>& ints)
     return results;
 }
 
+std::vector<int> ViewProviderSketch::turnedToAccept() const
+{
+    std::vector<int> offered;
+    if (turnedOffered) {
+        std::ranges::set_intersection(
+            turnedShown, getSketchObject()->getTurnedConstraints(), std::back_inserter(offered));
+    }
+    return offered;
+}
+
 void ViewProviderSketch::UpdateSolverInformation()
 {
     std::vector<int> turned = getSketchObject()->getTurnedConstraints();
-    turnedShown = turned.size();
+    turnedShown = turned;
+    turnedOffered = false;
     // Updates Solver Information with the Last solver execution at SketchObject level
     int dofs = getSketchObject()->getLastDoF();
     bool hasConflicts = getSketchObject()->getLastHasConflicts();
@@ -5333,6 +5344,7 @@ void ViewProviderSketch::UpdateSolverInformation()
     // FreeCAD-CH (ops#1455, ops#1486): lines a recompute turned to a side that is a guess: named by
     // their constraints' numbers, as above, until they are accepted
     else if (!turned.empty()) {
+        turnedOffered = true;
         std::ranges::for_each(turned, [](int& index) { ++index; });
         signalSetUp(QStringLiteral("partially_redundant_constraints"),
                     tr("Lines turned, check constraints (%1):").arg(intListHelper(turned))
