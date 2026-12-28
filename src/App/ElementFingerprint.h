@@ -299,9 +299,9 @@ struct AppExport ElementFingerprint
     /// For a piece of a closed edge, told apart from its twins by its order from the edge's seam
     /// alone: what shows it without that order (version 13, ops#1560,
     /// `notes/closed-rim-ends-1560.md`). Two digests, sorted: it is the one edge that its two faces
-    /// share, and no name of theirs holds an order; each digest is of all names of one face
-    /// (namesDigest()). Empty: it is the only edge of its shape. None where neither is so, and in
-    /// an older record.
+    /// share; each digest is of the names of one face that hold no order
+    /// (faceDigestWithoutOrder()). Empty: it is the only edge of its shape. None where
+    /// neither is so, and in an older record.
     std::optional<std::vector<std::uint64_t>> soleEdge;
     /// The element's second name (ElementMap::addAlias(), ops#1506) when the record was taken, plain:
     /// the name of the source element it is the one image of, which its own names don't hold. Empty
