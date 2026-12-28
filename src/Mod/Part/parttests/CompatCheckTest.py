@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import tempfile
+import types
 import unittest
 from unittest import mock
 import zipfile
@@ -875,6 +876,26 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual(len(calls), 1, "checked at the first open only")
         self.assertNotIn("Checked", log2)
         self.assertFalse([o.Name for o in again.Objects if "Touched" in o.State])
+
+    def testFrozenInARolledBackBodyLeavesNothingTouched(self):
+        """A frozen feature keeps its saved result, so what a roll-back bar holds after it isn't
+        stale: the check leaves neither touched, as a plain open does (ops#1528)."""
+        for name in ("Box", "Hole"):  # what the held feature reads; the held feature itself
+            with self.subTest(frozen=name):
+                # Arrange
+                path = self._rolledBack()
+                self._freeze(path, name)
+
+                # Act
+                doc, log = self._open(path)
+
+                # Assert
+                self.assertRegex(log, r"Checked 'CompatCheckRolledBack' .*: same")
+                self.assertEqual(
+                    CompatCheck.reports[doc.Name]["notCompared"].get(name), CompatCheck.FROZEN
+                )
+                self.assertEqual([o.Name for o in doc.Objects if "Touched" in o.State], [])
+                App.closeDocument(doc.Name)
 
     def testHeldAfterSavedTouchedInputStaysTouched(self):
         """A feature after the roll-back bar whose input was saved touched (an edit saved before
@@ -2012,18 +2033,73 @@ class CompatCheckTest(unittest.TestCase):
                     self.assertFalse(os.path.exists(self._legacyFolder(path)))
                 App.closeDocument(doc.Name)
 
-    def testAFrozenObjectsDependantIsCompared(self):
-        """A frozen object keeps its saved result, and what depends on it is compared: a changed
-        result there is reported, and the file as it was is kept (ops#1527)."""
-        # Arrange
-        path = self._saved("CompatCheckFrozen")
+    def _freeze(self, path, name):
+        """Marks the object `name` of the file as frozen."""
 
         def freeze(text):
-            text, count = re.subn(r'(<Object type=[^>]*name="Tool" )', r'\1Freeze="1" ', text)
+            text, count = re.subn(rf'(<Object type=[^>]*name="{name}" )', r'\1Freeze="1" ', text)
             self.assertEqual(count, 1)
             return text
 
         _editDocumentXml(path, freeze)
+
+    def _savedFrozen(self, name):
+        """The document of _saved() as an older release's file, with its Tool frozen."""
+        path = self._saved(name)
+        self._freeze(path, "Tool")
+        return path
+
+    def testAFrozenObjectIsNamedAndTheFileKept(self):
+        """A frozen object is not recomputed, so "same" doesn't vouch for it: it alone is listed as
+        not compared, and a save keeps the file as it was first, also after an open the cache
+        answers (ops#1528)."""
+        # Arrange
+        path = self._savedFrozen("CompatCheckFrozenSame")
+
+        for again in (False, True):
+            with self.subTest(again=again):
+                # Act
+                doc, log = self._open(path)
+
+                # Assert
+                if not again:
+                    report = CompatCheck.reports[doc.Name]
+                    self.assertEqual(report["verdict"], "same", log)
+                    self.assertEqual(report["notCompared"], {"Tool": CompatCheck.FROZEN})
+                    self.assertIn("same, but for the objects not compared", log)
+                self.assertEqual(doc.Tool.getStatusString(), "Freezed")
+                if again:
+                    self._assertSaveKeepsTheFile(doc, path)
+                App.closeDocument(doc.Name)
+
+    def testAFrozenAssemblyIsNotSolved(self):
+        """The check solves the assemblies after its recompute, but not a frozen one (ops#1528)."""
+        # Arrange
+        solved = []
+
+        def assembly(name, status):
+            return types.SimpleNamespace(
+                TypeId="Assembly::AssemblyObject",
+                Label=name,
+                getStatusString=lambda: status,
+                solve=lambda: solved.append(name),
+            )
+
+        doc = types.SimpleNamespace(
+            Label="Doc", Objects=[assembly("Free", "Valid"), assembly("Frozen", "Freezed")]
+        )
+
+        # Act
+        CompatCheck._solveAssemblies(doc)
+
+        # Assert
+        self.assertEqual(solved, ["Free"])
+
+    def testAFrozenObjectsDependantIsCompared(self):
+        """A frozen object keeps its saved result, and what depends on it is compared: a changed
+        result there is reported, and the file as it was is kept (ops#1527)."""
+        # Arrange
+        path = self._savedFrozen("CompatCheckFrozen")
 
         def widen(d):  # the stand-in for a result change
             d.Fillet.Edges = [(i, 0.7, 0.7) for i, _r1, _r2 in d.Fillet.Edges]
@@ -2038,6 +2114,7 @@ class CompatCheckTest(unittest.TestCase):
         report = CompatCheck.reports[doc.Name]
         self.assertEqual(report["verdict"], "differ", log)
         self.assertEqual(list(report["objects"]), ["Fillet"])
+        self.assertEqual(report["notCompared"], {"Tool": CompatCheck.FROZEN})
         self.assertTrue(os.path.isfile(report["copy"]))
         self.assertAlmostEqual(doc.Tool.Shape.Volume, 2 * math.pi, places=6)
 

@@ -34,8 +34,8 @@ reference solver's guess records and a sketch's degrees of freedom are left out 
 changes those by design), and so are other saved properties (a recompute changes no input). Objects touched for a reason other than the migration (saved
 touched, a link stamp, an expression run at the restore, a shape that failed to restore, an edit by
 `onDocumentRestored`), objects depending on another document's unsaved change or on a partially
-loaded older document, and their dependants are listed as not compared. A frozen object keeps its
-saved result, and what depends on it is compared.
+loaded older document, and their dependants are listed as not compared. A frozen object is not
+recomputed: it is listed too, and what depends on it is compared (ops#1528).
 
 `FREECAD_COMPAT_CHECK=0` turns the check off (the gate's passes 1-4 set it)."""
 
@@ -643,7 +643,12 @@ beforeRecompute = None
 
 # The reasons for leaving an object out that the file itself holds: a "same" with only these is
 # cached
-OWN_REASONS = ("saved touched", "frozen")
+OWN_REASONS = ("saved touched",)
+
+# Why a frozen object is not compared: it keeps its saved result, so nothing is known of this
+# build's. Unlike the reasons above it says nothing against what depends on the object, which is
+# recomputed from the same input as in the older release (ops#1528)
+FROZEN = "frozen, not recomputed"
 
 # PropertyComplexGeoData::afterRestore()'s reason (PropertyGeo.cpp: the same text) for a shape this
 # build couldn't read from the file: not the file's own state, so its object is named as not checked,
@@ -1018,7 +1023,7 @@ def _storeCache(
     if limited:
         entry["limited"] = sorted(limited)
     if left is not None:
-        entry["left"] = left  # "same", but for objects the file itself leaves out (OWN_REASONS)
+        entry["left"] = left  # "same", but for objects the file itself leaves out (OWN_REASONS, FROZEN)
     if objects is not None:
         entry["objects"] = sorted(objects)
     if complete is not None:
@@ -1167,6 +1172,8 @@ def restored(checked, migrated):
         else:
             touches = notComparedOf(other)
             for objName, why in touches.items():
+                if why == FROZEN:
+                    continue
                 found[objName] = f"'{other.Label}': {why}"
             if other.Name not in recomputed:
                 for objName in edited(other):
@@ -1184,11 +1191,9 @@ def restored(checked, migrated):
             continue
         try:
             reasons = dict(App.getRestoreTouches(doc))
+            frozen = [obj.Name for obj in doc.Objects if _isFrozen(obj)]
             for obj in doc.Objects:
-                if obj.Name in reasons:
-                    continue
-                if "Freeze" in obj.State:
-                    reasons[obj.Name] = "frozen"
+                if obj.Name in reasons or obj.Name in frozen:
                     continue
                 for dep in obj.OutListRecursive:
                     other = dep.Document
@@ -1206,6 +1211,8 @@ def restored(checked, migrated):
                 for dependant in obj.InListRecursive:
                     if dependant.Document is doc and dependant.Name not in notCompared:
                         notCompared[dependant.Name] = f"depends on {obj.Label} ({why})"
+            for objName in frozen:
+                notCompared.setdefault(objName, FROZEN)
             state["notCompared"] = notCompared
             state["invalidBefore"] = invalidNow(doc)
             # "same" is cached only when every exclusion is the file's own: one that comes from
@@ -1319,9 +1326,16 @@ def finish(checked, migrated, stoppedDocs=()):
 # ---------------------------------------------------------------------------------------------
 
 
+def _isFrozen(obj):
+    """Whether `obj` is frozen (left out of every recompute). `State` never lists it, only the
+    status text does. An error or a warning takes that text's place: such a frozen object isn't
+    recognized, and counts as any other (its result still can't change in a recompute)."""
+    return obj.getStatusString() == "Freezed"
+
+
 def _solveAssemblies(doc):
     for obj in doc.Objects:
-        if obj.TypeId == "Assembly::AssemblyObject" and "Freeze" not in obj.State:
+        if obj.TypeId == "Assembly::AssemblyObject" and not _isFrozen(obj):
             try:
                 obj.solve()
             except Exception as e:
@@ -1424,7 +1438,7 @@ def _warnedBefore(doc, state, objects):
 
 def _touchAll(doc):
     for obj in doc.Objects:
-        if "Freeze" not in obj.State:
+        if not _isFrozen(obj):
             try:
                 obj.touch()
             except Exception as e:
@@ -1519,7 +1533,7 @@ def _finishOne(doc, state):
         _purgeHeld(
             doc,
             state,
-            set(state.get("notCompared", {}))
+            {n for n, why in state.get("notCompared", {}).items() if why != FROZEN}
             | set(changedInPlace)
             | set(state["measured"])
             | limitedClosure
@@ -1984,7 +1998,7 @@ def _showSavedResults(doc, state, limited, closure, foreign=()):
     notBack = []
     for objName in sorted(closure):
         obj = doc.getObject(objName)
-        if obj is None or "Freeze" in obj.State:
+        if obj is None or _isFrozen(obj):
             continue
         shape = saved.get(objName)
         back = False
@@ -2099,7 +2113,8 @@ def _purgeHeld(doc, state, uncompared=()):
     computed (review prucf-r1 R1-2): one that is itself in `uncompared` (left out of the
     comparison before the recompute, changed in place, or a shape the recompute changed at all,
     within the tolerance or not) or depends on one, or that depends on another document this
-    open recomputed. Rolling the bar forward must run those."""
+    open recomputed. Rolling the bar forward must run those. A frozen object alone makes nothing
+    stale: it keeps its saved result, which is what those after it read (ops#1528)."""
     before = state.get("touchedBefore")
     if before is None:
         return
@@ -2135,18 +2150,18 @@ def _showsSaved(doc):
 
 def notComparedOf(doc):
     """{object name: why} of what a check of `doc` leaves out, from what its restore recorded
-    alone: objects touched at the restore for a reason other than a naming migration, frozen
-    objects, and what depends on them in `doc`."""
+    alone: objects touched at the restore for a reason other than a naming migration, what
+    depends on them in `doc`, and frozen objects (alone: FROZEN)."""
     reasons = dict(App.getRestoreTouches(doc))
-    for obj in doc.Objects:
-        if "Freeze" in obj.State:
-            reasons.setdefault(obj.Name, "frozen")
     notCompared = dict(reasons)
     for objName, why in reasons.items():
         obj = doc.getObject(objName)
         for dependant in obj.InListRecursive if obj is not None else ():
             if dependant.Document is doc:
                 notCompared.setdefault(dependant.Name, f"depends on {obj.Label} ({why})")
+    for obj in doc.Objects:
+        if _isFrozen(obj):
+            notCompared.setdefault(obj.Name, FROZEN)
     return notCompared
 
 
@@ -2162,7 +2177,7 @@ def checkDocument(doc):
     notCompared = notComparedOf(doc)
     invalidBefore = invalidNow(doc)
     for obj in doc.Objects:
-        if "Freeze" not in obj.State:
+        if not _isFrozen(obj):
             obj.touch()
     doc.recompute()
     _solveAssemblies(doc)
