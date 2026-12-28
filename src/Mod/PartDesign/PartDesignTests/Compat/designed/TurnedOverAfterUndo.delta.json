@@ -1,0 +1,98 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchFramesAfterUndo.testNoUndo",
+   "integration": "right",
+   "here": "unchanged",
+   "note": "a guard"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testUndoneTurn",
+   "integration": "wrong: the circle is up to 10 mm from its place at 2 of 16 checks, with no message",
+   "here": "right: in its place at all 16 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testUndoneRadius",
+   "integration": "wrong: the circle is up to 10 mm from its place at 2 of 16 checks, with no message",
+   "here": "right: in its place at all 16 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testRedoneRadius",
+   "integration": "wrong: the circle is up to 10 mm from its place at 2 of 16 checks, with no message",
+   "here": "right: in its place at all 16 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testTwoStepsUndone",
+   "integration": "wrong: the circle is up to 10 mm from its place at 2 of 16 checks, with no message",
+   "here": "right: in its place at all 16 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testAbortedStep",
+   "integration": "wrong: the circle is up to 10 mm from its place at 6 of 32 checks, with no message",
+   "here": "right: in its place at all 32 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testUndoneTurnOver",
+   "integration": "wrong: the circle is up to 10 mm from its place at 18 of 72 checks, with no message",
+   "here": "right: in its place at all 72 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testUndoneRedoneUndone",
+   "integration": "wrong: the circle is up to 10 mm from its place at 4 of 20 checks, with no message",
+   "here": "right: in its place at all 20 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testUndoneInASketchInError",
+   "integration": "wrong: the circle is up to 10 mm from its place at 2 of 4 checks, with no message",
+   "here": "right: in its place at all 4 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testUndoneDeletion",
+   "integration": "wrong: the circle is up to 10 mm from its place at 4 of 16 checks, with no message",
+   "here": "right: in its place at all 16 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testUndoneOtherShape",
+   "integration": "wrong: the circle is up to 10 mm from its place at 2 of 8 checks, with no message",
+   "here": "right: in its place at all 8 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testRedoOfAGuessBringsNoTrust",
+   "integration": "right",
+   "here": "unchanged",
+   "note": "a guard"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testTrustStaysAfterANewStep",
+   "integration": "wrong: the circle is up to 10 mm from its place at 4 of 16 checks, with no message",
+   "here": "right: in its place at all 16 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testSketchTurnedOver",
+   "integration": "wrong: the circle is up to 14 mm from its place at 1 of 2 checks, with no message",
+   "here": "right: in its place at all 2 checks"
+  },
+  {
+   "case": "TestSketchFramesAfterUndo.testUndoWritesNothing",
+   "integration": "right",
+   "here": "unchanged",
+   "note": "a guard"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1570",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1570",
+  "objectTypes": [
+   "Sketcher::SketchObject"
+  ],
+  "release": "24",
+  "text": "a sketch figure dimensioned to a projected edge goes along when the edge's part is turned over after an undo, a redo or a cancelled step, where it could end up on the other side of the edge with no message (ops#1570)"
+ },
+ "releaseNote": "Turning a part over after an undo no longer leaves a sketch figure that is dimensioned to one of its edges on the wrong side.",
+ "why": "notes/sketcher-frames-after-undo-1570.md in the ops repo; commit 70762935f7. Opening and recomputing a file computes as before and nothing new is saved: only a later turn-over in the session, after an undo, redo or abort, comes out differently. Measured 2026-12-28 with each test's own figure, without the fix on train 15's build (b0d2f0cc81) and with it on train 16's (047c4bcd4f)."
+}

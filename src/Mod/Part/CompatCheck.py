@@ -827,7 +827,6 @@ RESULT_CHANGES = [
     },
     {
         "release": 24,
-        "release": 24,
         "issue": "ops#1557",
         "types": ("Sketcher::SketchObject",),
         "records": ("TouchingEnds",),
@@ -835,6 +834,15 @@ RESULT_CHANGES = [
         "point after an edit, where it came out up to about 0.0005 mm beside it: a profile whose "
         "ends meet there without being joined stays closed, and a fillet as wide as the face "
         "beside it builds (ops#1557, ops#1561)",
+    },
+    {
+        "release": 24,
+        "issue": "ops#1570",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TurnedOverAfterUndo",),
+        "text": "a sketch figure dimensioned to a projected edge goes along when the edge's part is "
+        "turned over after an undo, a redo or a cancelled step, where it could end up on the "
+        "other side of the edge with no message (ops#1570)",
     },
 ]
 
