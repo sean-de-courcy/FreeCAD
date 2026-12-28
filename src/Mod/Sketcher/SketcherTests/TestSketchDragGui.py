@@ -125,3 +125,42 @@ class TestSketchDragGui(SketcherGuiTestCase):
         start = self.sketch.getPoint(0, START)
         self.assertGreater(start.y, 4)
         self.assertAt(0, END, start.x + 10, start.y + 4)
+
+    def test04_a_value_typed_back_after_a_drag_that_moved_nothing(self):
+        """ops#1551: 20, 28, the held line dragged, 20: three lines between the origin and the x axis, with
+        one free direction, are where they were at the first 20"""
+        self.held_line()
+        s = self.sketch
+        p, r = V(12, 16), V(40, 0)
+        # 30 from p and 25 from r, above
+        apart = (r - p).Length
+        along = (apart**2 + 30**2 - 25**2) / (2 * apart)
+        u = (r - p) * (1 / apart)
+        q = p + u * along + V(-u.y, u.x) * math.sqrt(30**2 - along**2)
+        s.addGeometry([Part.LineSegment(V(), p), Part.LineSegment(p, q), Part.LineSegment(q, r)])
+        s.addConstraint(
+            [
+                Sketcher.Constraint("Coincident", -1, START, 2, START),
+                Sketcher.Constraint("Coincident", 2, END, 3, START),
+                Sketcher.Constraint("Coincident", 3, END, 4, START),
+                Sketcher.Constraint("PointOnObject", 4, END, -1),
+                Sketcher.Constraint("Distance", 3, 30.0),
+                Sketcher.Constraint("Distance", 4, 25.0),
+                Sketcher.Constraint("DistanceX", -1, START, 4, END, 40.0),
+                Sketcher.Constraint("Distance", 2, 20.0),
+            ]
+        )
+        length = s.ConstraintCount - 1
+        self.doc.recompute()
+        first = [s.getPoint(geo, END) for geo in (2, 3, 4)]
+        s.setDatum(length, 28)
+        self.doc.recompute()
+        self.assertGreater(s.getPoint(2, END).distanceToPoint(first[0]), 1)
+        self.start_edit()
+        self.drag((6, 4.4), (6, 9))
+        self.release(6, 9)
+        self.assertEqual(self.doc.UndoCount, self.undo_start)
+        s.setDatum(length, 20)
+        self.doc.recompute()
+        for was, geo in zip(first, (2, 3, 4)):
+            self.assertAt(geo, END, was.x, was.y, 1e-9)

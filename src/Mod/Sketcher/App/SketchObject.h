@@ -33,6 +33,7 @@
 #include <App/PropertyFile.h>
 #include <Base/Axis.h>
 #include <Base/Bitmask.h>
+#include <Base/Tools.h>
 #include <TopoDS_Shape.hxx>
 #include <Mod/Part/App/Part2DObject.h>
 #include <Mod/Part/App/PropertyGeometryList.h>
@@ -1396,6 +1397,16 @@ protected:
 
     void onUndoRedoFinished() override;
 
+public:
+    /// FreeCAD-CH (ops#1455): held while a step that did nothing but move curves, and moved none of them,
+    /// is given up: the sketch then keeps what it knows of its past, as if the step had not been
+    [[nodiscard]] Base::StateLocker givingUpAnIdleMove()
+    {
+        return Base::StateLocker(stepMovedNothing, true);
+    }
+
+protected:
+
     // migration functions
     void migrateSketch();
     /// Derive the signed-constraint orientations of a legacy sketch from its stored geometry.
@@ -1532,6 +1543,8 @@ protected:
     std::vector<double> constraintValues() const;
     /// Writes \a values into the reference dimensions, as a solve does
     void writeReferences(const std::vector<double>& values);
+    /// Whether the sketch, as an undo or an abort left it, is the figure last noted, its marks too
+    bool isStandingFigure() const;
     /// Notes the state a solve, an open or an undo left. \a clean: as FigureState::clean
     void noteFigure(bool clean);
     void noteSolvedFigure();
@@ -1833,6 +1846,7 @@ private:
     static constexpr std::size_t maxFigures = 8;
     bool figuresPaused {false};   // a solve is running, or one that takes no figure
     bool figureReturned {false};  // the last solve put one back
+    bool stepMovedNothing {false};  // see givingUpAnIdleMove()
     bool executing {false};
 
     std::vector<int> lastConflicting;
