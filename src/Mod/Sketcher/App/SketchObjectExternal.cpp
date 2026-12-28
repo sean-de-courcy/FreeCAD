@@ -33,6 +33,7 @@
 #include <tuple>
 #include <iterator>
 #include <limits>
+#include <numeric>
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
@@ -800,9 +801,12 @@ bool rolledAboutItself(const TopoDS_Shape& whole,
 // the current links. Without shadows the property resolves each sub again, and a missing one
 // (`?Edge3`, kept since ops#72) loses its old mapped name, so the sketch can no longer tell which
 // frozen geometry it gave.
+// With `oldEntries` each entry is told which link it was (-1: a new one, with its `records`).
 void setExternalLinks(App::PropertyLinkSubList& links,
                       std::vector<App::DocumentObject*> objs,
-                      std::vector<std::string> subs)
+                      std::vector<std::string> subs,
+                      const std::vector<int>& oldEntries = {},
+                      std::vector<App::ElementRecords> records = {})
 {
     const auto& oldObjs = links.getValues();
     const auto& oldSubs = links.getSubValues();
@@ -810,6 +814,16 @@ void setExternalLinks(App::PropertyLinkSubList& links,
     std::vector<bool> used(oldObjs.size(), false);
     std::vector<App::ElementNamePair> shadows;
     shadows.reserve(objs.size());
+    if (!objs.empty() && oldEntries.size() == objs.size()) {
+        for (int old : oldEntries) {
+            shadows.push_back(old >= 0 && old < static_cast<int>(oldShadows.size())
+                                  ? oldShadows[old]
+                                  : App::ElementNamePair());
+        }
+        links.setValues(std::move(objs), std::move(subs), std::move(shadows), oldEntries,
+                        std::move(records));
+        return;
+    }
     for (std::size_t i = 0; i < objs.size(); ++i) {
         shadows.emplace_back();
         for (std::size_t j = 0; j < oldObjs.size() && j < oldShadows.size(); ++j) {
@@ -831,7 +845,9 @@ void setExternalLinks(App::PropertyLinkSubList& links,
 // stay after the links' types.
 void SketchObject::setExternalLinksAndTypes(std::vector<App::DocumentObject*> objs,
                                             std::vector<std::string> subs,
-                                            std::vector<long> types)
+                                            std::vector<long> types,
+                                            const std::vector<int>& oldEntries,
+                                            std::vector<App::ElementRecords> records)
 {
     auto pending = pendingTypeRepair();
     types.resize(objs.size(), static_cast<long>(ExtType::Projection));
@@ -840,7 +856,8 @@ void SketchObject::setExternalLinksAndTypes(std::vector<App::DocumentObject*> ob
     if (ExternalTypes.getValues() != types) {
         ExternalTypes.setValues(types);
     }
-    setExternalLinks(ExternalGeometry, std::move(objs), std::move(subs));
+    setExternalLinks(
+        ExternalGeometry, std::move(objs), std::move(subs), oldEntries, std::move(records));
 }
 
 std::vector<long> SketchObject::pendingTypeRepair() const
@@ -1501,6 +1518,14 @@ int SketchObject::carbonCopy(App::DocumentObject* pObj, bool construction)
         std::vector<DocumentObject*> sObjects = psObj->ExternalGeometry.getValues();
         std::vector<std::string> sSubElements = psObj->ExternalGeometry.getSubValues();
 
+        // each copied link keeps its records: two halves of an edge that has joined again are told
+        // apart by them alone (ops#1576)
+        std::vector<int> oldEntries(Objects.size());
+        std::iota(oldEntries.begin(), oldEntries.end(), 0);
+        std::vector<App::ElementRecords> records(Objects.size());
+        auto sRecords = psObj->ExternalGeometry.getElementRecords();
+        sRecords.resize(sObjects.size());
+
         // (the counts and the duplicate links were checked above, before anything changed)
         int si = 0;
         for (auto& sobj : sObjects) {
@@ -1508,11 +1533,14 @@ int SketchObject::carbonCopy(App::DocumentObject* pObj, bool construction)
             SubElements.push_back(sSubElements[si]);
             // the copied link keeps its type
             Types.push_back(psObj->externalType(si));
+            oldEntries.push_back(-1);
+            records.emplace_back();
+            records.back().guess = sRecords[si].guess;
 
             si++;
         }
 
-        setExternalLinksAndTypes(Objects, SubElements, Types);
+        setExternalLinksAndTypes(Objects, SubElements, Types, oldEntries, std::move(records));
 
         try {
             rebuildExternalGeometry();
@@ -2244,7 +2272,10 @@ int SketchObject::addExternal(App::DocumentObject* Obj,
                         | (pierce ? pierceExternalMark : 0));  // FreeCAD-CH (Onshape's Pierce)
 
         // set the Link list.
-        setExternalLinksAndTypes(Objects, SubElements, Types);
+        std::vector<int> oldEntries(Objects.size());
+        std::iota(oldEntries.begin(), oldEntries.end(), 0);
+        oldEntries.back() = -1;
+        setExternalLinksAndTypes(Objects, SubElements, Types, oldEntries);
         // the user's choice too: a link dropped while it waited keeps its key while its geometry
         // remains (updateGeometryRefs), and the same element added again is that link; its type
         // is the one added, so it no longer waits (PR 277 verification 4.6). A failed add below
@@ -2436,6 +2467,7 @@ void SketchObject::delExternalPrivate(const std::set<long>& ids, bool removeRef)
         std::vector<std::string> newSubs;
         std::vector<App::DocumentObject*> newObjs;
         std::vector<long> newTypes;
+        std::vector<int> keptEntries;
         const auto& subs = ExternalGeometry.getSubValues();
         const auto& objs = ExternalGeometry.getValues();
         bool touched = false;
@@ -2446,13 +2478,15 @@ void SketchObject::delExternalPrivate(const std::set<long>& ids, bool removeRef)
                 newObjs.push_back(objs[i]);
                 newSubs.push_back(subs[i]);
                 newTypes.push_back(externalType(static_cast<int>(i)));
+                keptEntries.push_back(static_cast<int>(i));
             }
             else {
                 touched = true;
             }
         }
         if (touched) {
-            setExternalLinksAndTypes(newObjs, newSubs, newTypes);
+            // the link that stays keeps its own record, not that of one deleted on the same element
+            setExternalLinksAndTypes(newObjs, newSubs, newTypes, keptEntries);
         }
         // a deleted link no longer waits for its type: added again, it is a new link (PR 277
         // review M3). updateGeometryRefs keeps the key of a link whose geometry is still there,
@@ -2634,6 +2668,7 @@ int SketchObject::attachExternal(
     // the new link gives the detached geometries, so it takes the type of the link they came from
     // (of the first, when they came from several links of different types)
     std::optional<long> attachedType;
+    std::vector<int> oldEntries;
     int entry = 0;
     for(auto &key : externalGeoRef) {
         if (*itObj == Obj  &&  *itSub == SubName){
@@ -2651,6 +2686,7 @@ int SketchObject::attachExternal(
             ++itObj;
             ++itSub;
             Types.push_back(externalType(entry));
+            oldEntries.push_back(entry);
         }
         ++entry;
     }
@@ -2659,6 +2695,7 @@ int SketchObject::attachExternal(
     Objects.push_back(Obj);
     SubElements.push_back(std::string(SubName));
     Types.push_back(attachedType.value_or(static_cast<long>(ExtType::Projection)));
+    oldEntries.push_back(-1);
 
     // FreeCAD-CH (ops#287, PR 277 round 5): geometry built from a guessed type links the new
     // element with that guess: the new link waits for its type, as any link formed again on such
@@ -2672,7 +2709,7 @@ int SketchObject::attachExternal(
         externalTypeRepairPending = true;
     }
 
-    setExternalLinksAndTypes(Objects, SubElements, Types);
+    setExternalLinksAndTypes(Objects, SubElements, Types, oldEntries);
     if(externalGeoRef.size()!=Objects.size())
         return -1;
 
@@ -3002,6 +3039,7 @@ void SketchObject::validateExternalLinks()
         std::vector<DocumentObject*> objs;
         std::vector<std::string> subs;
         std::vector<long> types;
+        std::vector<int> oldEntries;
         const auto& values = ExternalGeometry.getValues();
         const auto& subValues = ExternalGeometry.getSubValues();
         bool touched = false;
@@ -3013,9 +3051,11 @@ void SketchObject::validateExternalLinks()
             objs.push_back(values[i]);
             subs.push_back(subValues[i]);
             types.push_back(externalType(static_cast<int>(i)));
+            oldEntries.push_back(static_cast<int>(i));
         }
         if (touched) {
-            setExternalLinksAndTypes(objs, subs, types);
+            // each kept link with its own record: two can hold one joined edge (ops#1576)
+            setExternalLinksAndTypes(objs, subs, types, oldEntries);
         }
 
         rebuildExternalGeometry();
@@ -7387,6 +7427,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         std::vector<App::DocumentObject*> newObjects;
         std::vector<std::string> newSubElements;
         std::vector<long> newTypes;
+        std::vector<int> oldEntries;
         bool linksChanged = !relinked.empty();
         for (std::size_t index = 0; index < keys.size(); ++index) {
             bool isLink = index < linkCount;
@@ -7401,6 +7442,10 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             newObjects.push_back(Objects[index]);
             newSubElements.push_back(SubElements[index]);
             newTypes.push_back(withMark(index, Types[index]));
+            oldEntries.push_back(isLink ? static_cast<int>(index) : -1);
+        }
+        if (!relinked.empty()) {
+            oldEntries.clear();
         }
         if (typesRepaired) {
             // the mark goes with the last undecided link
@@ -7408,7 +7453,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         }
         if (linksChanged) {
             // a relinked entry has a new sub, so it gets no shadow and is resolved again
-            setExternalLinksAndTypes(newObjects, newSubElements, newTypes);
+            setExternalLinksAndTypes(newObjects, newSubElements, newTypes, oldEntries);
         }
         else if (typesRepaired) {
             auto pending = pendingTypeRepair();
@@ -7616,7 +7661,9 @@ void SketchObject::fixExternalGeometry(const std::vector<int> &geoIds) {
         auto types = ExternalTypes.getValues();
         types.resize(ExternalGeometry.getSize(), static_cast<long>(ExtType::Projection));
         ExternalGeo.setValues(geos);
-        setExternalLinksAndTypes(objs, subs, types);
+        std::vector<int> oldEntries(objs.size(), -1);
+        std::iota(oldEntries.begin(), oldEntries.begin() + ExternalGeometry.getSize(), 0);
+        setExternalLinksAndTypes(objs, subs, types, oldEntries);
         rebuildExternalGeometry();
     }
 }
@@ -7634,7 +7681,12 @@ void SketchObject::retargetExternalGeometry(const std::vector<App::DocumentObjec
         throw Base::ValueError("retargetExternalGeometry: the entries must keep their count");
     }
     updateGeoRef = true;
-    ExternalGeometry.setValues(objs, subs, std::move(shadows));
+    std::vector<int> oldEntries(objs.size());
+    std::iota(oldEntries.begin(), oldEntries.end(), 0);
+    ExternalGeometry.setValues(std::vector<App::DocumentObject*>(objs),
+                               std::vector<std::string>(subs),
+                               std::move(shadows),
+                               oldEntries);
     updateGeoRef = false;
 }
 
@@ -8084,6 +8136,14 @@ void SketchObject::parkExternalGeometry(const std::vector<int>& entries)
         }
     }
 
+    // which links stay: one that shared its element with a parked one keeps its own record (ops#1576)
+    std::vector<int> oldEntries;
+    for (int entry = 0; entry < static_cast<int>(objs.size()); ++entry) {
+        if (parked.count(entry) == 0) {
+            oldEntries.push_back(entry);
+        }
+    }
+
     auto types = ExternalTypes.getValues();
     for (auto it = parked.rbegin(); it != parked.rend(); ++it) {
         objs.erase(objs.begin() + *it);
@@ -8099,7 +8159,7 @@ void SketchObject::parkExternalGeometry(const std::vector<int>& entries)
     // the types first, as in setExternalLinksAndTypes: the links' change is signalled with the
     // two in step for observers (ops#237, PR 262 review L3)
     ExternalTypes.setValues(types);
-    ExternalGeometry.setValues(std::move(objs), std::move(subs), std::move(shadows));
+    ExternalGeometry.setValues(std::move(objs), std::move(subs), std::move(shadows), oldEntries);
 }
 
 int SketchObject::unparkExternalGeometry(App::DocumentObject* obj,
@@ -8108,7 +8168,8 @@ int SketchObject::unparkExternalGeometry(App::DocumentObject* obj,
                                          int type,
                                          const std::vector<long>& ids,
                                          const std::vector<int>& kinds,
-                                         bool typeGuessed)
+                                         bool typeGuessed,
+                                         const App::ElementRecords& records)
 {
     auto objs = ExternalGeometry.getValues();
     auto subs = ExternalGeometry.getSubValues();
@@ -8149,15 +8210,36 @@ int SketchObject::unparkExternalGeometry(App::DocumentObject* obj,
     objs.push_back(obj);
     subs.push_back(sub);
     shadows.push_back(std::move(shadow));
+    std::vector<int> oldEntries(objs.size());
+    std::iota(oldEntries.begin(), oldEntries.end(), 0);
+    oldEntries.back() = -1;
+    std::vector<App::ElementRecords> newRecords(objs.size());
+    newRecords.back() = records;
     {
         // the types first, as in setExternalLinksAndTypes: the links' change is signalled with
         // the two in step for observers (ops#237)
         Base::StateLocker lock(externalLinksWithTypes, true);
         ExternalTypes.setValues(types);
-        ExternalGeometry.setValues(std::move(objs), std::move(subs), std::move(shadows));
+        ExternalGeometry.setValues(std::move(objs),
+                                   std::move(subs),
+                                   std::move(shadows),
+                                   oldEntries,
+                                   std::move(newRecords));
     }
     if (externalGeoRef.size() != ExternalGeometry.getValues().size()) {
         throw Base::RuntimeError("unparkExternalGeometry: the link was not added");
+    }
+    // FreeCAD-CH (ops#1576): another link's geometry goes by the same element (the halves of an edge
+    // that has joined): this link's goes by its own half, as updateGeometryRefs() keeps it from
+    // then on
+    if (std::count(externalGeoRef.begin(), externalGeoRef.end(), externalGeoRef.back()) > 1) {
+        const std::string piece =
+            pieceKeyOf(static_cast<int>(externalGeoRef.size()) - 1, records.guess);
+        if (!piece.empty() && externalGeoRefMap.count(piece) == 0
+            && std::find(externalGeoRef.begin(), externalGeoRef.end(), piece)
+                == externalGeoRef.end()) {
+            externalGeoRef.back() = piece;
+        }
     }
     const std::string key = externalGeoRef.back();
     if (guessed) {
@@ -8371,6 +8453,35 @@ int SketchObject::markExternalGeometryMissing(const std::vector<long>& ids, cons
     return marked;
 }
 
+std::string SketchObject::elementKeyOf(int entry) const
+{
+    const auto& objs = ExternalGeometry.getValues();
+    const auto& subs = ExternalGeometry.getSubValues();
+    const auto& shadows = ExternalGeometry.getShadowSubs();
+    if (entry < 0 || entry >= static_cast<int>(objs.size()) || !objs[entry]
+        || !objs[entry]->isAttachedToDocument()) {
+        return {};
+    }
+    std::string key = std::string(objs[entry]->getNameInDocument()) + '.';
+    if (!objs[entry]->isDerivedFrom<Part::Datum>()) {
+        const std::string& sub =
+            shadows[entry].newName.empty() ? subs[entry] : shadows[entry].newName;
+        key += Data::newElementName(sub.c_str());
+    }
+    return key;
+}
+
+std::string SketchObject::pieceKeyOf(int entry, const App::GuessRecord& guess) const
+{
+    const auto& objs = ExternalGeometry.getValues();
+    if (entry < 0 || entry >= static_cast<int>(objs.size()) || !objs[entry]
+        || !objs[entry]->isAttachedToDocument() || !guess.standsForPiece()) {
+        return {};
+    }
+    return std::string(objs[entry]->getNameInDocument()) + '.'
+        + Data::ComplexGeoData::elementMapPrefix() + guess.origName;
+}
+
 void SketchObject::updateGeometryRefs()
 {
     const auto &objs = ExternalGeometry.getValues();
@@ -8384,24 +8495,70 @@ void SketchObject::updateGeometryRefs()
         updateGeoRef = false;
         originalRefs = std::move(externalGeoRef);
     }
+    std::set<std::string> geometryRefs;
+    for (auto geo : ExternalGeo.getValues()) {
+        const auto& ref = ExternalGeometryFacade::getFacade(geo)->getRef();
+        if (!ref.empty()) {
+            geometryRefs.insert(ref);
+        }
+    }
+    // FreeCAD-CH (ops#1576, notes/sketcher-joined-halves-1576.md): when the pieces of a cut edge
+    // join, the links on them hold one element, and by that element their geometries could not be
+    // told apart: they were lost for good. Each link's record names its own piece, so its geometry
+    // keeps going by that, if the sketch has geometry under the name and no link holds an element
+    // of that name. A link whose partner was deleted or parked keeps it as well, until the solver
+    // moves the links (updateGeoRef), which renames its geometry with it as for any link
+    std::vector<std::string> elementKeys;
+    std::map<std::string, int> links;
+    for (int i = 0; i < static_cast<int>(objs.size()); ++i) {
+        elementKeys.push_back(elementKeyOf(i));
+        ++links[elementKeys.back()];
+    }
+    const auto guesses = ExternalGeometry.getElementGuesses();
+    auto keyOf = [&](int i) {
+        if (originalRefs.empty() || links[elementKeys[i]] > 1) {
+            const std::string piece = pieceKeyOf(i, guesses[i]);
+            if (!piece.empty() && geometryRefs.count(piece) != 0 && links.count(piece) == 0) {
+                return piece;
+            }
+        }
+        return elementKeys[i];
+    };
     externalGeoRef.clear();
     std::unordered_map<std::string, int> legacyMap;
     for (int i=0;i<(int)objs.size();++i) {
         auto obj = objs[i];
         const std::string& sub = shadows[i].newName.empty() ? subs[i] : shadows[i].newName;
-        externalGeoRef.emplace_back(obj->getNameInDocument());
-        auto &key = externalGeoRef.back();
-        key += '.';
-
-        legacyMap[key + Data::oldElementName(sub.c_str())] = i;
-
-        if (!obj->isDerivedFrom<Part::Datum>()) {
-            key += Data::newElementName(sub.c_str());
-        }
-        if (!originalRefs.empty() && originalRefs[i] != key) {
-            refMap[originalRefs[i]] = key;
+        legacyMap[std::string(obj->getNameInDocument()) + '.' + Data::oldElementName(sub.c_str())] =
+            i;
+        externalGeoRef.push_back(keyOf(i));
+        if (!originalRefs.empty() && originalRefs[i] != externalGeoRef.back()) {
+            refMap[originalRefs[i]] = externalGeoRef.back();
         }
     }
+    // Geometry that several links shared, which now hold different elements: nothing says whose it
+    // is. With constraints on it, it stays where it is and is reported missing, rather than go to
+    // one of them (ops#1576); without, it follows the last one
+    auto constrained = [this](const std::string& ref) {
+        const auto ids = externalGeoRefMap.find(ref);
+        const auto& constraints = Constraints.getValuesForce();
+        return ids != externalGeoRefMap.end()
+            && std::any_of(ids->second.begin(), ids->second.end(), [&](long id) {
+                   const auto geo = externalGeoMap.find(id);
+                   return geo != externalGeoMap.end()
+                       && std::any_of(constraints.begin(), constraints.end(), [&](const auto* c) {
+                              return c->involvesGeoId(-geo->second - 1);
+                          });
+               });
+    };
+    std::erase_if(refMap, [&](const auto& rename) {
+        for (std::size_t i = 0; i < originalRefs.size(); ++i) {
+            if (originalRefs[i] == rename.first && externalGeoRef[i] != rename.second) {
+                return constrained(rename.first);
+            }
+        }
+        return false;
+    });
     // a renamed link still undecided since the open stays undecided under its new key (ops#140)
     std::set<std::string> renamedUndecided;
     for (const auto& v : refMap) {
@@ -8416,13 +8573,6 @@ void SketchObject::updateGeometryRefs()
     // its source replaced by an object of the same name) still has its geometry, which the next
     // rebuilds mark missing and then link again: it keeps waiting, or it would come back built
     // from the type at its index, unflagged, and the next open would settle it (verification 3.6)
-    std::set<std::string> geometryRefs;
-    for (auto geo : ExternalGeo.getValues()) {
-        const auto& ref = ExternalGeometryFacade::getFacade(geo)->getRef();
-        if (!ref.empty()) {
-            geometryRefs.insert(ref);
-        }
-    }
     for (auto it = undecidedTypeKeys.begin(); it != undecidedTypeKeys.end();) {
         if (std::find(externalGeoRef.begin(), externalGeoRef.end(), *it) == externalGeoRef.end()
             && geometryRefs.count(*it) == 0) {
@@ -8544,6 +8694,18 @@ std::string SketchObject::getGeometryReference(int GeoId) const {
     auto obj = getDocument()->getObject(objName.c_str());
     if (!obj) {
         return ref;
+    }
+    // FreeCAD-CH (ops#1576): the geometry of a link on a joined edge goes by its own half, which is
+    // no element now: the link's is the one to show
+    const auto link = std::find(externalGeoRef.begin(), externalGeoRef.end(), ref);
+    const auto entry = static_cast<std::size_t>(link - externalGeoRef.begin());
+    if (link != externalGeoRef.end() && entry < ExternalGeometry.getSubValues().size()
+        && elementKeyOf(static_cast<int>(entry)) != ref) {
+        const std::string& held = ExternalGeometry.getShadowSubs()[entry].oldName;
+        return objName + "."
+            + (held.empty()
+                   ? Data::oldElementName(ExternalGeometry.getSubValues()[entry].c_str())
+                   : held);
     }
 
     App::ElementNamePair elementName;

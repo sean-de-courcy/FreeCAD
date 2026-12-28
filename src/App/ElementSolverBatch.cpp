@@ -3202,8 +3202,9 @@ bool solveElementReferences(DocumentObject* feature,
             // by one cutting profile's walls alone is not: a profile turned over has them on its
             // other side
             auto splitAgain = [&](const SolverEntry& probe) {
-                const bool halfOfEdge = probe.guess.kind == "rejoin"
-                    && !probe.guess.origName.empty() && indexType(probe.oldIndex) == "Edge";
+                // (`equivalent`: the guess was accepted while the other half shared the edge)
+                const bool halfOfEdge =
+                    probe.guess.standsForPiece() && indexType(probe.oldIndex) == "Edge";
                 if (!halfOfEdge && !onLastPiece(probe)) {
                     return false;
                 }
