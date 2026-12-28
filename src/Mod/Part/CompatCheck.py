@@ -940,6 +940,21 @@ _opened = []
 _notWaitedFor = {}
 _keys = {}
 
+# When the recompute at the open under way began (time.monotonic())
+_started = None
+
+# False in the second process that only reports (CompatChild.py, ops#1556): no copy is made
+keepCopies = True
+
+# Of the documents that show an older release's results (ops#1556): {name: the file it was opened
+# from}, {name: (the older file, the folder it was last seen kept beside)}, and the observer
+_places = {}
+_keptBeside = {}
+_watch = None
+
+# The older files a comparison was started for in this session
+_tried = set()
+
 # The check's report of each document since this session started, by document name: "verdict"
 # ("same", "same in part", "differ", "differ, warned before", "legacy", "not checked"), "lines"
 # (what the report view showed), and for a difference "objects" {name: summary line}, "copy" and "explained" (the
@@ -1433,13 +1448,16 @@ def _keyOf(path):
     return _keys[path]
 
 
-def _checkable(doc):
-    """Whether the open checks `doc`: an older fork release's file of the user's own."""
+def _mayCheck(doc):
+    """Whether the check looks at `doc` at all: a file of the user's own, not a newer build's"""
     if not _enabled() or getattr(doc, "Temporary", False) or App.getNewerFormat(doc):
         return False
-    return BETA_RELEASE <= App.getForkRelease(doc) < App.getForkRelease() and not _underHome(
-        doc.FileName
-    )
+    return not _underHome(doc.FileName)
+
+
+def _checkable(doc):
+    """Whether the open checks `doc`: an older fork release's file of the user's own."""
+    return _mayCheck(doc) and BETA_RELEASE <= App.getForkRelease(doc) < App.getForkRelease()
 
 
 def _olderResults(doc):
@@ -1472,7 +1490,7 @@ def _leftAsSaved(doc):
     if not hasattr(App, "setOlderResults"):
         return False
     if doc.Name not in _notWaitedFor:
-        files = {}
+        files = []
         names = [doc.Name]
         stale = False
         for other in App.listDocuments().values():
@@ -1489,16 +1507,113 @@ def _leftAsSaved(doc):
                     continue  # its verdict is known: no check, or of a few objects
             except OSError:
                 continue
-            files[path] = None
+            files.append(_canonical(path))
             stale = stale or _staleNames(other)
-        later = not stale and CompatLater.takesTooLong(files, _limitSeconds())
+        later = not stale and CompatLater.takesTooLong(files, _limitSeconds(), _speed(_loadCache()))
         _notWaitedFor.update((name, later) for name in names)
     return _notWaitedFor[doc.Name]
 
 
-def _noteNotCompared(doc, state):
+def _speed(data):
+    """The checks made on this computer (CompatLater.noteCheck), from the cache's `data`"""
+    speed = (data or {}).get("speed")
+    return speed if isinstance(speed, dict) else {}
+
+
+def _noteSpeed(checked):
+    """How long this open's check took, once every document of it was checked whole"""
+    states = [_state.get(name) for name in checked]
+    if _started is None or not states:
+        return
+    if any(not s or s.get("halted") or s.get("partial") is not None for s in states):
+        return
+    seconds = time.monotonic() - _started
+    try:
+        sizes = {_canonical(s["path"]): CompatLater.shapesMB(s["path"]) for s in states}
+        if sum(sizes.values()) < 1:
+            return  # too small to tell anything
+        data = _loadCache() or {"format": 1, "entries": {}}
+        speed = _speed(data)
+        CompatLater.noteCheck(speed, seconds, sizes)
+        data["speed"] = speed
+        _writeCache(data)
+    except (OSError, zipfile.BadZipFile):
+        pass
+
+
+def _comparedBefore(file):
+    """The cache's entry on an older file ("<SHA-256>:<size>") that was compared with this release
+    beside the program (adopt()), or None"""
+    data = _loadCache() if file else None
+    entries = (data or {}).get("compared")
+    entry = entries.get(file.split(":")[0]) if isinstance(entries, dict) else None
+    if not isinstance(entry, dict) or entry.get("release") != App.getForkRelease():
+        return None
+    return entry
+
+
+def _endMark(doc, entry):
+    """`doc`'s older results were compared: are they this build's too? Then the document stops
+    telling of them. Its first save still keeps the file as it was where today's check would"""
+    quiet = entry.get("quiet") is True
+    if entry.get("verdict") != "same" and not quiet:
+        return False
+    App.setOlderResults(doc, 0)
+    if quiet or _leftSome(entry):
+        _leftOut(doc.FileName, quiet=quiet)
+    else:
+        _carriedThrough(doc.FileName)
+    return True
+
+
+def _keepBeside(doc, path):
+    """After a save of a document with older results: a file saved to another folder gets the older
+    file beside it, which is found there on every computer the folder is synced to"""
+    _release, file = _olderResults(doc)
+    folder = os.path.dirname(os.path.abspath(path))
+    if not file or not doc.FileName or _canonical(doc.FileName) != _canonical(path):
+        return  # none to keep, or a copy written elsewhere (saveCopy)
+    if _keptBeside.get(doc.Name) == (file, folder):
+        return
+    sha256, size = file.split(":")
+    try:
+        if CompatLater.findOldFile(path, sha256, int(size)) is None:
+            old = _oldFile(doc)
+            if old is None:
+                return
+            _copySet(os.path.join(folder, f"legacy-before-{_folderTag()}"), [(old, _release)])
+        _keptBeside[doc.Name] = (file, folder)
+    except OSError as e:
+        _warn(f"the file with the older results could not be kept beside '{path}' ({e})")
+
+
+def _oldFile(doc):
+    """The file with the older results `doc` holds, wherever it is, or None"""
+    _release, file = _olderResults(doc)
+    if not file:
+        return None
+    sha256, size = file.split(":")
+    kept = os.path.join(App.getUserAppDataDir(), "CompatCheck", "legacy")
+    return CompatLater.findOldFile(
+        doc.FileName, sha256, int(size), kept, _places.get(doc.Name)
+    )
+
+
+def _watchOver(doc):
+    """From now on `doc` is watched for the end of its older results"""
+    global _watch
+    if _watch is None:
+        _watch = CompatLater.Watch(_olderResults, App.setOlderResults, _keepBeside, _isFrozen)
+        App.addDocumentObserver(_watch)
+    _watch.begin(doc)
+    _places[doc.Name] = doc.FileName
+    _keptBeside.pop(doc.Name, None)
+
+
+def _noteNotCompared(doc, state, known=None):
     """Shows `doc` as saved and says so, once: the document and every file saved from it tell whose
-    results it holds (App.setOlderResults), and the first save keeps the file as it was."""
+    results it holds (App.setOlderResults), and the first save keeps the file as it was. `known`:
+    the cache's entry, when they were compared since and differ."""
     marked = _olderResults(doc)
     if marked:
         release = marked[0]  # an earlier release's, saved since by another one that didn't compare
@@ -1509,6 +1624,16 @@ def _noteNotCompared(doc, state):
     pending = _pending.get(_canonical(state["path"]))
     if pending is not None:
         pending.update(left=True, quiet=True, later=True)
+    _watchOver(doc)
+    if known and known.get("verdict") == "differ":
+        _report(doc.Name, verdict="differ, warned before")
+        _warn(
+            f"'{doc.Label}' shows {releaseName(release)}'s results: "
+            f"{len(known.get('objects') or ())} objects compute differently in {buildName()} "
+            f"(warned before; recompute the whole document to get {buildName()}'s)",
+            doc.Name,
+        )
+        return
     _report(doc.Name, verdict="not compared")
     _warn(
         f"'{doc.Label}' is shown as {releaseName(release)} saved it: checking a document this large "
@@ -1550,6 +1675,14 @@ def snapshot(doc):
             # describes the version read
             _flag(doc, "LegacyCopy", message, bound=not asSaved)
             return LEGACY
+        marked = _olderResults(doc) if _mayCheck(doc) else None
+        if marked and not _checkable(doc):
+            # Saved by this release, with the results of one before it (ops#1556)
+            reports[doc.Name] = {"lines": [], "path": _canonical(path)}
+            known = _comparedBefore(marked[1])
+            if not (known and _endMark(doc, known)):
+                _noteNotCompared(doc, {"path": path, "release": marked[0]}, known)
+            return SKIP
         if not _checkable(doc):
             return SKIP
         release = App.getForkRelease(doc)
@@ -1561,10 +1694,12 @@ def snapshot(doc):
         state = {"path": path, "release": release, "key": key, "label": doc.Label}
         _state[doc.Name] = state
         reports[doc.Name] = {"lines": [], "verdict": "not checked", "path": _canonical(path)}
-        if _olderResults(doc):
+        if marked:
             # Saved by a release that hadn't compared them either: this file is no record of any
             # one release's results
-            _noteNotCompared(doc, state)
+            known = _comparedBefore(marked[1])
+            if not (known and _endMark(doc, known)):
+                _noteNotCompared(doc, state, known)
             return SKIP
         cached = _cacheEntry(key)
         only = None
@@ -1620,6 +1755,8 @@ def restored(checked, migrated):
     checked document are not compared, and why. `checked` and `migrated` are the names of the
     documents the open recomputes (C and M). Returns the names still checked: a document whose
     hook failed is not."""
+    global _started
+    _started = None
     recomputed = set(checked) | set(migrated)
     build = App.getForkRelease()
     still = []
@@ -1732,6 +1869,7 @@ def restored(checked, migrated):
                 continue
             if beforeRecompute is not None:
                 beforeRecompute(doc)
+            _started = _started or time.monotonic()
             state["touchedBefore"] = {o.Name for o in doc.Objects if "Touched" in o.State}
             still.append(name)
         except Exception as e:
@@ -1820,6 +1958,7 @@ def finish(checked, migrated, stoppedDocs=()):
                     _writeRecord(doc, state, copy, _labels(doc, state["warnedOf"]))
             except Exception as e:
                 _warn(f"'{state.get('label', name)}': no record ({type(e).__name__}: {e})")
+        _noteSpeed(checked)
     finally:
         _state.clear()
         _notWaitedFor.clear()
@@ -2505,7 +2644,7 @@ def _finishOne(doc, state):
         _warn("  not explained by a listed change: report it", doc.Name)
     if copy:
         _warn(f"  the file as it was is kept as {copy}", doc.Name)
-    else:
+    elif keepCopies:
         _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
         _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
     _writeRecord(doc, state, copy, labels)
@@ -2747,6 +2886,8 @@ def _legacyCopy(doc, state, others=None):
     (their relative links resolve among the copies; `others`, or those of the open under way).
     Beside the file first, in the user's FreeCAD folder if that fails. Returns (copy path or None,
     why not)."""
+    if not keepCopies:
+        return None, "only compared"
     path = state["path"]
     if not _unchanged(path, state["key"]):
         return None, "the file changed on disk since it was read"
@@ -2779,6 +2920,213 @@ def _legacyCopy(doc, state, others=None):
     except OSError as e:
         reasons.append(f"in the FreeCAD folder: {e}")
     return None, "; ".join(reasons)
+
+
+# ---------------------------------------------------------------------------------------------
+# The check beside the program (ops#1556): a second process compares the older file, not the
+# document, which holds new results as soon as it is edited
+# ---------------------------------------------------------------------------------------------
+
+
+# What the second process computes with: these groups as they are, and of the documents' settings
+# those that decide a result
+SETTINGS = tuple(f"User parameter:BaseApp/Preferences/Mod/{m}" for m in ("Part", "PartDesign", "Sketcher"))
+
+
+def _settings():
+    """{group: [(type, name, value)]} for CompatChild.py"""
+    found = {}
+
+    def read(path):
+        group = App.ParamGet(path)
+        found[path] = [list(entry) for entry in group.GetContents() or ()]
+        for name in group.GetGroups():
+            read(f"{path}/{name}")
+
+    for path in SETTINGS:
+        read(path)
+    path = "User parameter:BaseApp/Preferences/Document"
+    group = App.ParamGet(path)
+    found[path] = [
+        ["Boolean", "MigrateNamingOnOpen", group.GetBool("MigrateNamingOnOpen", True)],
+        # its default is another one without a window (Document::fileInputRetryPolicy)
+        ["Integer", "RetryOnFileInputs", group.GetInt("RetryOnFileInputs", 1 if App.GuiUp else 2)],
+        [
+            "Boolean",
+            "RetryOnFileInputsEveryFeature",
+            group.GetBool("RetryOnFileInputsEveryFeature", False),
+        ],
+        ["Boolean", "NoPartialLoading", True],  # what is loaded in part is not compared
+    ]
+    return found
+
+
+def _filesToCompare(doc):
+    """{canonical place: {"place", "source", "sha256"}} for `doc` and the documents it reads from, as
+    they were before this release. Raises OSError with the reason when one isn't known."""
+    files = {}
+    asOpened = True
+    plain = []
+    for other in CompatLater.readBy(doc):
+        if not other.FileName:
+            raise OSError(f"'{other.Label}', which it reads, is in no file")
+        marked = _olderResults(other)
+        if not marked:
+            plain.append(other)
+            continue
+        source = _oldFile(other)
+        if source is None:
+            raise OSError(
+                f"the file with the older results of '{other.Label}' was not found"
+                if marked[1]
+                else f"objects of an older release were pasted into '{other.Label}'"
+            )
+        asOpened = asOpened and _canonical(source) == _canonical(other.FileName)
+        files[_canonical(other.FileName)] = {
+            "place": other.FileName,
+            "source": source,
+            "sha256": marked[1].split(":")[0],
+        }
+    for other in plain:
+        # Its file on disk is the one the older results were computed from only as long as nothing
+        # was saved since the open
+        if not asOpened:
+            raise OSError(f"'{other.Label}', which it reads, may have changed since")
+        files[_canonical(other.FileName)] = {
+            "place": other.FileName,
+            "source": other.FileName,
+            "sha256": None,
+        }
+    return files
+
+
+def compareLater(asked=False):
+    """Starts the comparison of the open documents that show an older release's results and were not
+    compared yet: by itself once a session for each, with enough memory free; `asked`: in any
+    case. Returns (the CompatLater.Comparison or None, {document name: None, or why it is not
+    compared}); its poll() ends in adopt()."""
+    answers = {}
+    files = {}
+    main = []
+    for doc in App.listDocuments().values():
+        marked = _olderResults(doc)
+        if not marked or getattr(doc, "Temporary", False):
+            continue
+        if not asked and (marked[1] in _tried or _comparedBefore(marked[1])):
+            continue
+        _tried.add(marked[1])
+        try:
+            files.update(_filesToCompare(doc))
+            main.append(doc.FileName)
+            answers[doc.Name] = None
+        except OSError as e:
+            answers[doc.Name] = str(e)
+    if not main:
+        return None, answers
+    why = None
+    program = CompatLater.consoleProgram(App.getHomePath())
+    if program is None:
+        why = "FreeCADCmd was not found"
+    elif not asked:
+        size = 0.0
+        for entry in files.values():
+            try:
+                size += CompatLater.shapesMB(entry["source"])
+            except (OSError, zipfile.BadZipFile):
+                pass
+        needed = CompatLater.neededMemoryGB(size)
+        free = CompatLater.freeMemoryGB()
+        if free is None or free < needed:
+            why = f"it needs about {needed:.0f} GB of free memory"
+    if why is None:
+        comparison = CompatLater.Comparison(program, list(files.values()), main, _settings())
+        try:
+            comparison.start()
+            return comparison, answers
+        except OSError as e:
+            why = str(e)
+    return None, {name: before or why for name, before in answers.items()}
+
+
+def adopt(documents):
+    """The second process's reports (CompatLater.Comparison.poll()): remembers them, and ends the
+    mark of a document whose older results are this build's too. One with others gets its report
+    in `reports`, as after a check at the open, with "later". Returns the names of these."""
+    data = _loadCache() or {"format": 1, "entries": {}}
+    compared = data.setdefault("compared", {})
+    speed = _speed(data)
+    entries = {}
+    for found in documents:
+        entry = found.get("entry")
+        if isinstance(found.get("check"), list):
+            place = _canonical(found["place"])
+            speed.pop(place, None)
+            speed[place] = found["check"]
+        if not isinstance(entry, dict) or entry.get("release") != App.getForkRelease():
+            continue
+        entry = {k: v for k, v in entry.items() if k not in ("path", "size", "mtime", "copy")}
+        compared.pop(found["sha256"], None)
+        compared[found["sha256"]] = entries[found["sha256"]] = entry
+    for sha256 in list(compared)[: max(0, len(compared) - CACHE_LIMIT)]:
+        del compared[sha256]
+    data["speed"] = speed
+    _writeCache(data)
+    differ = []
+    reported = {found["sha256"]: found.get("report") or {} for found in documents}
+    for doc in App.listDocuments().values():
+        marked = _olderResults(doc)
+        sha256 = marked[1].split(":")[0] if marked else None
+        entry = entries.get(sha256)
+        if entry is None:
+            continue
+        try:
+            _adoptOne(doc, marked[0], entry, reported[sha256])
+        except Exception as e:
+            _warn(f"'{doc.Label}': its comparison was not taken over ({type(e).__name__}: {e})")
+            continue
+        if reports.get(doc.Name, {}).get("later"):
+            differ.append(doc.Name)
+    return differ
+
+
+def _adoptOne(doc, release, entry, report):
+    path = doc.FileName
+    old = _oldFile(doc)
+    onDisk = bool(old and path) and _canonical(old) == _canonical(path)
+    key = fileKey(path) if onDisk else None
+    if _endMark(doc, entry):
+        copy = None
+        App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': compared, {buildName()}'s results are the same\n")
+    elif entry.get("verdict") == "differ":
+        copy = old
+        if onDisk:
+            pending = _pending.get(_canonical(path))
+            copy, _where = _legacyCopy(
+                None,
+                {"path": path, "release": release, "key": key},
+                pending["files"] if pending else [],
+            )
+        reports[doc.Name] = {
+            **report,
+            "path": _canonical(path),
+            "copy": copy,
+            "later": True,
+            "lines": [],
+            "edits": documentState(doc),
+        }
+        for line in report.get("lines") or ():
+            _warn(line, doc.Name)
+        if copy:
+            _warn(f"  the file as it was is kept as {copy}", doc.Name)
+    else:
+        App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': compared in part only\n")
+        return
+    if key is not None:
+        # The file as it was is still the one on disk: its next open knows the verdict
+        data = _loadCache()
+        if data:
+            data["entries"][key["path"]] = {**entry, **key, **({"copy": copy} if copy else {})}
+            _writeCache(data)
 
 
 # ---------------------------------------------------------------------------------------------

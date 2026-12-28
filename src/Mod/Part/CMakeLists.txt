@@ -14,6 +14,7 @@ endif(BUILD_GUI)
 set(Part_Scripts
     CompatCheck.py
     CompatCheckGui.py
+    CompatChild.py
     CompatLater.py
     CompatRecord.py
     Init.py
@@ -121,6 +122,7 @@ set(Part_tests
     parttests/CompatCheckTest.py
     parttests/CompatCheckGuiTest.py
     parttests/CompatLaterTest.py
+    parttests/CompatLaterGuiTest.py
     parttests/ForkReleaseTest.py
     parttests/ForkReleaseGuiTest.py
     parttests/SweepFrenetTest.py

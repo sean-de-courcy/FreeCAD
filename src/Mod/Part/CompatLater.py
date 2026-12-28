@@ -2,17 +2,36 @@
 # SPDX-FileCopyrightText: 2026 Crawlspace Habitats LLC
 """Large older documents open as saved (FreeCAD-CH, ops#1556 b,
 notes/upgrade-check-first-open-1556.md): whether the upgrade check of an open would take too long
-to wait for, and the file it is later made against. Nothing here changes a document."""
+to wait for, the file it is later made against, and the second process that makes it. FreeCAD is
+not asked here: the caller hands over what is needed."""
 
 import glob
 import hashlib
+import json
 import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
 import zipfile
 
-# Seconds of the check per MB (2^20 bytes) of saved shapes. Measured on seven real documents: 3 to 9,
-# and 18 on a small one. It only has to tell minutes from hours
-SECONDS_PER_MB = 6.0
+# Seconds of the check per MB (2^20 bytes) of saved shapes, until this computer has made checks of
+# its own. Measured on real documents: 3 to 9 on a busy PC (18 on a small one), 0.7 to 2.2 on a
+# quiet Mac. It only has to tell minutes from hours
+SECONDS_PER_MB = 3.0
+
+# How many MB of checks made here that start value weighs as much as
+START_WEIGHT_MB = 50.0
+
+# The checks remembered, the oldest dropped first
+SPEED_LIMIT = 200
+
+# What the second process needs: FGC - ALL's recompute took 18 times its saved shapes, and this much
+# stays free for the program and the rest of the computer
+MEMORY_PER_SHAPES = 18.0
+MEMORY_SPARE_GB = 6.0
 
 # How long the check at an open may take before the document opens as saved instead. 0: never wait,
 # negative: always
@@ -29,26 +48,48 @@ def shapesMB(path):
     return size / 2**20
 
 
-def estimate(files):
-    """How long the check of one open takes, in seconds. `files`: {path: seconds its last check
-    took, or None when that isn't known}. A file that can't be read counts as nothing: the check
+def noteCheck(speed, seconds, sizes):
+    """Adds a check made here to `speed` ({canonical path: [MB, seconds]}, in the order they were
+    made). `sizes`: {path: MB} of the documents it checked together."""
+    whole = sum(sizes.values())
+    if whole <= 0 or seconds <= 0:
+        return
+    for path, size in sizes.items():
+        speed.pop(path, None)
+        if size > 0:
+            speed[path] = [size, seconds * size / whole]
+    for path in list(speed)[: max(0, len(speed) - SPEED_LIMIT)]:
+        del speed[path]
+
+
+def secondsPerMB(speed):
+    """This computer's own, as far as the checks made here tell"""
+    size = START_WEIGHT_MB + sum(entry[0] for entry in speed.values())
+    seconds = START_WEIGHT_MB * SECONDS_PER_MB + sum(entry[1] for entry in speed.values())
+    return seconds / size
+
+
+def estimate(files, speed=None):
+    """How long the check of one open takes, in seconds. `files`: canonical paths. One checked here
+    before takes as long per MB as then. A file that can't be read counts as nothing: the check
     itself then says so."""
+    speed = speed or {}
+    usual = secondsPerMB(speed)
     total = 0.0
-    for path, known in files.items():
-        if known is not None:
-            total += known
-            continue
+    for path in files:
         try:
-            total += SECONDS_PER_MB * shapesMB(path)
+            size = shapesMB(path)
         except (OSError, zipfile.BadZipFile):
-            pass
+            continue
+        before = speed.get(path)
+        total += size * (before[1] / before[0] if before else usual)
     return total
 
 
-def takesTooLong(files, limit=LIMIT_SECONDS):
+def takesTooLong(files, limit=LIMIT_SECONDS, speed=None):
     """Whether the documents of one open are shown as saved. One answer for all of them: checking a
     small part alone would recompute the large assembly that reads it."""
-    return limit >= 0 and bool(files) and estimate(files) > limit
+    return limit >= 0 and bool(files) and estimate(files, speed) > limit
 
 
 def _sha256(path):
@@ -89,3 +130,309 @@ def findOldFile(path, sha256, size=None, fallback=None, original=None):
         except OSError:
             continue  # not synced yet, or not readable: another place may have it
     return None
+
+
+# ---------------------------------------------------------------------------------------------
+# The second process
+# ---------------------------------------------------------------------------------------------
+
+
+def freeMemoryGB():
+    """What a new process can use without anything being moved out to the disk; None: not known"""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                    (name, ctypes.c_ulonglong)
+                    for name in ("total", "free", "totalPage", "freePage", "totalV", "freeV", "ext")
+                ]
+
+            status = Status(length=ctypes.sizeof(Status))
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None
+            return status.free / 2**30
+        if sys.platform == "darwin":
+            text = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=10).stdout
+            page = int(re.search(r"page size of (\d+)", text)[1])
+            pages = re.findall(r"Pages (?:free|inactive|speculative):\s+(\d+)", text)
+            return sum(int(n) for n in pages) * page / 2**30
+        with open("/proc/meminfo", encoding="ascii") as fh:
+            return int(re.search(r"MemAvailable:\s+(\d+) kB", fh.read())[1]) / 2**20
+    except Exception:
+        return None
+
+
+def neededMemoryGB(sizeMB):
+    return MEMORY_PER_SHAPES * sizeMB / 1024 + MEMORY_SPARE_GB
+
+
+def consoleProgram(home):
+    """FreeCADCmd of the installation at `home`, or None"""
+    for name in ("FreeCADCmd.exe", "FreeCADCmd", "freecadcmd"):
+        path = os.path.join(home, "bin", name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+class _EndsWithUs:
+    """A process that doesn't outlive this one, whatever ends it: on Windows a job object, whose
+    last handle the system closes; elsewhere a shell beside it that looks for both"""
+
+    WATCH = (
+        'parent=$1; shift; "$@" & child=$!; '
+        'while kill -0 "$child" 2>/dev/null; do '
+        'kill -0 "$parent" 2>/dev/null || { kill -9 "$child"; exit 1; }; sleep 2; done; '
+        'wait "$child"'
+    )
+
+    def __init__(self, command, env, log):
+        self.job = None
+        options = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": log,
+            "stderr": subprocess.STDOUT,
+            "env": env,
+        }
+        if sys.platform == "win32":
+            self.job = self._makeJob()
+            flags = subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW
+            self.process = subprocess.Popen(command, creationflags=flags, **options)
+            if not _kernel().AssignProcessToJobObject(self.job, int(self.process._handle)):
+                self.process.kill()
+                raise OSError("the second process could not be tied to this one")
+        else:
+            watched = ["/bin/sh", "-c", self.WATCH, "sh", str(os.getpid()), "nice", "-n", "10"]
+            self.process = subprocess.Popen(watched + command, start_new_session=True, **options)
+
+    @staticmethod
+    def _makeJob():
+        import ctypes
+        from ctypes import wintypes
+
+        class Basic(ctypes.Structure):
+            _fields_ = [
+                ("perProcessTime", ctypes.c_int64),
+                ("perJobTime", ctypes.c_int64),
+                ("flags", wintypes.DWORD),
+                ("minSet", ctypes.c_size_t),
+                ("maxSet", ctypes.c_size_t),
+                ("processes", wintypes.DWORD),
+                ("affinity", ctypes.c_size_t),
+                ("priority", wintypes.DWORD),
+                ("scheduling", wintypes.DWORD),
+            ]
+
+        class Extended(ctypes.Structure):
+            _fields_ = [
+                ("basic", Basic),
+                ("io", ctypes.c_uint64 * 6),
+                ("limits", ctypes.c_size_t * 4),
+            ]
+
+        limits = Extended()
+        limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        job = _kernel().CreateJobObjectW(None, None)
+        if not job or not _kernel().SetInformationJobObject(
+            job, 9, ctypes.byref(limits), ctypes.sizeof(limits)  # JobObjectExtendedLimitInformation
+        ):
+            raise OSError("no job object for the second process")
+        return job
+
+    def stop(self):
+        if self.job is not None:
+            _kernel().CloseHandle(self.job)  # ends what still runs in it
+            self.job = None
+        elif self.process.poll() is None:
+            import signal
+
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        self.process.wait(30)
+
+
+def _kernel():
+    """Windows' job functions, with their types: a handle is wider than ctypes' int"""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32")
+    handle = ctypes.c_void_p
+    kernel.CreateJobObjectW.restype = handle
+    kernel.CreateJobObjectW.argtypes = (handle, ctypes.c_wchar_p)
+    kernel.SetInformationJobObject.argtypes = (handle, ctypes.c_int, handle, wintypes.DWORD)
+    kernel.AssignProcessToJobObject.argtypes = (handle, handle)
+    kernel.CloseHandle.argtypes = (handle,)
+    return kernel
+
+
+class Comparison:
+    """Compares older files with this build's results in a second process, from copies in a folder of
+    its own: the files themselves and the user's settings are not touched, and it only reports.
+
+    `files`: [{"place": where the document's file belongs, "source": the file with the older
+    results, there or a kept copy, "sha256": of its bytes, or None}]; the copies lie to each other as
+    the places do, so that links between them hold. `main`: the places to open. `settings`: what
+    the second process sets before it opens them (CompatChild.py)."""
+
+    def __init__(self, program, files, main, settings=None):
+        self.program = program
+        self.files = [dict(entry) for entry in files]
+        self.main = list(main)
+        self.settings = settings or {}
+        self.folder = None
+        self.running = None
+        self.error = None
+        self._stopped = threading.Event()
+        self._thread = None
+
+    def start(self):
+        """Copying large files takes seconds: beside the program too"""
+        self.folder = tempfile.mkdtemp(prefix="FreeCAD-compare-")
+        for name in ("home", "files"):
+            os.mkdir(os.path.join(self.folder, name))
+        self._thread = threading.Thread(target=self._prepare, daemon=True)
+        self._thread.start()
+
+    def _prepare(self):
+        try:
+            places = [os.path.abspath(entry["place"]) for entry in self.files]
+            try:
+                root = os.path.commonpath([os.path.dirname(p) for p in places])
+            except ValueError:
+                raise OSError("its files are on different drives") from None
+            for entry, place in zip(self.files, places):
+                if self._stopped.is_set():
+                    return
+                copy = os.path.join(self.folder, "files", os.path.relpath(place, root))
+                os.makedirs(os.path.dirname(copy), exist_ok=True)
+                shutil.copy2(entry["source"], copy)
+                sha256 = _sha256(copy)
+                if entry["sha256"] is not None and sha256 != entry["sha256"]:
+                    raise OSError(f"{os.path.basename(place)} was replaced meanwhile")
+                entry.update(copy=copy, sha256=sha256)
+            job = {
+                "files": self.files,
+                "main": self.main,
+                "settings": self.settings,
+                "report": os.path.join(self.folder, "report.json"),
+            }
+            path = os.path.join(self.folder, "job.json")
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(job, fh)
+            env = dict(os.environ)
+            env.pop("FREECAD_COMPAT_CHECK", None)
+            env["FREECAD_USER_HOME"] = os.path.join(self.folder, "home")
+            env["FREECAD_COMPARE_JOB"] = path
+            child = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CompatChild.py")
+            with open(os.path.join(self.folder, "log.txt"), "wb") as log:
+                if not self._stopped.is_set():
+                    self.running = _EndsWithUs([self.program, child], env, log)
+        except Exception as e:
+            self.error = str(e) or type(e).__name__
+
+    def poll(self):
+        """None while it runs; then the documents' reports ([{"place", "sha256", ...}]). Raises
+        OSError with the reason when there are none."""
+        if self._thread is None or self._thread.is_alive():
+            return None
+        if self.error:
+            raise OSError(self.error)
+        if self.running is None:
+            raise OSError("stopped")
+        code = self.running.process.poll()
+        if code is None:
+            return None
+        try:
+            with open(os.path.join(self.folder, "report.json"), encoding="utf-8") as fh:
+                return json.load(fh)["documents"]
+        except (OSError, ValueError, KeyError):
+            raise OSError(f"the second process ended without a report (exit code {code})") from None
+
+    def stop(self):
+        """Ends it, if it still runs, and removes its folder"""
+        self._stopped.set()
+        if self._thread is not None:
+            self._thread.join(60)
+        if self.running is not None:
+            self.running.stop()
+            self.running = None
+        if self.folder:
+            discard(self.folder)
+            self.folder = None
+
+
+def discard(folder):
+    """Removes a folder start() made"""
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------------------------
+# How long a document's results are an older release's
+# ---------------------------------------------------------------------------------------------
+
+
+def readBy(doc):
+    """`doc` and every document it reads from"""
+    try:
+        return list(doc.getDependentDocuments(False))
+    except Exception:
+        return [doc]
+
+
+class Watch:
+    """A document observer. The mark (App.setOlderResults) ends when every object that held older
+    results has been recomputed here, and no document it reads from has one; an undo after that
+    brings it back. And a file saved to another folder gets its old file beside it.
+
+    `get`, `put`: App.getOlderResults and App.setOlderResults. `keep(doc, path)`: called after a
+    save, for a document with a mark. `frozen(obj)`: left out of every recompute, by the user."""
+
+    def __init__(self, get, put, keep, frozen=lambda obj: False):
+        self.get, self.put, self.keep, self.frozen = get, put, keep, frozen
+        self.left = {}  # document name -> its objects with older results
+        self.ended = {}  # document name -> the mark that ended
+
+    def _objects(self, doc):
+        return {o.Name for o in doc.Objects if not self.frozen(o)}
+
+    def begin(self, doc):
+        self.left[doc.Name] = self._objects(doc)
+        self.ended.pop(doc.Name, None)
+
+    def slotRecomputedObject(self, obj):
+        left = self.left.get(obj.Document.Name)
+        if left and obj.isValid():
+            left.discard(obj.Name)
+
+    def slotRecomputedDocument(self, doc):
+        mark = self.get(doc)
+        if not mark:
+            return
+        left = self.left.get(doc.Name)
+        if left is None:  # pasted objects brought it: counted from now on
+            self.begin(doc)
+            return
+        left &= self._objects(doc)
+        if left or any(other is not doc and self.get(other) for other in readBy(doc)):
+            return
+        self.ended[doc.Name] = mark
+        self.put(doc, 0)
+
+    def slotUndoDocument(self, doc):
+        if doc.Name in self.ended:
+            self.put(doc, *self.ended.pop(doc.Name))
+        if doc.Name in self.left:
+            self.left[doc.Name] = self._objects(doc)
+
+    def slotDeletedDocument(self, doc):
+        self.left.pop(doc.Name, None)
+        self.ended.pop(doc.Name, None)
+
+    def slotFinishSaveDocument(self, doc, path):
+        if self.get(doc):
+            self.keep(doc, path)

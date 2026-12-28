@@ -31,8 +31,13 @@
 - "differ, warned before": a notification entry;
 - "legacy" (a legacy copy, or reopened as saved): a notification entry;
 - a quiet report (the shapes are only divided differently, ops#1530): nothing;
-- a check not carried through (stopped, failed, or the time limit; ops#1517): a notification entry.
+- a check not carried through (stopped, failed, or the time limit; ops#1517): a notification entry;
+- "not compared" (a large document shown as saved, ops#1556): a second process compares its older
+  file, one notification entry says so or why not, and only a difference is heard of again: in the
+  same dialog, which then doesn't block the window.
 FreeCADCmd shows CompatCheck's report lines only."""
+
+import atexit
 
 import FreeCAD as App
 import FreeCADGui as Gui
@@ -136,6 +141,79 @@ def afterOpen():
         dialog.exec()
         if dialog.reopen:
             _reopen(dialog.reopen)
+    compareLater()
+
+
+# The comparison beside the program (ops#1556): the one running, the timer that asks for its end,
+# and the dialog on what it found, which has no parent call to hold it
+_comparison = None
+_timer = None
+_found = None
+POLL_MS = 2000
+
+
+def compareLater(asked=False):
+    """Starts it for the documents that need it (CompatCheck.compareLater); one at a time, the next
+    after its end. `asked`: by the command, whatever the memory."""
+    global _comparison, _timer
+    if _comparison is not None:
+        return
+    _comparison, answers = CompatCheck.compareLater(asked)
+    for name, why in answers.items():
+        doc = App.listDocuments().get(name)
+        if doc is None:
+            continue
+        if why is None:
+            _notify(doc, _translate("shown as saved; compared with this build in the background"))
+        else:
+            _notify(
+                doc,
+                _translate("shown as saved, not compared with this build")
+                + f" ({why}). "
+                + _translate("Tools > Compare with Older Results does it"),
+            )
+    if _comparison is not None:
+        from PySide import QtCore
+
+        if _timer is None:
+            _timer = QtCore.QTimer()
+            _timer.timeout.connect(_look)
+            atexit.register(stopComparing)
+        _timer.start(POLL_MS)
+
+
+def stopComparing():
+    """Ends the second process; its documents are compared again at their next open"""
+    global _comparison
+    if _timer is not None:
+        _timer.stop()
+    if _comparison is not None:
+        _comparison.stop()
+        _comparison = None
+
+
+def _look():
+    """Whether the comparison came to its end, and what it found"""
+    global _found
+    try:
+        documents = _comparison.poll() if _comparison is not None else []
+    except OSError as e:
+        App.Console.PrintWarning(f"The older results were not compared: {e}\n")
+        documents = []
+    if documents is None:
+        return
+    stopComparing()
+    items = []
+    for name in CompatCheck.adopt(documents):
+        doc = App.getDocument(name)
+        report = CompatCheck.reports[name]
+        report["shown"] = True
+        _notify(doc, _headline(report) or _translate("computes differently in this build"))
+        items.append((doc, report))
+    if items and _modalAllowed():
+        _found = UpgradeDialog(items)
+        _found.dialog.show()
+    compareLater()  # a document opened meanwhile
 
 
 def _reopen(name):
@@ -162,6 +240,13 @@ def _summaryText(doc, report):
         parts.append(_translate("Why:") + "\n" + "\n".join(f"- {t}" for t in explained))
     else:
         parts.append(_translate("Not explained by a listed change: please report it."))
+    if report.get("later"):
+        parts.append(
+            _translate(
+                "Compared in the background: the document still shows the results it was saved with. "
+                "The features you edit, and those after them, get the new ones."
+            )
+        )
     if report.get("copy"):
         parts.append(_translate("The file as it was is kept as:") + "\n" + report["copy"])
     else:
@@ -277,6 +362,7 @@ class UpgradeDialog:
         from PySide import QtWidgets
 
         self.doc, self.report = self.items[index]
+        self.reopenButton.setVisible(not self.report.get("later"))  # it is shown as saved
         self.objects = list((self.report.get("objects") or {}).keys())
         self.dialog.setWindowTitle(_translate("Computes Differently: ") + self.doc.Label)
         self.text.setText(_summaryText(self.doc, self.report))
@@ -304,6 +390,8 @@ class UpgradeDialog:
 
     def select(self):
         """Selects the shown document's changed features in the tree (the dialog stays open)."""
+        if self.report.get("later") and self.doc not in App.listDocuments().values():
+            return  # closed since: this dialog doesn't hold up the window
         Gui.Selection.clearSelection()
         for objName in self.objects:
             if self.doc.getObject(objName) is not None:

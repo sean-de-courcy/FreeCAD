@@ -1281,11 +1281,13 @@ bool inLegacyFolder(const Document* doc)
 }
 
 // Before `doc`'s afterRestore(): CompatCheck.snapshot(doc) records the file's results as read.
-// Only a file of an older release, or one in a legacy folder, costs a call.
+// Only a file of an older release, one that holds such a release's results (ops#1556), or one in a
+// legacy folder costs a call.
 CompatAnswer compatSnapshot(Document* doc, bool& asked)
 {
     if (doc->testStatus(Document::PartialDoc) || doc->FileName.getStrValue().empty()
-        || (forkReleaseOf(doc) >= ForkRelease && !inLegacyFolder(doc))) {
+        || (forkReleaseOf(doc) >= ForkRelease && olderResultsOf(doc).release <= 0
+            && !inLegacyFolder(doc))) {
         return CompatAnswer::Skip;
     }
     asked = true;  // the module keeps state for this open: finish() clears it
