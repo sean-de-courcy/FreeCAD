@@ -1718,8 +1718,10 @@ PyObject* SketchObjectPy::moveGeometries(PyObject* args)
     // Convert Python vector to Base::Vector3d
     Base::Vector3d v1 = static_cast<Base::VectorPy*>(pcObj)->value();
 
-    // Call the C++ method
-    if (this->getSketchObjectPtr()->moveGeometries(geoEltIds, v1, (relative > 0))) {
+    // Call the C++ method. FreeCAD-CH (ops#1455): the window's drag ends here, so this is a drag;
+    // moveGeometry() is the plain move
+    if (this->getSketchObjectPtr()
+            ->moveGeometries(geoEltIds, v1, (relative > 0), false, MoveKind::Dragged)) {
         PyErr_SetString(PyExc_ValueError, "Failed to move geometries.");
         return nullptr;
     }

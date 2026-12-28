@@ -9,6 +9,7 @@ from SketcherTests.TestSketchMissingExternalGui import TestSketchMissingExternal
 from SketcherTests.TestSketchBrokenExternalTreeGui import TestSketchBrokenExternalTreeGui
 from SketcherTests.TestSketchEditCameraGui import TestSketchEditCameraGui
 from SketcherTests.TestDimensionInPlaceGui import TestDimensionInPlaceGui
+from SketcherTests.TestSketchDragGui import TestSketchDragGui  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchCameraOnEditGui import TestSketchCameraOnEditGui
 from SketcherTests.TestSketchConstraintChipsGui import TestSketchConstraintChipsGui  # FreeCAD-CH, ops#1402
 from SketcherTests.TestSketchDiagnosisGui import TestSketchDiagnosisGui  # FreeCAD-CH, ops#1455 PR 4
@@ -101,6 +102,7 @@ from SketcherTests.TestSketchTurnedMarkGui import TestSketchTurnedMarkGui  # Fre
     and TestSketchBrokenExternalTreeGui
     and TestSketchEditCameraGui
     and TestDimensionInPlaceGui
+    and TestSketchDragGui
     and TestSketchCameraOnEditGui
     and TestSketchConstraintChipsGui
     and TestSketchDiagnosisGui
