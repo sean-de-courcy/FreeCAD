@@ -774,6 +774,78 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertEqual(self.vertexAt(V(12, 0, 10))[1], mapped)
         self.assertWarned(12, 0, fresh=False)  # reported as the saved guess
 
+    def testUnmarkedSecondInstance(self):
+        """A chevron Body (tip at x = 2), a second instance of it 10 further on that a feature makes
+        without a mark in the names, and a plate with a hole round the second tip, in a MultiFuse. S2
+        is on the only tip crossing, (2, 0, 10). The hole moves to the first tip: that crossing goes,
+        the second's comes and has its name. The wrong instance, never without a warning."""
+
+        def clone(doc, bar):
+            body = doc.addObject("PartDesign::Body", "CloneBody")
+            base = doc.addObject("PartDesign::FeatureBase", "Clone")
+            body.Group = [base]
+            body.Tip = base
+            base.BaseFeature = bar
+            return body
+
+        def binder(doc, bar):
+            obj = doc.addObject("PartDesign::SubShapeBinder", "Binder")
+            obj.Support = [(bar, "")]
+            return obj
+
+        def group(doc, bar):
+            obj = doc.addObject("App::LinkGroup", "Group")
+            obj.setLink([bar])
+            return obj
+
+        def fuse(doc, bar):
+            box = doc.addObject("Part::Box", "Box")
+            box.Placement.Base = V(100, 0, 0)
+            obj = doc.addObject("Part::Fuse", "Moved")
+            obj.Base, obj.Tool = bar, box
+            return obj
+
+        chevron = [(2, 0), (-18, 20), (-21, 20), (-1, 0), (-21, -20), (-18, -20)]
+        plate = [(-40, -30), (40, -30), (40, 30), (-40, 30)]
+        for second in (clone, binder, group, fuse):
+            with self.subTest(second.__name__):
+                doc = App.newDocument("Second" + second.__name__)
+                try:
+                    solids = []
+                    for name, points, length in (("Plate", plate, 10), ("Bar", chevron, 30)):
+                        body = doc.addObject("PartDesign::Body", "Body" + name)
+                        sketch = body.newObject("Sketcher::SketchObject", name)
+                        for p, q in zip(points, points[1:] + points[:1]):
+                            sketch.addGeometry(Part.LineSegment(V(*p, 0), V(*q, 0)))
+                        if name == "Plate":
+                            sketch.addGeometry(Part.Circle(V(12, 0, 0), V(0, 0, 1), 1.5))
+                        pad = body.newObject("PartDesign::Pad", "Pad" + name)
+                        pad.Profile = sketch
+                        pad.Length = length
+                        solids.append(body)
+                    doc.recompute()
+                    other = second(doc, solids[1])
+                    doc.recompute()
+                    other.Placement = App.Placement(V(10, 0, 0), App.Rotation())
+                    multi = doc.addObject("Part::MultiFuse", "Fusion")
+                    multi.Shapes = solids + [other]
+                    doc.recompute()
+                    self.assertTrue(multi.isValid(), multi.getStatusString())
+                    self.tip = multi
+                    vertex, mapped = self.vertexAt(V(2, 0, 10))
+                    reader = doc.addObject("Sketcher::SketchObject", "Reader")
+                    reader.addExternal(multi.Name, vertex)
+                    reader.addGeometry(Part.Point(V(1, -1, 0)))
+                    reader.addConstraint(C("Coincident", 0, 1, -3, 1))
+                    doc.recompute()
+                    self.assertClean(2, 0, sketch=reader)
+                    doc.Plate.moveGeometry(4, 3, V(2, 0, 0), False)
+                    doc.recompute()
+                    self.assertEqual(self.vertexAt(V(12, 0, 10))[1], mapped)
+                    self.assertWarned(12, 0, fresh=False, sketch=reader)
+                finally:
+                    App.closeDocument(doc.Name)
+
     def testCrossingGoneAfterALongMove(self):
         """P13 after a warned move: gone, then back: still warned."""
         self.build()

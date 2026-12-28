@@ -586,22 +586,54 @@ bool editedSinceOpen(const DocumentObject* feature)
     });
 }
 
-/** Whether \a feature is, or is built from, a feature written in Python. Such a feature may join
- * copies of one shape without marking their names (a Draft point or path array without links): the
- * first copy is then named as a lone element is, and when it goes the next one takes its name. No
- * name shows it (ops#1497). True when the features it is built from can't be listed.
+/** Whether one name can only mean one place in \a feature's shape: it and everything it is built
+ * from are steps of PartDesign Bodies that take their solid from one step before and name what they
+ * add as their own, or make no solid (ops#1497). Any other feature may put a second instance of a
+ * solid beside the first without a mark in the names: a Draft array without links, a Clone, a
+ * binder, a link group, any Part feature moved by its Placement. When the first instance's crossing
+ * goes and the second's comes, it takes the name, and no name shows it. So the types are listed, by
+ * their exact names (App can't name them), and a type not listed is one that may.
  */
-static bool builtByPython(const DocumentObject* feature)
+static bool namesOneInstance(const DocumentObject* feature)
 {
-    const auto inPython = [](const DocumentObject* obj) {
-        return obj && dynamic_cast<const PropertyPythonObject*>(obj->getPropertyByName("Proxy"));
+    static const std::set<std::string_view> known {
+        // New geometry on the step before
+        "PartDesign::Pad", "PartDesign::Pocket", "PartDesign::Revolution", "PartDesign::Groove",
+        "PartDesign::AdditiveLoft", "PartDesign::SubtractiveLoft", "PartDesign::AdditivePipe",
+        "PartDesign::SubtractivePipe", "PartDesign::AdditiveHelix", "PartDesign::SubtractiveHelix",
+        "PartDesign::Hole", "PartDesign::AdditiveBox", "PartDesign::SubtractiveBox",
+        "PartDesign::AdditiveCylinder", "PartDesign::SubtractiveCylinder",
+        "PartDesign::AdditiveWedge", "PartDesign::SubtractiveWedge", "PartDesign::AdditivePrism",
+        "PartDesign::SubtractivePrism",
+        // The step before, changed
+        "PartDesign::Fillet", "PartDesign::Chamfer", "PartDesign::Draft", "PartDesign::Thickness",
+        // Copies marked as such, which crossesSourcesWithoutOrder() refuses
+        "PartDesign::LinearPattern", "PartDesign::PolarPattern", "PartDesign::Mirrored",
+        "PartDesign::MultiTransform",
+        // Another feature's tool put on the step before, at the place it has there
+        "PartDesign::FeatureApply",
+        "PartDesign::Body",
+        // No solid
+        "Sketcher::SketchObject", "PartDesign::Plane", "PartDesign::Line", "PartDesign::Point",
+        "PartDesign::CoordinateSystem", "Part::DatumPlane", "Part::DatumLine", "Part::DatumPoint",
+        "Part::LocalCoordinateSystem", "App::Origin", "App::Plane", "App::Line", "App::Point",
+        "App::LocalCoordinateSystem", "App::VarSet", "PartDesign::StudioConfig", "Spreadsheet::Sheet"};
+    const auto isKnown = [](const DocumentObject* obj) {
+        if (!obj || known.count(obj->getTypeId().getName()) == 0) {
+            return false;
+        }
+        // A studio's part mirror: its copy has no mark (FeatureApply::toolOf())
+        const auto owner = dynamic_cast<const PropertyLink*>(obj->getPropertyByName("StudioOwner"));
+        return !owner || !owner->getValue()
+            || !owner->getValue()->getTypeId().isDerivedFrom(
+                Base::Type::fromName("PartDesign::Transformed"));
     };
     try {
         const auto chain = feature->getOutListRecursive();
-        return inPython(feature) || std::any_of(chain.begin(), chain.end(), inPython);
+        return isKnown(feature) && std::all_of(chain.begin(), chain.end(), isKnown);
     }
     catch (const Base::Exception&) {
-        return true;
+        return false;
     }
 }
 
@@ -4196,11 +4228,11 @@ bool solveElementReferences(DocumentObject* feature,
                 }
                 if (outcome.keptByName && outcome.onlyCrossing && entry.guess.empty()
                     && !entry.storedIndex.empty() && !entry.turned && !entry.frame
-                    && !builtByPython(feature)) {
+                    && namesOneInstance(feature)) {
                     // The only crossing geometry allows (ops#1497): held plainly, as a lone element
                     // that moved is. Not a reference with a record, whose warning is about an earlier
                     // pick, nor one stored missing (no stored index): it doesn't heal without a word.
-                    // Nor one on copies whose names may not say so (builtByPython())
+                    // Nor one where another instance may take the name (namesOneInstance())
                     resolutions[entry.prop].push_back(resolution);
                     FC_LOG(referenceName(entry.prop)
                            << "[" << entry.index << "]: " << oldName << " -> " << outcome.element
