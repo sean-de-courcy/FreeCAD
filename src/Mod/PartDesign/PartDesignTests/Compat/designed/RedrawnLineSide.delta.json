@@ -61,7 +61,7 @@
   {
    "case": "TestSketchReferenceAsOnshape.testBothSketchesTurnedOverWithTheLineRedrawn",
    "here": "right",
-   "integration": "to be measured"
+   "integration": "wrong: (17.678, -10.607), on the other side of the line, silently"
   }
  ],
  "format": 1,
