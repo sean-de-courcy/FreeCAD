@@ -39,6 +39,11 @@
    "here": "broken, or its own edge; never the other one (expected, not run yet)"
   },
   {
+   "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanHalfOneEdgeOtherInPlace|edge, OrphanHalfOneEdgeOtherInPlaceBack|edge, OrphanHalfOneEdgeOtherElsewhereBack|edge (half a cylinder with one straight edge left; the edit leaves the other one instead)",
+   "integration": "broken, with an error",
+   "here": "broken: the picked edge is gone (expected, not run yet)"
+  },
+  {
    "case": "gtest SolveOwner.renamedNeighbourKeepsTheEdge",
    "integration": "not measured",
    "here": "found: the renamed face's name lost an edge, or gained one (expected, not run yet)"

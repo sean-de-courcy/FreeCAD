@@ -12,7 +12,7 @@ import FreeCAD as App
 import Part
 
 from PartDesignTests.Scenarios.harness import (
-    Attached, OwnOrBroken, Scenario, Y, Z, edge, face, vertex)
+    Attached, Broken, OwnOrBroken, Scenario, Y, Z, edge, face, vertex)
 from PartDesignTests.Scenarios import models as m
 
 V = App.Vector
@@ -266,6 +266,62 @@ for _name, _dy in (("RoundSlot", -8), ("Half", -30)):
     _bar = BARS[_name]
     _make(_Ruled, "Orphan%sOtherEdgeInPlace" % _name, "The round face's other edge takes the old place: " + _name,
           edit=_edit(notch=(-1,) + _bar["notch"][1:], dy=_dy), lost=True, **_bar)
+
+
+class _OneEdgeLeft(_Ruled):
+    """Half a cylinder of which a second box cuts one side away, so that one straight edge is left between its two
+    faces and no twin is on record. The edit cuts the other side away instead and moves the bar, so that the
+    cylinder's other straight edge lies exactly where the picked one was. A cutout through the bar's end keeps the
+    flat's name. A second one, in the cylinder alone, is trimmed by the box before or after, so that the cylinder
+    gets another name."""
+
+    abstract = True
+    profile = BARS["Half"]["profile"]
+    at = BARS["Half"]["at"]
+    notch = BARS["Half"]["notch"]
+
+    def slab(self, doc, tag, kind, x):
+        body = super().slab(doc, tag, kind, x)
+        if kind == "R":
+            through = m.sketch(doc, "SkThrough", m.rectangle(*self.s(35, -3, 41, 3)), body, z=self.s(20))
+            m.pocket(body, through, self.s(25), "Through")
+            blind = m.sketch(doc, "SkBlind", m.rectangle(*self.s(-1, -8, 5, -4)), body, z=self.s(20))
+            m.pocket(body, blind, self.s(10), "Blind")
+        return body
+
+    def place(self, doc):
+        if not doc.getObject("Side"):
+            m.box(doc, "Side", (1, 1, 1))
+            # both ends of the bar are trimmed before and after, so that none of their edges names a face
+            ends = [m.box(doc, name, self.s(length, 120, 22), at=self.s(x, -60, -1))
+                    for name, x, length in (("EndA", -1, 2), ("EndB", 38, 3))]
+            tool = doc.addObject("Part::MultiFuse", "Tool")
+            tool.Shapes, tool.Refine = [doc.Notch, doc.Side] + ends, False
+            doc.Result.Tool = tool
+        super().place(doc)
+        n = self.side
+        doc.Side.Length, doc.Side.Width, doc.Side.Height = self.s(*n[3:])
+        doc.Side.Placement.Base = V(*self.s(n[0], n[1] + self.dy, n[2]))
+        doc.SkThrough.Placement.Base = doc.SkBlind.Placement.Base = V(*self.s(0, self.dy, 20))
+
+    def edgeA(self):
+        if self.stepName is not None:
+            return Broken()  # the picked edge is cut away
+        y, z = self.s(*self.at)
+        return edge("line", where=lambda e: all(abs(v.Point.y - y) < 1e-4 and abs(v.Point.z - z) < 1e-4
+                                                for v in e.Vertexes)
+                    and max(v.Point.x for v in e.Vertexes) > self.s(30))
+
+
+_LOW, _HIGH = (-1, -17, -1, 42, 12, 17), (-1, 5, -1, 42, 12, 17)  # what cuts the edge at y = -15, or 15, away
+for _name, _at, _dy in (
+    ("HalfOneEdgeOtherInPlace", (-15, 0), -30),  # the cylinder's name loses an edge
+    ("HalfOneEdgeOtherInPlaceBack", (15, 0), 30),  # and gains one
+    ("HalfOneEdgeOtherElsewhereBack", (15, 0), 0),
+):
+    _start, _end = (_HIGH, _LOW) if _at[0] < 0 else (_LOW, _HIGH)
+    _make(_OneEdgeLeft, "Orphan" + _name, "One straight edge of a half cylinder for the other: " + _name,
+          edit=_edit(side=_end, dy=_dy), at=_at, side=_start)
 
 
 class OrphanPocket(Scenario):
