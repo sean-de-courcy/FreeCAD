@@ -790,7 +790,11 @@ App::DocumentObjectExecReturn* SketchObject::execute()
 {
     // FreeCAD-CH (ops#1551): before the used geometry is rebuilt, which can turn sides
     Base::StateLocker running(executing, true);
-    forgetFiguresIfEdited();
+    if (standing) {
+        FigureState now;
+        readDrawing(now);
+        forgetFiguresIfEdited(now);
+    }
     // The sketch's normal before the attachment places it again (FreeCAD-CH ops#640 rank 7)
     const Base::Vector3d normalBefore =
         Placement.getValue().getRotation().multVec(Base::Vector3d(0, 0, 1));
@@ -2466,11 +2470,8 @@ bool SketchObject::SolveInputs::isSame(const SolveInputs& other) const
     const auto sameValue = [](double a, double b) {
         return a == b || std::abs(a - b) <= 1e-9 * std::max({1e-3, std::abs(a), std::abs(b)});
     };
-    return std::equal(rules.begin(), rules.end(), other.rules.begin(), other.rules.end(),
-                      [&](const Rule& a, const Rule& b) {
-                          return a.what == b.what && a.text == b.text
-                              && sameValue(a.value, b.value);
-                      })
+    return what == other.what && texts == other.texts
+        && std::equal(values.begin(), values.end(), other.values.begin(), other.values.end(), sameValue)
         && std::equal(outside.begin(), outside.end(), other.outside.begin(), other.outside.end(),
                       [&](const auto& a, const auto& b) {
                           const auto& [kind, place] = a.second;
@@ -2489,20 +2490,24 @@ bool SketchObject::liesTheSame(const std::vector<Part::Geometry*>& a, const std:
                       });
 }
 
-SketchObject::SolveInputs SketchObject::solveInputs() const
+SketchObject::SolveInputs SketchObject::solveInputs(bool withSides) const
 {
     SolveInputs inputs;
+    inputs.what.reserve(12 * Constraints.getSize());
+    inputs.values.reserve(Constraints.getSize());
     for (const Constraint* c : Constraints.getValues()) {
         if (!c->isDriving || !c->isActive) {
             continue;  // no rule; one switched on or off changes the list
         }
-        SolveInputs::Rule rule;
-        rule.what = {static_cast<long>(c->Type), static_cast<long>(c->Orientation.toUnderlyingType()),
-                     static_cast<long>(c->AlignmentType), c->InternalAlignmentIndex};
+        const long side = withSides ? static_cast<long>(c->Orientation.toUnderlyingType()) : 0;
+        inputs.what.insert(inputs.what.end(),
+                           {static_cast<long>(c->Type), side, static_cast<long>(c->AlignmentType),
+                            static_cast<long>(c->InternalAlignmentIndex),
+                            static_cast<long>(c->getElementsSize())});
         for (std::size_t i = 0; i < c->getElementsSize(); ++i) {
             const int geoId = c->getGeoId(i);
-            rule.what.push_back(geoId);
-            rule.what.push_back(c->getPosIdAsInt(i));
+            inputs.what.push_back(geoId);
+            inputs.what.push_back(c->getPosIdAsInt(i));
             if (geoId == GeoEnum::GeoUndef || geoId > GeoEnum::RefExt) {
                 continue;
             }
@@ -2511,17 +2516,18 @@ SketchObject::SolveInputs SketchObject::solveInputs() const
                 const bool hasId = geo->hasExtension(SketchGeometryExtension::getClassTypeId())
                     && geo->hasExtension(ExternalGeometryExtension::getClassTypeId());
                 const long id = hasId ? ExternalGeometryFacade::getFacade(geo)->getId() : geoId;
-                rule.what.push_back(id);
-                inputs.outside.try_emplace(
-                    id, geo->getTypeId().getName(), placeAndSizeOf(geo));
+                inputs.what.push_back(id);
+                if (!inputs.outside.contains(id)) {
+                    inputs.outside.try_emplace(
+                        id, geo->getTypeId().getName(), placeAndSizeOf(geo));
+                }
             }
         }
         const bool hasValue = c->isDimensional() || c->Type == Tangent || c->Type == Perpendicular;
-        rule.value = hasValue ? c->getValue() : 0.0;
+        inputs.values.push_back(hasValue ? c->getValue() : 0.0);
         if (c->Type == Text) {
-            rule.text = c->MetaData;
+            inputs.texts.push_back(c->MetaData);
         }
-        inputs.rules.push_back(std::move(rule));
     }
     return inputs;
 }
@@ -2586,6 +2592,23 @@ void addToHash(std::uint64_t& hash, double value)
     hash = (hash ^ bits) * 1099511628211ULL;
     hash ^= hash >> 32;
 }
+
+void addToHash(std::uint64_t& hash, const Base::Vector3d& point)
+{
+    addToHash(hash, point.x);
+    addToHash(hash, point.y);
+    addToHash(hash, point.z);
+}
+
+/// GeometryFacade::getId() without the facade: every solve asks this of every curve
+long idOf(const Part::Geometry* geo)
+{
+    if (!geo->hasExtension(SketchGeometryExtension::getClassTypeId())) {
+        return GeometryFacade::getId(geo);
+    }
+    const auto extension = geo->getExtension(SketchGeometryExtension::getClassTypeId()).lock();
+    return static_cast<const SketchGeometryExtension*>(extension.get())->getId();
+}
 }  // namespace
 
 bool SketchObject::FigureState::hasSameInputs(const FigureState& other) const
@@ -2604,10 +2627,14 @@ bool SketchObject::FigureState::hasSameInputs(const FigureState& other) const
 SketchObject::FigureState SketchObject::figureStateNow() const
 {
     FigureState state;
-    state.inputs = solveInputs();
-    for (SolveInputs::Rule& rule : state.inputs.rules) {
-        rule.what[1] = 0;  // the side: it returns with the figure
-    }
+    readDrawing(state);
+    readInputs(state);
+    return state;
+}
+
+void SketchObject::readInputs(FigureState& state) const
+{
+    state.inputs = solveInputs(/*withSides*/ false);  // the sides return with the figure
     state.frame = pointsOf(Placement.getValue());
     std::set<std::string> usedLinks;
     for (const Part::Geometry* geo : ExternalGeo.getValues()) {
@@ -2627,6 +2654,14 @@ SketchObject::FigureState SketchObject::figureStateNow() const
             state.placedAt.emplace(externalGeoRef[i], pointsOf(source->Placement.getValue()));
         }
     }
+}
+
+void SketchObject::readDrawing(FigureState& state) const
+{
+    const std::size_t count = Constraints.getSize();
+    state.structure.reserve(12 * count + 2 * Geometry.getSize());
+    state.sides.reserve(count);
+    state.turned.reserve(count);
     for (const Constraint* c : Constraints.getValues()) {
         state.structure.insert(state.structure.end(),
                                {static_cast<long>(c->Type), static_cast<long>(c->isDriving),
@@ -2642,16 +2677,19 @@ SketchObject::FigureState SketchObject::figureStateNow() const
     }
     state.figure = 1469598103934665603ULL;
     for (const Part::Geometry* geo : getInternalGeometry()) {
-        state.structure.push_back(GeometryFacade::getId(geo));
+        state.structure.push_back(idOf(geo));
         state.structure.push_back(static_cast<long>(geo->getTypeId().getKey()));
+        if (geo->is<Part::GeomLineSegment>()) {  // most curves: the same points without a list
+            const auto* line = static_cast<const Part::GeomLineSegment*>(geo);
+            addToHash(state.figure, line->getStartPoint());
+            addToHash(state.figure, line->getEndPoint());
+            continue;
+        }
         for (const Base::Vector3d& point : placeAndSizeOf(geo)) {
-            addToHash(state.figure, point.x);
-            addToHash(state.figure, point.y);
-            addToHash(state.figure, point.z);
+            addToHash(state.figure, point);
         }
     }
     state.heldAsSaved = settledInputs.has_value();
-    return state;
 }
 
 bool SketchObject::liesAsIn(const RememberedFigure& figure) const
@@ -2720,12 +2758,11 @@ void SketchObject::noteSolvedFigure()
     noteFigure(lastSolveAccepted && (!lastSolvedAroundConflict || lastSolveHeld));
 }
 
-void SketchObject::forgetFiguresIfEdited()
+void SketchObject::forgetFiguresIfEdited(const FigureState& now)
 {
     if (!standing) {
         return;
     }
-    const FigureState now = figureStateNow();
     if (now.structure == standing->structure && now.sides == standing->sides
         && now.figure == standing->figure) {
         for (std::size_t i = 0; i < now.turned.size() && i < standing->turned.size(); ++i) {
@@ -2742,17 +2779,17 @@ void SketchObject::forgetFiguresIfEdited()
     standing.reset();
 }
 
-bool SketchObject::returnToFigure()
+bool SketchObject::returnToFigure(FigureState now)
 {
     if (!standing) {
         return false;
     }
-    const FigureState now = figureStateNow();
     if (now.structure != standing->structure || now.figure != standing->figure) {
         figures.clear();  // changed since execute() asked
         standing.reset();
         return false;
     }
+    readInputs(now);
     const auto ofInputs = [this](const FigureState& state) {
         return std::ranges::find_if(figures, [&](const RememberedFigure& one) {
             return one.state.hasSameInputs(state);
