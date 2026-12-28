@@ -813,6 +813,19 @@ names it.
 | `fix/i1551-value-back` | fix | ops#1551 | - | `b0d2f0cc81` | - | never (fork fix; a value typed back gives the sketch the figure it had) |
 | `fix/i1557-opened-file-undo-step` | fix | ops#1557, ops#1575 | - | `b58fc5b496` | - | never (fork fix; the first recompute of an opened file leaves no undo step, and the upgrade check compares volumes and refined types more exactly) |
 | `cand/train16` | infra | ops#1303 | - | `cand/train15` | - | never (train 16: the parts without a PR of their own: ops#1455, ops#1486, ops#1551, ops#1557, ops#1560, ops#1561, ops#1570, ops#1575) |
+| `fix/i1545-after-1568` | fix | ops#1545, ops#1568 | - | `cand/train15` `665a9ff8b5` | - | never (fork fix; the piece left of a split face keeps its own references, and a flat face is found again by the name of the face it came from) |
+| `fix/i1563-flush-pocket-corner` | fix | ops#1563 | - | `fix/i1545-after-1568` `22c8acd5da` | - | never (fork fix; a pocket's far corners and edges keep their references when it goes deeper than the part; its own commits picked, four more on `fix/i1563-quiet-when-lost`) |
+| `fix/i1576-joined-halves` | fix | ops#1576 | - | `fix/i1545-after-1568` `22c8acd5da` | - | never (fork fix; the halves of a cut edge come back after a join, and a sketch on both keeps its lines; its own two commits picked, one more on `fix/i1576-tests`) |
+| `fix/i1574-resized-source` | fix | ops#1574 | - | `e688a232cc` | - | never (fork fix; a figure held to a part's edge keeps its side when the part is resized and turned over) |
+| `fix/i1455-drag` | fix | ops#1455 | - | `909d2ca6b7` | - | never (fork fix; a drag moves only what the drawing leaves free) |
+| `fix/i1522-steady-hover` | fix | ops#1522 | - | `cand/train16` `047c4bcd4f` | - | never (fork fix; one steady hover beside an origin plane, and the click takes what is highlighted) |
+| `feat/i1556-large-documents-as-saved` | feat | ops#1556 | - | `cand/train16` `04df6a67a3` | - | never (fork feature; a large document of an older release opens as saved and is compared in the background) |
+| `fix/i1560-merged-faces` | fix | ops#1560 | - | `16d5f5d58f` | - | never (fork fix; a cut circle's edge keeps its reference where later steps merged one of its faces) |
+| `fix/i1551-one-read` | fix | ops#1551 | - | `cand/train16` `04df6a67a3` | - | never (fork fix; a sketch solve reads the sketch's state once instead of three times) |
+| `fix/i1565-fuse-without-tolerance` | fix | ops#1565 | - | `cand/train16` `a15d319db3` | - | never (fork fix; a revolution whose fuse fails at the automatic tolerance is fused once more without one) |
+| `fix/i1455-idle-drag` | fix | ops#1455, ops#1551, ops#1574 | - | `7a4afe0dc5` | - | never (fork fix; a drag that moved nothing keeps what the sketch remembers; its one commit picked) |
+| `fix/i1455-turn-entry` | fix | ops#1455 | - | `cand/train17` `2fb167fe3c` | - | never (fork fix; a line turns by its side beside a touching end too) |
+| `cand/train17` | infra | ops#1303 | - | `cand/train16` `04df6a67a3` (fork PR 869) | - | never (train 17: the parts without a PR of their own: ops#1455, ops#1522, ops#1545, ops#1551, ops#1556, ops#1560, ops#1563, ops#1565, ops#1568, ops#1574, ops#1576) |
 
 ## Fork-only commits in carried topics
 
