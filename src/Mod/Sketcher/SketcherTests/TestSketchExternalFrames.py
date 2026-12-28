@@ -258,8 +258,9 @@ class TestSketchExternalFrames(unittest.TestCase):
                 self.doc.undo()
                 move(self._turnBy(120))
                 self.doc.recompute()
-                self._assertAt(sk, 0, self._turnBy(120).multVec(drawn), name)
+                # (the status first: _assertAt solves, and that touches the sketch)
                 self.assertEqual(sk.getStatusString(), "Valid")
+                self._assertAt(sk, 0, self._turnBy(120).multVec(drawn), name)
                 self.assertEqual(sk.getTurnedConstraints(), [])
 
     def testASourceTurnedOverAfterAnUndoIsFollowed(self):
@@ -285,9 +286,10 @@ class TestSketchExternalFrames(unittest.TestCase):
                 move(half)
                 move(over, (0,))
                 self.doc.recompute()
+                # (the status first: _assertAt solves, and that touches the sketch)
+                self.assertEqual(sk.getStatusString(), "Valid")
                 self._assertAt(sk, 0, flat(over.multVec(drawn)), name)
                 self.assertEqual(sk.getTurnedConstraints(), [])
-                self.assertEqual(sk.getStatusString(), "Valid")
 
     def testATurnThatCanBeNoneIsMarked(self):
         """What reads as a turn but need not be one stays marked: a lone line re-made, two on one

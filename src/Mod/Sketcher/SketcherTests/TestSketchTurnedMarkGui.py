@@ -207,11 +207,13 @@ class TestSketchTurnedMarkGui(SketcherGuiTestCase):
         self.offers(sketch, 2, 5)
 
     def testEightLines(self):
-        """The line names all eight, five to a line and uncut; one click accepts them all"""
+        """The line names all eight, five to a line and uncut; one click accepts them all. All are as
+        long as the edge: another length has no turned solution at the drawn end, and is solved around
+        with its conflict named"""
         more = [
             (
-                Part.LineSegment(V(10, 0, 0), V(geo, 0, 0)),
-                [C("Coincident", geo, 1, -3, 2), C("Parallel", geo, -3), C("Distance", geo, 10 - geo)],
+                Part.LineSegment(V(10, 0, 0), V(0, 0, 0)),
+                [C("Coincident", geo, 1, -3, 2), C("Parallel", geo, -3), C("Distance", geo, 10)],
             )
             for geo in range(1, 8)
         ]
