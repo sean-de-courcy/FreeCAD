@@ -1940,6 +1940,16 @@ def _warnUnread(doc, unread):
 
 
 def _finishOne(doc, state):
+    # Before anything is solved or measured: nothing of it would be used, and after an Esc the
+    # window doesn't react until it is done (ops#1556)
+    if state.get("halted"):
+        _report(doc.Name, verdict="not checked")
+        _warn(
+            f"'{doc.Label}' not checked: its recompute was stopped. Closed without saving, it is "
+            f"checked again at its next open; a save keeps the file as it was first",
+            doc.Name,
+        )
+        return
     _solveAssemblies(doc)
     before = state["before"]
     unread = dict(state.get("unread", {}))
@@ -1954,14 +1964,6 @@ def _finishOne(doc, state):
     )
     # how many shapes the recompute changed (measured): the tests read it
     _report(doc.Name, measured=len(state["measured"]))
-    if state.get("halted"):
-        _report(doc.Name, verdict="not checked")
-        _warn(
-            f"'{doc.Label}' not checked: its recompute was stopped. Closed without saving, it is "
-            f"checked again at its next open; a save keeps the file as it was first",
-            doc.Name,
-        )
-        return
     notCompared = dict(state.get("notCompared", {}))
     limited = state.get("limited")
     if limited is None:

@@ -1285,11 +1285,22 @@ class CompatCheckTest(unittest.TestCase):
         # gives its message that meaning
         self.addCleanup(setattr, CompatCheck, "ABORT_STATUSES", CompatCheck.ABORT_STATUSES)
         CompatCheck.ABORT_STATUSES = CompatCheck.ABORT_STATUSES + ("stopped by the test",)
+        # Nothing is solved or measured for a check that says nothing (ops#1556)
+        worked = []
+        for name in ("_solveAssemblies", "_measure"):
+            self.addCleanup(setattr, CompatCheck, name, getattr(CompatCheck, name))
+
+            def spy(*args, _name=name, _inner=getattr(CompatCheck, name)):
+                worked.append(_name)
+                return _inner(*args)
+
+            setattr(CompatCheck, name, spy)
 
         # Act
         doc, log = self._open(path)
 
         # Assert
+        self.assertEqual(worked, [])
         self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "not checked")
         self.assertIn("its recompute was stopped", log)
         self.assertNotIn("computes differently", log)
