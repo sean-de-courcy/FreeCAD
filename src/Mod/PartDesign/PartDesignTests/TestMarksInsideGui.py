@@ -1,0 +1,249 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
+"""The tree's mark of a closed row for what is inside it (FreeCAD-CH, ops#1455, ops#1434;
+notes/message-marks-design-1455.md section 2 in the ops repository, cases M1 to M14).
+
+A guess, a partial result or a failure makes no pop-up of its own, so its mark has to be seen
+without opening everything: a closed row shows the strongest mark it keeps from sight, as an
+outline, where that is stronger than its own. An object hidden from the tree counts at the
+nearest shown row above it, open or closed, and at the document's row where there is none.
+
+Designed models, built by the tests (the reference solver on, V2): a 20 x 10 rectangle padded 10,
+a fillet of radius 1 on its vertical edge at (20, 0); the rectangle is then drawn again the other
+way round, so the fillet finds its edge by geometry only and computes with a warning. A failure is
+a pocket "Up to face" with no face picked, or a sketch with a malformed constraint.
+
+Off screen: QT_QPA_PLATFORM=offscreen, a fresh FREECAD_USER_HOME (notes/build.md)."""
+
+import unittest
+
+import FreeCAD as App
+import FreeCADGui as Gui
+import Sketcher
+from PySide import QtCore, QtWidgets
+
+from PartDesignTests.Scenarios import models
+from PartDesignTests.Scenarios.harness import Z, edge
+from PartDesignTests.TestExpressionFieldsGui import pump
+
+
+def withTree(read):
+    """read(tree) of the first model tree that answers (stale wrappers are passed over)."""
+    for tree in Gui.getMainWindow().findChildren(QtWidgets.QTreeWidget):
+        try:
+            if tree.metaObject().className() == "Gui::TreeWidget" and tree.topLevelItemCount():
+                return read(tree)
+        except RuntimeError:
+            continue
+    raise AssertionError("no model tree")
+
+
+def findRow(tree, *path):
+    """The row at path: labels from the document's row down. Read and used at once: PySide drops
+    a child item's wrapper with its parent's."""
+    item = tree.invisibleRootItem()
+    kept = [item]
+    for label in path:
+        found = [
+            item.child(i) for i in range(item.childCount()) if item.child(i).text(0) == label
+        ]
+        if not found:
+            raise AssertionError(f"no row {label} in {path}")
+        item = found[0]
+        kept.append(item)
+    return item, kept
+
+
+class TestMarksInsideGui(unittest.TestCase):
+    def setUp(self):
+        self.doc = models.newDocument("MarksInside")
+        self.doc.HistoryAlgorithm = "V2"
+        self.doc.ReferenceSolver = True
+        self.view = App.ParamGet("User parameter:BaseApp/Preferences/TreeView")
+        self.samePlace = self.view.GetBool("ShowSamePlaceWarnings", True)
+        Gui.activateView("Gui::View3DInventor", True)
+        Gui.Selection.clearSelection()
+
+    def tearDown(self):
+        self.view.SetBool("ShowSamePlaceWarnings", self.samePlace)
+        Gui.Selection.clearSelection()
+        App.closeDocument(self.doc.Name)
+        pump()
+
+    # ------------------------------------------------------------------------------- helpers
+
+    def open(self, on, *path):
+        withTree(lambda tree: findRow(tree, self.doc.Label, *path)[0].setExpanded(on))
+        pump()
+
+    def inside(self, *path):
+        """The line of the row's tooltip about what is inside it, or empty."""
+        tip = withTree(
+            lambda tree: findRow(tree, self.doc.Label, *path)[0].data(0, QtCore.Qt.ToolTipRole)
+        )
+        lines = [line for line in str(tip or "").split("\n") if line.startswith("Inside: ")]
+        self.assertLessEqual(len(lines), 1)
+        return lines[0] if lines else ""
+
+    def picture(self, *path):
+        """The row's icon, to compare with itself in another state."""
+        image = withTree(
+            lambda tree: findRow(tree, self.doc.Label, *path)[0].icon(0).pixmap(16, 16).toImage()
+        )
+        return [image.pixel(x, y) for x in range(image.width()) for y in range(image.height())]
+
+    def guessed(self, body, name="", x=0):
+        """A fillet in body that finds its edge by geometry: a warning (yellow)."""
+        doc = self.doc
+        profile = models.sketch(doc, "Profile" + name, models.rectangle(x, 0, x + 20, 10), body)
+        pad = models.pad(body, profile, 10, "Pad" + name)
+        doc.recompute()
+        fillet = body.newObject("PartDesign::Fillet", "Fillet" + name)
+        fillet.Base = (pad, edge("line", direction=Z, through=(x + 20, 0, 0)).one(pad.Shape))
+        fillet.Radius = 1
+        doc.recompute()
+        profile.deleteAllGeometry()
+        profile.addGeometry(
+            models.polygon([(x + 20, 10), (x + 20, 0), (x, 0), (x, 10)]), False
+        )
+        doc.recompute()
+        pump()
+        self.assertIn("Warning", fillet.State)
+        self.assertNotIn("Invalid", fillet.State)
+        self.assertNotIn("Warning", body.State)
+        return pad, fillet
+
+    def failing(self, body):
+        """A pocket in body that fails; the Body passes its base on and doesn't fail itself."""
+        square = models.sketch(self.doc, "Square", models.rectangle(2, 2, 4, 4), body, z=10)
+        pocket = models.pocket(body, square, 3)
+        pocket.Type = "UpToFace"
+        self.doc.recompute()
+        pump()
+        self.assertIn("Invalid", pocket.State)
+        self.assertNotIn("Invalid", body.State)
+        return pocket
+
+    # --------------------------------------------------------------------------------- cases
+
+    def testAClosedBodyShowsAGuessInside(self):
+        """M1, M2, M9: closed, the Body has the mark; opened, only the fillet; accepted, none."""
+        body = models.body(self.doc)
+        pad, fillet = self.guessed(body)
+        self.open(True)
+        self.open(False, "Body")
+        self.assertEqual(self.inside("Body"), "Inside: 1 warning (Fillet)")
+        closed = self.picture("Body")
+        self.open(True, "Body")
+        self.assertEqual(self.inside("Body"), "")
+        self.assertNotEqual(self.picture("Body"), closed)
+        self.open(False, "Body")
+        self.assertEqual(self.picture("Body"), closed)
+        fillet.Base = (pad, edge("line", direction=Z, through=(20, 0, 0)).one(pad.Shape))
+        self.doc.recompute()
+        pump()
+        self.assertNotIn("Warning", fillet.State)
+        self.assertEqual(self.inside("Body"), "")
+        self.assertNotEqual(self.picture("Body"), closed)
+
+    def testAClosedPartShowsWhatItsBodyHolds(self):
+        """M3, M10: Part closed over a Body never opened; opened, the Body has it."""
+        part = self.doc.addObject("App::Part", "Part")
+        body = models.body(self.doc)
+        part.addObject(body)
+        self.guessed(body)
+        self.open(True)
+        self.open(False, "Part")
+        self.assertEqual(self.inside("Part"), "Inside: 1 warning (Fillet)")
+        self.open(True, "Part")
+        self.assertEqual(self.inside("Part"), "")
+        self.assertEqual(self.inside("Part", "Body"), "Inside: 1 warning (Fillet)")
+
+    def testAFailureIsStrongerThanAWarning(self):
+        """M5: both inside: the count names both, the failed one first, and the picture is not
+        that of a warning alone."""
+        body = models.body(self.doc)
+        self.guessed(body)
+        self.open(True)
+        self.open(False, "Body")
+        warned = self.picture("Body")
+        self.failing(body)
+        self.assertEqual(self.inside("Body"), "Inside: 1 failed, 1 warning (Pocket, Fillet)")
+        self.assertNotEqual(self.picture("Body"), warned)
+
+    def testAFailedSketchUnderItsClosedFeature(self):
+        """M4: the sketch under a closed Pad."""
+        body = models.body(self.doc)
+        sketch = models.sketch(self.doc, "BadSketch", models.rectangle(0, 0, 10, 10), body)
+        sketch.addConstraint(Sketcher.Constraint("Distance", 0, 10))
+        sketch.addConstraint(Sketcher.Constraint("Midpoint", 0, 1, 0))  # malformed (ops#640)
+        models.pad(body, sketch, 10, "BadPad")
+        self.doc.recompute()
+        pump()
+        self.assertIn("Invalid", sketch.State)
+        self.open(True)
+        self.open(True, "Body")
+        self.open(False, "Body", "BadPad")
+        self.assertEqual(self.inside("Body", "BadPad"), "Inside: 1 failed (BadSketch)")
+        self.open(True, "Body", "BadPad")
+        self.assertEqual(self.inside("Body", "BadPad"), "")
+
+    def testAnObjectHiddenFromTheTreeKeepsAMark(self):
+        """M8: the fillet hidden from the tree: the Body has its mark, open or closed. The Body
+        hidden too: the document's row has it. With "Show hidden" on, the rows show their own."""
+        body = models.body(self.doc)
+        pad, fillet = self.guessed(body)
+        self.open(True)
+        self.open(True, "Body")
+        plain = self.picture("Body")
+        fillet.ViewObject.ShowInTree = False
+        pump()
+        self.assertEqual(self.inside("Body"), "Inside: 1 warning (Fillet)")
+        self.assertNotEqual(self.picture("Body"), plain)
+        self.assertEqual(self.inside(), "")
+        self.open(False, "Body")
+        self.assertEqual(self.inside("Body"), "Inside: 1 warning (Fillet)")
+        fillet.ViewObject.ShowInTree = True
+        body.ViewObject.ShowInTree = False
+        pump()
+        self.assertEqual(self.inside(), "Inside: 1 warning (Fillet)")
+        self.doc.ShowHidden = True
+        pump()
+        self.assertEqual(self.inside(), "")
+
+    def testAClosedDocumentShowsWhatItHolds(self):
+        body = models.body(self.doc)
+        self.guessed(body)
+        self.open(True)
+        self.assertEqual(self.inside(), "")
+        opened = self.picture()
+        self.open(False)
+        self.assertEqual(self.inside(), "Inside: 1 warning (Fillet)")
+        self.assertNotEqual(self.picture(), opened)
+
+    def testALinkDoesNotShowItsOriginalsMark(self):
+        """M12: the mark is at the original."""
+        body = models.body(self.doc)
+        self.guessed(body)
+        links = [self.doc.addObject("App::Link", f"Shown{i}") for i in range(3)]
+        for link in links:
+            link.LinkedObject = body
+        self.doc.recompute()
+        self.open(True)
+        self.open(False, "Body")
+        for link in links:
+            self.assertEqual(self.inside(link.Label), "")
+        self.assertEqual(self.inside("Body"), "Inside: 1 warning (Fillet)")
+
+    def testManyNamesAreCut(self):
+        """Four guesses in a Part: three names."""
+        part = self.doc.addObject("App::Part", "Part")
+        for i in range(4):
+            body = self.doc.addObject("PartDesign::Body", f"Body{i}")
+            part.addObject(body)
+            self.guessed(body, f"N{i}", 100 * i)
+        self.open(True)
+        self.open(False, "Part")
+        self.assertEqual(
+            self.inside("Part"), "Inside: 4 warnings (FilletN0, FilletN1, FilletN2, ...)"
+        )
