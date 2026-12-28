@@ -226,3 +226,91 @@ class TestSketchResizedSource(unittest.TestCase):
         self._remade()
         self._isAt(-7)
         self._looks(-12, 0, -10, 0)
+
+    def _leftBehind(self):
+        """A pad reversed and turned over in one step: the frame says over, a face disagrees"""
+        self._new("pad")
+        self.doc.Src.Reversed = True
+        self._place("pad", OVER)
+        self._isAt(-7, marked=1)
+        return self.doc.Sketch
+
+    def testASideThatCannotBeToldIsMarked(self):
+        sk = self._leftBehind()
+        self.assertIn("may have turned over with its source", sk.getStatusString())
+        self.assertNotIn("turned past 90 degrees", sk.getStatusString())
+        sk.touch()
+        self._isAt(-7, marked=1)
+        sk.acceptTurnedConstraints(sk.getTurnedConstraints())
+        sk.touch()
+        self._isAt(-7)
+
+    def testTheMarkGoesWhenTheSourceIsBack(self):
+        self._leftBehind()
+        self._place("pad", BACK)
+        self._isAt(17)
+
+    def testAnUndoneTurnOverIsNoTurnOver(self):
+        """Without trust, and the turn-over undone: the next recompute compares with nothing"""
+        self._new("pad")
+        self.doc.UndoMode = 1
+        self.doc.Src.Reversed = True
+        self._isAt(17)
+        self.doc.openTransaction("over")
+        self._place("pad", OVER)
+        self._isAt(-7, marked=1)
+        self.doc.commitTransaction()
+        self.doc.undo()
+        self.doc.Sketch.touch()
+        self._isAt(17)
+
+    def testNothingHeldToItIsNotMarked(self):
+        self._new("pad")
+        self.doc.Sketch.delConstraint(2)
+        self.doc.Src.Reversed = True
+        self._place("pad", OVER)
+        self.doc.recompute()
+        self.assertEqual(self.doc.Sketch.getStatusString(), "Valid")
+
+    def testASolidRemadeTheOtherWayRoundIsMarked(self):
+        """Its placement turned over and its shape back: it looks unmoved, and so the side stays"""
+        self._remade()
+        self._place("pad", OVER)
+        self._isAt(17, marked=1)
+        self._looks(0, 12, 0, 10)
+
+    def testTheMarkOutlivesAReopen(self):
+        """It says the same after the file is opened, and still goes when the source is turned back"""
+        self._leftBehind()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "marked.FCStd")
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)
+            sk = self.doc.Sketch
+            sk.touch()
+            self._isAt(-7, marked=1)
+            self.assertIn("may have turned over with its source", sk.getStatusString())
+            self.assertNotIn("turned past 90 degrees", sk.getStatusString())
+            self._place("pad", BACK)
+            self._isAt(17)
+
+    def testAcceptedThenTurnedOverAgainIsMarkedAgain(self):
+        sk = self._leftBehind()
+        sk.acceptTurnedConstraints(sk.getTurnedConstraints())
+        self._isAt(-7)
+        self._place("pad", BACK)
+        self._isAt(17, marked=1)
+
+    def testTheSketchTurnedOverIsNotItsSource(self):
+        self._new("pad")
+        self.doc.Src.Reversed = True
+        self._isAt(17)
+        self.doc.Sketch.Placement = OVER
+        self._isAt(-7)
+
+    def testALineRolledAboutItselfIsNotMarked(self):
+        src = self._lineSource()
+        src.moveGeometry(0, 2, V(20, 12, 0))
+        src.Placement = App.Placement(V(), App.Rotation(V(1, 0, 0), 180), V(0, 12, 0))
+        self._isAt(17)

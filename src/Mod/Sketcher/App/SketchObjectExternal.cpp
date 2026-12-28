@@ -5783,6 +5783,7 @@ void SketchObject::armExternalLineage(bool afterUndo)
             }
             externalFrameRecords[entry.ref] = std::move(record);
             seen.frame = entry.frame;
+            seen.sketch = entry.sketch;
             seen.sides = signedSideTagsOf(entry.ref);
             seen.digests = SourceDigests {entry.sub, entry.whole};
             seen.fromFile = true;
@@ -7504,7 +7505,40 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         FC_LOG(getFullName() << ": the external line from " << ref
                              << " turned past 90 degrees or was re-made reversed inside its source");
     }
-    orientConstraintsAfterRebuild(reversedGeoIds, decided, decidedReversed, turnedOver, unsureLines);
+    // FreeCAD-CH (ops#1574): the lines of a source that turned over with the older rule left to tell,
+    // which does not see it where the line keeps its direction. One without faces, not of a sketch,
+    // says nothing, nor does a line that rolled about itself, or the sketch turned over instead
+    std::set<int> leftBehind;
+    if (!turnedOver) {
+        const auto& now = ExternalGeo.getValues();
+        const Base::Placement toSketch = Placement.getValue().inverse();
+        for (const auto& [ref, frame] : framesNow) {
+            const auto seen = externalFramesSeen.find(ref);
+            if (decided.contains(ref) || seen == externalFramesSeen.end() || seen->second.undone) {
+                continue;
+            }
+            Base::Vector3d normal(0, 0, 1);
+            const Base::Placement move = frame * seen->second.frame.inverse();
+            move.getRotation().multVec(normal, normal);
+            Base::Vector3d own(0, 0, 1);
+            (toSketch * seen->second.sketch).getRotation().multVec(own, own);
+            const FrameRead& read = framesRead.at(ref);
+            if (normal.z > -1.0 + 1e-9 || own.z <= 0.0
+                || rolledAboutItself(read.whole, toSketch * read.frame, move)) {
+                continue;
+            }
+            for (std::size_t index = 0; index < now.size(); ++index) {
+                const int geoId = -static_cast<int>(index) - 1;
+                const auto facade = ExternalGeometryFacade::getFacade(now[index]);
+                if (facade->getRef() == ref && !facade->getSourceFaces().empty()
+                    && !reversedGeoIds.contains(geoId)) {
+                    leftBehind.insert(geoId);
+                }
+            }
+        }
+    }
+    orientConstraintsAfterRebuild(
+        reversedGeoIds, decided, decidedReversed, turnedOver, unsureLines, leftBehind);
     if (oriented) {
         *oriented = true;
     }
@@ -7571,7 +7605,9 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                             frame,
                             signedSideTagsOf(ref),
                             vouched ? digestsOf(ref) : std::optional<SourceDigests>(),
-                            false};
+                            false,
+                            false,
+                            Placement.getValue()};
         }
         externalFramesSeen = std::move(seenNow);
     }

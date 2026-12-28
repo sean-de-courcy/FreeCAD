@@ -5439,11 +5439,12 @@ bool SketchObject::isSideBack(const Constraint& constr) const
 std::string SketchObject::turnedSideNotes() const
 {
     std::set<int> lines;
+    std::set<int> left;
     for (const Constraint* constr : Constraints.getValues()) {
         const int geoId = externalSideLineOf(*this, *constr);
         if (constr->turned.isSet && constr->isActive && geoId != GeoEnum::GeoUndef
             && !isSideBack(*constr)) {
-            lines.insert(-geoId - 2);
+            (constr->turned.left ? left : lines).insert(-geoId - 2);
         }
     }
     std::string notes;
@@ -5452,6 +5453,11 @@ std::string SketchObject::turnedSideNotes() const
             + " turned past 90 degrees or was re-made reversed inside its source; the sides of the "
               "constraints on it were read again from the sketch's place: check them\n";
     }
+    for (int line : left) {
+        notes += "ExternalEdge" + std::to_string(line)
+            + " may have turned over with its source, which also changed; the constraints on it stay on "
+              "the side they were: check them\n";
+    }
     return notes;
 }
 
@@ -5459,7 +5465,8 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
                                                  const std::map<std::string, bool>& decided,
                                                  const std::set<int>& decidedReversed,
                                                  bool turnedOver,
-                                                 const std::map<int, Base::Vector3d>& unsureLines)
+                                                 const std::map<int, Base::Vector3d>& unsureLines,
+                                                 const std::set<int>& leftBehind)
 {
     const auto& externals = ExternalGeo.getValues();
     auto refOf = [&externals](int geoId) -> const std::string* {
@@ -5538,9 +5545,27 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
                 constr->turned.isSet = true;
                 constr->turned.from = TurnedMark::Before {unsure->second, Base::Vector3d(), drawnSide};
             }
+            else if (unsure != unsureLines.end()) {
+                constr->turned.left = false;  // (ops#1574: read again, so it is no longer the side it was)
+            }
         }
         if (wrote) {
             distrustLinksOf(*constr);
+        }
+        // FreeCAD-CH (ops#1574): its line's source turned over, and nothing above moved the side along.
+        // The source turned over again has it right
+        const int line = externalSideLineOf(*this, *constr);
+        if (leftBehind.contains(line) && signOf(constr->Orientation) != 0
+            && constr->Orientation.toUnderlyingType() == sideBefore) {
+            if (constr->turned.left) {
+                constr->turned = TurnedMark();
+                changed = true;
+            }
+            else if (!constr->turned.isSet) {
+                constr->turned.isSet = true;
+                constr->turned.left = true;
+                changed = true;
+            }
         }
     }
     if (changed) {

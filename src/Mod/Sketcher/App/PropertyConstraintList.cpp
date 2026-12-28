@@ -165,7 +165,7 @@ void PropertyConstraintList::changeTurned(const std::function<TurnedMark(const C
     std::vector<std::pair<Constraint*, TurnedMark>> changes;
     for (Constraint* constr : _lValueList) {
         TurnedMark wanted = changed(*constr);
-        if (wanted.isSet != constr->turned.isSet
+        if (wanted.isSet != constr->turned.isSet || wanted.left != constr->turned.left
             || wanted.from.has_value() != constr->turned.from.has_value()) {
             changes.emplace_back(constr, std::move(wanted));
         }
