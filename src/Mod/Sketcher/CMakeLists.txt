@@ -83,6 +83,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchBrokenExternalTreeGui.py
           SketcherTests/TestSketchEditCameraGui.py
           SketcherTests/TestDimensionInPlaceGui.py
+          SketcherTests/TestSketchDragGui.py
           SketcherTests/TestSketchCameraOnEditGui.py
           SketcherTests/TestSketchConstraintChipsGui.py
           SketcherTests/TestSketchDiagnosisGui.py
