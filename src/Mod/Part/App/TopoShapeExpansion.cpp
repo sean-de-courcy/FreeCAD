@@ -71,6 +71,7 @@
 #include <cctype>
 #include <cstring>
 #include <map>
+#include <unordered_map>
 #include <set>
 #include <exception>
 #include <limits>
@@ -4574,6 +4575,28 @@ TopoShape& TopoShape::makeShapeWithElementMap(
             std::vector<Data::MappedName> names;
             TopoDS_Shape reference;  ///< UPP: the first named ancestor not a plane; else null
         };
+        // An input's elements of one type by TShape, each list ascending: the partners the scan
+        // below once found by testing every element with IsPartner, which compares the TShape
+        // only, in the same order (ops#1564). Built once per input and type, when first asked
+        using PartnerIndex = std::unordered_map<const TopoDS_TShape*, std::vector<int>>;
+        std::map<std::pair<std::size_t, TopAbs_ShapeEnum>, PartnerIndex> partnerIndexes;
+        auto partnersOf = [&partnerIndexes](
+                              std::size_t input,
+                              TopAbs_ShapeEnum type,
+                              TopoShapeCache::Ancestry& otherMap,
+                              const TopoDS_Shape& element
+                          ) -> const std::vector<int>* {
+            auto [entry, fresh] = partnerIndexes.try_emplace({input, type});
+            if (fresh) {
+                entry->second.reserve(static_cast<std::size_t>(otherMap.count()));
+                const TopoDS_Shape unlocated;  // find() then gives the stored shape, not moved
+                for (int i = 1; i <= otherMap.count(); ++i) {
+                    entry->second[otherMap.find(unlocated, i).TShape().get()].push_back(i);
+                }
+            }
+            auto found = entry->second.find(element.TShape().get());
+            return found == entry->second.end() ? nullptr : &found->second;
+        };
         for (int pass = 0; pass < 2; ++pass) {
             bool unnamedLeft = false;
             for (const auto& info : topologyMapElementOrder) {
@@ -4592,7 +4615,8 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                         continue;
                     }
 
-                    for (const auto& incomingShape : shapes) {
+                    for (std::size_t input = 0; input < shapes.size(); ++input) {
+                        const auto& incomingShape = shapes[input];
                         if (pass > 0) {
                             break;  // the second pass finds no new partner
                         }
@@ -4603,42 +4627,42 @@ TopoShape& TopoShape::makeShapeWithElementMap(
                         if (otherMap.empty()) {
                             continue;
                         }
-                        for (int otherI = 1; otherI <= otherMap.count(); otherI++) {
-                            const auto& incomingElement
-                                = otherMap.find(incomingShape._Shape, otherI);
+                        const std::vector<int>* partners
+                            = partnersOf(input, info->type, otherMap, mainElement);
+                        if (!partners) {
+                            continue;
+                        }
+                        for (int otherI : *partners) {
+                            Data::IndexedName incomingShapeIndexedName
+                                = Data::IndexedName::fromConst(info->shapetype, otherI);
 
-                            if (incomingElement.IsPartner(mainElement)) {
-                                Data::IndexedName incomingShapeIndexedName
-                                    = Data::IndexedName::fromConst(info->shapetype, otherI);
+                            Data::MappedName incomingShapeMapName = incomingShape.getMappedName(
+                                incomingShapeIndexedName
+                            );
 
-                                Data::MappedName incomingShapeMapName = incomingShape.getMappedName(
-                                    incomingShapeIndexedName
+                            // An input without an element map (e.g. a Part::Plane) still
+                            // gives its partner a name, as in the Modified/Generated stage.
+                            if (!incomingShapeMapName) {
+                                incomingShapeMapName = Data::MappedName::makeUnmappedName(
+                                    {incomingShapeIndexedName.toString()},
+                                    incomingShape.Tag,
+                                    op,
+                                    (*incomingShapeIndexedName.getType())
                                 );
+                            }
 
-                                // An input without an element map (e.g. a Part::Plane) still
-                                // gives its partner a name, as in the Modified/Generated stage.
-                                if (!incomingShapeMapName) {
-                                    incomingShapeMapName = Data::MappedName::makeUnmappedName(
-                                        {incomingShapeIndexedName.toString()},
-                                        incomingShape.Tag,
-                                        op,
-                                        (*incomingShapeIndexedName.getType())
-                                    );
-                                }
+                            if (incomingShapeMapName
+                                && incomingShape.getInternNames() != getInternNames()) {
+                                incomingShapeMapName
+                                    = toMapForm(incomingShapeMapName, getInternNames());
+                            }
 
-                                if (incomingShapeMapName
-                                    && incomingShape.getInternNames() != getInternNames()) {
-                                    incomingShapeMapName
-                                        = toMapForm(incomingShapeMapName, getInternNames());
-                                }
-
-                                if (incomingShapeMapName) {
-                                    fallbackNames.push_back(
-                                        {mainI, Fallback::Partner, {incomingShapeMapName}, {}}
-                                    );
-                                    wasMapped = true;
-                                    break;
-                                }
+                            if (incomingShapeMapName) {
+                                fallbackNames.push_back(
+                                    {mainI, Fallback::Partner, {incomingShapeMapName}, {}}
+                                );
+                                wasMapped = true;
+                                break;
                             }
                         }
                     }
