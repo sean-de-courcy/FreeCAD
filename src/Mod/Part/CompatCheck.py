@@ -80,6 +80,7 @@ RELEASE_TAGS = {
     21: "fork-2.4.5",
     22: "fork-2.4.5",
     23: "fork-2.4.5",
+    24: "fork-2.4.6",
 }
 
 # Every type that refines its result: a change of refine itself can show in each of them, not only in
