@@ -1441,7 +1441,7 @@ protected:
     /// Distances and Tangents: one per external line
     std::string turnedSideNotes() const;
     /// FreeCAD-CH (ops#1455): whether a marked Distance or Tangent has its external line running as before
-    /// the turn, and its side
+    /// the turn (within 60 degrees), and its side
     bool isSideBack(const Constraint& constr) const;
     /// FreeCAD-CH (ops#1486): takes the mark off the constraints of a line the user edits
     void forgetTurned(const std::vector<GeoElementId>& edited);

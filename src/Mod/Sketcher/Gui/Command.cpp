@@ -1317,8 +1317,9 @@ void CmdSketcherUseClosestReferenceMatches::activated(int iMsg)
                                  QString::fromStdString(e.what()));
         return;
     }
-    commitCommand();
+    // in the same step: a matched reference can end the mark of a turned line, which Undo brings back
     doCommand(Gui, "App.activeDocument().recompute()");
+    commitCommand();
 }
 
 bool CmdSketcherUseClosestReferenceMatches::isActive()

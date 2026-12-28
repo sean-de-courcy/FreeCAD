@@ -1611,9 +1611,12 @@ void SketchObject::noteEdgeSides(const std::vector<std::unique_ptr<Part::Geometr
 
 namespace
 {
-bool sameDirection(const Base::Vector3d& a, const Base::Vector3d& b)
+// Whether a line runs within 60 degrees of how it ran before: as it would without the turn, whose
+// right angle or more is well past that. So the mark goes with a source put back and with another
+// edge picked for the external line, which need not be exactly as the old one was
+bool runsAsBefore(const Base::Vector3d& now, const Base::Vector3d& before)
 {
-    return a * b > 0.0 && std::abs(a.x * b.y - a.y * b.x) <= 1e-7 * a.Length() * b.Length();
+    return now * before > 0.5 * now.Length() * before.Length();
 }
 }  // namespace
 
@@ -1675,14 +1678,18 @@ std::string SketchObject::settleTurnedMarks()
             const auto* line = static_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
             return line->getEndPoint() - line->getStartPoint();
         };
+        // an external line stands for its edge here, whose own direction is not known: either way round
+        const auto lineAsBefore = [](int geoId, const Base::Vector3d& now, const Base::Vector3d& before) {
+            return runsAsBefore(now, before) || (geoId < 0 && runsAsBefore(-now, before));
+        };
         const Base::Vector3d first = direction(c->First);
         const Base::Vector3d second = direction(c->Second);
         const int sense = externalEdgeSense(edge);
         const double side = c->Type == Parallel ? first * second : first.x * second.y - first.y * second.x;
         const bool settledItself = sense != 0
             ? sense * side > 0.0
-            : mark.from && sameDirection(first, mark.from->first)
-                && sameDirection(second, mark.from->second);
+            : mark.from && lineAsBefore(c->First, first, mark.from->first)
+                && lineAsBefore(c->Second, second, mark.from->second);
         if (settledItself) {
             settled.emplace(c, TurnedMark());
             continue;
@@ -5104,7 +5111,7 @@ bool SketchObject::isSideBack(const Constraint& constr) const
     }
     const auto* line = freecad_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
     return signOf(constr.Orientation) == signOf(constr.turned.from->side)
-        && sameDirection(line->getEndPoint() - line->getStartPoint(), constr.turned.from->first);
+        && runsAsBefore(line->getEndPoint() - line->getStartPoint(), constr.turned.from->first);
 }
 
 std::string SketchObject::turnedSideNotes() const
