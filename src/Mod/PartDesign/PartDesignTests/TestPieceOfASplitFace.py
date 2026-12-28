@@ -448,6 +448,48 @@ class TestPieceOfASplitFace(unittest.TestCase):
         rows = App.getReferenceReport(self.doc.Inner)
         self.assertTrue(sub.startswith("?") or any(r["warning"] for r in rows), sub)
 
+    def testTheSameRoundASolidMiddle(self):
+        """No opening: the inner piece is a full square, and the ring left has its centre there too."""
+        block = self.doc.addObject("Part::Box", "outside")
+        block.Height = 20
+        self.size("outside", 50)
+        ring = self.cutOfBoxes("Trim", ("beyond", 80, -2, 24), ("kept", 48, -3, 26))
+        trimmed = self.doc.addObject("Part::Cut", "Trimmed")
+        trimmed.Base, trimmed.Tool, trimmed.Refine = block, ring, False
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = trimmed
+        self.groove(body)
+        self.solid = body
+        self.doc.recompute()
+        self.read(body, outer=48)
+        self.doc.Ring.delGeometries([0, 1, 2, 3])
+        self.edit()
+        self.check(warned=True, Outer=48)
+        sub = self.doc.Inner.Ref[1][0]
+        rows = App.getReferenceReport(self.doc.Inner)
+        self.assertTrue(sub.startswith("?") or any(r["warning"] for r in rows), sub)
+
+    def testAHoleInTheJoinedFace(self):
+        """The inner square joined into the whole face, which then gets a hole where its centre was."""
+        block = self.doc.addObject("Part::Box", "outside")
+        block.Height = 20
+        self.size("outside", 50)
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = block
+        self.groove(body)
+        self.solid = body
+        self.doc.recompute()
+        self.read(body)
+        self.edit(wide=70, narrow=60)
+        self.check(warned=True, Outer=50, Inner=50)
+        sketch = body.newObject("Sketcher::SketchObject", "Middle")
+        sketch.Placement.Base = V(0, 0, 20)
+        self.square(sketch, 10, "hole")
+        pocket = body.newObject("PartDesign::Pocket", "Hole")
+        pocket.Profile, pocket.Length = sketch, 5
+        self.edit()
+        self.check(warned=True, Outer=50, Inner=50)
+
     def testANotchThroughTheOuterRim(self):
         """A later cut renames the outer ring's edges; the ring that stays also grows."""
         for steps in ((dict(inside=40, outside=60),), (dict(inside=40), dict(outside=60))):

@@ -95,6 +95,12 @@ class TestFaceFoundBySource(unittest.TestCase):
                 kinds.append(kind or row.get("status"))
         return kinds
 
+    def assertNotQuiet(self):
+        """Broken, or a guess whose owner says so: a row alone is easily overlooked."""
+        if "?" not in self.sub():
+            self.assertTrue(self.warnings(), "quietly on the other ring")
+            self.assertNotEqual(self.reader.getStatusString(), "Valid", "no warning on the owner")
+
     def assertOnBottom(self):
         self.assertEqual(self.sub(), self.bottom())
         self.assertEqual(self.warnings(), [])
@@ -322,7 +328,53 @@ class TestFaceFoundBySource(unittest.TestCase):
                     self.take(self.flat(5))
                     self.leave(other)
                     self.move(trims[other] if trimmed == other else OFF)
-                    self.assertTrue(self.warnings() or "?" in self.sub(), "quietly on the other ring")
+                    self.assertNotQuiet()
+                self.tearDown()
+                self.start()
+
+    def testPickedOnTheLastRingTrimmedAllRound(self):
+        """The same where the trimmed ring keeps its centre, which lies over its hole, and with a groove so
+        small that the outer ring nearly fills its outline.
+        """
+        small = {
+            "both": ((78, 82, 13, 17), (79, 81, 14, 16)),
+            "inner": ((55, 105, -5, 35), (79, 81, 14, 16)),
+            "outer": ((78, 82, 13, 17), (220, 222, 14, 16)),
+        }
+        # two opposite corners of the ring left; the box takes the third tool's place
+        far = {"outer": ((54, -6), (94, 26)), "inner": ((66, 3), (82, 17))}
+        tiny = {"outer": far["outer"], "inner": ((67.5, 4.5), (80.5, 15.5))}
+        for squares, corners in ((None, far), (small, tiny)):
+            for picked, other in (("inner", "outer"), ("outer", "inner")):
+                with self.subTest(small=squares is not None, picked=picked):
+                    if squares:
+                        self.squares = lambda left, all_=squares: [
+                            [V(a, c, 0), V(b, c, 0), V(b, d, 0), V(a, d, 0)]
+                            for a, b, c, d in all_[left]
+                        ]
+                    self.groove()
+                    self.leave(picked)
+                    self.move(OFF)
+                    self.reader = self.doc.addObject("App::FeaturePython", "Reader")
+                    self.reader.addProperty("App::PropertyLinkSubList", "Refs")
+                    self.take(self.flat(5))
+                    centre = self.cut.Shape.getElement(self.sub()).CenterOfMass
+                    tools = self.doc.addObject("Part::Compound", "Corners")
+                    boxes = []
+                    for x, y in corners[other]:
+                        box = self.doc.addObject("Part::Box", "Corner")
+                        box.Length, box.Width, box.Height = 12, 10, 10
+                        box.Placement.Base = V(x, y, -2)
+                        boxes.append(box)
+                    tools.Links = boxes
+                    self.cut.Tool = tools
+                    self.leave(other)
+                    self.doc.recompute()
+                    self.assertTrue(self.cut.isValid())
+                    left = self.cut.Shape.getElement(self.flat(5))
+                    self.assertLess((left.CenterOfMass - centre).Length, 1e-6)
+                    self.assertNotQuiet()
+                self.__dict__.pop("squares", None)
                 self.tearDown()
                 self.start()
 
@@ -406,7 +458,7 @@ class TestFaceFoundBySource(unittest.TestCase):
                     self.leave(left)
                     self.move(trims[left])
                     self.reader = readers[lost]
-                    self.assertTrue(self.warnings() or "?" in self.sub(), "quietly on the other ring")
+                    self.assertNotQuiet()
                     self.leave("both")
                     self.move(OFF)
                     for name, reader in readers.items():

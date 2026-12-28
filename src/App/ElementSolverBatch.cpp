@@ -1318,47 +1318,11 @@ std::optional<std::string> faceBySource(const std::string& original,
     return std::nullopt;
 }
 
-/// A point inside the face of \a print, and whether its outline bounds it closely: the saved inside point
-/// (a ring, an L), else the centre of a face that fills its outline. None where neither is known.
-std::pair<std::optional<Base::Vector3d>, bool> pointInside(const Data::ElementFingerprint& print)
-{
-    const auto& outline = print.outline;
-    if (print.inside) {
-        return {print.inside, false};
-    }
-    if (!print.center || !print.size || outline.size() < 3) {
-        return {std::nullopt, false};
-    }
-    Base::Vector3d sum;
-    for (std::size_t i = 1; i + 1 < outline.size(); ++i) {
-        sum += (outline[i] - outline.front()) % (outline[i + 1] - outline.front());
-    }
-    // (as insideFingerprint() has it: a face below that has an inside point)
-    const bool filled = *print.size >= 0.98 * sum.Length() / 2.0;
-    return {filled ? print.center : std::nullopt, filled};
-}
-
-/// Whether \a point, on its plane, is within the convex outline \a outline
-bool withinOutline(const std::vector<Base::Vector3d>& outline, const Base::Vector3d& point)
-{
-    Base::Vector3d normal;
-    for (std::size_t i = 1; i + 1 < outline.size(); ++i) {
-        normal += (outline[i] - outline.front()) % (outline[i + 1] - outline.front());
-    }
-    for (std::size_t i = 0; i < outline.size(); ++i) {
-        const auto& from = outline[i];
-        const auto& to = outline[(i + 1) % outline.size()];
-        if (((to - from) % (point - from)) * normal < 0.0) {
-            return false;
-        }
-    }
-    return outline.size() >= 3;
-}
-
 /** Whether the flat face \a index of \a geo, \a now, lies on the plane of \a saved and shares a part of
- * it: it holds a point of the saved face, or has a point within a saved face that filled its outline.
- * Boxes that overlap prove nothing: two rings of one split face have that too, and the source's
- * name can be the whole face's.
+ * it. Each of the three tests proves it: a point of the saved face is strictly inside this one, or one
+ * of the two lies within the other's outline and is larger than anything that outline can hide.
+ * Boxes that overlap, a centre of mass or a point within an outline prove nothing: two rings of one
+ * split face have those too, and the source's name can be the whole face's.
  */
 bool onSavedFace(const GeoFeature* geo,
                  const std::string& index,
@@ -1368,18 +1332,17 @@ bool onSavedFace(const GeoFeature* geo,
                  const Data::GeometryTolerances& tolerances,
                  double distance)
 {
-    if (!elementHoldsPointFunction
-        || !Data::planeAgrees(saved, now, diagonal, tolerances, distance)
+    if (!Data::planeAgrees(saved, now, diagonal, tolerances, distance)
         || Data::faceExtentRelation(saved, now, diagonal, distance) == Data::ExtentRelation::Outside) {
         return false;
     }
-    const auto [point, filled] = pointInside(saved);
-    if (point
-        && elementHoldsPointFunction(geo, index.c_str(), *point, distance * std::max(1.0, diagonal))) {
+    const double slack = distance * std::max(1.0, diagonal);
+    if (saved.coversPartOf(now, slack) || now.coversPartOf(saved, slack)) {
         return true;
     }
-    const auto here = pointInside(now).first;
-    return filled && here && withinOutline(saved.outline, *here);
+    const auto point = saved.pointSharedWith(now);
+    return point && saved.direction && elementHoldsPointAlongFunction
+        && elementHoldsPointAlongFunction(geo, index.c_str(), *point, *saved.direction, slack);
 }
 
 /** The lookup by the source's name (ops#1545, `notes/second-name-back-1545.md`), after \a outcomes, the
@@ -3375,13 +3338,18 @@ bool solveElementReferences(DocumentObject* feature,
                 // A piece with the cutting profile's marks only has none once the pieces join: a
                 // face that holds the last place stays, where no edge of that profile bounds it
                 // (the other piece, grown over the place, has some)
-                const auto point = saved.inside ? saved.inside : saved.center;
-                if (marks->onlyTool() && !marks->toolEdge && point && elementHoldsPointFunction
+                const double slack = continuationDistance * std::max(1.0, diagonal);
+                const auto holdsPlace = [&]() {
+                    if (saved.coversPartOf(now, slack) || now.coversPartOf(saved, slack)) {
+                        return true;
+                    }
+                    const auto point = saved.pointSharedWith(now);
+                    return point && saved.direction && elementHoldsPointAlongFunction
+                        && elementHoldsPointAlongFunction(geo, hit.c_str(), *point, *saved.direction, slack);
+                };
+                if (marks->onlyTool() && !marks->toolEdge
                     && Data::planeAgrees(saved, now, diagonal, tolerances, continuationDistance)
-                    && elementHoldsPointFunction(geo,
-                                                 hit.c_str(),
-                                                 *point,
-                                                 continuationDistance * std::max(1.0, diagonal))) {
+                    && holdsPlace()) {
                     continue;
                 }
                 SolverResolution resolution;

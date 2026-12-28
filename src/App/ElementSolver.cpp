@@ -7348,30 +7348,17 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
         const bool unchanged = saved && now.isValid()
             && atSamePlace(*saved, now, input.diagonal, input.tolerances, input.continuationDistance);
-        // A point of the old piece: the saved inside point; its centre where the outline bounds the
-        // piece closely, which then has no such point (insideFingerprint()); none for a ring or an
-        // L without one, whose centre may lie outside it
-        auto savedPoint = [&]() -> std::optional<Base::Vector3d> {
-            if (saved->inside) {
-                return saved->inside;
-            }
-            const auto& outline = saved->outline;
-            if (!saved->center || !saved->size || outline.size() < 3) {
-                return std::nullopt;
-            }
-            Base::Vector3d sum;
-            for (std::size_t i = 1; i + 1 < outline.size(); ++i) {
-                sum += (outline[i] - outline.front()) % (outline[i + 1] - outline.front());
-            }
-            return *saved->size >= 0.98 * sum.Length() / 2.0 ? saved->center : std::nullopt;
-        };
         auto holdsPlace = [&]() {
-            if (!saved || !now.isValid() || !input.holdsPoint
+            if (!saved || !now.isValid() || !input.holdsPointAlong || !saved->direction
                 || !planeAgrees(*saved, now, input.diagonal, input.tolerances, input.continuationDistance)) {
                 return false;
             }
-            const auto point = savedPoint();
-            return point && input.holdsPoint(index, *point, eps);
+            // Strictly inside: a ring round the old piece has its centre of mass at the piece's centre
+            if (saved->coversPartOf(now, eps) || now.coversPartOf(*saved, eps)) {
+                return true;
+            }
+            const auto point = saved->pointSharedWith(now);
+            return point && input.holdsPointAlong(index, *point, *saved->direction, eps);
         };
         const std::string count = std::to_string(marks->held) + " of the old piece's "
             + std::to_string(marks->marks) + " own edges bound it";

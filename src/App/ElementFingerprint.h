@@ -467,6 +467,22 @@ struct AppExport ElementFingerprint
      */
     static std::vector<Base::Vector3d> thinOutline(const std::vector<Base::Vector3d>& points);
 
+    /** The largest area the outline of this flat face may hold that the face does not: its holes and
+     * notches, with what the points of a round side cut off. So a face within the outline that is
+     * larger shares a part with this one. Infinite without a size or an outline.
+     */
+    double hiddenArea() const;
+    /** A point such that the flat face \a other, on the same plane, shares a part with this one if the
+     * point is inside it: the inside point, or the centre of a face that nearly fills its outline.
+     * That one can have a small hole at its centre, so it counts only for an \a other too large for
+     * one. The test must be a strict one (ElementHoldsPointAlongFunction): a ring's centre is no
+     * point of it.
+     */
+    std::optional<Base::Vector3d> pointSharedWith(const ElementFingerprint& other) const;
+    /// Whether the flat face \a other, on the same plane, lies within this one's outline, with
+    /// \a slack, and is too large for what the outline may hide: both share a part
+    bool coversPartOf(const ElementFingerprint& other, double slack) const;
+
     bool isValid() const
     {
         return type != 0;
