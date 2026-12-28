@@ -1,0 +1,123 @@
+{
+ "approved": "FreeCAD Coordinator, 2026-12-28 (the text; the values are measured on train 17's build)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchResizedSource.testALineDrawnFromItsOtherEndStays",
+   "integration": "right",
+   "here": "open: to be measured on train 17's build",
+   "note": "a guard"
+  },
+  {
+   "case": "TestSketchResizedSource.testALineRolledAboutItselfIsNotMarked",
+   "integration": "right",
+   "here": "open: to be measured on train 17's build",
+   "note": "a guard"
+  },
+  {
+   "case": "TestSketchResizedSource.testALineSwungAboutItsEndTakesItsSide",
+   "integration": "right",
+   "here": "open: to be measured on train 17's build",
+   "note": "a guard"
+  },
+  {
+   "case": "TestSketchResizedSource.testALineWhoseEndsChangePlacesStays",
+   "integration": "right",
+   "here": "open: to be measured on train 17's build",
+   "note": "a guard"
+  },
+  {
+   "case": "TestSketchResizedSource.testAPadReversedStays",
+   "integration": "right",
+   "here": "open: to be measured on train 17's build",
+   "note": "a guard"
+  },
+  {
+   "case": "TestSketchResizedSource.testASideThatCannotBeToldIsMarked",
+   "integration": "the side can't be told, and nothing says so (1 of 2 checks)",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testASolidRemadeTheOtherWayRoundIsMarked",
+   "integration": "the side can't be told, and nothing says so (1 of 2 checks)",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testATurnOverInsideTheShapeIsNotSeen",
+   "integration": "right",
+   "here": "open: to be measured on train 17's build",
+   "note": "a guard"
+  },
+  {
+   "case": "TestSketchResizedSource.testAcceptedThenTurnedOverAgainIsMarkedAgain",
+   "integration": "the side can't be told, and nothing says so (2 of 4 checks)",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testAcrossAReopen",
+   "integration": "wrong: the circle is up to 10 mm from its place at 6 of 18 checks, with no message about it",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testAcrossAnUndo",
+   "integration": "wrong: the circle is up to 10 mm from its place at 6 of 21 checks, with no message about it",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testAnUndoneTurnOverIsNoTurnOver",
+   "integration": "the side can't be told, and nothing says so (1 of 4 checks)",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testNothingHeldToItIsNotMarked",
+   "integration": "right",
+   "here": "open: to be measured on train 17's build",
+   "note": "a guard"
+  },
+  {
+   "case": "TestSketchResizedSource.testResizedAndTurnedInItsPlaneInOneStep",
+   "integration": "wrong: the circle is up to 10 mm from its place at 3 of 16 checks, with the mark of a turned line",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testResizedAndTurnedOverInOneStep",
+   "integration": "wrong: the circle is up to 10 mm from its place at 8 of 24 checks, with no message about it",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testResizedThenTurnedOver",
+   "integration": "wrong: the circle is up to 10 mm from its place at 8 of 32 checks, with no message about it",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testTheMarkGoesWhenTheSourceIsBack",
+   "integration": "the side can't be told, and nothing says so (1 of 3 checks)",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testTheMarkOutlivesAReopen",
+   "integration": "the side can't be told, and nothing says so (2 of 3 checks)",
+   "here": "open: to be measured on train 17's build"
+  },
+  {
+   "case": "TestSketchResizedSource.testTheSketchTurnedOverIsNotItsSource",
+   "integration": "right",
+   "here": "open: to be measured on train 17's build",
+   "note": "a guard"
+  }
+ ],
+ "issue": "ops#1574",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1574",
+  "release": "25",
+  "text": "a sketch figure dimensioned to a projected edge goes along when the edge's part is turned over after, or together with, a change of its size, where it could end up on the other side of the edge; where the side can't be told, its constraint gets a mark and the sketch a warning (ops#1574)",
+  "objectTypes": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "format": 1,
+ "releaseNote": "A figure dimensioned to a part's edge now stays on its side of the edge when the part is resized and then turned over (ops#1574).",
+ "why": "A source with a new shape now decides the side by its frame, checked by the faces at the edge. Only for links whose side was still known when the size changed; a file saved before needs one recompute of the sketch before the size changes. No corpus entry is expected: the corpus is opened and recomputed, not resized and turned over."
+}

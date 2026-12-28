@@ -1003,6 +1003,16 @@ RESULT_CHANGES = [
         "was. Opening a file changes nothing, and neither does a recompute, unless it gives a"
         " dimension a new value, as an expression can (ops#1455)",
     },
+    {
+        "release": 25,
+        "issue": "ops#1574",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("ExternalSideAfterResize",),
+        "text": "a sketch figure dimensioned to a projected edge goes along when the edge's "
+        "part is turned over after, or together with, a change of its size, where it "
+        "could end up on the other side of the edge; where the side can't be told, "
+        "its constraint gets a mark and the sketch a warning (ops#1574)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
