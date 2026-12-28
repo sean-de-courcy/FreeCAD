@@ -277,6 +277,57 @@ int theOneBoundedAlike(
     return found;
 }
 
+// theOneLike() of every vertex of both shapes, checked from both sides, with the points sorted: one
+// by one it takes the square of the vertices, and a Boolean's tool can have thousands (ops#1552)
+std::map<int, int> vertexMatches(const TopoShape& before, const TopoShape& after)
+{
+    using Point = std::pair<gp_Pnt, int>;
+    auto pointsOf = [](const TopoShape& shape) {
+        std::vector<Point> points;
+        int index = 0;
+        for (const auto& vertex : shape.getSubShapes(TopAbs_VERTEX)) {
+            points.emplace_back(BRep_Tool::Pnt(TopoDS::Vertex(vertex)), ++index);
+        }
+        std::sort(points.begin(), points.end(), [](const Point& a, const Point& b) {
+            return a.first.X() < b.first.X();
+        });
+        return points;
+    };
+    // the one point within the tolerance, or 0 when none or several are
+    auto theOneAt = [](const std::vector<Point>& points, const gp_Pnt& place) {
+        int found = 0;
+        auto it = std::lower_bound(
+            points.begin(),
+            points.end(),
+            place.X() - tolerance,
+            [](const Point& point, double x) { return point.first.X() < x; }
+        );
+        for (; it != points.end() && it->first.X() <= place.X() + tolerance; ++it) {
+            if (it->first.SquareDistance(place) <= tolerance * tolerance) {
+                if (found) {
+                    return 0;
+                }
+                found = it->second;
+            }
+        }
+        return found;
+    };
+    const auto pointsBefore = pointsOf(before);
+    const auto pointsAfter = pointsOf(after);
+    std::map<int, gp_Pnt> placeBefore;
+    for (const auto& [place, index] : pointsBefore) {
+        placeBefore.emplace(index, place);
+    }
+    std::map<int, int> found;
+    for (const auto& [place, index] : pointsAfter) {
+        const int match = theOneAt(pointsBefore, place);
+        if (match > 0 && theOneAt(pointsAfter, placeBefore.at(match)) == index) {
+            found[index] = match;
+        }
+    }
+    return found;
+}
+
 // The element of \a before that each element of \a after of \a type is, by index: one-to-one
 // matches only, checked from both sides (an element of \a before that two elements of \a after
 // match is neither's, and an element of \a after that matches one of \a before which matches
@@ -290,29 +341,24 @@ std::map<int, int> matchesOf(
     const std::map<int, int>& bounds
 )
 {
+    if (type == TopAbs_VERTEX) {
+        return vertexMatches(before, after);
+    }
     const auto count = static_cast<int>(after.countSubShapes(type));
     std::map<int, int> found;
-    std::optional<Bounds> boundsBefore;
-    std::optional<Bounds> boundsAfter;
+    const auto boundary = type == TopAbs_FACE ? TopAbs_EDGE : TopAbs_VERTEX;
+    const Bounds inBefore(before, type, boundary);
+    const Bounds inAfter(after, type, boundary);
     std::map<int, int> boundsBack;
-    if (type != TopAbs_VERTEX) {
-        const auto boundary = type == TopAbs_FACE ? TopAbs_EDGE : TopAbs_VERTEX;
-        boundsBefore.emplace(before, type, boundary);
-        boundsAfter.emplace(after, type, boundary);
-        for (const auto& [i, j] : bounds) {
-            boundsBack[j] = i;
-        }
+    for (const auto& [i, j] : bounds) {
+        boundsBack[j] = i;
     }
     for (int i = 1; i <= count; ++i) {
-        if (boundsBefore) {
-            const Bounds& inBefore = *boundsBefore;
-            const Bounds& inAfter = *boundsAfter;
-            const int j = theOneBoundedAlike(before, inBefore, after, inAfter, type, i, bounds);
-            if (j > 0
-                && theOneBoundedAlike(after, inAfter, before, inBefore, type, j, boundsBack) == i) {
-                found[i] = j;
-                continue;
-            }
+        const int bounded = theOneBoundedAlike(before, inBefore, after, inAfter, type, i, bounds);
+        if (bounded > 0
+            && theOneBoundedAlike(after, inAfter, before, inBefore, type, bounded, boundsBack) == i) {
+            found[i] = bounded;
+            continue;
         }
         const int j = theOneLike(before, after.getSubTopoShape(type, i), type);
         if (j > 0 && theOneLike(after, before.getSubTopoShape(type, j), type) == i) {

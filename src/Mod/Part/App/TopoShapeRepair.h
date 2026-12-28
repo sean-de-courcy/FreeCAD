@@ -34,6 +34,8 @@ class TopoShape;
  * result takes the names of the element of the shape before the repair that it is, one to one
  * (checked from both sides: an element two others match is neither's):
  * - the same type, geometry and vertices (TopoShape::findSubShapesWithSharedVertex()); or
+ * - for a zero-length edge (a pole of a sphere), which has no curve: such an edge at the same
+ *   vertex; for a face that has one: the same edges and surface (ops#1552); or
  * - for the faces left over: the same kind of surface, area and centre (the repair split one of
  *   its edges at a new vertex), within tolerances relative to the face's size.
  * A matched element keeps the repair's names where the names it would take are already another,

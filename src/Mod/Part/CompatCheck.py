@@ -477,7 +477,8 @@ RESULT_CHANGES = [
         "records": ("RepairedToolNames",),
         "text": "a boolean that has to repair a tool keeps the names of the faces the repair leaves "
         "as they were, so a value typed back brings the old names back; a reference saved on a "
-        "name the repair had changed stays on the same edge or face, with a warning",
+        "name the repair had changed stays on the same edge or face, with a warning; a lost "
+        "reference to a B-spline face can be found again by its surface",
     },
     {
         "release": 22,
