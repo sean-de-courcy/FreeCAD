@@ -417,6 +417,9 @@ void restartEdit(const App::DocumentObjectT& featureT, const std::function<void(
  *   clear the history: their changes aren't values it can write back. Nor is the rest of the event
  *   that made or deleted it (ops#1519: a link written on the new object, undone alone, left it
  *   without its owner and the dialog's OK refused): nothing more is recorded until the event ends.
+ * - What a part studio's list derives from an edit (StudioList::reconcile(): a studio feature's step
+ *   in each part of its scope, made or removed, their links and values, the Bodies' Groups and Tips)
+ *   is neither recorded nor clears: an undo and a redo derive it again from the values they write.
  * - The history is the document's (one dialog per document), kept across the history's own
  *   restart by the dialog's transaction id, and ends with the dialog's OK or Cancel.
  * The core reaches it through two actions among the dialog's children ("FreeCAD-CH dialog
@@ -488,10 +491,13 @@ public:
     bool undo();
     bool redo();
     void updateActions();
+    bool isDeriving() const;
 
 private:
     void swap(Step& step, bool backwards);
-    void refresh();
+    bool derive();
+    bool turnBack(Step& step, bool backwards);
+    void refresh(bool everyPart);
     bool watches() const;
 };
 
@@ -725,7 +731,7 @@ bool DialogHistory::watches() const
 void DialogHistory::record(const App::DocumentObject& obj, const App::Property& prop)
 {
     track(obj, prop);
-    if (turnLost || !watches() || obj.isRecomputing() || !isDialogInput(prop)) {
+    if (turnLost || isDeriving() || !watches() || obj.isRecomputing() || !isDialogInput(prop)) {
         return;
     }
     App::Document* doc = document();
@@ -859,7 +865,7 @@ void DialogHistory::swap(Step& step, bool backwards)
     if (!doc) {
         return;
     }
-    Base::FlagToggler<> flag(restoring);
+    Base::StateLocker flag(restoring);
     auto apply = [doc](Change& change) {
         App::DocumentObject* obj = doc->getObject(change.object.c_str());
         App::Property* live = obj ? obj->getPropertyByName(change.property.c_str()) : nullptr;
@@ -885,6 +891,62 @@ void DialogHistory::swap(Step& step, bool backwards)
     }
 }
 
+// A studio feature's steps from the values written (as its dialog's own edits have them derived);
+// false when the studio's list refuses them
+bool DialogHistory::derive()
+{
+    App::Document* doc = document();
+    App::DocumentObject* owner = doc ? doc->getObject(feature.c_str()) : nullptr;
+    PartDesign::StudioList* list =
+        PartDesign::isStudioOwner(owner) ? PartDesign::StudioList::holding(owner) : nullptr;
+    std::string why;
+    try {
+        if (!list || list->reconcile(&why)) {
+            return true;
+        }
+    }
+    catch (const Base::Exception& e) {
+        why = e.what();
+    }
+    Base::Console().error("%s\n", why.c_str());
+    return false;
+}
+
+// Whether what changes now is what derive() makes again. Not for a feature inside one Body: its undo
+// derives nothing, so a step a recompute made or removed clears its history
+bool DialogHistory::isDeriving() const
+{
+    App::Document* doc = document();
+    return doc && PartDesign::StudioList::isReconciling()
+        && PartDesign::isStudioOwner(doc->getObject(feature.c_str()));
+}
+
+// Whether a step changed more than lengths and angles: a pick, a tick or an option can change other
+// parts than the one the preview computes
+bool changesOtherParts(const App::Document* doc, const DialogHistory::Step& step)
+{
+    return std::ranges::any_of(step.changes, [doc](const DialogHistory::Change& change) {
+        App::DocumentObject* obj = doc ? doc->getObject(change.object.c_str()) : nullptr;
+        App::Property* live = obj ? obj->getPropertyByName(change.property.c_str()) : nullptr;
+        return !live || !live->isDerivedFrom<App::PropertyFloat>();
+    });
+}
+
+// Writes a step's other values and derives the rest; false when they are refused: everything is as it
+// was, and the history is empty
+bool DialogHistory::turnBack(Step& step, bool backwards)
+{
+    Base::StateLocker flag(restoring);
+    swap(step, backwards);
+    if (derive()) {
+        return true;
+    }
+    swap(step, !backwards);
+    derive();
+    clear();
+    return false;
+}
+
 bool DialogHistory::undo()
 {
     seal();
@@ -893,9 +955,11 @@ bool DialogHistory::undo()
     }
     Step last = std::move(undos.back());
     undos.pop_back();
-    swap(last, true);
-    redos.push_back(std::move(last));
-    refresh();
+    const bool everyPart = changesOtherParts(document(), last);
+    if (turnBack(last, true)) {
+        redos.push_back(std::move(last));
+    }
+    refresh(everyPart);
     return true;
 }
 
@@ -907,13 +971,15 @@ bool DialogHistory::redo()
     }
     Step last = std::move(redos.back());
     redos.pop_back();
-    swap(last, false);
-    undos.push_back(std::move(last));
-    refresh();
+    const bool everyPart = changesOtherParts(document(), last);
+    if (turnBack(last, false)) {
+        undos.push_back(std::move(last));
+    }
+    refresh(everyPart);
     return true;
 }
 
-void DialogHistory::refresh()
+void DialogHistory::refresh(bool everyPart)
 {
     updateActions();
     App::Document* doc = document();
@@ -923,7 +989,12 @@ void DialogHistory::refresh()
     }
     // The preview at once, as a field's change does (TaskFeatureParameters::recomputeFeature)
     try {
-        feat->recomputeFeature();
+        if (everyPart && PartDesign::isStudioOwner(feat)) {
+            doc->recompute();  // its steps, in every part, as a pick has them
+        }
+        else {
+            feat->recomputeFeature();
+        }
         feat->recomputePreview();
         ViewProviderBody::recomputeEditTail(feat);
     }
@@ -1048,7 +1119,7 @@ void attachDialogHistory(Gui::TaskView::TaskDialog* dlg, App::DocumentObject* fe
         App::Document* doc = found ? found->document() : nullptr;
         if (found && found->dialog && doc && !doc->isPerformingTransaction()) {
             found->pristine = false;
-            if (doc->isStepLocked()) {
+            if (doc->isStepLocked() && !found->isDeriving()) {
                 found->clear();
                 if (!found->turnLost && found->undoAction) {
                     found->turnLost = true;

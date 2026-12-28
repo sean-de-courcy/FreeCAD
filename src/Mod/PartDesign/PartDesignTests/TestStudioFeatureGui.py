@@ -1075,6 +1075,35 @@ class TestUndoAfterNewGui(StudioDialog, unittest.TestCase):
         self.assertEqual(len(self.madeParts(owner)), 1)
 
 
+class TestUndoOfATickGui(StudioDialog, unittest.TestCase):
+    """Ctrl+Z after a part's tick (ops#1519): the tick and the step it took away or made come back
+    together."""
+
+    def setUp(self):
+        self.openStudio(*newStudio("UndoOfATick"))
+
+    def testUntickThenUndoAndRedo(self):
+        owner = self.runCommand("PartDesign_Pad", self.sketchInA("SkX", OVER_A), active="A")
+        self.assertEqual(dict(self.ticks()).get("A"), True, self.ticks())
+        scope, before = list(owner.StudioScope), self.objects()
+        self.tick("B", True)
+        self.assertIsNotNone(self.body(owner.Name + "_at_B"))
+        ticked = self.objects()
+        for command, objects, on in (("Std_Undo", before, False), ("Std_Redo", ticked, True)):
+            Gui.runCommand(command)
+            pump(0.7)
+            self.waitForPanel()
+            self.assertEqual(self.objects(), objects)
+            # (labels are numbered once two parts are ticked: "2 B")
+            self.assertEqual([t for name, t in self.ticks() if name.endswith("B")], [on])
+        Gui.runCommand("Std_Undo")
+        pump(0.7)
+        self.waitForPanel()
+        self.assertEqual(list(owner.StudioScope), scope)
+        self.close(ok=True)
+        self.assertEqual(self.objects(), before)
+
+
 class TestLeavingNewGui(StudioDialog, unittest.TestCase):
     """Oracle 6, batch 6 Hub 3 Q2: an Extrude E made New (P = "Part 2"), then a Fillet r1 on P's
     vertical edge at (40, 10). Onshape keeps P when E goes to Add with a scope its tool doesn't

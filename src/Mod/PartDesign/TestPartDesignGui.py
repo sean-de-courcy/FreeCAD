@@ -162,6 +162,7 @@ from PartDesignTests.TestStudioFeatureGui import (  # FreeCAD-CH, ops#654 S4 fix
     TestExtrudePrefillGui,
     TestLeavingNewGui,
     TestUndoAfterNewGui,
+    TestUndoOfATickGui,
 )
 from PartDesignTests.TestStudioFeatureGui import TestListOnFirstUseGui  # FreeCAD-CH, ops#654
 from PartDesignTests.TestStudioHistoryGui import TestStudioHistoryGui  # FreeCAD-CH, ops#654
