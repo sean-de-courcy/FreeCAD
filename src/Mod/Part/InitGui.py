@@ -74,5 +74,40 @@ class PartWorkbench(Gui.Workbench):
 
 Gui.addWorkbench(PartWorkbench())
 
+
+class CompareOlderResults:
+    """FreeCAD-CH (ops#1556): compares a document that is shown as an older release saved it with
+    this build's results, in a second process. By itself that happens only with enough memory."""
+
+    def GetResources(self):
+        return {
+            "MenuText": "Compare with Older Results",
+            "ToolTip": "Computes the file as an older release saved it again, beside FreeCAD, and "
+            "tells which features change. For a large document that was opened as saved.",
+        }
+
+    def IsActive(self):
+        import FreeCAD
+
+        doc = FreeCAD.ActiveDocument
+        return doc is not None and FreeCAD.getOlderResults(doc) is not None
+
+    def Activated(self):
+        import CompatCheckGui
+
+        CompatCheckGui.compareLater(asked=True)
+
+
+class CompareInToolsMenu:
+    """Puts the command into the Tools menu of every workbench"""
+
+    def modifyMenuBar(self):
+        return [{"insert": "Part_CompareOlderResults", "menuItem": "Std_DlgParameter"}]
+
+
+if hasattr(App, "getOlderResults"):
+    Gui.addCommand("Part_CompareOlderResults", CompareOlderResults())
+    Gui.addWorkbenchManipulator(CompareInToolsMenu())
+
 App.__unit_test__ += ["TestPartGui"]
 App.__unit_test__ += ["TestPartPreview"]
