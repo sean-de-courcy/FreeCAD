@@ -209,6 +209,27 @@ class TestFilletLensEnd(unittest.TestCase):
                         pocket.Shape, fillet.Shape, self.expected(pocket), "d=%g prop=%s" % (d, propagation)
                     )
 
+    def testNamesKeptOverAnEdit(self):
+        """The bulge edited in the sketch: both arcs stay, without a warning, and the round is Onshape's.
+        The left circle's seam lies on its lens, so its arc is a numbered piece (ops#1502)"""
+        for before, after in ((2e-6, 2e-5), (2e-5, 5e-5), (5e-5, 1.6e-4), (5e-5, 2e-6)):
+            with self.subTest(before=before, after=after):
+                self.tearDown()
+                self.setUp()
+                pocket = self.model(before)
+                fillet = self.fillet(pocket, self.frontArcs(pocket.Shape))
+                self.d = after
+                self.h = math.sqrt(2 * R * after - after * after)
+                self.centres = (V(-(R - after), 5 - self.h, 0), V(3 + R - after, 5 - self.h, 0))
+                for i, centre in enumerate(self.centres):
+                    self.cutSketch.moveGeometry(i, 3, centre)
+                self.doc.recompute()
+                self.assertEqual(sorted(fillet.Base[1]), sorted(self.frontArcs(pocket.Shape)))
+                self.assertEqual(fillet.getStatusString(), "Valid")
+                self.checkOnshapes(
+                    pocket.Shape, fillet.Shape, self.expected(pocket), "%g to %g" % (before, after)
+                )
+
     def testOneOverhangCounted(self):
         """The route under an overhang counts the lip's face alone: the wall the arc only grazes is
         skipped (its log line)"""
