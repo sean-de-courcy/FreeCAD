@@ -992,6 +992,15 @@ RESULT_CHANGES = [
         "before, they were lost for good. Opening or recomputing a file changes nothing, "
         "and lines saved as lost stay lost (ops#1576)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LoosePoint",),
+        "text": "an edited dimension that takes a corner past a point where the line was split "
+        "now moves that point along the line; the dimension was left out with a warning and "
+        "the figure stayed as it was (ops#1455)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
