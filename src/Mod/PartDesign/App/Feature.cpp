@@ -1310,15 +1310,11 @@ std::string checkResult(
         }
     }
     // Stopped by the limit, the feature fails: an unchecked result never passes (kernel layer
-    // step 2; it was skipped with a warning, kernel-4)
-    if (!Part::KernelBudget::runOptional("The check of the result", [check](const Message_ProgressRange&) {
-            check->run();
-        })) {
-        return "The check of the result did not finish: the feature took longer than "
-            + number(Part::KernelBudget::limit())
-            + " s, the time limit for one feature's geometry (Part preference GeometryTimeLimit)"
-            + notBuilt;
-    }
+    // step 2; it was skipped with a warning, kernel-4). run()'s error names the limit that passed
+    // and whether the check had started, and is noted as the feature's stop (ops#1516)
+    Part::KernelBudget::run("The check of the result", [check](const Message_ProgressRange&) {
+        check->run();
+    });
     // The skipped faces count as checked: an error's "N of the M faces" reads the same (ops#1463 B)
     check->facesChecked += skippedCount;
     if (check->skippedInvalid > 0) {

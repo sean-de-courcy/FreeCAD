@@ -2321,9 +2321,46 @@ struct GapProbe
     /// can't answer: the caller then asks rays itself
     bool rayCounts(const gp_Pnt& p, const gp_Dir& dir)
     {
+        const GapOrder order = gapOrderMode();
+        if (order != GapOrder::verify) {
+            return rayCountsIn(p, dir, order == GapOrder::on);
+        }
+        // ops#1516: the answer with the planes that can't count left for last against the answer
+        // with every face asked in turn, which stands
+        std::optional<bool> ordered;
+        try {
+            ordered = rayCountsIn(p, dir, true);
+        }
+        catch (const Standard_Failure&) {
+            ordered.reset();
+        }
+        Part::KernelBudget::stepCount("gap.orderVerified", 1);
+        bool inTurn = false;
+        try {
+            inTurn = rayCountsIn(p, dir, false);
+        }
+        catch (const Standard_Failure&) {
+            if (ordered) {
+                Base::Console().error("gap order: %s where the faces in turn throw\n",
+                                      *ordered ? "counts" : "does not count");
+            }
+            throw;
+        }
+        if (!ordered || *ordered != inTurn) {
+            Base::Console().error("gap order: %s where the faces in turn say %s\n",
+                                  !ordered       ? "a throw"
+                                      : *ordered ? "counts"
+                                                 : "does not count",
+                                  inTurn ? "counts" : "does not count");
+        }
+        return inTurn;
+    }
+    /// rayCounts() with the planes that can't count left for last (ordered) or each face in turn
+    bool rayCountsIn(const gp_Pnt& p, const gp_Dir& dir, bool ordered)
+    {
         const GapPcurves mode = gapPcurvesMode();
         if (mode != GapPcurves::verify) {
-            return rayAnswer(p, dir, mode == GapPcurves::on, nullptr).counts(tolerance);
+            return rayAnswer(p, dir, mode == GapPcurves::on, ordered, nullptr).counts(tolerance);
         }
         // ops#1303: each face's answer on its copy against its answer as it is, the hits' count and
         // parameters, and a throw; the answer is the faces' as they are
@@ -2331,7 +2368,7 @@ struct GapProbe
         std::vector<double> ownTrace;
         bool withThrew = false;
         try {
-            rayAnswer(p, dir, true, &withTrace);
+            rayAnswer(p, dir, true, ordered, &withTrace);
         }
         catch (const Standard_Failure&) {
             withThrew = true;
@@ -2339,7 +2376,7 @@ struct GapProbe
         Part::KernelBudget::stepCount("gap.planeCurvesVerified", 1);
         RayAnswer own;
         try {
-            own = rayAnswer(p, dir, false, &ownTrace);
+            own = rayAnswer(p, dir, false, ordered, &ownTrace);
         }
         catch (const Standard_Failure&) {
             if (!withThrew || withTrace != ownTrace) {
@@ -2401,32 +2438,63 @@ struct GapProbe
         }();
         return mode;
     }
+    /// FREECAD_CH_GAP_ORDER: "off" asks every face the ray reaches in turn, "verify" both ways and
+    /// answers as "off" (ops#1516, notes/mirror-many-holes-1516.md 2)
+    enum class GapOrder
+    {
+        on,
+        off,
+        verify
+    };
+    static GapOrder gapOrderMode()
+    {
+        static const GapOrder mode = [] {
+#ifdef _MSC_VER
+            char* value = nullptr;
+            std::size_t size = 0;
+            if (_dupenv_s(&value, &size, "FREECAD_CH_GAP_ORDER") != 0 || !value) {
+                return GapOrder::on;
+            }
+            const std::string text(value);
+            std::free(value);
+#else
+            const char* value = std::getenv("FREECAD_CH_GAP_ORDER");
+            if (!value) {
+                return GapOrder::on;
+            }
+            const std::string text(value);
+#endif
+            return text == "off" ? GapOrder::off : text == "verify" ? GapOrder::verify : GapOrder::on;
+        }();
+        return mode;
+    }
     /// The faces' hits along the gap ray. withCurves: a plane face's caster is made on its copy
     /// with its plane curves stored once (Part::KernelBudget::withPlaneCurves(): its classifier
     /// projects every edge on the plane at every point otherwise, 54 % of `008 Selective Filling
     /// Back`, notes/gap-close-speed-1303.md 6); the face itself where no copy is made
+    /// ordered (ops#1516): a plane face's only hit is the ray's point on its plane, at a distance
+    /// known before the face is asked, whose answer walks all its edges (at each
+    /// sample of a copy lying on the part). The planes met within the tolerance can only lower the
+    /// first hit, never make the ray count: they are asked only where another face's hit is beyond
+    /// the tolerance. The answer's any and first are then the asked faces' only; counts() is the same
     /// trace: each face asked, its index, IsDone, NbPnt and WParameters in order (the verify mode)
     RayAnswer
-    rayAnswer(const gp_Pnt& p, const gp_Dir& dir, bool withCurves, std::vector<double>* trace)
+    rayAnswer(const gp_Pnt& p, const gp_Dir& dir, bool withCurves, bool ordered,
+              std::vector<double>* trace)
     {
         constexpr double slack = 1e-6;
         const gp_Pnt low = p.Translated(gp_Vec(dir) * (-tolerance - slack));
         const gp_Pnt high = p.Translated(gp_Vec(dir) * (gapLimit + slack));
         const gp_Lin line(p, dir);
+        // Up to this distance a plane's hit is within the tolerance whatever the rounding
+        const double within = tolerance - std::min(slack, tolerance / 2.0);
         RayAnswer answer;
-        for (size_t index = 0; index < faces.size(); ++index) {
+        // Asks one face; false where its intersector can't answer
+        const auto ask = [&](size_t index) {
             PartFace& entry = faces[index];
-            if (entry.plane) {
-                const gp_Pnt& origin = entry.plane->Location();
-                const gp_Vec normal(entry.plane->Axis().Direction());
-                const double atLow = gp_Vec(origin, low).Dot(normal);
-                const double atHigh = gp_Vec(origin, high).Dot(normal);
-                if ((atLow > slack && atHigh > slack) || (atLow < -slack && atHigh < -slack)) {
-                    continue;
-                }
-            }
             IntCurvesFace_Intersector& caster = casterOf(entry, withCurves && entry.plane);
             caster.Perform(line, -tolerance, gapLimit);
+            ++asked;
             if (trace) {
                 trace->push_back(static_cast<double>(index));
                 trace->push_back(caster.IsDone() ? 1.0 : 0.0);
@@ -2437,7 +2505,7 @@ struct GapProbe
             }
             if (!caster.IsDone()) {
                 answer.undecided = true;
-                return answer;
+                return false;
             }
             for (int i = 1; i <= caster.NbPnt(); ++i) {
                 const double t = caster.WParameter(i);
@@ -2445,6 +2513,39 @@ struct GapProbe
                     answer.first = t;
                 }
                 answer.any = true;
+            }
+            return true;
+        };
+        std::vector<size_t> last;
+        for (size_t index = 0; index < faces.size(); ++index) {
+            const PartFace& entry = faces[index];
+            if (entry.plane) {
+                const gp_Pnt& origin = entry.plane->Location();
+                const gp_Vec normal(entry.plane->Axis().Direction());
+                const double atLow = gp_Vec(origin, low).Dot(normal);
+                const double atHigh = gp_Vec(origin, high).Dot(normal);
+                if ((atLow > slack && atHigh > slack) || (atLow < -slack && atHigh < -slack)) {
+                    continue;
+                }
+                // Nearly along the plane the distance to it isn't well defined: asked at once
+                const double along = gp_Vec(dir).Dot(normal);
+                if (ordered && std::abs(along) >= 1e-3
+                    && -gp_Vec(origin, p).Dot(normal) / along <= within) {
+                    last.push_back(index);
+                    continue;
+                }
+            }
+            if (!ask(index)) {
+                return answer;
+            }
+        }
+        if (!answer.counts(tolerance)) {
+            putOff += static_cast<long>(last.size());
+            return answer;
+        }
+        for (const size_t index : last) {
+            if (!ask(index)) {
+                return answer;
             }
         }
         return answer;
@@ -2475,6 +2576,9 @@ struct GapProbe
         std::unique_ptr<IntCurvesFace_Intersector> curvesCaster;
     };
     std::vector<PartFace> faces;
+    /// ops#1516: the faces rayAnswer() asked, and the planes it never had to
+    long asked = 0;
+    long putOff = 0;
     IntCurvesFace_Intersector& casterOf(PartFace& entry, bool withCurves)
     {
         if (withCurves) {
@@ -2543,19 +2647,26 @@ std::vector<gp_Pnt2d> gapGrid(const TopoDS_Face& face, double tol)
     return out;
 }
 
+/// The centre of the face's parameter box: it goes through all the face's edges, so once per face
+/// and not per edge (ops#1516)
+gp_Pnt2d gapCentre(const TopoDS_Face& face)
+{
+    double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
+    BRepTools::UVBounds(face, u0, u1, v0, v1);
+    return {(u0 + u1) / 2.0, (v0 + v1) / 2.0};
+}
+
 /// Section 4 step 2's edge samples: 33 points along \a edge, each moved 1e-4 into \a face toward
-/// its parameter box's centre
+/// its parameter box's \a centre (gapCentre())
 std::vector<gp_Pnt2d> gapEdgeSamples(const TopoDS_Face& face, const TopoDS_Edge& edge,
-                                     const BRepAdaptor_Surface& surface)
+                                     const BRepAdaptor_Surface& surface, const gp_Pnt2d& centre)
 {
     std::vector<gp_Pnt2d> out;
     if (BRep_Tool::Degenerated(edge)) {
         return out;
     }
-    double u0 = 0.0, u1 = 0.0, v0 = 0.0, v1 = 0.0;
-    BRepTools::UVBounds(face, u0, u1, v0, v1);
-    const double uc = (u0 + u1) / 2.0;
-    const double vc = (v0 + v1) / 2.0;
+    const double uc = centre.X();
+    const double vc = centre.Y();
     BRepAdaptor_Curve2d curve(edge, face);
     const double a = curve.FirstParameter();
     const double b = curve.LastParameter();
@@ -2642,7 +2753,12 @@ GapVerdict measureGap(const TopoDS_Face& face,
         return GapVerdict::untouched;
     }
     BRepAdaptor_Surface surface(face);
+    // ops#1516: where the time goes (Part.stepTimes())
+    std::optional<Part::KernelBudget::StepTimer> step;
+    step.emplace("gap.grid");
     std::vector<gp_Pnt2d> samples = gapGrid(face, tol);
+    step.emplace("gap.edgeSamples");
+    const gp_Pnt2d centre = gapCentre(face);
     std::vector<TopoDS_Edge> edges;
     for (TopExp_Explorer it(face, TopAbs_EDGE); it.More(); it.Next()) {
         const TopoDS_Edge& edge = TopoDS::Edge(it.Current());
@@ -2650,7 +2766,7 @@ GapVerdict measureGap(const TopoDS_Face& face,
             continue;  // a seam, met twice
         }
         edges.push_back(edge);
-        const auto along = gapEdgeSamples(face, edge, surface);
+        const auto along = gapEdgeSamples(face, edge, surface, centre);
         samples.insert(samples.end(), along.begin(), along.end());
     }
     // FreeCAD-CH ops#1303 (notes/gap-close-speed-1303.md 2 A): the loop below counts a sample only
@@ -2660,6 +2776,7 @@ GapVerdict measureGap(const TopoDS_Face& face,
     // sample for a face buried in a part of thousands of faces, is never asked (FGC - ALL's
     // `138 Circular pattern 2`: 300 s of CPU, 60 % of it here). Where the pass can't tell, the
     // loop decides as before
+    step.emplace("gap.pass");
     const bool anyCounts = std::ranges::any_of(samples, [&](const gp_Pnt2d& uv) {
         try {
             gp_Pnt p;
@@ -2673,6 +2790,7 @@ GapVerdict measureGap(const TopoDS_Face& face,
     if (!anyCounts) {
         return GapVerdict::untouched;
     }
+    step.emplace("gap.samples");
     int outside = 0;
     TopTools_IndexedMapOfShape walls;
     std::vector<int> wallHits;
@@ -2714,6 +2832,7 @@ GapVerdict measureGap(const TopoDS_Face& face,
     const int wallIndex =
         static_cast<int>(std::ranges::max_element(wallHits) - wallHits.begin()) + 1;
     const Handle(Geom_Surface) wall = BRep_Tool::Surface(TopoDS::Face(walls(wallIndex)));
+    step.emplace("gap.lineB");
     // Line b: an edge is seated when the copy's other face at it lies on or inside the part. Its
     // reach is the signed distance along n to the wall's own surface (section 4 step 2; H7: the
     // edge may lie anywhere, on the flange or buried)
@@ -2724,7 +2843,7 @@ GapVerdict measureGap(const TopoDS_Face& face,
         }
         const TopoDS_Face& other = others.front();
         BRepAdaptor_Surface otherSurface(other);
-        const auto otherSamples = gapEdgeSamples(other, edge, otherSurface);
+        const auto otherSamples = gapEdgeSamples(other, edge, otherSurface, gapCentre(other));
         if (otherSamples.empty()) {
             continue;
         }
@@ -2733,7 +2852,7 @@ GapVerdict measureGap(const TopoDS_Face& face,
             double reachOut = -std::numeric_limits<double>::infinity();
             double reachIn = std::numeric_limits<double>::infinity();
             bool any = false;
-            for (const gp_Pnt2d& uv : gapEdgeSamples(face, edge, surface)) {
+            for (const gp_Pnt2d& uv : gapEdgeSamples(face, edge, surface, centre)) {
                 gp_Pnt p;
                 gp_Dir n;
                 if (!gapPointNormal(surface, uv.X(), uv.Y(), p, n)) {
@@ -3244,6 +3363,8 @@ Part::TopoShape closeNarrowGaps(const Part::TopoShape& copy, const Part::TopoSha
     const double margin = std::max(0.01, 100.0 * fuzzy);
     std::vector<Part::TopoShape> sources {copy};
     double allowance = 0.0;
+    std::optional<Part::KernelBudget::StepTimer> faceSteps;
+    faceSteps.emplace("gap.faces");
     for (TopExp_Explorer it(shape, TopAbs_FACE); it.More(); it.Next()) {
         const TopoDS_Face& face = TopoDS::Face(it.Current());
         double g = 0.0;
@@ -3278,6 +3399,9 @@ Part::TopoShape closeNarrowGaps(const Part::TopoShape& copy, const Part::TopoSha
         // ops#1116 B4: the gap's measured empty space where it holds more than area x g
         allowance += std::max(gapArea(face) * g, empty);
     }
+    faceSteps.reset();
+    Part::KernelBudget::stepCount("gap.facesAsked", probe.asked);
+    Part::KernelBudget::stepCount("gap.planesNotAsked", probe.putOff);
     if (sources.size() == 1) {
         return copy;
     }
