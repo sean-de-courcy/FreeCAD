@@ -425,6 +425,8 @@ TOOLS_MENU = [
     "Std_SetMaterial",
     "Std_SetAppearance",
     SEP,
+    "Part_CompareOlderResults",  # ops#1556
+    SEP,
     ("Macro", ["Std_DlgMacroRecord", "Std_DlgMacroExecute", "Std_DlgMacroExecuteDirect"]),
     "Std_AddonMgr",
     "Std_DlgCustomize",

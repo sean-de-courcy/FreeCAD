@@ -1787,9 +1787,11 @@ PyObject* ApplicationPy::sSetCompatFlag(PyObject* /*self*/, PyObject* args)
         }
         const std::string flag(name);
         // ResultsCurrent: the check's cache vouches for every result the file holds (ops#1491)
-        if (flag != "LegacyCopy" && flag != "NoLegacyCopy" && flag != "ResultsCurrent") {
+        // OlderResults: opened as saved, for a Revert (ops#1556)
+        if (flag != "LegacyCopy" && flag != "NoLegacyCopy" && flag != "ResultsCurrent"
+            && flag != "OlderResults") {
             PyErr_Format(PyExc_ValueError,
-                         "Unknown flag '%s' (LegacyCopy, NoLegacyCopy, ResultsCurrent)",
+                         "Unknown flag '%s' (LegacyCopy, NoLegacyCopy, ResultsCurrent, OlderResults)",
                          name);
             return nullptr;
         }
@@ -1815,6 +1817,53 @@ PyObject* ApplicationPy::sGetCompatFlag(PyObject* /*self*/, PyObject* args)
             return nullptr;
         }
         return Py::new_reference_to(Py::String(compatFlag(doc, name)));
+    }
+    PY_CATCH;
+}
+
+// FreeCAD-CH ops#1556: the release whose results a document holds (ForkRelease.h)
+PyObject* ApplicationPy::sSetOlderResults(PyObject* /*self*/, PyObject* args)
+{
+    PyObject* pyDoc = nullptr;
+    int release = 0;
+    const char* file = "";
+    if (!PyArg_ParseTuple(args, "O!i|s", &DocumentPy::Type, &pyDoc, &release, &file)) {
+        return nullptr;
+    }
+
+    PY_TRY
+    {
+        auto doc = static_cast<DocumentPy*>(pyDoc)->getDocumentPtr();
+        if (!doc) {
+            PyErr_SetString(PyExc_RuntimeError, "Invalid document");
+            return nullptr;
+        }
+        setOlderResults(doc, {release, file});
+        Py_Return;
+    }
+    PY_CATCH;
+}
+
+PyObject* ApplicationPy::sGetOlderResults(PyObject* /*self*/, PyObject* args)
+{
+    PyObject* pyDoc = nullptr;
+    if (!PyArg_ParseTuple(args, "O!", &DocumentPy::Type, &pyDoc)) {
+        return nullptr;
+    }
+
+    PY_TRY
+    {
+        auto doc = static_cast<DocumentPy*>(pyDoc)->getDocumentPtr();
+        if (!doc) {
+            PyErr_SetString(PyExc_RuntimeError, "Invalid document");
+            return nullptr;
+        }
+        const OlderResults results = olderResultsOf(doc);
+        if (results.release <= 0) {
+            Py_Return;
+        }
+        return Py::new_reference_to(
+            Py::TupleN(Py::Long(results.release), Py::String(results.file)));
     }
     PY_CATCH;
 }
