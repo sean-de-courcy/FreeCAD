@@ -189,8 +189,8 @@ TEST(SelectionPickPolicyTest, keepsPreferredPickWhenNoCandidatePassesGate)
     EXPECT_EQ(Gui::SelectionPickPolicy::choosePreferredPick(candidates), 0U);
 }
 
-// FreeCAD-CH (ops#1454): the first plane's own outline may win over its face, and an axis; not
-// another plane's outline, however close
+// FreeCAD-CH (ops#1454): the first plane's own outline may win over its face; not another plane's
+// outline, however close. Other picks are weighed against a plane apart (goesBeforePlane())
 TEST(SelectionPickPolicyTest, anotherPlanesOutlineDoesNotWin)
 {
     int studio {};
@@ -209,6 +209,38 @@ TEST(SelectionPickPolicyTest, anotherPlanesOutlineDoesNotWin)
 
     candidates[1].plane = nullptr;
     EXPECT_EQ(Gui::SelectionPickPolicy::choosePreferredPick(candidates), 1U);
+}
+
+// FreeCAD-CH (ops#1522): an axis, an edge or a vertex comes before an origin plane, whether the plane
+// is picked by its outline or its face; a face doesn't
+TEST(SelectionPickPolicyTest, linesAndPointsGoBeforeAPlane)
+{
+    int owner {};
+    for (int plane : {1, 2}) {
+        const auto picked = pickCandidate(&owner, plane, true, false, true);
+        for (int other = 0; other <= 3; ++other) {
+            EXPECT_EQ(
+                Gui::SelectionPickPolicy::goesBeforePlane(
+                    pickCandidate(&owner, other, true, false, true),
+                    picked
+                ),
+                other >= 2
+            ) << other
+              << " and a plane picked with " << plane;
+        }
+    }
+}
+
+// FreeCAD-CH (ops#1522)
+TEST(SelectionPickPolicyTest, whatTheGateLetsThroughGoesFirst)
+{
+    int owner {};
+    const auto candidate = [&owner](int priority, bool passes) {
+        return pickCandidate(&owner, priority, true, true, passes);
+    };
+    EXPECT_FALSE(Gui::SelectionPickPolicy::goesBeforePlane(candidate(2, false), candidate(1, true)));
+    EXPECT_TRUE(Gui::SelectionPickPolicy::goesBeforePlane(candidate(1, true), candidate(1, false)));
+    EXPECT_FALSE(Gui::SelectionPickPolicy::goesBeforePlane(candidate(1, true), candidate(1, true)));
 }
 
 // FreeCAD-CH (ops#1454)

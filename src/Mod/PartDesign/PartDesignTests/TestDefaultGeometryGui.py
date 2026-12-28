@@ -305,7 +305,10 @@ class TestOverlappingPlanesGui(unittest.TestCase):
 
     Designed scene: a studio with its three planes and no part. Each plane is drawn over the
     square 8..62 of its two positive axes. Along each view direction below, the line through the
-    first plane's point goes on through the second plane and misses the third."""
+    first plane's point goes on through the second plane and misses the third.
+
+    An axis, or an edge or a vertex of a part, comes before a plane, and at one place there is one
+    answer, whatever was hovered before (ops#1522): these tests add the axes or a box."""
 
     # view direction, point on the nearer plane, its role, the point behind it
     OVERLAPS = (
@@ -404,10 +407,13 @@ class TestOverlappingPlanesGui(unittest.TestCase):
         pump(0.1)
 
     def role(self, name, subs):
-        """The plane a (pre)selection names."""
+        """The plane, or the element (Edge1), that a (pre)selection names."""
         obj = self.doc.getObject(name) if name else None
         if obj is None:
             return None
+        element = subs[0].rsplit(".", 1)[-1] if subs else ""
+        if element:
+            return element
         found = obj.getSubObject(subs[0], 1) if subs and subs[0] else obj
         return getattr(found, "Role", found.Name)
 
@@ -478,9 +484,16 @@ class TestOverlappingPlanesGui(unittest.TestCase):
         start = self.at(*edge)
         step = self.at(*(a + 10 * b for a, b in zip(edge, out))) - start
         length = math.hypot(step.x(), step.y())
-        at = start + QtCore.QPoint(
-            round(step.x() * pixels / length), round(step.y() * pixels / length)
+        self.checkOneAnswer(
+            start
+            + QtCore.QPoint(
+                round(step.x() * pixels / length), round(step.y() * pixels / length)
+            ),
+            role,
         )
+
+    def checkOneAnswer(self, at, role):
+        """Four moves of the mouse at the widget point \a at and a click there all give \a role."""
         Gui.Selection.clearSelection()
         seen = [self.hovered(at)]
         for _ in range(3):
@@ -498,3 +511,126 @@ class TestOverlappingPlanesGui(unittest.TestCase):
                 self.assertLessEqual((at - self.at(*behind)).manhattanLength(), 2)
                 self.assertEqual(self.hovered(at), role, "hovered")
                 self.assertEqual(self.clicked(at), role, "clicked")
+
+    # -- beside an axis or a part (ops#1522) ------------------------------------------------------
+
+    def addBox(self, base, size):
+        box = self.doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = size
+        box.Placement.Base = App.Vector(*base)
+        self.studio.addObject(box)
+        self.doc.recompute()
+        pump(0.2)
+        return box
+
+    def element(self, box, kind, *point):
+        """The name of the box's edge, vertex or face with its middle at \a point."""
+        shapes = getattr(box.Shape, {"Vertex": "Vertexes", "Edge": "Edges", "Face": "Faces"}[kind])
+        for i, shape in enumerate(shapes):
+            middle = shape.Point if kind == "Vertex" else shape.CenterOfMass
+            if middle.isEqual(App.Vector(*point), 1e-6):
+                return "%s%d" % (kind, i + 1)
+        self.fail("no %s at %s" % (kind, point))
+
+    def showAxes(self):
+        group = App.ParamGet(KEYMAP)
+        before = group.GetString("Keymap", "")
+        if before:
+            self.addCleanup(group.SetString, "Keymap", before)
+        else:
+            self.addCleanup(group.RemString, "Keymap")
+        group.SetString("Keymap", "FreeCAD")  # Onshape's: none outside a dialog
+        for feature in self.studio.Origin.OriginFeatures:
+            if feature.Role.endswith("_Axis"):
+                feature.ViewObject.Visibility = True
+        pump()
+
+    def lookWithAxes(self, direction, height, scale):
+        self.look(direction, height=height, scale=scale)
+        for feature in self.studio.Origin.OriginFeatures:
+            node = nodes(feature.ViewObject.RootNode, coin.SoScale)[0]
+            node.scaleFactor.setValue(scale, scale, scale)
+        pump(0.1)
+
+    def testAnAxisComesBeforeAPlane(self):
+        """Front seen nearly edge-on: its inner edge is drawn 1 to 5 pixels beside the Z axis."""
+        self.showAxes()
+        for height, scale in ((40, 0.27), (15, 0.1)):
+            self.lookWithAxes((-1, 0.15, -0.3), height, scale)
+            axis = self.at(0, 0, 40)
+            for pixels in range(-3, 4):
+                with self.subTest(height=height, pixels=pixels):
+                    self.checkOneAnswer(axis + QtCore.QPoint(pixels, 0), "Z_Axis")
+
+    def testWhatIsDrawnOnTopComesBeforeAPlane(self):
+        """A dragger's arrow over Front: it belongs to no object, is picked on top as the planes are
+        and comes before them in the scene. Nothing is highlighted there, whether Front was hovered
+        before or not, nor over what the hover adds to Front."""
+        self.look((-1, 1, -1))
+        arrow = coin.SoSeparator()
+        onTop = coin.SoPickStyle()
+        onTop.style = coin.SoPickStyle.SHAPE_ON_TOP
+        place = coin.SoTranslation()
+        ball = coin.SoSphere()
+        ball.radius = 4
+        for node in (onTop, place, ball):
+            arrow.addChild(node)
+        scene = self.view.getSceneGraph()
+        scene.insertChild(arrow, 0)
+        try:
+            for point in ((35, 0, 35), (-20, 0, 50)):
+                with self.subTest(point=point):
+                    place.translation.setValue(*point)
+                    self.assertEqual(self.hovered(self.at(50, 0, 20)), "XZ_Plane")
+                    for _ in range(3):
+                        self.mouse(QtCore.QEvent.MouseMove, self.at(*point))
+                        self.assertEqual(Gui.Selection.getPreselection().ObjectName, "")
+                    self.assertIsNone(self.hovered(self.at(*point)))
+        finally:
+            scene.removeChild(arrow)
+
+    def testAPartsEdgeComesBeforeAPlane(self):
+        """A box before Front, inside Front's square in the view, zoomed out and in: beside the box,
+        its lower edge and a corner on it are taken."""
+        for height, scale in ((150, 1.0), (15, 0.1)):
+            size = [v * scale for v in (20, 10, 10)]
+            box = self.addBox([v * scale for v in (30, -10, 40)], size)
+            self.look((-1, 1, -1), height=height, scale=scale)
+            edge = self.element(box, "Edge", *(v * scale for v in (40, -10, 40)))
+            corner = self.element(box, "Vertex", *(v * scale for v in (30, -10, 40)))
+            for point, name, pixels in (
+                ((40, -10, 40), edge, 1),
+                ((40, -10, 40), edge, 3),
+                ((30, -10, 40), corner, 1),
+            ):
+                with self.subTest(height=height, name=name, pixels=pixels):
+                    self.checkOneAnswer(self.at(*point) + QtCore.QPoint(0, pixels), name)
+            self.doc.removeObject(box.Name)
+
+    def testAnEdgeInAPlaneHasOneAnswer(self):
+        """A box standing on Front at Front's inner corner, zoomed in: its edges in Front lie beside
+        Front's own outline, where the highlight went back and forth."""
+        box = self.addBox((0.8, 0, 0.8), (2, 1, 1))
+        self.look((-1, 1, -1), height=15, scale=0.1)
+        for point in ((1.8, 0, 0.8), (0.8, 0, 1.3)):
+            name = self.element(box, "Edge", *point)
+            at = self.at(*(v / self.scale for v in point))
+            for pixels in (-2, 0, 2):
+                with self.subTest(name=name, pixels=pixels):
+                    across = (0, pixels) if point[0] > 1 else (pixels, 0)
+                    self.checkOneAnswer(at + QtCore.QPoint(*across), name)
+
+    def testAPlaneDrawnLargeLeavesAPartItsFace(self):
+        """Front, hovered or selected, is drawn over -62..62: a part's face there, beside its square
+        at rest, stays the part's. Where there is nothing else, Front keeps the hover."""
+        box = self.addBox((-40, 0, 20), (10, 10, 10))
+        self.look((-1, 1, -1))
+        face = self.element(box, "Face", -35, 0, 25)
+        front, onBox, free = self.at(50, 0, 20), self.at(-35, 0, 25), self.at(-20, 0, 50)
+        self.assertEqual(self.hovered(front), "XZ_Plane")
+        for place, name in ((free, "XZ_Plane"), (onBox, face), (onBox, face)):
+            self.mouse(QtCore.QEvent.MouseMove, place)
+            sel = Gui.Selection.getPreselection()
+            self.assertEqual(self.role(sel.ObjectName, sel.SubElementNames), name)
+        self.assertEqual(self.clicked(front), "XZ_Plane")
+        self.assertEqual(self.hovered(onBox), face)
