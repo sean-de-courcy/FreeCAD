@@ -2911,6 +2911,10 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             solvedSketch.setTurnedLines({});
             return false;
         }
+        catch (const std::exception&) {
+            solvedSketch.setTurnedLines({});
+            return false;
+        }
         lastSolverStatus = 0;
         solvedAsIs = false;  // a plain solve does not repeat it
         return true;
