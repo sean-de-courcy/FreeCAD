@@ -226,6 +226,15 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
         self.assertTrue(self._half("a") and self._half("b"))
         self.assertAlmostEqual(self.sk.Geometry[3].StartPoint.y, 26.0, delta=TOL)
 
+    # With the height dimensioned too nothing is free, and the turned line is the only solution.
+    def testNothingFree(self):
+        self._corner()
+        self._named(h=C("Distance", 4, 26.0))
+        self._healthy()
+        for w in (34.0, 5.0, 44.0, 31.0):
+            self._set("w", w)
+            self.assertEqual(self._half(), self._edge(w) < 0)
+
     # The Angle between the slanted line and the bottom side, measured from either end of each, or with no ends given.
     def testAngleBetweenTwoLines(self):
         for first, second in ((0, 0), (1, 1), (1, 2), (2, 1), (2, 2)):

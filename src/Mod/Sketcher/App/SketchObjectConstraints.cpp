@@ -2845,6 +2845,24 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         backToThePoint = pastHalfTurn.has_value();
         return backToThePoint;
     };
+    // FreeCAD-CH (ops#1523): with nothing free, turning is the only way to meet a dimension that takes
+    // a line's ends past each other. Asked only once the solve has failed or shrunk a curve, so that
+    // it costs and changes nothing where a sketch solves. Leaves the solver set up as drawn if not.
+    auto turnsWithNothingFree = [&]() {
+        if (!updateGeoAfterSolving || lastDoF != 0 || newcomer >= 0) {
+            return false;
+        }
+        solvedSketch.setSkippedConstraints({});
+        const int dof = solvedSketch.setUpSketch(
+            getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
+        if (dof != 0 || solvedSketch.hasMalformedConstraints() || solvedSketch.hasConflicts()
+            || !solveTurningLines()) {
+            return false;
+        }
+        lastSolverStatus = 0;
+        solvedAsIs = false;  // a plain solve does not repeat it
+        return true;
+    };
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
@@ -2861,7 +2879,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         else if (err == -1) {
             // no convergence and no diagnosis: a conflict the rank test at the drawn parameters
             // does not see (Horizontal + Angle 30 on a line drawn at 10 degrees); pass 2 finds it
-            if (solvesAtThePoint() || solveAroundConflict({})) {
+            if (solvesAtThePoint() || turnsWithNothingFree() || solveAroundConflict({})) {
                 err = 0;
             }
         }
@@ -2930,7 +2948,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 lastSolverStatus = 0;
                 solvedAsIs = false;  // a plain solve does not repeat it
             }
-            else if (!solveAroundConflict({})) {
+            else if (!turnsWithNothingFree() && !solveAroundConflict({})) {
                 solvedSketch.setSkippedConstraints({});
                 solvedSketch.setUpSketch(
                     getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
