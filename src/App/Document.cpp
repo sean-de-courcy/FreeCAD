@@ -2355,6 +2355,29 @@ void Document::_abortTransaction()
         aborted = true;
     }
     if (aborted) {
+        // FreeCAD-CH (ops#1555): as undo() and redo(). A sketch rolled back kept the diagnosis and the
+        // solver of the step given up. A throw here would leave the application closing the step
+        for (const auto& obj : d->objectArray) {
+            if (!obj->testStatus(ObjectStatus::PendingTransactionUpdate)) {
+                continue;
+            }
+            obj->setStatus(ObjectStatus::PendingTransactionUpdate, false);
+            if (GetApplication().isClosingAll()) {
+                continue;  // nobody uses it any more
+            }
+            try {
+                obj->onUndoRedoFinished();
+            }
+            catch (Base::Exception& e) {
+                e.reportException();
+            }
+            catch (std::exception& e) {
+                FC_ERR("Exception after an aborted step in " << obj->getFullName() << ": " << e.what());
+            }
+            catch (...) {
+                FC_ERR("Unknown exception after an aborted step in " << obj->getFullName());
+            }
+        }
         signalBecameStable(*this);
     }
 }
