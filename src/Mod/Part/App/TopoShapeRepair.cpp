@@ -1899,20 +1899,39 @@ TopoDS_Compound dressedSolids(const TopoDS_Shape& base, const TopTools_IndexedMa
     return solids;
 }
 
-// Sets up a non-destructive Boolean: one with the default would raise the shapes' tolerances in
-// place
+// A non-destructive Boolean, built: one with the default would raise the shapes' tolerances in
+// place. Null where it failed. It runs on a worker under the feature's limit, which stops it with
+// its progress range (ops#1564: it ran on the feature's thread, where nothing stopped it once
+// begun), and it reads the shapes in place; the worker shares the maker, so a worker abandoned
+// after a stop never reads a maker that is gone
 template<class Boolean>
-bool runBoolean(Boolean& boolean, const TopoDS_Shape& object, const TopoDS_Shape& tool)
+std::shared_ptr<Boolean> runBoolean(
+    const TopoDS_Shape& object,
+    const TopoDS_Shape& tool,
+    double fuzzy = 0.0
+)
 {
+    auto boolean = std::make_shared<Boolean>();
     TopTools_ListOfShape objects;
     TopTools_ListOfShape tools;
     objects.Append(object);
     tools.Append(tool);
-    boolean.SetArguments(objects);
-    boolean.SetTools(tools);
-    boolean.SetNonDestructive(Standard_True);
-    boolean.Build();
-    return boolean.IsDone() && !boolean.HasErrors();
+    boolean->SetArguments(objects);
+    boolean->SetTools(tools);
+    if (fuzzy > 0.0) {
+        boolean->SetFuzzyValue(fuzzy);
+    }
+    boolean->SetNonDestructive(Standard_True);
+    boolean->SetRunParallel(KernelBudget::parallelBooleans() ? Standard_True : Standard_False);
+    KernelBudget::run(
+        "The check of what the dress-up adds",
+        [boolean](const Message_ProgressRange& range) { boolean->Build(range); },
+        KernelBudget::Inputs::Shared
+    );
+    if (!boolean->IsDone() || boolean->HasErrors()) {
+        return {};
+    }
+    return boolean;
 }
 
 // The adaptive volume of a cut's pieces, or nothing where one of them is more than \a most: the
@@ -1942,7 +1961,7 @@ bool addsNothingByVolumes(
     const TopoDS_Shape& added,
     const TopoDS_Shape& object,
     const TopoDS_Shape& tool,
-    std::unique_ptr<BRepAlgoAPI_Cut>& again
+    std::shared_ptr<BRepAlgoAPI_Cut>& again
 )
 {
     // By the face counts first, which cost nothing: a cut that handed back the result holds its
@@ -1963,25 +1982,23 @@ bool addsNothingByVolumes(
     if (volumeOfPieces(added, whole / 2)) {
         return false;
     }
-    BRepAlgoAPI_Cut cut;
-    if (!runBoolean(cut, tool, object)) {
+    const auto cut = runBoolean<BRepAlgoAPI_Cut>(tool, object);
+    if (!cut) {
         return false;
     }
     const double before = std::abs(MassProperties::volume(tool, true));
     // The bound covers the adaptive integration of the whole solids (1e-6 of them) and of the
     // removed slivers (1e-3)
-    if (const auto removed = volumeOfPieces(cut.Shape(), whole / 2)) {
+    if (const auto removed = volumeOfPieces(cut->Shape(), whole / 2)) {
         return std::abs(whole - before + *removed) <= 1e-6 * whole + 1e-3 * *removed;
     }
     for (const double fuzzy : {1e-5, 1e-4}) {
-        BRepAlgoAPI_Cut back;
-        back.SetFuzzyValue(fuzzy);
-        auto forward = std::make_unique<BRepAlgoAPI_Cut>();
-        forward->SetFuzzyValue(fuzzy);
-        if (!runBoolean(back, tool, object) || !runBoolean(*forward, object, tool)) {
+        const auto back = runBoolean<BRepAlgoAPI_Cut>(tool, object, fuzzy);
+        auto forward = back ? runBoolean<BRepAlgoAPI_Cut>(object, tool, fuzzy) : nullptr;
+        if (!back || !forward) {
             continue;
         }
-        const auto removed = volumeOfPieces(back.Shape(), whole / 2);
+        const auto removed = volumeOfPieces(back->Shape(), whole / 2);
         const auto gained = volumeOfPieces(forward->Shape(), whole / 2);
         if (removed && gained && *removed + *gained > 0.0
             && std::abs(whole - before + *removed - *gained)
@@ -2175,7 +2192,7 @@ std::string whatItAdds(const Prepared& prepared, const TopoShape& base, const st
     // on the whole solids
     TopoDS_Shape object = checked;
     TopoDS_Shape tool = against;
-    std::unique_ptr<BRepAlgoAPI_Common> toolInRegion;
+    std::shared_ptr<BRepAlgoAPI_Common> toolInRegion;
     if (!holds(region, boundsOf(checked)) || !holds(region, boundsOf(against))) {
         double x0 = 0.0;
         double y0 = 0.0;
@@ -2185,29 +2202,29 @@ std::string whatItAdds(const Prepared& prepared, const TopoShape& base, const st
         double z1 = 0.0;
         region.Get(x0, y0, z0, x1, y1, z1);
         const TopoDS_Shape box = BRepPrimAPI_MakeBox(gp_Pnt(x0, y0, z0), gp_Pnt(x1, y1, z1)).Shape();
-        BRepAlgoAPI_Common objectInRegion;
-        toolInRegion = std::make_unique<BRepAlgoAPI_Common>();
-        if (runBoolean(objectInRegion, checked, box) && runBoolean(*toolInRegion, against, box)) {
-            object = objectInRegion.Shape();
+        const auto objectInRegion = runBoolean<BRepAlgoAPI_Common>(checked, box);
+        toolInRegion = objectInRegion ? runBoolean<BRepAlgoAPI_Common>(against, box) : nullptr;
+        if (objectInRegion && toolInRegion) {
+            object = objectInRegion->Shape();
             tool = toolInRegion->Shape();
         }
         else {
             toolInRegion.reset();
         }
     }
-    BRepAlgoAPI_Cut exact;
-    if (!runBoolean(exact, object, tool)) {
+    const auto exact = runBoolean<BRepAlgoAPI_Cut>(object, tool);
+    if (!exact) {
         return "changes faces away from its edges in a way that can't be checked";
     }
     // OCCT's cut of a result and a base that agree almost everywhere can fail silently and hand
     // back the result itself (Case Base #103 on the replica: 1.8e5 mm3 "added" by a round that
     // removes 14.4). Where a piece is more than half of the result, the volumes decide whether
     // the result adds anything
-    std::unique_ptr<BRepAlgoAPI_Cut> again;
-    if (addsNothingByVolumes(exact.Shape(), object, tool, again)) {
+    std::shared_ptr<BRepAlgoAPI_Cut> again;
+    if (addsNothingByVolumes(exact->Shape(), object, tool, again)) {
         return {};
     }
-    BRepAlgoAPI_Cut& cut = again ? *again : exact;
+    BRepAlgoAPI_Cut& cut = again ? *again : *exact;
     // A concave edge adds material in its corner, on the allowed faces: a piece of it that lies on
     // any other face of the base fills what that face bounded, and so does one that doesn't reach a
     // concave edge, whatever faces it lies on (a smooth recess whose faces the growth allowed, PR 346

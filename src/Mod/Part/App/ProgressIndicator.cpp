@@ -1804,6 +1804,15 @@ double optionalLimit()
     return std::min(value, 1e6);
 }
 
+bool parallelBooleans()
+{
+    static const bool serial = [] {
+        const char* value = std::getenv("FREECAD_CH_SERIAL_FILLET");
+        return value && value[0] == '1';
+    }();
+    return !serial;
+}
+
 double memoryLimit()
 {
     const double value = App::GetApplication()

@@ -197,6 +197,12 @@ namespace
 {
 
 constexpr double pi = std::numbers::pi;
+/// Whether the construction's Booleans and splits run on OCCT's thread pool (ops#1564; ops#640
+/// measured the same faces, areas and volumes both ways)
+Standard_Boolean runParallel()
+{
+    return KernelBudget::parallelBooleans() ? Standard_True : Standard_False;
+}
 /// Lengths: points that are this close coincide
 constexpr double linearTolerance = 1e-7;  // Precision::Confusion()
 /// anglesVary()'s threshold where a face's normal is projected (ops#1216): above the noise of a
@@ -1407,7 +1413,7 @@ TopoDS_Shape solidOf(const Polytope& polytope, const std::vector<TrimPlane>& pla
     BRepAlgoAPI_Cut cut;
     cut.SetArguments(arguments);
     cut.SetTools(beyond);
-    cut.SetRunParallel(Standard_False);
+    cut.SetRunParallel(runParallel());
     cut.Build();
     if (!cut.IsDone() || cut.HasErrors()) {
         refuse("building a corner piece failed");
@@ -9502,7 +9508,7 @@ double trimBySurface(
         BRepAlgoAPI_Splitter splitter;
         splitter.SetArguments(arguments);
         splitter.SetTools(tools);
-        splitter.SetRunParallel(Standard_False);
+        splitter.SetRunParallel(runParallel());
         splitter.SetNonDestructive(Standard_True);
     splitter.SetNonDestructive(Standard_True);
         splitter.Build();
@@ -9654,7 +9660,7 @@ SurfaceReach trimContinuation(
     BRepAlgoAPI_Splitter splitter;
     splitter.SetArguments(arguments);
     splitter.SetTools(tools);
-    splitter.SetRunParallel(Standard_False);
+    splitter.SetRunParallel(runParallel());
     splitter.SetNonDestructive(Standard_True);
     splitter.Build();
     if (!splitter.IsDone() || splitter.HasErrors()) {
@@ -10919,7 +10925,7 @@ void clipRunOff(const Context& ctx, const EdgeData& data, Tool& tool, double siz
     auto cutBy = [](const TopoDS_Shape& shape, const TopoDS_Shape& other) {
         BRepAlgoAPI_Cut cut(shape, other);
         cut.SetNonDestructive(Standard_True);
-        cut.SetRunParallel(Standard_False);
+        cut.SetRunParallel(runParallel());
         cut.Build();
         if (!cut.IsDone() || cut.HasErrors()) {
             refuse("clipping a chamfer's tool by the face beyond its run-off failed");
@@ -11363,7 +11369,7 @@ Tool ellipseTool(const Context& ctx, const EdgeData& data)
         cut.SetArguments(arguments);
         cut.SetTools(tools);
         cut.SetNonDestructive(Standard_True);
-        cut.SetRunParallel(Standard_False);
+        cut.SetRunParallel(runParallel());
         cut.Build();
         if (!cut.IsDone() || cut.HasErrors()) {
             refuse("cutting a chamfer's tool by its cylinder failed");
@@ -12552,7 +12558,7 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         cut.SetArguments(arguments);
         cut.SetTools(tools);
         cut.SetNonDestructive(Standard_True);
-        cut.SetRunParallel(Standard_False);
+        cut.SetRunParallel(runParallel());
         cut.Build();
         if (!cut.IsDone() || cut.HasErrors()) {
             refuse("cutting a chamfer's tool by its cylinder or cone failed");
@@ -13952,7 +13958,7 @@ TopoDS_Shape commonOf(const TopoDS_Shape& shape, const TopoDS_Shape& other, doub
     common.SetArguments(arguments);
     common.SetTools(tools);
     common.SetNonDestructive(Standard_True);
-    common.SetRunParallel(Standard_False);
+    common.SetRunParallel(runParallel());
     if (fuzzy > 0) {
         common.SetFuzzyValue(fuzzy);
     }
@@ -14152,7 +14158,7 @@ TopoDS_Shape partAlong(const TopoDS_Edge& edge, const TopoDS_Shape& off)
     common.SetArguments(arguments);
     common.SetTools(tools);
     common.SetNonDestructive(Standard_True);
-    common.SetRunParallel(Standard_False);
+    common.SetRunParallel(runParallel());
     common.Build();
     if (!common.IsDone() || common.HasErrors()) {
         refuse("finding where a tangent strip runs off its face failed");
@@ -15303,7 +15309,7 @@ void clipTool(Tool& tool, const TopoDS_Shape& behind)
     cut.SetArguments(arguments);
     cut.SetTools(tools);
     cut.SetNonDestructive(Standard_True);
-    cut.SetRunParallel(Standard_False);
+    cut.SetRunParallel(runParallel());
     cut.Build();
     if (!cut.IsDone() || cut.HasErrors()) {
         refuse("trimming a tool by the walls behind its strip failed");
@@ -16059,7 +16065,7 @@ void trimByWedge(Tool& tool, const TopoDS_Shape& wedge, const TopoDS_Shape& base
     cut.SetArguments(arguments);
     cut.SetTools(tools);
     cut.SetNonDestructive(Standard_True);
-    cut.SetRunParallel(Standard_False);
+    cut.SetRunParallel(runParallel());
     cut.Build();
     if (!cut.IsDone() || cut.HasErrors()) {
         refuse("trimming a tool by a tight corner's wedge failed");
@@ -16503,7 +16509,7 @@ bool trimByWall(
         BRepAlgoAPI_Splitter splitter;
         splitter.SetArguments(arguments);
         splitter.SetTools(tools);
-        splitter.SetRunParallel(Standard_False);
+        splitter.SetRunParallel(runParallel());
         splitter.SetNonDestructive(Standard_True);
         splitter.Build();
         if (!splitter.IsDone() || splitter.HasErrors()) {
@@ -16806,7 +16812,7 @@ void trimByTangentWalls(
         }
         splitter.SetArguments(arguments);
         splitter.SetTools(tools);
-        splitter.SetRunParallel(Standard_False);
+        splitter.SetRunParallel(runParallel());
         splitter.SetNonDestructive(Standard_True);
         splitter.Build();
         if (!splitter.IsDone() || splitter.HasErrors()) {
@@ -17211,7 +17217,7 @@ void trimByTangentWalls(
                 fuse.SetTools(others);
                 fuse.SetGlue(BOPAlgo_GlueFull);
                 fuse.SetNonDestructive(Standard_True);
-                fuse.SetRunParallel(Standard_False);
+                fuse.SetRunParallel(runParallel());
                 fuse.Build();
                 if (!fuse.IsDone() || fuse.HasErrors()) {
                     refuse("joining the cells of a tool that stay failed");
@@ -17395,7 +17401,7 @@ TopoDS_Shape applyTools(
     // The first stage's argument is the caller's base. (OCCT 8.0.1 then leaves the sphere of a
     // cylinder's top rounded at r = R invalid, which the checks refuse)
     operation->SetNonDestructive(Standard_True);
-    operation->SetRunParallel(Standard_False);
+    operation->SetRunParallel(runParallel());
     if (redo) {
         operation->SetFuzzyValue(redo->fuzzy);
     }
@@ -19367,7 +19373,7 @@ std::vector<Tool> splitRim(const EdgeData& data, const Tool& whole)
     BRepAlgoAPI_Splitter splitter;
     splitter.SetArguments(arguments);
     splitter.SetTools(halves);
-    splitter.SetRunParallel(Standard_False);
+    splitter.SetRunParallel(runParallel());
     splitter.SetNonDestructive(Standard_True);
     splitter.Build();
     if (!splitter.IsDone() || splitter.HasErrors()) {
@@ -23637,7 +23643,7 @@ TopoDS_Shape spandrelTool(
     common.SetArguments(arguments);
     common.SetTools(tools);
     common.SetNonDestructive(Standard_True);
-    common.SetRunParallel(Standard_False);
+    common.SetRunParallel(runParallel());
     common.Build();
     if (!common.IsDone() || common.HasErrors()) {
         refuseBoolean("the ball's own round under an overhang: its common with the piece failed");
@@ -23921,7 +23927,7 @@ TopoDS_Shape constructUnderOverhangWith(
         operation.SetArguments(arguments);
         operation.SetTools(tools);
         operation.SetNonDestructive(Standard_True);
-        operation.SetRunParallel(Standard_False);
+        operation.SetRunParallel(runParallel());
         if (fuzzy > 0) {
             operation.SetFuzzyValue(fuzzy);
         }
@@ -24989,7 +24995,7 @@ TopoDS_Shape c2pBoolean(
     operation.SetArguments(arguments);
     operation.SetTools(toolShapes);
     operation.SetNonDestructive(Standard_True);
-    operation.SetRunParallel(Standard_False);
+    operation.SetRunParallel(runParallel());
     c2pWithinBound(what);
     operation.Build();
     if (!operation.IsDone() || operation.HasErrors()) {
@@ -25850,7 +25856,7 @@ TopoDS_Shape c2pPiece(
     arguments.Append(sheet);
     splitter.SetArguments(arguments);
     splitter.SetNonDestructive(Standard_True);
-    splitter.SetRunParallel(Standard_False);
+    splitter.SetRunParallel(runParallel());
     c2pWithinBound(what);
     splitter.Build();
     if (!splitter.IsDone() || splitter.HasErrors()) {
@@ -34977,7 +34983,7 @@ bool constructMitreRunOns(
             operation.SetArguments(arguments);
             operation.SetTools(tools);
             operation.SetNonDestructive(Standard_True);
-            operation.SetRunParallel(Standard_False);
+            operation.SetRunParallel(runParallel());
             // The new cylinder touches each earlier round at a point, the torus each round along
             // its end arc: at some sizes the exact Boolean split off slivers or lost the solid
             // (review fix918-r1, L2: convex 10x to 200x); a fuzzy value of 1e-7 r builds every
@@ -35937,7 +35943,7 @@ TopoDS_Shape constructThroughWedge(
     whole.SetArguments(arguments);
     whole.SetTools(tools);
     whole.SetNonDestructive(Standard_True);
-    whole.SetRunParallel(Standard_False);
+    whole.SetRunParallel(runParallel());
     whole.Build();
     if (!whole.IsDone() || whole.HasErrors()) {
         refuse("cutting a chamfer run on through the part failed");
@@ -36905,7 +36911,7 @@ void toolNotchMouth(
             cut.SetArguments(arguments);
             cut.SetTools(cutTools);
             cut.SetNonDestructive(Standard_True);
-            cut.SetRunParallel(Standard_False);
+            cut.SetRunParallel(runParallel());
             cut.Build();
         }
         if (!cut.IsDone() || cut.HasErrors() || countSolids(cut.Shape()) != 1) {
@@ -36946,7 +36952,7 @@ void toolNotchMouth(
             flankCut.SetArguments(arguments);
             flankCut.SetTools(cutTools);
             flankCut.SetNonDestructive(Standard_True);
-            flankCut.SetRunParallel(Standard_False);
+            flankCut.SetRunParallel(runParallel());
             flankCut.Build();
         }
         if (!flankCut.IsDone() || flankCut.HasErrors() || countSolids(flankCut.Shape()) != 1) {
@@ -37112,7 +37118,7 @@ void toolNotchMouth(
             splitter.SetArguments(arguments);
             splitter.SetTools(splitTools);
             splitter.SetNonDestructive(Standard_True);
-            splitter.SetRunParallel(Standard_False);
+            splitter.SetRunParallel(runParallel());
             splitter.Build();
         }
         if (!splitter.IsDone() || splitter.HasErrors()) {
@@ -37168,7 +37174,7 @@ void toolNotchMouth(
         fuse.SetArguments(arguments);
         fuse.SetTools(others);
         fuse.SetNonDestructive(Standard_True);
-        fuse.SetRunParallel(Standard_False);
+        fuse.SetRunParallel(runParallel());
         fuse.Build();
     }
     if (!fuse.IsDone() || fuse.HasErrors() || countSolids(fuse.Shape()) != 1) {
@@ -37436,7 +37442,7 @@ TopoDS_Shape constructNotchMouth(
             fuseAll.SetArguments(arguments);
             fuseAll.SetTools(others);
             fuseAll.SetNonDestructive(Standard_True);
-            fuseAll.SetRunParallel(Standard_False);
+            fuseAll.SetRunParallel(runParallel());
             fuseAll.Build();
         }
         const int solids = fuseAll.IsDone() && !fuseAll.HasErrors() ? countSolids(fuseAll.Shape()) : 0;
@@ -37459,7 +37465,7 @@ TopoDS_Shape constructNotchMouth(
         cutWhole.SetArguments(arguments);
         cutWhole.SetTools(wholeTools);
         cutWhole.SetNonDestructive(Standard_True);
-        cutWhole.SetRunParallel(Standard_False);
+        cutWhole.SetRunParallel(runParallel());
         cutWhole.Build();
     }
     if (!cutWhole.IsDone() || cutWhole.HasErrors()) {
@@ -38687,7 +38693,7 @@ TopoDS_Shape trimRunOutAtFace(
             BRepAlgoAPI_Splitter splitter;
             splitter.SetArguments(arguments);
             splitter.SetTools(tools);
-            splitter.SetRunParallel(Standard_False);
+            splitter.SetRunParallel(runParallel());
             splitter.SetNonDestructive(Standard_True);
             splitter.Build();
             if (!splitter.IsDone() || splitter.HasErrors()) {
@@ -40193,7 +40199,7 @@ TopoDS_Shape retriedCut(
             cut.SetArguments(arguments);
             cut.SetTools(tools);
             cut.SetNonDestructive(Standard_True);
-            cut.SetRunParallel(Standard_False);
+            cut.SetRunParallel(runParallel());
             cut.SetFuzzyValue(fuzzy);
             cut.Build(cancelStep());
             if (!cut.IsDone() || cut.HasErrors()) {

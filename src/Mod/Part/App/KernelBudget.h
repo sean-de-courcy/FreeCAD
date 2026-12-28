@@ -142,6 +142,13 @@ PartExport bool runOptional(
  * fillet's exact mitre). */
 PartExport double optionalLimit();
 
+/** Whether the construction's and the dress-up checks' Booleans run on OCCT's thread pool
+ * (ops#1564): yes, unless the environment variable FREECAD_CH_SERIAL_FILLET is 1, which runs them
+ * serially, to compare and time the two in one build only. The pool's threads aren't counted in a
+ * feature's CPU time; the calling worker takes part in the pool, so its own CPU time still follows
+ * the clock while a Boolean runs, and the limit stops a feature at about the same wall time. */
+PartExport bool parallelBooleans();
+
 /** An exact copy of the shape, its geometry included (a binary round trip, as a file saves it),
  * for work under run() that must not read the document's shapes. BRepBuilderAPI_Copy's copy isn't
  * exact: a valid B-spline face of a cut by a degenerate ellipsoid came out "unorientable" from it,
