@@ -275,8 +275,10 @@ void TaskSketcherMessages::acceptTurnedLines()
         indices += (indices.empty() ? "" : ", ") + std::to_string(index);
     }
     Sketcher::SketchObject* sketch = sketchView->getSketchObject();
-    const int step = Gui::Command::openActiveDocumentCommand(
-        std::string(QT_TRANSLATE_NOOP("Command", "Accept turned lines")));
+    // the sketch's own document: another one can be active while this panel shows
+    const int step = sketch->getDocument()->setActiveTransaction(
+        App::TransactionName {.name = QT_TRANSLATE_NOOP("Command", "Accept turned lines"),
+                              .temporary = false});
     try {
         Gui::cmdAppObjectArgs(sketch, "acceptTurnedConstraints([%s])", indices);
     }

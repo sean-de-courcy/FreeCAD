@@ -5346,7 +5346,7 @@ void ViewProviderSketch::UpdateSolverInformation()
     // they are many: the link accepts them all
     else if (!turned.empty()) {
         turnedOffered = true;
-        constexpr std::size_t perLine = 8;
+        constexpr std::size_t perLine = 5;
         QString numbers = QLatin1String(turned.size() < perLine ? "" : "\n");
         for (std::size_t i = 0; i < turned.size(); ++i) {
             if (i > 0) {
