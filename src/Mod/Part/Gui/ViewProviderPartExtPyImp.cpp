@@ -43,6 +43,11 @@ std::string ViewProviderPartExtPy::representation() const
     return str.str();
 }
 
+Py::Long ViewProviderPartExtPy::getMeshCopiedFaces() const
+{
+    return Py::Long(getViewProviderPartExtPtr()->copiedFaces());
+}
+
 PyObject* ViewProviderPartExtPy::getCustomAttributes(const char* attr) const
 {
     ViewProviderPartExt* vp = getViewProviderPartExtPtr();

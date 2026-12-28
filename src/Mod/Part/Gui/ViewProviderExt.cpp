@@ -1226,9 +1226,14 @@ void ViewProviderPartExt::setupCoinGeometry(
     SoBrepPointSet* nodeset,
     double deviation,
     double angularDeflection,
-    bool normalsFromUV
+    bool normalsFromUV,
+    const Part::MeshRecord* twin,
+    Part::MeshRecord* record
 )
 {
+    if (record) {
+        *record = Part::MeshRecord();
+    }
     if (Part::Tools::isShapeEmpty(shape)) {
         coords->point.setNum(0);
         norm->vector.setNum(0);
@@ -1280,7 +1285,18 @@ void ViewProviderPartExt::setupCoinGeometry(
     BRepTools::Clean(shape, Standard_True);
 #endif
 
-    BRepMesh_IncrementalMesh(shape, meshParams);
+    // FreeCAD-CH (ops#1303): the twin's mesh, where it is the one the mesher would make; the
+    // mesher keeps what was copied and does the rest
+    Part::MeshCopy copied;
+    if (twin && twin->holds(deflection, AngDeflectionRads)) {
+        copied = Part::copyMesh(twin->shape, shape);
+    }
+    if (!copied.complete) {
+        BRepMesh_IncrementalMesh(shape, meshParams);
+    }
+    if (record) {
+        record->take(shape, deflection, AngDeflectionRads, copied.faces);
+    }
 
     // We must reset the location here because the transformation data
     // are set in the placement property
@@ -1746,6 +1762,7 @@ void ViewProviderPartExt::updateVisual()
     haction.apply(this->nodeset);
 
     try {
+        const ViewProviderPartExt* twin = meshTwin();
         setupCoinGeometry(
             shape,
             coords,
@@ -1755,7 +1772,9 @@ void ViewProviderPartExt::updateVisual()
             nodeset,
             Deviation.getValue(),
             AngularDeflection.getValue(),
-            NormalsFromUV
+            NormalsFromUV,
+            twin ? &twin->renderedMesh : nullptr,
+            &renderedMesh
         );
 
         lastRenderedShape = shape;
