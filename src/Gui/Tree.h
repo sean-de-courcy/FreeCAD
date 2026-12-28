@@ -504,7 +504,7 @@ private:
     std::vector<App::DocumentObject*> PopulateObjects;
 
     // The marks inside each row, made anew by testStatus() (ops#1455); key null: the document
-    void collectMarks();
+    void collectMarks(const std::vector<std::pair<App::DocumentObject*, int>>& marked);
     template<typename Visit>
     void walkUp(App::DocumentObject* obj, Visit&& visit) const;
     std::unordered_map<const App::DocumentObject*, int> marksBelow;
