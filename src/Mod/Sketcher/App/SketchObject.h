@@ -1650,7 +1650,8 @@ private:
                                        const std::map<std::string, bool>& decided,
                                        const std::set<int>& decidedReversed,
                                        bool turnedOver,
-                                       const std::map<int, Base::Vector3d>& unsureLines);
+                                       const std::map<int, Base::Vector3d>& unsureLines,
+                                       const std::set<int>& leftBehind);
     /// Inverts the side of every signed constraint touching an external (execute()'s turn-over)
     static bool invertSignedSide(Constraint* constr);
 
@@ -1735,6 +1736,8 @@ private:
         std::vector<std::pair<std::string, int>> sides;
         std::optional<SourceDigests> digests;  ///< for a trusted link
         bool fromFile = false;
+        bool undone = false;  ///< an undo, a redo or an abort came since: no witness of a turn-over (ops#1574)
+        Base::Placement sketch;  ///< this sketch's own, to tell its turn-over from the source's (ops#1574)
     };
     std::map<std::string, ExternalFrameSeen> externalFramesSeen;
     /// FreeCAD-CH (ops#1455): the frame each link was seen in before the one in externalFramesSeen, where
