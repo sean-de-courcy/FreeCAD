@@ -896,6 +896,8 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
             removed.append(count)
             return bare
 
+        # The older file's sketch is not marked with a warning yet: the mark for a line that turned past
+        # 90 degrees comes with ops#1455's quiet messages (S26, train 16). assertAt then has to expect it
         for change, place in ((lambda text: text, (10.607, -17.678)), (without, (17.678, -10.607))):
             with self.subTest(place=place):
                 self.redrawn(False)
