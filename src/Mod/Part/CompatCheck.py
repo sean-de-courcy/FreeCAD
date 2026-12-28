@@ -439,7 +439,7 @@ RESULT_CHANGES = [
         "saved with it broken resolves it when opened (fork PR 805)",
     },
     {
-        "release": 21,
+        "release": 22,
         "issue": "ops#1497",
         "types": ("Sketcher::SketchObject",),
         "records": ("LoneCrossingQuiet",),
@@ -448,7 +448,7 @@ RESULT_CHANGES = [
         "edges at it are long: only one such vertex can exist (ops#1497)",
     },
     {
-        "release": 21,
+        "release": 22,
         "issue": "ops#1455",
         "types": (
             "PartDesign::CoordinateSystem",
