@@ -631,6 +631,32 @@ class TestDimensionInPlaceGui(SketcherGuiTestCase):
         self.assertAlmostEqual(self.sketch.Geometry[0].Radius, 7.0, places=7)
         self.assert_one_undo_step()
 
+    def test_d65_typed_digits_are_all_kept(self):
+        """12345.6789 has nine digits; the value was written with eight, 12345.679"""
+        state = self.place_distance([{"text": "12345.6789", "key": QtCore.Qt.Key_Return}])
+        self.wait_answered(state, 1)
+        self.assertAlmostEqual(self.constraints_of("Distance")[0].Value, 12345.6789, places=9)
+
+    def test_d66_the_dimension_tool_keeps_the_drawn_length(self):
+        """The Dimension tool on a line 12.3456789 long, Enter on the shown value: neither the new
+        dimension nor the Enter rounds the length to eight digits (12.345679)"""
+        length = 12.3456789
+        self.add_line(end=V(length, 0, 0))
+        self.start_edit()
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(self.doc.Name, self.sketch.Name, "Edge1")
+        FreeCADGui.runCommand("Sketcher_Dimension")
+        self.flush_gui(150)
+        state = self.answer_fields([{"key": QtCore.Qt.Key_Return}])
+        empty = self.screen_point(5, 12)
+        self.move(self.viewport, empty)
+        self.click(self.viewport, empty)
+        self.wait_answered(state, 1)
+        values = [c.Value for c in self.sketch.Constraints if c.Type in ("Distance", "DistanceX")]
+        self.assertEqual(len(values), 1)
+        self.assertAlmostEqual(values[0], length, places=10)
+        self.assertAlmostEqual(self.line_end().x, length, places=10)
+
     # D12: angle --------------------------------------------------------------------------------
 
     def test_d12_angle(self):

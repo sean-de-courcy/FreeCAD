@@ -469,6 +469,17 @@ void showNoConstraintBetweenFixedGeometry(const App::DocumentObject* obj)
                                            "such as B-spline knot points."));
 }
 
+/// FreeCAD-CH (ops#1455): the measured value a new dimension starts with. Eight digits where that is
+/// what is drawn (they leave the solver's noise out), else all of them: a dimension that repeats what
+/// the sketch already says must agree with it to 1e-7 (ops#656), and a value rounded to eight digits
+/// is up to 5e-7 off from 10 mm on, which made the preview of a slanted one a conflict.
+double measuredValue(double value)
+{
+    constexpr double noise = 1e-8;
+    const double rounded = QString::number(value, 'g', 8).toDouble();
+    return std::abs(rounded - value) < noise ? rounded : value;
+}
+
 bool isGeoConcentricCompatible(const Part::Geometry* geo)
 {
     return (isEllipse(*geo) || isArcOfEllipse(*geo) || isCircle(*geo) || isArcOfCircle(*geo));
@@ -3881,8 +3892,8 @@ protected:
                 ActDist = std::abs(di.Length() - arc->getRadius());
             }
 
-            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Distance',%d,%d,%d,%.8g)) ",
-                GeoId1, static_cast<int>(PosId1), GeoId2, ActDist);
+            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Distance',%d,%d,%d,%.15g)) ",
+                GeoId1, static_cast<int>(PosId1), GeoId2, measuredValue(ActDist));
         }
         // Circle/arc - line, circle/arc - circle/arc cases
         else if (PosId1 == Sketcher::PointPos::none && PosId2 == Sketcher::PointPos::none) {
@@ -3923,10 +3934,10 @@ protected:
                             - radius1);
 
                 Gui::cmdAppObjectArgs(Obj,
-                                      "addConstraint(Sketcher.Constraint('Distance',%d,%d,%.8g))",
+                                      "addConstraint(Sketcher.Constraint('Distance',%d,%d,%.15g))",
                                       GeoId1,
                                       GeoId2,
-                                      ActDist);
+                                      measuredValue(ActDist));
             }
             // Circle/arc - circle/arc case
             else if ((isCircle(*geo1) || isArcOfCircle(*geo1))
@@ -3948,10 +3959,10 @@ protected:
                 }
 
                 Gui::cmdAppObjectArgs(Obj,
-                                      "addConstraint(Sketcher.Constraint('Distance',%d,%d,%.8g))",
+                                      "addConstraint(Sketcher.Constraint('Distance',%d,%d,%.15g))",
                                       GeoId1,
                                       GeoId2,
-                                      ActDist);
+                                      measuredValue(ActDist));
             }
         }
         else {  // both points
@@ -3959,12 +3970,12 @@ protected:
             Base::Vector3d pnt2 = Obj->getPoint(GeoId2, PosId2);
 
             Gui::cmdAppObjectArgs(Obj,
-                                  "addConstraint(Sketcher.Constraint('Distance',%d,%d,%d,%d,%.8g)) ",
+                                  "addConstraint(Sketcher.Constraint('Distance',%d,%d,%d,%d,%.15g)) ",
                                   GeoId1,
                                   static_cast<int>(PosId1),
                                   GeoId2,
                                   static_cast<int>(PosId2),
-                                  (pnt2 - pnt1).Length());
+                                  measuredValue((pnt2 - pnt1).Length()));
         }
 
         finishDimensionCreation(GeoId1, GeoId2, onSketchPos);
@@ -3988,12 +3999,12 @@ protected:
         }
 
         if (type == Sketcher::DistanceY) {
-            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('DistanceY',%d,%d,%d,%d,%.8g)) ",
-                GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), ActLength);
+            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('DistanceY',%d,%d,%d,%d,%.15g)) ",
+                GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), measuredValue(ActLength));
         }
         else {
-            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('DistanceX',%d,%d,%d,%d,%.8g)) ",
-                GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), ActLength);
+            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('DistanceX',%d,%d,%d,%d,%.15g)) ",
+                GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), measuredValue(ActLength));
         }
 
         finishDimensionCreation(GeoId1, GeoId2, onSketchPos);
@@ -4031,12 +4042,12 @@ protected:
                 (!firstCstr && !dimensioningRadius && dimensioningDiameter) ||
                 (firstCstr && dimensioningRadius && dimensioningDiameter && !isCircleGeom) ||
                 (!firstCstr && dimensioningRadius && dimensioningDiameter && isCircleGeom) ) {
-                Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Radius',%d,%.8g)) ",
-                    GeoId, radius);
+                Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Radius',%d,%.15g)) ",
+                    GeoId, measuredValue(radius));
             }
             else {
-                Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Diameter',%d,%.8g)) ",
-                    GeoId, radius * 2);
+                Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Diameter',%d,%.15g)) ",
+                    GeoId, measuredValue(radius * 2));
             }
         }
 
@@ -4105,8 +4116,8 @@ protected:
             return;
         }
 
-        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Angle',%d,%d,%d,%d,%.8g)) ",
-            GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), ActAngle);
+        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Angle',%d,%d,%d,%d,%.15g)) ",
+            GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), measuredValue(ActAngle));
 
         finishDimensionCreation(GeoId1, GeoId2, onSketchPos);
     }
@@ -4120,8 +4131,8 @@ protected:
         const auto* arc = static_cast<const Part::GeomArcOfCircle*>(geom);
         double ActLength = arc->getAngle(false) * arc->getRadius();
 
-        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Distance',%d,%.8g))",
-            GeoId, ActLength);
+        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Distance',%d,%.15g))",
+            GeoId, measuredValue(ActLength));
 
         finishDimensionCreation(GeoId, GeoEnum::GeoUndef, onSketchPos);
     }
@@ -4135,8 +4146,8 @@ protected:
         const auto* arc = static_cast<const Part::GeomArcOfCircle*>(geom);
         double angle = arc->getAngle(/*EmulateCCWXY=*/true);
 
-        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Angle',%d,%.8g))",
-            GeoId, angle);
+        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Angle',%d,%.15g))",
+            GeoId, measuredValue(angle));
 
         finishDimensionCreation(GeoId, GeoEnum::GeoUndef, onSketchPos);
     }
