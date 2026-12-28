@@ -9,6 +9,7 @@ history away and give it back. PdPocket*: a pocket in a body whose base is the t
 the HNY Duo's trigger; OCCT leaves base faces and the cap without history."""
 
 import FreeCAD as App
+import Part
 
 from PartDesignTests.Scenarios.harness import (
     Attached, OwnOrBroken, Scenario, Y, Z, edge, face, vertex)
@@ -188,6 +189,83 @@ def _chain(name, start, *changes):
 
 _chain("OrphanChainThickOffOn", CORNER, dict(hA=8.0), dict(notch=OFF), dict(notch=CORNER, hA=4.0))
 _chain("OrphanChainInOut", INSIDE, dict(notch=CORNER), dict(notch=TO_B), dict(notch=INSIDE, hA=7.0))
+
+
+class _Ruled(_Slabs):
+    """Slab A is a bar along x with a round face; the sketch sits on the straight edge beside it, at `at`
+    (y, z) (ops#1540: the solver asks for a straight edge, not for flat faces). The notch cuts one of the
+    edge's two faces across, so its name stays, and leaves the other whole beside it: its name loses the
+    bar's end at x = 0 when the notch moves there."""
+
+    abstract = True
+    ISSUE = "ops#1540"
+    FOUND_BY = "ls2, the record's review"
+    REFS = ("edge",)
+    kinds = "RBB"
+    profile = ()  # (y, z) of the corners; one of four numbers has a point on the arc that ends there first
+    at = (0, 0)
+    dy = 0.0  # the whole bar moved in y, by its sketch
+    lost = False  # after the edit: the picked edge itself, or broken; never the other one
+
+    def slab(self, doc, tag, kind, x):
+        if kind != "R":
+            return super().slab(doc, tag, kind, x)
+        points = [V(*self.s(*corner[-2:], 0)) for corner in self.profile]
+        geometry = []
+        for i, corner in enumerate(self.profile):
+            if len(corner) == 4:
+                through = V(*self.s(*corner[:2], 0))
+                geometry.append(Part.Arc(points[i - 1], through, points[i]))
+            else:
+                geometry.append(Part.LineSegment(points[i - 1], points[i]))
+        body = m.body(doc)
+        yz = App.Placement(V(), App.Rotation(V(1, 1, 1), 120))
+        sk = m.sketch(doc, "Sk" + tag, geometry, body, placement=yz)
+        m.pad(body, sk, self.s(40), "Pad" + tag)
+        body.Label = tag
+        return body
+
+    def place(self, doc):
+        n = self.notch
+        doc.Notch.Length, doc.Notch.Width, doc.Notch.Height = self.s(*n[3:])
+        doc.Notch.Placement.Base = V(*self.s(n[0], n[1] + self.dy, n[2]))
+        doc.SkA.Placement.Base = V(*self.s(0, self.dy, 0))
+        if doc.getObject("Result"):
+            doc.Result.Refine = self.refine
+
+    def edgeA(self):
+        y, z = self.s(self.at[0] + self.dy, self.at[1])
+        return self.own(edge("line", where=lambda e: all(abs(v.Point.y - y) < 1e-4 and abs(v.Point.z - z) < 1e-4
+                                                 for v in e.Vertexes)
+                    and max(v.Point.x for v in e.Vertexes) > self.s(39)
+                    and max(v.Point.x for v in e.Vertexes) < self.s(41)), self.lost)
+
+
+_R = 0.5**0.5
+BARS = {
+    # a round nose, tangent to the top: the cylinder is cut across, the flat top gets another name
+    "RoundNose": dict(profile=((30, 0), (30, 5), (5, 5), (5 - 5 * _R, 5 * _R, 0, 0)),
+                      at=(5, 5), notch=(15, -1, -1, 6, 9, 7)),
+    # a half-round slot, tangent to its two walls: the same, with a second straight edge at y = 19
+    "RoundSlot": dict(profile=((0, 0), (30, 0), (30, 12), (19, 12), (19, 6), (15, 2, 11, 6), (11, 12), (0, 12)),
+                      at=(11, 6), notch=(15, 10, 1, 6, 10, 7)),
+    # a quarter of a cylinder, between two planes through its axis: the flat bottom is cut across, the cylinder
+    # gets another name; its other straight edge is at (0, 15)
+    "Quarter": dict(profile=((0, 0), (15, 0), (15 * _R, 15 * _R, 0, 15)),
+                    at=(15, 0), notch=(15, -1, -1, 6, 17, 2)),
+    # half a cylinder: both its straight edges lie between the same two faces
+    "Half": dict(profile=((15, 0), (0, 15, -15, 0)),
+                 at=(-15, 0), notch=(15, -16, -1, 6, 32, 2)),
+}
+for _name, _bar in BARS.items():
+    _corner = (-1,) + _bar["notch"][1:]
+    _make(_Ruled, "Orphan%sMidToCorner" % _name, "A straight edge beside a round face: " + _name,
+          edit=_edit(notch=_corner), lost=_name == "Half", **_bar)
+# The bar moves in the same edit so that the cylinder's other straight edge comes to lie where the picked one was
+for _name, _dy in (("RoundSlot", -8), ("Half", -30)):
+    _bar = BARS[_name]
+    _make(_Ruled, "Orphan%sOtherEdgeInPlace" % _name, "The round face's other edge takes the old place: " + _name,
+          edit=_edit(notch=(-1,) + _bar["notch"][1:], dy=_dy), lost=True, **_bar)
 
 
 class OrphanPocket(Scenario):
