@@ -7309,10 +7309,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
     // others, or from all of them and more. The edge lies on both, and on the saved line holding all
     // of the saved edge, with its faces on the same sides: its faces and its place agree. Anything
     // less is no answer, nor is a record without both faces' sides: a face that is no plane, cylinder
-    // or cone has none. The faces must be two planes, or tangent along the edge: any other two can share
-    // a second straight edge (half a cylinder and its flat), which a turn of the part or a redrawn sketch
-    // brings to the old one's place and sides. An ordered twin isn't asked for: its counter says nothing
-    // about which of the group this is.
+    // or cone has none. The faces must be two planes at an angle, or two kinds of surface tangent along the
+    // edge: these share no second straight edge. Others can (half a cylinder and its flat, two pieces of one
+    // plane or cylinder), and a turn or a move of the part or a redrawn sketch brings it to the old one's
+    // place and sides. Two cylinders that touch can't, but nothing here tells them from two pieces of one.
+    // An ordered twin isn't asked for: its counter says nothing about which of the group this is.
     auto betweenRenamedFaces = [&](const Pool& pool,
                                    const std::set<int>& dropped,
                                    const std::vector<int>& members,
@@ -7386,8 +7387,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         }
         const bool tangent = (saved->sides[0].direction % saved->sides[1].direction).Length()
             <= input.tolerances.angle;
-        if (!tangent
-            && (fingerprintOfIndex(kept).kind != "Plane" || fingerprintOfIndex(renamed).kind != "Plane")) {
+        const std::string& keptKind = fingerprintOfIndex(kept).kind;
+        const std::string& renamedKind = fingerprintOfIndex(renamed).kind;
+        if (tangent ? keptKind == renamedKind : keptKind != "Plane" || renamedKind != "Plane") {
             return -1;
         }
         int found = -1;

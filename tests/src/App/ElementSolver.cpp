@@ -12305,13 +12305,16 @@ struct RenamedTop
         edgeNow(input, along(5, 40));
         return input;
     }
-    // \a top is the kind of the renamed face
-    static void edgeNow(SolveInput& input, const ElementFingerprint& now, const char* top = "Plane")
+    // \a top is the kind of the renamed face, \a side of the kept one
+    static void edgeNow(SolveInput& input,
+                        const ElementFingerprint& now,
+                        const char* top = "Plane",
+                        const char* side = "Plane")
     {
         const Base::Vector3d middle(22, 15, 5);
         const Base::Vector3d up(0, 0, 1);
         measure(input,
-                {{"Face1", fingerprint('F', "Plane", 175, Base::Vector3d(22, 0, 2.5), Base::Vector3d(0, -1, 0))},
+                {{"Face1", fingerprint('F', side, 175, Base::Vector3d(22, 0, 2.5), Base::Vector3d(0, -1, 0))},
                  {"Face4", fingerprint('F', top, 1000, middle, up)},
                  {"Face9", fingerprint('F', "Plane", 1000, middle, up)},
                  {"Face20", fingerprint('F', "Plane", 1000, middle, up)},
@@ -12422,6 +12425,12 @@ TEST(SolveOwner, renamedNeighbourSharesNoSecondEdge)
     EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
     EXPECT_EQ(outcome.element, "Edge3");
     EXPECT_EQ(outcome.tier, 1);
+
+    //   but a patch flush in a U-shaped face shares two parallel edges with it, and so do two pieces of a cylinder
+    RenamedTop::edgeNow(input, edge);
+    expectBroken(input, "two pieces of one plane");
+    RenamedTop::edgeNow(input, edge, "Cylinder", "Cylinder");
+    expectBroken(input, "two pieces of one cylinder");
 }
 
 TEST(SolveOwner, renamedNeighbourNeedsBothFaces)
