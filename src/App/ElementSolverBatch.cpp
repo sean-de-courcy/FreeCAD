@@ -586,6 +586,25 @@ bool editedSinceOpen(const DocumentObject* feature)
     });
 }
 
+/** Whether \a feature is, or is built from, a feature written in Python. Such a feature may join
+ * copies of one shape without marking their names (a Draft point or path array without links): the
+ * first copy is then named as a lone element is, and when it goes the next one takes its name. No
+ * name shows it (ops#1497). True when the features it is built from can't be listed.
+ */
+static bool builtByPython(const DocumentObject* feature)
+{
+    const auto inPython = [](const DocumentObject* obj) {
+        return obj && dynamic_cast<const PropertyPythonObject*>(obj->getPropertyByName("Proxy"));
+    };
+    try {
+        const auto chain = feature->getOutListRecursive();
+        return inPython(feature) || std::any_of(chain.begin(), chain.end(), inPython);
+    }
+    catch (const Base::Exception&) {
+        return true;
+    }
+}
+
 void setElementHintsFunction(ElementHintsFunction function)
 {
     elementHintsFunction = function;
@@ -4176,10 +4195,12 @@ bool solveElementReferences(DocumentObject* feature,
                     }
                 }
                 if (outcome.keptByName && outcome.onlyCrossing && entry.guess.empty()
-                    && !entry.storedIndex.empty() && !entry.turned && !entry.frame) {
+                    && !entry.storedIndex.empty() && !entry.turned && !entry.frame
+                    && !builtByPython(feature)) {
                     // The only crossing geometry allows (ops#1497): held plainly, as a lone element
                     // that moved is. Not a reference with a record, whose warning is about an earlier
-                    // pick, nor one stored missing (no stored index): it doesn't heal without a word
+                    // pick, nor one stored missing (no stored index): it doesn't heal without a word.
+                    // Nor one on copies whose names may not say so (builtByPython())
                     resolutions[entry.prop].push_back(resolution);
                     FC_LOG(referenceName(entry.prop)
                            << "[" << entry.index << "]: " << oldName << " -> " << outcome.element

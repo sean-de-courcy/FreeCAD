@@ -728,6 +728,52 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertEqual(self.vertexAt(V(12, 0, 10))[1], self.mapped)
         self.assertWarned(12, 0)
 
+    def testDraftPointArrayFirstPointDeleted(self):
+        """The same chevron and plate as Part features, copied by a Draft point array without links at
+        x = 2 and x = 100: the first copy carries no mark in its name. One sketch edit deletes the
+        first point and moves the other to 12: the second copy takes the first one's names. The
+        wrong copy, never without a warning."""
+        import Draft
+
+        doc = self.doc
+        chevron = [(0, 0), (-20, 20), (-23, 20), (-3, 0), (-23, -20), (-20, -20)]
+        solids = []
+        for name, points, length in (
+            ("Plate", [(-40, -30), (13, -30), (13, 30), (-40, 30)], 10),
+            ("Chevron", chevron, 30),
+        ):
+            sketch = doc.addObject("Sketcher::SketchObject", name)
+            for p, q in zip(points, points[1:] + points[:1]):
+                sketch.addGeometry(Part.LineSegment(V(*p, 0), V(*q, 0)))
+            solid = doc.addObject("Part::Extrusion", "Solid" + name)
+            solid.Base, solid.DirMode, solid.Dir = sketch, "Custom", V(0, 0, 1)
+            solid.LengthFwd, solid.Solid = length, True
+            solids.append(solid)
+        points = doc.addObject("Sketcher::SketchObject", "Points")
+        for x in (2, 100):
+            points.addGeometry(Part.Point(V(x, 0, 0)))
+        doc.recompute()
+        array = Draft.make_point_array(solids[1], points, use_link=False)
+        doc.recompute()
+        fuse = doc.addObject("Part::Fuse", "Fusion")
+        fuse.Base, fuse.Tool = solids[0], array
+        doc.recompute()
+        self.assertTrue(fuse.isValid(), fuse.getStatusString())
+        self.tip = fuse
+        name, mapped = self.vertexAt(V(2, 0, 10))
+        reader = doc.addObject("Sketcher::SketchObject", "Reader")
+        reader.addExternal(fuse.Name, name)
+        reader.addGeometry(Part.Point(V(1, -1, 0)))
+        reader.addConstraint(C("Coincident", 0, 1, -3, 1))
+        doc.recompute()
+        self.s2 = reader
+        self.assertClean(2, 0)
+        points.delGeometry(0)
+        points.Geometry = [Part.Point(V(12, 0, 0))]
+        doc.recompute()
+        self.assertEqual(self.vertexAt(V(12, 0, 10))[1], mapped)
+        self.assertWarned(12, 0, fresh=False)  # reported as the saved guess
+
     def testCrossingGoneAfterALongMove(self):
         """P13 after a warned move: gone, then back: still warned."""
         self.build()
