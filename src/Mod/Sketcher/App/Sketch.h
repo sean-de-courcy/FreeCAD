@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include <memory>
 #include <functional>
 #include <optional>
 #include <map>
@@ -114,11 +115,32 @@ public:
     );
     /// FreeCAD-CH (ops#656): every constraint's error at the current parameters, by tag, one pass
     std::map<int, double> calculateConstraintErrors() const;
-    /// FreeCAD-CH (ops#1523): the Angles of a line (1-based tags) that hold as set up and whose line
-    /// would run the other way if the sketch met its constraints by least motion, moving only what
-    /// @p isFree says (all, if empty); no value if it cannot, or is not known. Not after solve()
-    std::optional<std::vector<int>> anglesTurnedByLeastMotion(
+    /// FreeCAD-CH (ops#1523): what linesTurnedByLeastMotion() finds
+    struct TurnedLines
+    {
+        std::set<int> geoIds;
+        /// the internal geometry where the path ends; empty when no line turns
+        std::vector<std::unique_ptr<Part::Geometry>> geometry;
+    };
+    /// FreeCAD-CH (ops#1523): the lines whose Angle holds as set up and that would run the other way
+    /// if the sketch met its constraints by least motion, moving only what @p isFree says (all, if
+    /// empty); no value if it cannot, or is not known. Not after solve()
+    std::optional<TurnedLines> linesTurnedByLeastMotion(
         const std::function<bool(int geoId, PointPos pos, int index)>& isFree = {});
+    /// FreeCAD-CH (ops#1523): lines that the next setUpSketch takes as turned round, on top of what
+    /// their constraints say (a trial); until set again. See orientationAfterTurn()
+    void setTurnedLines(std::set<int> geoIds)
+    {
+        turnedLines = std::move(geoIds);
+    }
+    const std::set<int>& getTurnedLines() const
+    {
+        return turnedLines;
+    }
+    /// The orientation a constraint has once the lines of setTurnedLines() run the other way: the
+    /// HalfTurn of a driving Angle, and the side of the line that a Distance or a Tangent names. The
+    /// line's kind is read from the last setUpSketch
+    ConstraintOrientation orientationAfterTurn(const Constraint& constraint) const;
     /// resets the solver
     int resetSolver();
     /// get standard (aka fine) solver precision
@@ -550,7 +572,8 @@ public:
      *   constraint value and already inserted into either the FixParameters or
      *   Parameters array, as the case may be.
      */
-    int addAngleConstraint(int geoId, double* value, bool driving = true);
+    /// @p halfTurn: the direction is the value plus half a turn (ops#1523), of a line only
+    int addAngleConstraint(int geoId, double* value, bool driving = true, bool halfTurn = false);
     /**
      *   add an angle constraint on a line or between two lines
      *
@@ -558,7 +581,13 @@ public:
      *   constraint value and already inserted into either the FixParameters or
      *   Parameters array, as the case may be.
      */
-    int addAngleConstraint(int geoId1, int geoId2, double* value, bool driving = true);
+    int addAngleConstraint(
+        int geoId1,
+        int geoId2,
+        double* value,
+        bool driving = true,
+        bool halfTurn = false
+    );
     /**
      *   add an angle constraint on a line or between two lines
      *
@@ -572,7 +601,8 @@ public:
         int geoId2,
         PointPos pos2,
         double* value,
-        bool driving = true
+        bool driving = true,
+        bool halfTurn = false
     );
     /**
      *   add angle-via-point constraint between any two curves
@@ -725,12 +755,16 @@ private:
     /// (SketchPattern.h): every copy where the pattern puts its seed. -1 when malformed.
     int addPatternConstraint(const Constraint* constraint, ConstrDef& c);
 
+    /// FreeCAD-CH (ops#1523): whether an Angle's direction is its value plus half a turn
+    bool isHalfTurn(const Constraint& constraint) const;
+
     std::vector<GeoDef> Geoms;
     std::vector<ConstrDef> Constrs;
     GCS::System GCSsys;
     int ConstraintsCounter;
     std::vector<int> Conflicting;
     std::set<int> skippedConstraints;
+    std::set<int> turnedLines;  // ops#1523, never reset by clear()
     bool redundancyByEquation = false;
     bool dependentTogether = false;
     /// FreeCAD-CH (ops#1453): the edge-to-edge Tangents whose curves already share a held point,

@@ -75,6 +75,7 @@ RELEASE_TAGS = {
     19: "fork-2.4.1",
     20: "fork-2.4.2",
     21: "fork-2.4.3",
+    22: "fork-2.4.4",
 }
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
@@ -615,6 +616,16 @@ RESULT_CHANGES = [
         "text": "a sketch whose lines end where an arc or circle is widest follows that circle when it "
         "moves along the lines, or grows past them, where the sketch was called a conflict and "
         "solved around with a warning (ops#1455, train 12)",
+    },
+    {
+        "release": 22,
+        "issue": "ops#1523",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TurnedEdge",),
+        "text": "an edited dimension that takes the ends of an edge with an Angle past each other turns "
+        "that edge round and leaves the rest where it is, as Onshape does, where the edge kept its "
+        "length and something else moved; the Angle keeps its value. An older build doesn't know "
+        "the turned Angle (ops#1523)",
     },
 ]
 

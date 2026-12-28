@@ -110,7 +110,10 @@ enum class ConstraintOrientations
     CounterClockwise = 1,
     Clockwise = 2,
     Internal = 4,
-    External = 8
+    External = 8,
+    /// FreeCAD-CH (ops#1523): on a driving Angle of one or two lines, the direction is the value plus
+    /// half a turn: an edit took the ends of (one of) the lines past each other. Clear of upstream's bits
+    HalfTurn = 1 << 16
 };
 using ConstraintOrientation = Base::Flags<ConstraintOrientations>;
 
@@ -247,6 +250,8 @@ public:
     ConstraintType Type {None};
     InternalAlignmentType AlignmentType {Undef};
     ConstraintOrientation Orientation {ConstraintOrientations::None};
+    /// FreeCAD-CH (ops#1523): whether an Angle's direction is its value plus half a turn
+    inline bool isHalfTurn() const;
 
     std::string Name;
     std::string MetaData;
@@ -307,3 +312,9 @@ protected:
 }  // namespace Sketcher
 
 ENABLE_BITMASK_OPERATORS(Sketcher::ConstraintOrientations);
+
+// after the operators: Clang instantiates testFlag(), which uses them, where it is called
+inline bool Sketcher::Constraint::isHalfTurn() const
+{
+    return Type == Angle && isDriving && Orientation.testFlag(ConstraintOrientations::HalfTurn);
+}

@@ -1438,11 +1438,13 @@ protected:
                      std::map<int, double>& allowedErrors) const;
     /// FreeCAD-CH (ops#1523): notes the dimensions as they are in the restored file
     void noteSavedDatums();
-    /// FreeCAD-CH (ops#1523): when a changed dimension would take a line with an Angle through zero
-    /// length, solves with that line's drawn length kept, then under the sketch's own constraints
-    /// alone. True: the solver holds that solution. False: no such line, or refused, with the
-    /// solver set up as before
-    bool solveKeepingTurnedLines();
+    /// FreeCAD-CH (ops#1523): when a changed dimension takes the ends of a line with an Angle past each
+    /// other, solves with that line turned round. True: the solver holds that solution, the lines are
+    /// in its getTurnedLines() and writeTurnedLines() is due with the geometry. False: no such line,
+    /// or refused, with the solver set up as before
+    bool solveTurningLines();
+    /// FreeCAD-CH (ops#1523): writes what the turned lines mean for their constraints
+    void writeTurnedLines();
     /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was
     /// closed as drawn and whose mirrored twin is tied, solve again with that corner tied in the
     /// solver only. True: the solver holds the closed solution of the sketch's own constraints.
