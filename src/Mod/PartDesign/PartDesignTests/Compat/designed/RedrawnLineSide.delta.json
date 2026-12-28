@@ -9,8 +9,13 @@
    "integration": "wrong at 100, 135 and 180 degrees: on the other side of the line, silently; right at 89"
   },
   {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineRedrawnOnOtherPlanes",
+   "here": "right",
+   "integration": "wrong"
+  },
+  {
    "case": "TestSketchReferenceAsOnshape.testPlateTurnedOverUnderItsLongEdge",
-   "here": "right (row xl2-8), the plate's sketch turned; the solid turned by its Placement as before",
+   "here": "right (row xl2-8), the plate's sketch turned; as before where the solid is turned by its own Placement (not read), whether or not its frame decides the link",
    "integration": "wrong: above the line, silently"
   },
   {
@@ -27,6 +32,16 @@
    "case": "TestSketchReferenceAsOnshape.testAnotherLineTheOtherWay",
    "here": "right",
    "integration": "right"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineDrawnTheOtherWay",
+   "here": "as before",
+   "integration": "the side is read again: (40, 5)"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLinesEndsTypedOver",
+   "here": "as before",
+   "integration": "the side is read again: (40, 5)"
   }
  ],
  "format": 1,

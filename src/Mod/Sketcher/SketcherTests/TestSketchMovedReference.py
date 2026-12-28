@@ -741,6 +741,63 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
                     self.turn(degrees)
                     self.assertAt(g, *place)
 
+    def testUsedLineRedrawnOnOtherPlanes(self):
+        """the same with both sketches upright, or tilted"""
+        for axis, angle in ((V(1, 0, 0), 90), (V(0, 1, 0), 90), (V(1, 1, 1), 120), (V(1, 0, 0), 45)):
+            with self.subTest(axis=axis, angle=angle):
+                self.redrawn(False)
+                place = App.Placement(V(0, 0, 0), App.Rotation(axis, angle))
+                self.source.Placement = place
+                self.sketch.Placement = place
+                self.doc.recompute()
+                g = self.besideTheLine()
+                self.turn(135)
+                self.assertAt(g, 10.607, -17.678)
+
+    def drawnTheOtherWay(self, beside):
+        """the used line between two others, deleted and drawn again from its other end"""
+        source = self.doc.addObject("Sketcher::SketchObject", "Drawn")
+        for a, b, helper in (
+            ((0, -10), (0, 0), beside),
+            ((0, 0), (60, 0), False),
+            ((60, 0), (60, -10), beside),
+        ):
+            source.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)), helper)
+        source.addConstraint([C("Coincident", 0, 2, 1, 1), C("Coincident", 1, 2, 2, 1)])
+        self.doc.recompute()
+        used = [
+            i
+            for i, edge in enumerate(source.Shape.Edges, 1)
+            if all(abs(v.Y) < 1e-6 for v in edge.Vertexes)
+        ]
+        self.assertEqual(len(used), 1)
+        self.use(source, f"Edge{used[0]}")
+        g = self.besideTheLine()
+        source.delGeometry(1)
+        source.addGeometry(Part.LineSegment(V(60, 0, 0), V(0, 0, 0)))
+        source.addConstraint([C("Coincident", 2, 1, 1, 1), C("Coincident", 2, 2, 0, 2)])
+        self.doc.recompute()
+        self.assertGreater(self.sketch.ExternalGeo[2].StartPoint.x, 59)
+        self.assertAt(g, 40, 5)
+
+    def testUsedLineDrawnTheOtherWay(self):
+        """not a turn: the side is read again from where the figure is. With helper lines beside it the
+        new line gets the old one's name, its ends' names included"""
+        for beside in (False, True):
+            with self.subTest(beside=beside):
+                self.drawnTheOtherWay(beside)
+
+    def testUsedLinesEndsTypedOver(self):
+        """nor is that one, or it can't be told from a turn about the middle"""
+        self.redrawn(False)
+        g = self.besideTheLine()
+        start, end = self.datums
+        for datum, value in ((end[1], 9), (start[0], 60), (end[0], 0), (end[1], 0)):
+            self.source.setDatum(datum, value)  # the 9: it has no zero length in between
+        self.doc.recompute()
+        self.assertGreater(self.sketch.ExternalGeo[2].StartPoint.x, 59)
+        self.assertAt(g, 40, 5)
+
     def reopened(self, change=lambda text: text):
         """the document saved, its Document.xml changed, and opened again"""
         with tempfile.TemporaryDirectory() as folder:
@@ -835,10 +892,12 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
         """the circle 5 above the used edge from the corner (0,0), the plate below it: the edge runs the
         other way after the turn, so the circle is below it. Read: row xl2-8, the plate's sketch turned.
         The solid turned by its own Placement: as in the releases, not read (ExternalSideFromFrame)"""
-        for moved, y in (("sketch", -5), ("solid", 5)):
-            with self.subTest(moved=moved):
+        for moved, y, edited in (("sketch", -5, False), ("solid", 5, False), ("solid", 5, True)):
+            with self.subTest(moved=moved, edited=edited):
                 self.redrawn(True)
                 g = self.besideTheLine()
+                if edited:  # from then on the link is not decided by its source's frame
+                    self.turn(0, longer=1)
                 turnedOne = self.source if moved == "sketch" else self.doc.getObject(self.solid)
                 turnedOne.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(0, 1, 0), 180))
                 self.doc.recompute()

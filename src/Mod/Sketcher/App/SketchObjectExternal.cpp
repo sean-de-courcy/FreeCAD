@@ -5313,8 +5313,42 @@ std::vector<int> pairGeometries(const std::vector<const Part::Geometry*>& olds,
 
 namespace
 {
-// FreeCAD-CH (ops#1531): a hash of a vertex's own mapped name. Empty without one: a numbered name
-// follows the numbers, not the vertex
+// FreeCAD-CH (ops#1531): whether the name says which vertex it is by where it comes from alone. A
+// number, a counter or a place among twins (MLN, IDX, ORD, an Index or Duplicate count) can pass to
+// another vertex in an edit. Only names of the V2 form are read; no other counts
+bool isNamedByOrigin(const std::string& name)
+{
+    std::vector<std::string> fields(1);
+    const auto sectionHolds = [&fields]() {
+        if (fields.size() != static_cast<std::size_t>(Data::SECTION_SIZE)) {
+            return false;
+        }
+        const std::string& flags = fields[Data::SECTION_MAPPER_FLAGS_INDEX];
+        return fields[Data::SECTION_OPCODE_INDEX] != "MLN"
+            && fields[Data::SECTION_INDEX_NUM_INDEX] == "0"
+            && fields[Data::SECTION_DUPLICATE_COUNT_INDEX] == "0"
+            && flags.find(Data::MAPPER_FLAG_INDEX) == std::string::npos
+            && flags.find(Data::MAPPER_FLAG_ORDERED) == std::string::npos;
+    };
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const bool escaped = i > 0 && name[i - 1] == '^';
+        if (name[i] == ';' && !escaped) {
+            fields.emplace_back();
+        }
+        else if (name[i] == '|' && !escaped) {
+            if (!sectionHolds()) {
+                return false;
+            }
+            fields.assign(1, {});
+        }
+        else {
+            fields.back() += name[i];
+        }
+    }
+    return sectionHolds();
+}
+
+// FreeCAD-CH (ops#1531): a hash of a vertex's own mapped name. Empty without one to go by
 std::string vertexNameHash(const Part::TopoShape& source, const TopoDS_Shape& vertex)
 {
     const int index = source.findShape(vertex);
@@ -5324,8 +5358,7 @@ std::string vertexNameHash(const Part::TopoShape& source, const TopoDS_Shape& ve
         return {};
     }
     const std::string name = mapped.toString();
-    if (name.find(";MLN") != std::string::npos
-        || name.find(Data::MAPPER_FLAG_INDEX) != std::string::npos) {
+    if (!isNamedByOrigin(name)) {
         return {};
     }
     std::uint64_t hash = 14695981039346656037ULL;  // FNV-1a: the same in every build
@@ -5338,7 +5371,8 @@ std::string vertexNameHash(const Part::TopoShape& source, const TopoDS_Shape& ve
 }
 
 // FreeCAD-CH (ops#1531): the vertices @p line runs between, start first, and which way up the sketch
-// sees the source (ExternalGeometryExtension::getEndNames). While that stays, the line turned; else
+// sees the source: the source's axis nearest the sketch's normal and its sign, its own Placement
+// included (ExternalGeometryExtension::getEndNames). While that stays, the line turned; else
 // its ends were exchanged or the sketch turned over. @p sub is the link's sub-shape, @p sourceEdge
 // the edge's mapped name when that is a face, @p toSketch takes the source's coordinates to the
 // sketch's. Empty unless both ends are named, and differently
@@ -5393,12 +5427,17 @@ std::string endNamesOf(const Part::TopoShape& source,
     if (startName.empty() || endName.empty() || startName == endName) {
         return {};
     }
-    Base::Vector3d up;
-    toSketch.getRotation().multVec(Base::Vector3d(0, 0, 1), up);
-    if (std::abs(up.z) < 1e-6) {
-        return {};  // seen from its side: neither way up
+    const Base::Rotation seen = toSketch.getRotation() * source.getPlacement().getRotation();
+    int axis = 0;
+    double up = 0.0;
+    for (int i = 0; i < 3; ++i) {
+        const double z = seen.multVec(Base::Vector3d(i == 0, i == 1, i == 2)).z;
+        if (std::abs(z) > std::abs(up) + 1e-6) {
+            axis = i;
+            up = z;
+        }
     }
-    return startName + ";" + endName + (up.z > 0 ? ";+" : ";-");
+    return startName + ";" + endName + (up > 0 ? ";+" : ";-") + "xyz"[axis];
 }
 }  // namespace
 
@@ -7161,8 +7200,19 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                                              Placement.getValue().inverse() * read->second.frame,
                                              *line);
         const auto old = previousGeometry.find(egf->getId());
-        if (!names.empty() && old != previousGeometry.end()
-            && ExternalGeometryFacade::getFacade(old->second.get())->getEndNames() == names) {
+        const auto* oldLine = old != previousGeometry.end()
+            ? freecad_cast<const Part::GeomLineSegment*>(old->second.get())
+            : nullptr;
+        // ends that changed places exactly: redrawn from the other end (a sketch gives the new line the
+        // old one's name) as likely as turned about the middle, so the side is read as before
+        const auto exchanged = [&]() {
+            const double close = 1e-6 * std::max(1.0, (line->getEndPoint() - line->getStartPoint()).Length());
+            return (line->getStartPoint() - oldLine->getEndPoint()).Length() <= close
+                && (line->getEndPoint() - oldLine->getStartPoint()).Length() <= close;
+        };
+        if (!names.empty() && oldLine
+            && ExternalGeometryFacade::getFacade(old->second.get())->getEndNames() == names
+            && !exchanged()) {
             sameEnds.insert(-static_cast<int>(index) - 1);
         }
         egf->setEndNames(names);
