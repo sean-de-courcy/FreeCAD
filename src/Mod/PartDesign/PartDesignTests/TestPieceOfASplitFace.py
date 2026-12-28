@@ -382,6 +382,7 @@ class TestPieceOfASplitFace(unittest.TestCase):
         self.doc.recompute()
         self.check(Outer=50, Inner=35)
         self.doc.redo()
+        self.check(Outer=50, Inner=None)  # redo itself, not the next solve
         self.doc.recompute()
         self.check(Outer=50, Inner=None)
 

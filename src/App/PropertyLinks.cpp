@@ -8741,9 +8741,23 @@ void PropertyXLink::Paste(const Property& from)
             FC_WARN("Object '" << other.docName << '#' << other.objectName << "' not found");
             return;
         }
-        setValue(obj,
-                 std::vector<std::string>(other._SubList),
-                 std::vector<ShadowSub>(other._ShadowSubList));
+        // setValue() does nothing where the subs read the same, but the elements they name can have
+        // had other names: an edit that keeps `Face5` and gives it another name (ops#1568). Undo and
+        // redo bring those back too, or the next solve looks for the name of the other state.
+        if (obj == _pcLink && _SubList == other._SubList
+            && other._ShadowSubList.size() == _SubList.size()
+            && _ShadowSubList != other._ShadowSubList) {
+            aboutToSetValue();
+            unregisterElementReference();
+            setSubValues(std::vector<std::string>(other._SubList),
+                         std::vector<ShadowSub>(other._ShadowSubList));
+            hasSetValue();
+        }
+        else {
+            setValue(obj,
+                     std::vector<std::string>(other._SubList),
+                     std::vector<ShadowSub>(other._ShadowSubList));
+        }
     }
     else {
         setValue(std::string(other.filePath),
