@@ -1960,6 +1960,197 @@ static bool everyConstraintHolds(const std::vector<Constraint*>& constraints, co
     return true;
 }
 
+// FreeCAD-CH (ops#1539): a circle that touches a line, drawn on one side of it, shrinks to a point when
+// the line moves past its centre: no change is smaller than radius 0, every constraint holds there, and
+// it used to end so without a word. It keeps its size and its side of the line instead, where the sketch
+// allows that: solved from the circle put there, its radius held, and then once more without that. Used
+// lines count from their place before the edit (\a before). False, with the solution as it was, where no
+// circle has shrunk or that is no solution. The bar for a shrunk circle is not that of collapsesACurve():
+// a radius of 0.0005 is a legal dimension. Only a solution that the plain solve found.
+static bool keepsShrunkCircles(const SketchObject& sketch,
+                               Sketch& solver,
+                               const std::vector<std::unique_ptr<Part::Geometry>>& before,
+                               int& dofs)
+{
+    struct Side
+    {
+        int circle;
+        int line;
+        Base::Vector3d normal;  // of the line as drawn, towards the circle's centre
+    };
+    const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
+    const auto lineAt = [&](int geoId) {
+        return dynamic_cast<const Part::GeomLineSegment*>(sketch.getGeometry(geoId));
+    };
+    const auto drawnLine = [&](int geoId) {
+        const Part::GeomLineSegment* line = lineAt(geoId);
+        if (geoId <= GeoEnum::RefExt) {
+            for (const auto& geo : before) {
+                const auto* was = dynamic_cast<const Part::GeomLineSegment*>(geo.get());
+                if (was && GeometryFacade::getId(was) == GeometryFacade::getId(line)) {
+                    return was;
+                }
+            }
+        }
+        return line;
+    };
+    const auto normalOf = [](const Base::Vector3d& start, const Base::Vector3d& end) {
+        Base::Vector3d along = end - start;
+        along.Normalize();
+        return Base::Vector3d(-along.y, along.x, 0.0);
+    };
+
+    std::vector<Side> sides;
+    for (const Constraint* c : constraints) {
+        if (c->Type != Tangent || !c->isActive || !c->isDriving || c->FirstPos != PointPos::none
+            || c->SecondPos != PointPos::none || c->Third != GeoEnum::GeoUndef) {
+            continue;
+        }
+        for (const auto& [id, line] : {std::pair(c->First, c->Second), std::pair(c->Second, c->First)}) {
+            if (id < 0 || line == GeoEnum::GeoUndef || !lineAt(line)) {
+                continue;
+            }
+            const auto* circle = dynamic_cast<const Part::GeomCircle*>(sketch.getGeometry(id));
+            if (!circle) {
+                continue;
+            }
+            const Part::GeomLineSegment* drawn = drawnLine(line);
+            Base::Vector3d normal = normalOf(drawn->getStartPoint(), drawn->getEndPoint());
+            const double off = normal * (circle->getCenter() - drawn->getStartPoint());
+            if (std::abs(off) > 1e-5) {  // nearer, it is drawn on no side
+                sides.push_back({id, line, off < 0.0 ? normal * -1.0 : normal});
+            }
+        }
+    }
+    if (sides.empty()) {
+        return false;
+    }
+
+    const auto solution = [&solver]() {
+        std::vector<std::unique_ptr<Part::Geometry>> now;
+        for (Part::Geometry* geo : solver.extractGeometry(true, true)) {
+            now.emplace_back(geo);
+        }
+        return now;
+    };
+    const auto pointersTo = [](const std::vector<std::unique_ptr<Part::Geometry>>& geometry) {
+        std::vector<Part::Geometry*> list;
+        for (const auto& geo : geometry) {
+            list.push_back(geo.get());
+        }
+        return list;
+    };
+    const auto kept = solution();
+    // the circles that have shrunk, with the size they are drawn with
+    std::map<int, double> shrunk;
+    const auto shrunkIn = [&](const std::vector<std::unique_ptr<Part::Geometry>>& solved) {
+        std::map<int, double> found;
+        const int count = std::min(sketch.getHighestCurveIndex() + 1, static_cast<int>(solved.size()));
+        for (int id = 0; id < count; ++id) {
+            const auto* drawn = dynamic_cast<const Part::GeomCircle*>(sketch.getGeometry(id));
+            const auto* now = dynamic_cast<const Part::GeomCircle*>(solved[id].get());
+            if (drawn && now && drawn->getRadius() >= 1e-3 && now->getRadius() < 1e-7) {
+                found.emplace(id, drawn->getRadius());
+            }
+        }
+        return found;
+    };
+    shrunk = shrunkIn(kept);
+    if (std::none_of(sides.begin(), sides.end(), [&](const Side& side) {
+            return shrunk.contains(side.circle);
+        })) {
+        return false;
+    }
+
+    std::vector<std::pair<Constraint*, double>> references;  // every solve writes them
+    for (Constraint* c : constraints) {
+        if (!c->isDriving) {
+            references.emplace_back(c, c->getValue());
+        }
+    }
+    const int externals = sketch.getExternalGeometryCount();
+    const auto goBack = [&]() {
+        for (const auto& [constraint, value] : references) {
+            constraint->setValue(value);
+        }
+        solver.setUpSketch(pointersTo(kept), constraints, externals);
+    };
+
+    // the start: as drawn, each of them put where it touches the line from its side
+    std::vector<Part::Geometry*> start = sketch.getCompleteGeometry();
+    std::vector<std::unique_ptr<Part::GeomCircle>> placed;  // outlive the solver's use of them
+    std::set<int> isPlaced;
+    for (const Side& side : sides) {
+        const auto size = shrunk.find(side.circle);
+        if (size == shrunk.end() || !isPlaced.insert(side.circle).second) {
+            continue;
+        }
+        const Part::GeomLineSegment* line = lineAt(side.line);
+        Base::Vector3d normal = normalOf(line->getStartPoint(), line->getEndPoint());
+        if (normal * side.normal < 0.0) {
+            normal = normal * -1.0;
+        }
+        const auto* drawn = static_cast<const Part::GeomCircle*>(start[side.circle]);
+        const Base::Vector3d centre = drawn->getCenter();
+        const double off = normal * (centre - line->getStartPoint());
+        placed.emplace_back(static_cast<Part::GeomCircle*>(drawn->clone()));
+        placed.back()->setCenter(centre + normal * (size->second - off));
+        start[side.circle] = placed.back().get();
+    }
+    // the sizes, after the sketch's own constraints so that the indices stay
+    std::vector<std::unique_ptr<Constraint>> sizes;
+    std::vector<Constraint*> withSizes = constraints;
+    for (const auto& [id, radius] : shrunk) {
+        auto size = std::make_unique<Constraint>();
+        size->Type = Radius;
+        size->First = id;
+        size->setValue(radius);
+        withSizes.push_back(size.get());
+        sizes.push_back(std::move(size));
+    }
+
+    const auto solves = [&](const std::vector<Part::Geometry*>& from,
+                            const std::vector<Constraint*>& imposed) {
+        dofs = solver.setUpSketch(from, imposed, externals);
+        return dofs >= 0 && !solver.hasMalformedConstraints() && !solver.hasConflicts()
+            && solver.solve() == GCS::Success && everyConstraintHolds(constraints, solver);
+    };
+    const auto isSound = [&]() {
+        const auto now = solution();
+        if (!shrunkIn(now).empty() || collapsesACurve(sketch, solver)
+            || meetsAnAngleByShrinking(sketch, solver).level != Shrunk::No) {
+            return false;
+        }
+        // a Block has no error to read: the other blocked curves are where they were found
+        return blockedCurvesStay(sketch, solver, [&](int id) {
+                   return (shrunk.contains(id) ? now : kept)[id].get();
+               })
+            && std::all_of(sides.begin(), sides.end(), [&](const Side& side) {
+                   const Base::Vector3d from = solver.getPoint(side.line, PointPos::start);
+                   Base::Vector3d normal = normalOf(from, solver.getPoint(side.line, PointPos::end));
+                   if (normal * side.normal < 0.0) {
+                       normal = normal * -1.0;
+                   }
+                   return !shrunk.contains(side.circle)
+                       || normal * (solver.getPoint(side.circle, PointPos::mid) - from) > 0.0;
+               });
+    };
+    try {
+        if (solves(start, withSizes)) {
+            const auto found = solution();
+            if (solves(pointersTo(found), constraints) && isSound()) {
+                return true;
+            }
+        }
+    }
+    catch (...) {
+        goBack();  // the solver points at the sizes above, which end here
+        throw;
+    }
+    goBack();
+    return false;
+}
+
 using CurveEnd = std::pair<int, PointPos>;
 
 // The wire builder joins ends no farther apart than this (SketchObject::buildShape)
@@ -2963,6 +3154,12 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                     getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
                 lastSolverStatus = solvedSketch.solve();
             }
+        }
+        else if (int dofs = lastDoF; err == 0 && updateGeoAfterSolving && !byContinuation && !byEquation
+                 && keepsShrunkCircles(*this, solvedSketch, externalsBefore, dofs)) {
+            lastDoF = dofs;
+            retrieveSolverDiagnostics();
+            solvedAsIs = false;  // a plain solve does not repeat it
         }
     }
 

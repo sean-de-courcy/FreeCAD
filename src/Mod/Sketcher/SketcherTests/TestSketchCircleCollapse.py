@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+"""ops#1539: a circle must not shrink to nothing when the line it touches moves past its centre.
+
+Designed geometry only. Sketch A: two vertical lines of length 10 that meet at P = (d, 0), d = 0.
+Sketch S uses the lower line and P. Its circle has centre (2.5, 0) and radius 2.5, goes through P
+and touches the used line. With d = 3 the circle that keeps its size and its side of the line has
+centre (5.5, 0); the solver's least change is radius 0 at (3, 0).
+"""
+
+import unittest
+
+import FreeCAD as App
+import Part
+import Sketcher
+
+V = App.Vector
+C = Sketcher.Constraint
+RADIUS = 2.5
+
+
+class TestSketchCircleCollapse(unittest.TestCase):
+    def setUp(self):
+        self.doc = App.newDocument("CircleCollapse")
+        self.doc.UndoMode = 1
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    # -- the model ---------------------------------------------------------------------------
+
+    def build(self, *hold):
+        """Sketches A and S; `hold` are further constraints of S, on its circle (geometry 0)."""
+        a = self.doc.addObject("Sketcher::SketchObject", "A")
+        a.addGeometry(Part.LineSegment(V(0, -10, 0), V(0, 0, 0)))
+        a.addGeometry(Part.LineSegment(V(0, 0, 0), V(0, 10, 0)))
+        a.addConstraint(
+            [
+                C("Coincident", 0, 2, 1, 1),
+                C("Vertical", 0),
+                C("Vertical", 1),
+                C("Distance", 0, 10.0),
+                C("Distance", 1, 10.0),
+                C("DistanceY", -1, 1, 0, 2, 0.0),
+            ]
+        )
+        self.d = a.addConstraint(C("DistanceX", -1, 1, 0, 2, 0.0))
+        self.doc.recompute()
+        [vertex] = [
+            "Vertex%d" % (i + 1) for i, v in enumerate(a.Shape.Vertexes) if v.Point.Length < 1e-9
+        ]
+        s = self.doc.addObject("Sketcher::SketchObject", "S")
+        s.addExternal("A", "Edge1")
+        s.addExternal("A", vertex)
+        s.addGeometry(Part.Circle(V(RADIUS, 0, 0), V(0, 0, 1), RADIUS))
+        s.addConstraint(C("PointOnObject", -4, 1, 0))
+        s.addConstraint(C("Tangent", 0, -3))
+        for constraint in hold:
+            s.addConstraint(constraint)
+        self.doc.recompute()
+        self.a, self.s = a, s
+        self.assertCircle(RADIUS, RADIUS)
+        return s
+
+    def move(self, d):
+        self.a.setDatum(self.d, App.Units.Quantity("%.9g mm" % d))
+        self.doc.recompute()
+
+    def assertCircle(self, x, radius, warned=False):
+        circle = self.s.Geometry[0]
+        self.assertAlmostEqual(circle.Radius, radius, delta=1e-6)
+        self.assertAlmostEqual(circle.Center.x, x, delta=1e-6)
+        self.assertAlmostEqual(circle.Center.y, 0.0, delta=1e-6)
+        self.assertEqual("Warning" in self.s.State, warned, self.s.getStatusString())
+        self.assertEqual(self.s.ConflictingConstraints, [])
+        self.assertEqual(self.s.RedundantConstraints, [])
+
+    # -- red before the fix ------------------------------------------------------------------
+
+    def testBlockedCircleKeepsItsSizePastTheCentre(self):
+        self.build(C("Block", 0))
+        for d in (2.6, 3.0, 6.0):
+            with self.subTest(d=d):
+                self.move(d)
+                self.assertCircle(d + RADIUS, RADIUS)
+                self.move(0)
+                self.assertCircle(RADIUS, RADIUS)
+
+    def testFreeCircleKeepsItsSizePastTheCentre(self):
+        """Holds if Onshape keeps it too (row i1503-2)."""
+        self.build()
+        self.move(3)
+        self.assertCircle(3 + RADIUS, RADIUS)
+
+    def testNothingIsAddedToTheSketch(self):
+        """The radius is held for a trial only."""
+        s = self.build(C("Block", 0))
+        before = [(c.Type, c.First, c.Second) for c in s.Constraints]
+        self.move(3)
+        self.assertCircle(3 + RADIUS, RADIUS)
+        self.assertEqual([(c.Type, c.First, c.Second) for c in s.Constraints], before)
+        self.assertEqual(s.solve(), 0)
+        self.assertCircle(3 + RADIUS, RADIUS)
+
+    # -- as today ------------------------------------------------------------------------------
+
+    def testCircleWithARadiusDimension(self):
+        """Cured in train 13: pinned, since the fix rests on the same solve."""
+        self.build(C("Radius", 0, RADIUS))
+        self.move(3)
+        self.assertCircle(3 + RADIUS, RADIUS)
+
+    def testMovesThatDoNotPassTheCentre(self):
+        self.build(C("Block", 0))
+        for d in (0.3, 2.4, -3.0):
+            with self.subTest(d=d):
+                self.move(d)
+                self.assertCircle(d + RADIUS, RADIUS)
+                self.move(0)
+
+    def testASmallRadiusIsLegal(self):
+        """A radius set to 0.0005, and the circle that is Equal to it, are not collapsed."""
+        s = self.doc.addObject("Sketcher::SketchObject", "Small")
+        for x in (0, 10):
+            s.addGeometry(Part.Circle(V(x, 0, 0), V(0, 0, 1), RADIUS))
+        s.addConstraint(C("Equal", 0, 1))
+        k = s.addConstraint(C("Radius", 0, RADIUS))
+        self.doc.recompute()
+        s.setDatum(k, App.Units.Quantity("0.0005 mm"))
+        self.doc.recompute()
+        self.assertEqual(s.solve(), 0)
+        self.assertNotIn("Warning", s.State)
+        for circle in s.Geometry:
+            self.assertAlmostEqual(circle.Radius, 0.0005, delta=1e-9)

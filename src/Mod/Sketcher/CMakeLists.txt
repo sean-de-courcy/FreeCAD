@@ -49,6 +49,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchTrimDimensions.py
+    SketcherTests/TestSketchCircleCollapse.py
     SketcherTests/TestSketchEdgeThroughZero.py
     SketcherTests/TestSketchLongArcEdgeOn.py
     SketcherTests/TestSketchTrimOrphan.py
