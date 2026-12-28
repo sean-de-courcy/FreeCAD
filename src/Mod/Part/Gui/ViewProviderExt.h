@@ -212,16 +212,16 @@ public:
     /// (FreeCAD-CH ops#1303; PartGui.coinGeometryBuildCount())
     static unsigned long coinGeometryBuildCount();
 
-protected:
-    bool setEdit(int ModNum) override;
-    void unsetEdit(int ModNum) override;
-    //@}
-
     /// FreeCAD-CH (ops#1303): how many faces of the last rendering got another object's mesh
     int copiedFaces() const
     {
         return renderedMesh.copiedFaces;
     }
+
+protected:
+    bool setEdit(int ModNum) override;
+    void unsetEdit(int ModNum) override;
+    //@}
 
 protected:
     /// FreeCAD-CH (ops#1303): the provider whose shape may be the same as this one's, a copy of it
