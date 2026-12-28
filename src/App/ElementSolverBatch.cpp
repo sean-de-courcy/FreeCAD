@@ -2130,8 +2130,9 @@ bool solveElementReferences(DocumentObject* feature,
         }
         // Whether the target's frame moved since the record, for every entry (a missing one's
         // picks are judged by it too): the reference's record, a snap-back probe's original
-        const std::string& record = entry.guessed ? entry.probeFingerprint()
-                                                  : entry.oldFingerprint;
+        // (a rejected name's too, ops#1503)
+        const bool ofOriginal = entry.guessed || entry.nameRejected();
+        const std::string& record = ofOriginal ? entry.probeFingerprint() : entry.oldFingerprint;
         if (framedRecord(record)) {
             if (!frameRead) {
                 frameRead = true;
@@ -2147,7 +2148,7 @@ bool solveElementReferences(DocumentObject* feature,
                 // The chain moved as one piece (decision 218): the record is read mapped to where
                 // the element is now, and the frame's check (211) is skipped. A feature-held
                 // record maps by its frames, a Body-held one (body coordinates) by the motion
-                const auto& saved = entry.guessed ? entry.probeRecord() : entry.oldRecord();
+                const auto& saved = ofOriginal ? entry.probeRecord() : entry.oldRecord();
                 std::optional<Data::ElementFingerprint::PieceMotion> piece;
                 if (saved.isValid() && !saved.sources.empty() && (saved.frame || targetIsBody)) {
                     if (!sourcesRead) {
@@ -2201,8 +2202,10 @@ bool solveElementReferences(DocumentObject* feature,
                 }
             }
             // The old shape under the new frame: the update after the shape is made judges the
-            // move, with the record as it was (its refresh is skipped too)
-            if ((entry.frame || entry.rigid || entry.turned) && shapeAwaitsFrame(geo)) {
+            // move, with the record as it was (its refresh is skipped too). A rejected name (ops#1503)
+            // is refused at both: the lookup has taken its mark off already
+            if ((entry.frame || entry.rigid || entry.turned) && !entry.nameRejected()
+                && shapeAwaitsFrame(geo)) {
                 entry.frame.reset();
                 entry.rigid.reset();
                 entry.turned.reset();
@@ -2788,7 +2791,14 @@ bool solveElementReferences(DocumentObject* feature,
         const bool ownerPassThrough = std::any_of(entries.begin(), entries.end(), [&](const auto* e) {
             return passThroughOf(*e) != PassThrough::None;
         });
-        if (!anyMissing && !anyGuessed && !exactMayNeedSolving() && !ownerPassThrough) {
+        // ops#1503: a reference whose rejected element held the original's own name: the lookup
+        // gave it that name's element again, which only counts where the original was
+        const auto nameRejected = [](const SolverEntry* e) {
+            return e->nameRejected();
+        };
+        const bool anyNameRejected = std::any_of(entries.begin(), entries.end(), nameRejected);
+        if (!anyMissing && !anyGuessed && !anyNameRejected && !exactMayNeedSolving()
+            && !ownerPassThrough) {
             continue;
         }
 
@@ -2834,6 +2844,54 @@ bool solveElementReferences(DocumentObject* feature,
             auto it = originalNow.find({entry.prop, entry.index});
             return it != originalNow.end() && it->second == element;
         };
+        if (anyNameRejected) {
+            for (const auto* entry : entries) {
+                if (!nameRejected(entry)) {
+                    continue;
+                }
+                bool back = false;
+                if (!reverse && !entry->turned && !entry->frame) {  // judged as a probe is, below
+                    const auto original = recordOf(*entry, entry->probeRecord(), tolerances.angle);
+                    const auto now = fingerprintOf(entry->oldIndex);
+                    back = original.isValid() && now.isValid()
+                        && fingerprintsAgree(original, now, diagonal);
+                }
+                SolverResolution resolution;
+                if (back) {
+                    // The original as it was saved: held plainly again, the rejection done with
+                    resolutionFor(*entry, entry->oldIndex, entry->exactName, resolution);
+                }
+                else {
+                    // Missing as markReferenceBroken() left it, the rejection kept whole
+                    brokenFor(*entry, resolution);
+                    if (!entry->guess.origIndex.empty()) {
+                        resolution.shadow.newName = entry->prefix
+                            + Data::ComplexGeoData::elementMapPrefix() + entry->guess.origName + "."
+                            + entry->guess.origIndex;
+                        resolution.shadow.oldName =
+                            entry->prefix + Data::MISSING_PREFIX + entry->guess.origIndex;
+                    }
+                    resolution.sub = Data::hasMappedElementName(entry->sub.c_str())
+                        ? resolution.shadow.newName
+                        : resolution.shadow.oldName;
+                    resolution.clearFingerprint = true;
+                    ReferenceReport::Entry item;
+                    item.status = ReferenceReport::Status::Broken;
+                    item.evidence = "the original's name gives the rejected element";
+                    report(*entry, std::move(item));
+                }
+                resolutions[entry->prop].push_back(resolution);
+                FC_LOG(referenceName(entry->prop)
+                       << "[" << entry->index << "]: the original's name gives " << entry->oldIndex
+                       << (back ? ", the original as saved: its rejection dropped"
+                                : ", rejected: still missing"));
+            }
+            entries.erase(std::remove_if(entries.begin(), entries.end(), nameRejected),
+                          entries.end());
+            if (!anyMissing && !anyGuessed && !exactMayNeedSolving() && !ownerPassThrough) {
+                continue;
+            }
+        }
         if (anyGuessed) {
             // The probes (ops#133): the original's name gives an element again. The reference
             // snaps back to it only if it is the original as saved, its fingerprint agreeing
