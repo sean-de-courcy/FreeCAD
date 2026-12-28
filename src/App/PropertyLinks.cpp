@@ -263,6 +263,13 @@ static Rewrite pairRewrite(const std::vector<App::DocumentObject*>& oldObjs,
                 }
                 same = !index.empty() && oldIndex[j] == index;
             }
+            // A missing reference whose rejected element held the original's own name (ops#1503): that
+            // element given again, not the entry as it stands, is a pick, and the rejection ends
+            if (same && !rewrite.shadowed[i] && sub != oldSubs[j] && j < records.size()
+                && records[j].guess.rejectsOriginalName()
+                && Data::hasMissingElement(old.oldName.c_str())) {
+                same = false;
+            }
             if (!same) {
                 continue;
             }
@@ -3671,8 +3678,6 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
         // The stored index, before the lookup rewrites the shadow to its hit (ops#103)
         const char* storedElement = Data::findElementName(shadow.oldName.c_str());
         std::string storedIndex = storedElement ? storedElement : "";
-        const bool wasMissing = Data::hasMissingElement(shadow.oldName.c_str())
-            || Data::hasMissingElement(subs[i].c_str());
         if (prop->_updateElementReference(feature,
                                           obj,
                                           subs[i],
@@ -3814,7 +3819,6 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
             && !Data::hasMissingElement(storedIndex.c_str())) {
             entry.storedIndex = std::move(storedIndex);
         }
-        entry.wasMissing = wasMissing;
         entry.policy = prop->getElementPolicy();
         if (froms && i < froms->size()) {
             entry.from = (*froms)[i];

@@ -1251,12 +1251,12 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertIsNone(padBar.Shape.ElementMap.get(mapped))
         self.assertWarned(13, 15, fresh=False, sketch=n, kind="nearest")
 
-    # -- rejected (ops#1503): the crossing at (20, 15, 5), kept by its name at Y0 = 16, then marked broken --
+    # -- rejected (ops#1503): the crossing at (20, 15, 5), kept by its name at Y0 = LONG with a warning, then marked broken --
 
     def rejected(self):
         self.build()
         self.external(V(20, 15, 5))
-        self.edit((9, 16))
+        self.edit((9, LONG))
         self.assertIn("Warning", self.s2.State)
         held = self.link()
         App.markReferenceBroken(self.s2, "ExternalGeometry", 0)
@@ -1307,7 +1307,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.doc.recompute()
         App.repairReference(self.s2, "ExternalGeometry", 0, held)
         self.doc.recompute()
-        self.assertClean(20, 16)
+        self.assertClean(20, LONG)
 
     def testRejectedCrossingPickedAgainThroughItsProperty(self):
         """The pick is newer than the rejection: it stays, also at the next edits and after reopening."""
@@ -1317,7 +1317,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         cs.AttachmentSupport = [(self.tip, vertex)]
         cs.MapMode = "Translate"
         self.doc.recompute()
-        self.edit((9, 16))
+        self.edit((9, LONG))
         self.assertIn("Warning", cs.State)
         App.markReferenceBroken(cs, "AttachmentSupport", 0)
         self.edit((9, 17))
@@ -1329,6 +1329,9 @@ class TestLoneCrossingMoved(unittest.TestCase):
             self.edit((9, y))
             self.assertFalse(cs.AttachmentSupport[0][1][0].startswith("?"), cs.AttachmentSupport)
             self.assertLess((cs.Placement.Base - V(20, y, 5)).Length, 1e-6)
+        for x in (19, 25):  # gone, and back
+            self.edit((10, x))
+        self.assertFalse(cs.AttachmentSupport[0][1][0].startswith("?"), cs.AttachmentSupport)
         path = os.path.join(self.folder, "picked.FCStd")
         self.doc.saveAs(path)
         App.closeDocument(self.doc.Name)
@@ -1343,7 +1346,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.doc.Chamfer.Suppressed = True
         self.doc.recompute()
         self.external(V(20, 15, 5))
-        self.edit((9, 16))
+        self.edit((9, LONG))
         App.markReferenceBroken(self.s2, "ExternalGeometry", 0)
         self.missing = self.link()
         self.edit((9, 17))
@@ -1361,7 +1364,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
             other.copyObject(self.body, True)
             other.recompute()
             self.s1, sketch = other.getObject("S1"), other.getObject("S2")
-            for y, clean in ((16, False), (17, False), (15, True)):
+            for y, clean in ((LONG, False), (17, False), (15, True)):
                 self.setDatum(9, y)
                 other.recompute()
                 if clean:
@@ -1375,7 +1378,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
     def testRejectUndone(self):
         self.build()
         self.external(V(20, 15, 5))
-        self.edit((9, 16))
+        self.edit((9, LONG))
         held = self.link()
         self.doc.UndoMode = 1
         self.doc.openTransaction("reject")
@@ -1387,3 +1390,13 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertEqual(self.link(), held)
         self.edit((9, 17))
         self.assertWarned(20, 17)
+
+    def testRejectedCrossingOnAMovedTarget(self):
+        """The pad's own placement changes before its shape does: rejected in both updates."""
+        self.rejected()
+        self.doc.recompute()
+        self.doc.S0.AttachmentOffset = App.Placement(V(0, 1, 0), App.Rotation())
+        self.doc.recompute()
+        self.assertTrue(self.link().startswith("?"), self.link())
+        self.edit((9, 17))
+        self.assertStaysRejected()

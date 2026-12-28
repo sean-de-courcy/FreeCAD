@@ -2202,8 +2202,10 @@ bool solveElementReferences(DocumentObject* feature,
                 }
             }
             // The old shape under the new frame: the update after the shape is made judges the
-            // move, with the record as it was (its refresh is skipped too)
-            if ((entry.frame || entry.rigid || entry.turned) && shapeAwaitsFrame(geo)) {
+            // move, with the record as it was (its refresh is skipped too). A rejected name (ops#1503)
+            // is refused at both: the lookup has taken its mark off already
+            if ((entry.frame || entry.rigid || entry.turned) && !entry.nameRejected()
+                && shapeAwaitsFrame(geo)) {
                 entry.frame.reset();
                 entry.rigid.reset();
                 entry.turned.reset();

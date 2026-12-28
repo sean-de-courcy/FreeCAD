@@ -71,8 +71,6 @@ struct AppExport SolverEntry
     /// Exact: the index the reference was stored at before pass 1's lookup (which writes the
     /// resolved element's): a naming migration's choice among elements at its place (ops#103).
     std::string storedIndex;
-    /// The reference was marked missing before pass 1's lookup.
-    bool wasMissing = false;
     /// The bare mapped name the reference was expanded from (Task 2 PR 7); empty if none, and
     /// always in a property that keeps no `from` (only PropertyLinkSub does).
     std::string from;
@@ -99,10 +97,10 @@ struct AppExport SolverEntry
     }
     /// The lookup has just given a missing reference, whose rejected element held the original's own
     /// name, that name's element again (ops#1503): it only counts where the original was as saved.
-    /// Not where the reference held an element already: that is a pick made since the rejection.
+    /// A pick made since the rejection carries no such record (pairRewrite()).
     bool nameRejected() const
     {
-        return kind == Kind::Exact && !guessed && wasMissing && guess.rejectsOriginalName()
+        return kind == Kind::Exact && !guessed && guess.rejectsOriginalName()
             && exactName == guess.origName;
     }
     /// \a oldFingerprint parsed, at the first call: pass 1 writes the text, the solve only reads it
