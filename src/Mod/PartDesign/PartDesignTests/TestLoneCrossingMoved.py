@@ -1250,3 +1250,61 @@ class TestLoneCrossingMoved(unittest.TestCase):
         doc.recompute()
         self.assertIsNone(padBar.Shape.ElementMap.get(mapped))
         self.assertWarned(13, 15, fresh=False, sketch=n, kind="nearest")
+
+    # -- rejected (ops#1503): the crossing at (20, 15, 5), kept by its name at Y0 = 16, then marked broken --
+
+    def rejected(self):
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, 16))
+        self.assertIn("Warning", self.s2.State)
+        held = self.link()
+        App.markReferenceBroken(self.s2, "ExternalGeometry", 0)
+        self.missing = self.link()
+        self.assertNotEqual(self.missing, held)
+        return held
+
+    def assertStaysRejected(self, sketch=None):
+        sketch = sketch or self.s2
+        self.assertEqual(self.link(sketch), self.missing)
+        [entry] = App.getReferenceReport(sketch)
+        self.assertEqual((entry["status"], entry["guess_kind"]), ("broken", "rejected"))
+
+    def testRejectedMovedCrossingStaysRejected(self):
+        """The element rejected holds the original's own name: the name coming back is no reason
+        to take it again, at a recompute or at any later edit."""
+        self.rejected()
+        self.doc.recompute()
+        self.assertStaysRejected()
+        for y in (17, 18):
+            self.edit((9, y))
+            self.assertStaysRejected()
+
+    def testRejectedMovedCrossingStaysRejectedAfterReopening(self):
+        self.rejected()
+        self.doc.recompute()
+        path = os.path.join(self.folder, "rejected.FCStd")
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        self.doc = App.openDocument(path)
+        s2 = self.doc.getObject("S2")
+        self.assertStaysRejected(s2)  # before any recompute
+        s2.touch()
+        s2.recompute()  # the sketch alone
+        self.assertStaysRejected(s2)
+        self.doc.recompute(None, True)
+        self.assertStaysRejected(s2)
+
+    def testRejectedCrossingBackAtItsPlaceHeals(self):
+        """At Y0 = 15 the name gives the original as saved: taken plainly, without a warning."""
+        self.rejected()
+        self.edit((9, 17))
+        self.edit((9, 15))
+        self.assertClean(20, 15)
+
+    def testRejectedCrossingPickedAgainByHand(self):
+        held = self.rejected()
+        self.doc.recompute()
+        App.repairReference(self.s2, "ExternalGeometry", 0, held)
+        self.doc.recompute()
+        self.assertClean(20, 16)

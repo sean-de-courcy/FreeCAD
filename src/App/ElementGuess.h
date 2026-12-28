@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -86,6 +87,19 @@ struct GuessRecord
     bool empty() const
     {
         return kind.empty();
+    }
+
+    /// The role of the alternative that marks the original's own name as rejected (ops#1503): the
+    /// element rejected held it (the original moved, kept by its name), so the name alone never
+    /// takes that element again, only where the original was as saved. Not an element to offer.
+    static constexpr const char* rejectedNameRole = "rejected-name";
+
+    bool rejectsOriginalName() const
+    {
+        return kind == "rejected"
+            && std::any_of(alternatives.begin(), alternatives.end(), [](const auto& alternative) {
+                   return alternative.role == rejectedNameRole;
+               });
     }
 
     bool operator==(const GuessRecord& other) const
