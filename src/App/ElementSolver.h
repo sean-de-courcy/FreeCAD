@@ -1275,6 +1275,9 @@ struct AppExport SolveOutcome
     /// (ops#1568): the batch keeps the way back to the piece, without a warning. Guessed: that
     /// face may be another piece. Two pieces of one list, joined, both stay in it.
     bool lastPiece = false;
+    /// Broken by the last-piece rule (ops#1568): the one face left, which is another piece or can't be
+    /// told. No later lookup may take it (ops#1545)
+    std::string refused;
     /// Broken: the candidates the user may choose from, pieces first, each part in index order,
     /// with their mapped names (parallel). Resolved by tier 2 or 3 (ops#127): the other
     /// candidates tier 1 found, which the user may prefer to the one geometry chose.

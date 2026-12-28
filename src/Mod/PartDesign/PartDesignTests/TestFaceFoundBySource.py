@@ -370,3 +370,47 @@ class TestFaceFoundBySource(unittest.TestCase):
 
         text = self.guessed(CORNER, wall, ((55, -1, 3), (50, 6, 10)))
         self.assertNotEqual(text, "Valid")
+
+    def testLastPieceIsAskedFirst(self):
+        """A groove splits the top in two rings; one goes while the box trims the one left (ops#1568).
+
+        The reader of the ring that is gone is never on the other one without a warning, whichever
+        rule could find it, and both are back once the groove and the box are.
+        """
+        trims = {"inner": ((85, 10, -2), (10, 6, 10)), "outer": CORNER}
+        areas = {"inner": 192.0, "outer": 720.0}
+        for lost, left in (("inner", "outer"), ("outer", "inner")):
+            for apart in (False, True):
+                with self.subTest(lost=lost, apart=apart):
+                    self.groove()
+                    self.move(OFF)
+
+                    def ring(name):
+                        found = [
+                            f"Face{i + 1}"
+                            for i, f in enumerate(self.cut.Shape.Faces)
+                            if abs(f.CenterOfMass.z - 5) < 1e-6 and abs(f.Area - areas[name]) < 1e-6
+                        ]
+                        self.assertEqual(len(found), 1)
+                        return found[0]
+
+                    readers = {}
+                    for name in areas:
+                        reader = self.doc.addObject("App::FeaturePython", "Reader" + name)
+                        reader.addProperty("App::PropertyLinkSubList", "Refs")
+                        reader.Refs = [(self.cut, [ring(name)])]
+                        readers[name] = reader
+                    self.doc.recompute()
+                    if apart:
+                        self.move(trims[left])
+                    self.leave(left)
+                    self.move(trims[left])
+                    self.reader = readers[lost]
+                    self.assertTrue(self.warnings() or "?" in self.sub(), "quietly on the other ring")
+                    self.leave("both")
+                    self.move(OFF)
+                    for name, reader in readers.items():
+                        self.reader = reader
+                        self.assertEqual((name, self.sub(), self.warnings()), (name, ring(name), []))
+                self.tearDown()
+                self.start()

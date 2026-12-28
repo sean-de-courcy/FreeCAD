@@ -1415,7 +1415,8 @@ std::set<std::size_t> solveBySource(
         }
         const auto face =
             faceBySource(entry.oldName, entry.fingerprint.source, pool->second, aliases(entry.type));
-        if (face && fits(*entries[i], *face)) {
+        // The last-piece rule (ops#1568) has asked before: the face it turned down stays so
+        if (face && *face != outcomes[i].refused && fits(*entries[i], *face)) {
             hits.emplace(i, *face);
         }
     }

@@ -7410,6 +7410,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         if (marks->isOther() && !(holds && marks->onlyTool())) {
             outcome.evidence = "the old piece is gone: " + index
                 + ", the one face left of the split face, is another piece (" + count + ")";
+            outcome.refused = index;
             listCandidates(state, {k});
             return true;
         }
@@ -7433,6 +7434,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         }
         outcome.evidence = "which piece " + index
             + " is, the one face left of the split face, can't be told (" + count + ")";
+        outcome.refused = index;
         listCandidates(state, {k});
         return true;
     };
