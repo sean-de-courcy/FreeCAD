@@ -33,8 +33,10 @@
 - a quiet report (the shapes are only divided differently, ops#1530): nothing;
 - a check not carried through (stopped, failed, or the time limit; ops#1517): a notification entry;
 - "not compared" (a large document shown as saved, ops#1556): a second process compares its older
-  file, one notification entry says so or why not. A difference is told in the same dialog, which
-  then doesn't block the window, a comparison that failed in another entry; the same results in none.
+  file. A note in the status bar says so until it ends, whichever document is in front (Sean,
+  2026-12-28); one that is not compared by itself has a notification entry that says why. A difference
+  is told in the same dialog, which then doesn't block the window, a comparison that failed in an
+  entry; the same results in none.
 FreeCADCmd shows CompatCheck's report lines only."""
 
 import atexit
@@ -43,6 +45,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 
 import CompatCheck
+from PySide import QtCore
 
 COLUMNS = ("Feature", "What changed")
 
@@ -149,9 +152,50 @@ def afterOpen():
 _comparison = None
 _comparing = []  # the names of the documents it is for
 _timer = None
+_note = None  # the note's label while it is in the status bar
 _found = None
 _dialogs = []
 POLL_MS = 2000
+NOTE = "CompatCheckComparing"
+
+
+def _showNote():
+    """Says in the status bar what is being compared and what waits for it, while that is so: the
+    documents still open, by their labels. Taken out, not hidden, at the end: the status bar shows
+    every item again when another one is added. Returns whether the user can see it"""
+    global _note
+    from PySide import QtWidgets
+
+    window = Gui.getMainWindow()
+    documents = App.listDocuments()
+    now = [documents[n].Label for n in _comparing if n in documents] if _comparison else []
+    waiting = [documents[n].Label for n in CompatCheck.waitingToCompare()] if _comparison else []
+    if not now and not waiting:
+        if _note is not None:
+            window.removeStatusBarItem(NOTE)
+            _note.deleteLater()
+            _note = None
+        return False
+    short = lambda names: names[0] + (f" (+{len(names) - 1})" if len(names) > 1 else "")
+    parts, full = [], []
+    if now:
+        text = _translate("Still comparing with older results") + ": "
+        parts.append(text + short(now))
+        full.append(text + ", ".join(now))
+    if waiting:
+        text = _translate("Waiting to be compared") + ": "
+        parts.append(text + short(waiting))
+        full.append(text + ", ".join(waiting))
+    full.append(_translate("Shown as saved until then. You can go on working."))
+    if _note is None:
+        _note = QtWidgets.QLabel()
+        _note.setTextFormat(QtCore.Qt.PlainText)
+        window.addStatusBarItem(
+            _note, id=NOTE, title=_translate("Comparison with older results"), persistentVisibility=False
+        )
+    _note.setText("; ".join(parts))
+    _note.setToolTip("\n".join(full))
+    return window.statusBar().isVisible()
 
 
 def compareLater(asked=False):
@@ -161,20 +205,24 @@ def compareLater(asked=False):
     if _comparison is not None:
         if asked:
             _notify(App.ActiveDocument, _translate("another comparison is still running"))
+        _showNote()
         return
     _comparison, answers = CompatCheck.compareLater(asked)
     _comparing = [name for name, why in answers.items() if why is None]
+    seen = _showNote()
     for name, why in answers.items():
         doc = App.listDocuments().get(name)
         if doc is None:
             continue
         if why is None:
-            _notify(doc, _translate("shown as saved; compared with this build in the background"))
+            text = _translate("shown as saved; compared with this build in the background")
+            if seen:  # the note says it: nothing that pops up
+                App.Console.PrintMessage(f"{doc.Label}: {text}\n")
+            else:
+                _notify(doc, text)
         else:
             _notifyNotCompared(doc, why)
     if _comparison is not None:
-        from PySide import QtCore
-
         if _timer is None:
             _timer = QtCore.QTimer()
             _timer.timeout.connect(_look)
@@ -207,6 +255,7 @@ def stopComparing():
     if _comparison is not None:
         _comparison.stop()
         _comparison = None
+        _showNote()
 
 
 def _look():
@@ -220,6 +269,7 @@ def _look():
     except OSError as e:
         documents, why = [], str(e)
     if documents is None:
+        _showNote()  # one closed, opened or renamed meanwhile
         return
     stopComparing()
     items = []

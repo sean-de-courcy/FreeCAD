@@ -3012,6 +3012,18 @@ def _filesToCompare(doc):
     return files
 
 
+def _toCompare(doc):
+    """The document's older results (_olderResults()) if they are still to be compared by themselves:
+    not tried in this session, not compared before"""
+    marked = None if getattr(doc, "Temporary", False) else _olderResults(doc)
+    return None if not marked or marked[1] in _tried or _comparedBefore(marked[1]) else marked
+
+
+def waitingToCompare():
+    """The open documents that the next compareLater() takes, for the note while another one runs"""
+    return [name for name, doc in App.listDocuments().items() if _toCompare(doc)]
+
+
 def compareLater(asked=False):
     """Starts the comparison of the open documents that show an older release's results and were not
     compared yet: by itself once a session for each, with enough memory free. `asked`: the active
@@ -3022,10 +3034,11 @@ def compareLater(asked=False):
     main = []
     active = App.ActiveDocument if asked else None
     for doc in CompatLater.readBy(active) if active else App.listDocuments().values():
-        marked = _olderResults(doc)
-        if not marked or getattr(doc, "Temporary", False):
-            continue
-        if not asked and (marked[1] in _tried or _comparedBefore(marked[1])):
+        if asked:
+            marked = None if getattr(doc, "Temporary", False) else _olderResults(doc)
+        else:
+            marked = _toCompare(doc)
+        if not marked:
             continue
         _tried.add(marked[1])
         try:

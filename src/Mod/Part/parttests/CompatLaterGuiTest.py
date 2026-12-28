@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # SPDX-FileCopyrightText: 2026 Crawlspace Habitats LLC
 """The window's side of a large older document that opens as saved (ops#1556 b): the comparison in a
-second process, one notification for it, and the dialog on what it found, which doesn't hold up the
-window. The model is CompatLaterTest's: a box whose older shape is shorter than this build's."""
+second process, the note in the status bar until it ends, and the dialog on what it found, which
+doesn't hold up the window. The model is CompatLaterTest's: a box whose older shape is shorter than
+this build's."""
 
 import time
 import unittest
 
 import FreeCAD as App
 import FreeCADGui as Gui
-from PySide import QtWidgets
+from PySide import QtCore, QtWidgets
 
 import CompatCheck
 import CompatCheckGui
@@ -35,6 +36,50 @@ class CompatLaterGuiTest(unittest.TestCase):
         self._patch(CompatCheckGui, "POLL_MS", 50)
         self.addCleanup(CompatCheckGui.stopComparing)
         self._patch(CompatLater, "freeMemoryGB", lambda: 64.0)
+        Gui.getMainWindow().show()
+
+    def _note(self):
+        """What the status bar says of the comparison, or None"""
+        QtWidgets.QApplication.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+        bar = Gui.getMainWindow().statusBar()
+        labels = bar.findChildren(QtWidgets.QLabel, CompatCheckGui.NOTE)
+        self.assertLessEqual(len(labels), 1)
+        if not labels:
+            return None
+        self.assertTrue(labels[0].isVisible())
+        return labels[0].text()
+
+    def _held(self):
+        """A comparison that runs until `end` is set, to what the test puts into it"""
+
+        class Held:
+            end = None
+
+            def poll(self):
+                if isinstance(self.end, Exception):
+                    raise self.end
+                return self.end
+
+            def stop(self):
+                pass
+
+        held = Held()
+        start = CompatCheck.compareLater
+
+        def compareLater(asked=False):
+            waiting = CompatCheck.waitingToCompare()
+            for name in waiting:
+                CompatCheck._tried.add(App.getOlderResults(App.getDocument(name))[1])
+            return (held, dict.fromkeys(waiting)) if waiting else (None, {})
+
+        self._patch(CompatCheck, "compareLater", compareLater)
+        return held
+
+    def _polled(self):
+        end = time.monotonic() + 0.4
+        while time.monotonic() < end:
+            QtWidgets.QApplication.processEvents()
+            time.sleep(0.01)
 
     def _waited(self):
         """The window goes on meanwhile; until the comparison has ended"""
@@ -47,11 +92,12 @@ class CompatLaterGuiTest(unittest.TestCase):
     def testTheDialogComesLaterAndHoldsUpNothing(self):
         doc, _report = self._open(self._saved(length=12))
         CompatCheckGui.afterOpen()
-        self.assertEqual(len(self.told), 1, self.told)
-        self.assertIn("in the background", self.told[0])
+        self.assertEqual(self.told, [])  # the note says it: nothing pops up
+        self.assertIn(doc.Label, self._note())
         self.assertIsNone(CompatCheckGui._found)
         self._waited()
-        self.assertEqual(len(self.told), 2, self.told)
+        self.assertIsNone(self._note())
+        self.assertEqual(len(self.told), 1, self.told)
         found = CompatCheckGui._found
         self.addCleanup(found.dialog.close)
         self.assertTrue(found.dialog.isVisible())
@@ -60,7 +106,7 @@ class CompatLaterGuiTest(unittest.TestCase):
         self.assertEqual(found.table.item(0, 0).text(), "Box")
         self.assertIn(CompatCheck.reports[doc.Name]["copy"], found.text.text())
         CompatCheckGui.afterOpen()  # another open: said once
-        self.assertEqual(len(self.told), 2, self.told)
+        self.assertEqual(len(self.told), 1, self.told)
         found.select()
         self.assertEqual([o.Name for o in Gui.Selection.getSelection(doc.Name)], ["Box"])
         App.closeDocument(doc.Name)
@@ -73,11 +119,76 @@ class CompatLaterGuiTest(unittest.TestCase):
         self._patch(CompatCheck, "_settings", lambda: {"User parameter:BaseApp/Preferences/Mod": 5})
         doc, _report = self._open(self._saved())
         CompatCheckGui.afterOpen()
+        self.assertIn(doc.Label, self._note())
         self._waited()
-        self.assertEqual(len(self.told), 2, self.told)
-        self.assertIn("in the background", self.told[0])
-        self.assertIn("ended without a report", self.told[1])
+        self.assertIsNone(self._note())
+        self.assertEqual(len(self.told), 1, self.told)
+        self.assertIn("ended without a report", self.told[0])
         self.assertIsNotNone(App.getOlderResults(doc))
+
+    def testTheNoteStaysUntilTheEnd(self):
+        """Whichever document is in front, after an edit, and when the status bar is laid out again"""
+        held = self._held()
+        doc, _report = self._open(self._saved())
+        CompatCheckGui.afterOpen()
+        note = self._note()
+        self.assertIn("Still comparing", note)
+        self.assertIn(doc.Label, note)
+        other = App.newDocument("OpenAsSavedOther")
+        self._polled()
+        self.assertEqual(App.ActiveDocument.Name, other.Name)
+        self.assertEqual(self._note(), note)
+        doc.getObject("Box").Width = 7
+        doc.recompute()
+        window = Gui.getMainWindow()
+        window.addStatusBarItem(QtWidgets.QLabel("x"), id="CompatLaterProbe")
+        window.removeStatusBarItem("CompatLaterProbe")
+        self._polled()
+        self.assertEqual(self._note(), note)
+        held.end = []
+        self._waited()
+        self.assertIsNone(self._note())
+        window.addStatusBarItem(QtWidgets.QLabel("x"), id="CompatLaterProbe")
+        window.removeStatusBarItem("CompatLaterProbe")
+        self.assertIsNone(self._note(), "it came back")
+        self.assertEqual(self.told, [])
+
+    def testAClosedDocumentIsNamedNoMore(self):
+        held = self._held()
+        doc, _report = self._open(self._saved())
+        CompatCheckGui.afterOpen()
+        self.assertIsNotNone(self._note())
+        App.closeDocument(doc.Name)
+        self._polled()
+        self.assertIsNone(self._note())
+        held.end = OSError("no")
+        self._waited()
+        self.assertEqual(self.told, [])
+
+    def testOneThatWaitsIsNamed(self):
+        """A document opened meanwhile is compared after the first; the note says that it waits"""
+        held = self._held()
+        first, _report = self._open(self._saved("OpenAsSavedFirst"))
+        CompatCheckGui.afterOpen()
+        second, _report = self._open(self._saved("OpenAsSavedSecond", length=12))
+        CompatCheckGui.afterOpen()
+        self.assertRegex(self._note(), f"Still comparing.*{first.Label}; Waiting.*{second.Label}")
+        held.end = OSError("no")
+        CompatCheckGui._look()
+        self.assertRegex(self._note(), f"^Still comparing[^;]*{second.Label}$")
+        CompatCheckGui._look()
+        self.assertIsNone(self._note())
+        self.assertEqual(len(self.told), 2, self.told)
+
+    def testWithoutTheStatusBarItIsNotified(self):
+        bar = Gui.getMainWindow().statusBar()
+        self._held()
+        doc, _report = self._open(self._saved())
+        bar.hide()
+        self.addCleanup(bar.show)
+        CompatCheckGui.afterOpen()
+        self.assertEqual(len(self.told), 1, self.told)
+        self.assertIn("in the background", self.told[0])
 
     def testInPartIsSaid(self):
         """Without sending the user to the menu entry, which would end the same"""
@@ -117,7 +228,8 @@ class CompatLaterGuiTest(unittest.TestCase):
         doc, _report = self._open(self._saved())
         CompatCheckGui.afterOpen()
         self._waited()
-        self.assertEqual(len(self.told), 1, self.told)
+        self.assertEqual(self.told, [])
+        self.assertIsNone(self._note())
         self.assertIsNone(CompatCheckGui._found)
         self.assertIsNone(App.getOlderResults(doc))
 
@@ -126,6 +238,7 @@ class CompatLaterGuiTest(unittest.TestCase):
         doc, _report = self._open(self._saved(length=12))
         CompatCheckGui.afterOpen()
         self.assertIsNone(CompatCheckGui._comparison)
+        self.assertIsNone(self._note(), "it is not compared")
         self.assertEqual(len(self.told), 1, self.told)
         self.assertIn("free memory", self.told[0])
         name = "Part_CompareOlderResults"
