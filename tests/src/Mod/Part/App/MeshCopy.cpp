@@ -7,10 +7,12 @@
 
 #include <gtest/gtest.h>
 
+#include <sstream>
 #include <vector>
 
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
+#include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepFilletAPI_MakeFillet.hxx>
@@ -21,7 +23,9 @@
 #include <BRepTools.hxx>
 #include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <BinTools.hxx>
 #include <Geom_Curve.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Ax2.hxx>
 #include <gp_Circ.hxx>
 #include <IMeshTools_Parameters.hxx>
@@ -132,6 +136,23 @@ std::vector<double> numbers(const TopoDS_Shape& shape)
     return all;
 }
 
+/// As a file gives it back: read alone, so its locations are its own
+TopoDS_Shape reopened(const TopoDS_Shape& shape)
+{
+    std::stringstream file(std::ios::in | std::ios::out | std::ios::binary);
+    BinTools::Write(shape, file);
+    TopoDS_Shape read;
+    BinTools::Read(read, file);
+    return read;
+}
+
+gp_Trsf turned()
+{
+    gp_Trsf move;
+    move.SetRotation(gp_Ax1(gp_Pnt(1, 2, 3), gp_Dir(1, 1, 1)), 0.7);
+    return move;
+}
+
 int countFaces(const TopoDS_Shape& shape)
 {
     TopTools_IndexedMapOfShape faces;
@@ -187,6 +208,110 @@ TEST(MeshCopyTest, otherFacesAreMeshedAsWithoutTheCopies)
         meshRest(copy);
         EXPECT_EQ(numbers(copy), own) << "edge " << i;
     }
+}
+
+TEST(MeshCopyTest, theDisplaysNormalsStayBehind)
+{
+    // The display puts normals into the mesh it has drawn, before the other shape asks for a copy
+    const TopoDS_Shape source = model();
+    const TopoDS_Shape copy = copyOf(source);
+    mesh(copy);
+    const auto own = numbers(copy);
+    BRepTools::Clean(copy, Standard_True);
+    mesh(source);
+    for (TopExp_Explorer xp(source, TopAbs_FACE); xp.More(); xp.Next()) {
+        TopLoc_Location location;
+        BRep_Tool::Triangulation(TopoDS::Face(xp.Current()), location)->AddNormals();
+    }
+
+    const Part::MeshCopy result = Part::copyMesh(source, copy);
+
+    EXPECT_TRUE(result.complete);
+    EXPECT_EQ(result.faces, countFaces(source));
+    EXPECT_EQ(numbers(copy), own);
+    for (TopExp_Explorer xp(copy, TopAbs_FACE); xp.More(); xp.Next()) {
+        TopLoc_Location location;
+        EXPECT_FALSE(BRep_Tool::Triangulation(TopoDS::Face(xp.Current()), location)->HasNormals());
+    }
+}
+
+TEST(MeshCopyTest, edgesWithAPlaceOfTheirOwnAreFoundAfterAnOpen)
+{
+    // A disc whose edge has a location; its copy and itself are read from two streams, so their
+    // locations are equal in number and not in identity
+    const TopoDS_Edge circle = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp::Origin(), gp::DZ()), 5));
+    gp_Trsf move;
+    move.SetTranslation(gp_Vec(7, 0, 0));
+    const TopoDS_Shape placed = circle.Moved(TopLoc_Location(move));
+    const TopoDS_Shape disc
+        = BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(TopoDS::Edge(placed)).Wire()).Shape();
+    const TopoDS_Shape source = reopened(disc);
+    const TopoDS_Shape copy = reopened(disc);
+    TopExp_Explorer edge(copy, TopAbs_EDGE);
+    ASSERT_FALSE(edge.Current().Location().IsIdentity());
+    mesh(copy);
+    const auto own = numbers(copy);
+    ASSERT_GT(own.size(), 20U);
+    BRepTools::Clean(copy, Standard_True);
+    mesh(source);
+
+    const Part::MeshCopy result = Part::copyMesh(source, copy);
+
+    EXPECT_TRUE(result.complete);
+    EXPECT_EQ(result.faces, 1);
+    EXPECT_EQ(numbers(copy), own);
+}
+
+TEST(MeshCopyTest, aPlacedShapeIsCopiedWholeOrNotAtAll)
+{
+    const TopLoc_Location place(turned());
+    const TopoDS_Shape bare = model();
+    const TopoDS_Shape source = reopened(bare.Moved(place));
+    const TopoDS_Shape copy = reopened(bare.Moved(place));
+    mesh(copy);
+    const auto own = numbers(copy);
+    BRepTools::Clean(copy, Standard_True);
+    mesh(source);
+    EXPECT_TRUE(Part::copyMesh(source, copy).complete);
+    EXPECT_EQ(numbers(copy), own);
+
+    const TopoDS_Shape other = reopened(bare.Moved(place));
+    TopExp_Explorer xp(other, TopAbs_EDGE);
+    const TopoDS_Edge edge = TopoDS::Edge(xp.Current());
+    BRep_Builder().UpdateEdge(edge, BRep_Tool::Tolerance(edge) * (1 + 1e-12));
+    mesh(other);
+    const auto otherOwn = numbers(other);
+    BRepTools::Clean(other, Standard_True);
+    const Part::MeshCopy result = Part::copyMesh(source, other);
+    EXPECT_FALSE(result.complete);
+    EXPECT_EQ(result.faces, 0);
+    TopLoc_Location location;
+    for (TopExp_Explorer face(other, TopAbs_FACE); face.More(); face.Next()) {
+        EXPECT_TRUE(BRep_Tool::Triangulation(TopoDS::Face(face.Current()), location).IsNull());
+    }
+    meshRest(other);
+    EXPECT_EQ(numbers(other), otherOwn);
+}
+
+TEST(MeshCopyTest, anEdgeAloneIsCopiedAndWatched)
+{
+    const TopoDS_Edge source = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp::Origin(), gp::DZ()), 5));
+    const TopoDS_Shape copy = copyOf(source);
+    TopLoc_Location location;
+    // Nothing to copy yet
+    EXPECT_FALSE(Part::copyMesh(source, copy).complete);
+    mesh(source);
+    ASSERT_FALSE(BRep_Tool::Polygon3D(source, location).IsNull());
+    Part::MeshRecord record;
+    record.take(source, deflection, angle, 0);
+    EXPECT_TRUE(record.holds(deflection, angle));
+    EXPECT_TRUE(Part::copyMesh(source, copy).complete);
+    EXPECT_EQ(
+        BRep_Tool::Polygon3D(TopoDS::Edge(copy), location)->NbNodes(),
+        BRep_Tool::Polygon3D(source, location)->NbNodes()
+    );
+    mesh(source, deflection / 50);
+    EXPECT_FALSE(record.holds(deflection, angle));
 }
 
 TEST(MeshCopyTest, anotherSolidOrPlaceGetsNothing)

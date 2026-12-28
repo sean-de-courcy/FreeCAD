@@ -124,6 +124,7 @@ public:
             || !sameLocation(from.Location(), to.Location())) {
             return false;
         }
+        located = located || !from.Location().IsIdentity();
         const void* one = from.TShape().get();
         const void* two = to.TShape().get();
         const auto [entry, isNew] = pairs.try_emplace(one, two);
@@ -167,7 +168,6 @@ public:
         MeshCopy result;
         result.complete = true;
         BRep_Builder builder;
-        std::unordered_map<const void*, Handle(Poly_Triangulation)> copies;
         std::unordered_set<const void*> inFaces;
         for (const auto& [from, to] : faces) {
             for (TopExp_Explorer xp(from, TopAbs_EDGE); xp.More(); xp.Next()) {
@@ -175,55 +175,92 @@ public:
             }
             TopLoc_Location location;
             const Handle(Poly_Triangulation) mesh = BRep_Tool::Triangulation(from, location);
-            // No mesh: the mesher failed there, and tries again. Normals would be drawn
-            if (mesh.IsNull() || mesh->HasNormals() || !sameFace(from, to)) {
+            // No mesh: the mesher failed there, and tries again
+            if (mesh.IsNull() || !sameFace(from, to)) {
                 result.complete = false;
                 continue;
             }
             Handle(Poly_Triangulation) made = mesh->Copy();
             made->Parameters(mesh->Parameters());
+            // The display of `from` puts its normals into its mesh; that of `to` makes its own
+            made->RemoveNormals();
             builder.UpdateFace(to, made);
-            copies.emplace(mesh.get(), made);
+            if (!copyPolygons(from, mesh, to, made)) {
+                result.complete = false;
+            }
             ++result.faces;
         }
         for (const auto& [from, to] : edges) {
-            const auto* edge = static_cast<const BRep_TEdge*>(from.TShape().get());
-            const bool isFree = inFaces.count(edge) == 0;
-            if (isFree && equal.count(edge) == 0) {
+            if (inFaces.count(from.TShape().get()) != 0) {
+                continue;
+            }
+            TopLoc_Location location;
+            const Handle(Poly_Polygon3D) polygon = BRep_Tool::Polygon3D(from, location);
+            if (polygon.IsNull() || equal.count(from.TShape().get()) == 0) {
                 result.complete = false;
+                continue;
             }
-            for (const Handle(BRep_CurveRepresentation) & item : edge->Curves()) {
-                if (item->IsPolygon3D()) {
-                    if (isFree && equal.count(edge) != 0 && !item->Polygon3D().IsNull()) {
-                        builder.UpdateEdge(to, item->Polygon3D()->Copy(), item->Location());
-                    }
-                }
-                else if (item->IsPolygonOnTriangulation()) {
-                    const auto made = copies.find(item->Triangulation().get());
-                    if (made == copies.end()) {
-                        continue;
-                    }
-                    const Handle(Poly_PolygonOnTriangulation) polygon
-                        = item->PolygonOnTriangulation()->Copy();
-                    if (item->IsPolygonOnClosedTriangulation()) {
-                        builder.UpdateEdge(
-                            to,
-                            polygon,
-                            item->PolygonOnTriangulation2()->Copy(),
-                            made->second,
-                            item->Location()
-                        );
-                    }
-                    else {
-                        builder.UpdateEdge(to, polygon, made->second, item->Location());
-                    }
-                }
-            }
+            builder.UpdateEdge(to, polygon->Copy(), location);
+        }
+        if (!result.complete && located) {
+            // The mesher would take a shared edge's points from a copied face through the inverse of
+            // its place: the last digit of its neighbour's could differ
+            BRepTools::Clean(target, Standard_True);
+            return {};
         }
         return result;
     }
 
+    explicit Twins(const TopoDS_Shape& to)
+        : target(to)
+    {}
+
 private:
+    /// The mesh's nodes along each edge of a face. Set through the edge as it lies in `to`: they are
+    /// found by the handle of its place there, which is another one than in `from` once each shape
+    /// was read from a file
+    static bool copyPolygons(
+        const TopoDS_Face& from,
+        const Handle(Poly_Triangulation) & mesh,
+        const TopoDS_Face& to,
+        const Handle(Poly_Triangulation) & made
+    )
+    {
+        bool all = true;
+        BRep_Builder builder;
+        TopExp_Explorer fromEdge(from, TopAbs_EDGE);
+        TopExp_Explorer toEdge(to, TopAbs_EDGE);
+        for (; fromEdge.More() && toEdge.More(); fromEdge.Next(), toEdge.Next()) {
+            const TopoDS_Shape& edge = fromEdge.Current();
+            const TopLoc_Location place = TopLoc_Location().Predivided(edge.Location());
+            // Forward: the two of a seam as they are stored
+            const TopoDS_Edge copied = TopoDS::Edge(toEdge.Current().Oriented(TopAbs_FORWARD));
+            bool found = false;
+            for (const auto& item : static_cast<const BRep_TEdge*>(edge.TShape().get())->Curves()) {
+                if (!item->IsPolygonOnTriangulation(mesh, place)) {
+                    continue;
+                }
+                found = true;
+                const Handle(Poly_PolygonOnTriangulation) polygon = item->PolygonOnTriangulation()->Copy();
+                if (item->IsPolygonOnClosedTriangulation()) {
+                    builder.UpdateEdge(
+                        copied,
+                        polygon,
+                        item->PolygonOnTriangulation2()->Copy(),
+                        made,
+                        TopLoc_Location()
+                    );
+                }
+                else {
+                    builder.UpdateEdge(copied, polygon, made, TopLoc_Location());
+                }
+                break;
+            }
+            all = all && found;
+        }
+        return all;
+    }
+
     template<typename Write>
     bool sameNumbers(const Write& write)
     {
@@ -294,7 +331,8 @@ private:
             twoPoints.end(),
             [](const auto& one, const auto& two) {
                 return one->DynamicType() == two->DynamicType()
-                    && one->Parameter() == two->Parameter();
+                    && one->Parameter() == two->Parameter()
+                    && (!one->IsPointOnSurface() || one->Parameter2() == two->Parameter2());
             }
         );
     }
@@ -359,6 +397,9 @@ private:
         return !fromEdge.More() && !toEdge.More() && sameSurface(one->Surface(), two->Surface());
     }
 
+    TopoDS_Shape target;
+    /// Whether any part has a place of its own
+    bool located = false;
     std::unordered_map<const void*, const void*> pairs;
     std::unordered_set<const void*> taken;
     /// The vertices and edges of `from` whose counterpart is equal
@@ -369,15 +410,20 @@ private:
     NumberSink toSink;
 };
 
-std::vector<Handle(Poly_Triangulation)> meshesOf(const TopoDS_Shape& shape)
+/// The meshes of the faces, then the polygons of the edges
+std::vector<Handle(Standard_Transient)> meshesOf(const TopoDS_Shape& shape)
 {
-    std::vector<Handle(Poly_Triangulation)> meshes;
-    TopTools_IndexedMapOfShape faces;
-    TopExp::MapShapes(shape, TopAbs_FACE, faces);
-    meshes.reserve(faces.Extent());
-    for (int i = 1; i <= faces.Extent(); ++i) {
-        TopLoc_Location location;
-        meshes.push_back(BRep_Tool::Triangulation(TopoDS::Face(faces(i)), location));
+    std::vector<Handle(Standard_Transient)> meshes;
+    TopLoc_Location location;
+    TopTools_IndexedMapOfShape parts;
+    TopExp::MapShapes(shape, TopAbs_FACE, parts);
+    for (int i = 1; i <= parts.Extent(); ++i) {
+        meshes.emplace_back(BRep_Tool::Triangulation(TopoDS::Face(parts(i)), location));
+    }
+    parts.Clear();
+    TopExp::MapShapes(shape, TopAbs_EDGE, parts);
+    for (int i = 1; i <= parts.Extent(); ++i) {
+        meshes.emplace_back(BRep_Tool::Polygon3D(TopoDS::Edge(parts(i)), location));
     }
     return meshes;
 }
@@ -405,7 +451,7 @@ MeshCopy Part::copyMesh(const TopoDS_Shape& from, const TopoDS_Shape& to)
         return {};
     }
     try {
-        Twins twins;
+        Twins twins(to);
         return twins.walk(from, to) ? twins.copy() : MeshCopy {};
     }
     catch (const Standard_Failure&) {
