@@ -5,7 +5,9 @@ second process, the note in the status bar until it ends, and the dialog on what
 doesn't hold up the window. The model is CompatLaterTest's: a box whose older shape is shorter than
 this build's."""
 
+import os
 import time
+import types
 import unittest
 
 import FreeCAD as App
@@ -181,8 +183,12 @@ class CompatLaterGuiTest(unittest.TestCase):
         """The saved file tells nothing of older results: what is found is said at the end, or never"""
         doc, _report = self._open(self._saved(length=12))
         CompatCheckGui.afterOpen()
+        end = time.monotonic() + 60
+        while CompatCheckGui._comparison.running is None and time.monotonic() < end:
+            time.sleep(0.01)  # it copies the file first
         doc.getObject("Box").touch()
         doc.recompute()
+        self.assertIsNone(App.getOlderResults(doc))
         doc.save()
         App.closeDocument(doc.Name)
         self._waited()
@@ -200,7 +206,60 @@ class CompatLaterGuiTest(unittest.TestCase):
         CompatCheckGui.afterOpen()
         self.assertIsNone(CompatCheckGui._comparison)
         self.assertEqual(len(self.told), 1, self.told)
-        self.assertIn("has not been compared", self.told[0])
+        self.assertIn("not compared with this build (no settings)", self.told[0])
+
+    def testAFailedStartOfTheNextIsSaid(self):
+        """The first has ended; the one that waited in the note can't be started"""
+        held = self._held()
+        self._open(self._saved("OpenAsSavedFirst"))
+        CompatCheckGui.afterOpen()
+        self._open(self._saved("OpenAsSavedSecond", length=12))
+        CompatCheckGui.afterOpen()
+        self.assertIn("Waiting", self._note())
+
+        def failing(asked=False):
+            raise RuntimeError("no settings")
+
+        self._patch(CompatCheck, "compareLater", failing)
+        held.end = OSError("no")
+        CompatCheckGui._look()
+        self.assertIsNone(self._note())
+        self.assertEqual(len(self.told), 2, self.told)
+        self.assertIn("(no settings)", self.told[1])
+
+    def testAClosedOneIsKnownByItsFile(self):
+        """Not by its name, which another document can have by then"""
+        held = self._held()
+        paths = [self._saved("OpenAsSavedFirst", length=12), self._saved("OpenAsSavedSecond", length=13)]
+        docs = [self._open(path)[0] for path in paths]
+        CompatCheckGui.afterOpen()
+        self.assertEqual(len(CompatCheckGui._comparing), 2)
+        files = [CompatCheck.heldFile(doc) for doc in docs]
+        first = docs[0].Name
+        App.closeDocument(first)
+        CompatCheckGui._comparing = {first: files[1], docs[1].Name: files[0]}  # the names changed hands
+        report = {"verdict": "differ", "headline": "computes differently"}
+        held.end = [{"place": p, "sha256": f.split(":")[0], "report": report} for p, f in zip(paths, files)]
+        self._patch(CompatCheck, "adopt", lambda documents: ([], {}))
+        told = []
+        self._patch(CompatCheckGui, "_notify", lambda doc, text: told.append((doc.Label, text)))
+        self._waited()
+        self.assertEqual([n for n, t in told if "after it was closed" in t], ["OpenAsSavedFirst.FCStd"], told)
+
+    def testALinkToTheFileItself(self):
+        """Not compared, as it says; the menu entry is named only where it can help"""
+        with open(os.path.join(os.path.dirname(CompatCheck.__file__), "CompatChild.py"), encoding="utf-8") as fh:
+            self.assertIn(CompatCheckGui.LINKED, fh.read())  # the reason is known by these words
+        doc, _report = self._open(self._saved())
+        why = f"a link to 'Part.FCStd' is stored as a path that {CompatCheckGui.LINKED}"
+        CompatCheckGui._notifyNotCompared(doc, why)
+        self.assertIn("not compared with this build", self.told[0])
+        self.assertIn("Tools >", self.told[0])
+        part = types.SimpleNamespace(Name="Part", FileName=os.path.join(self.dir, "Part.FCStd"))
+        self._patch(CompatLater, "readBy", lambda doc: [doc, part])
+        CompatCheckGui._notifyNotCompared(doc, why)
+        self.assertIn("not compared with this build", self.told[1])
+        self.assertNotIn("Tools >", self.told[1])
 
     def testRecomputedWhileItWaits(self):
         """It keeps its turn"""

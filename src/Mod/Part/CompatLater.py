@@ -428,17 +428,18 @@ class Watch:
         self.left = {}  # document name -> its objects with older results
         self.ended = {}  # document name -> the mark that ended
         self.added = {}  # document name -> the objects made or pasted since, not recomputed yet
+        self.after = {}  # document name -> the same, of those made or pasted after the mark ended
 
     def _objects(self, doc):
         return {o.Name for o in doc.Objects if not self.frozen(o)}
 
     def begin(self, doc):
         self.left[doc.Name] = self._objects(doc)
-        self.added[doc.Name] = set()
+        self.added[doc.Name] = set(self.after.get(doc.Name, ()))
 
     def forget(self, doc):
         """`doc` has no mark any more"""
-        for kept in (self.left, self.added, self.ended):
+        for kept in (self.left, self.added, self.ended, self.after):
             kept.pop(doc.Name, None)
 
     def endAsCompared(self, doc):
@@ -458,12 +459,14 @@ class Watch:
         if name in self.left:  # pasted, it can hold older results; a new one is recomputed anyway
             self.left[name].add(obj.Name)
             self.added[name].add(obj.Name)
+        if name in self.ended:
+            self.after.setdefault(name, set()).add(obj.Name)
 
     def slotRecomputedObject(self, obj):
         name = obj.Document.Name
-        if name in self.left and obj.isValid():
-            self.left[name].discard(obj.Name)
-            self.added[name].discard(obj.Name)
+        if obj.isValid():
+            for kept in (self.left, self.added, self.after):
+                kept.get(name, set()).discard(obj.Name)
 
     def slotRecomputedDocument(self, doc):
         mark = self.get(doc)
@@ -484,8 +487,11 @@ class Watch:
 
     def slotUndoDocument(self, doc):
         if doc.Name in self.ended:
+            if not self.get(doc):  # a paste brings a mark: these were only new, or deleted before
+                self.after.pop(doc.Name, None)
             self.put(doc, *self.ended.pop(doc.Name))
-            self.begin(doc)
+            self.begin(doc)  # with what was pasted after the end: that file doesn't have it
+            self.after.pop(doc.Name, None)
         elif doc.Name in self.left:
             self.left[doc.Name] = self._objects(doc)
 

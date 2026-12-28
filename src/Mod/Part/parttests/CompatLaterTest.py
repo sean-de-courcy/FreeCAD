@@ -215,6 +215,40 @@ class WatchTest(unittest.TestCase):
         self.assertIsNone(self.mark)
         self.assertEqual(self.watch.ended[self.doc.Name], ended)
 
+    def testAnUndoKeepsThePastedOnesMark(self):
+        """The older file's results are this build's; the pasted object still has older ones"""
+        self._recompute("A", "B")
+        self._paste("C")
+        self.mark = (3, "")
+        self._recompute("A")
+        self.watch.slotUndoDocument(self.doc)
+        self.assertEqual(self.mark, (3, "ab:1"))
+        self.watch.endAsCompared(self.doc)
+        self.assertEqual(self.mark, (3, ""))
+        self._recompute("C")
+        self.assertIsNone(self.mark)
+
+    def testAnUndoneDeletionIsNoPaste(self):
+        """The object comes back as a new one, before the undo is told"""
+        self._recompute("A", "B")
+        self.watch.slotCreatedObject(self.doc.Objects[1])
+        self.watch.slotUndoDocument(self.doc)
+        self.assertEqual(self.mark, (3, "ab:1"))
+        self.watch.endAsCompared(self.doc)
+        self.assertIsNone(self.mark)
+
+    def testAnUndoBeyondThePaste(self):
+        """The paste undone, then the recompute: the older file is known again, and nothing else is left"""
+        self._recompute("A", "B")
+        self._paste("C")
+        self.mark = (3, "")
+        self.doc.Objects.pop()
+        self.watch.slotUndoDocument(self.doc)
+        self.watch.slotUndoDocument(self.doc)
+        self.assertEqual(self.mark, (3, "ab:1"))
+        self.watch.endAsCompared(self.doc)
+        self.assertIsNone(self.mark)
+
     def testComparedWithoutThePastedOne(self):
         """The older file has the same results; what was pasted since is not in it"""
         self._paste("C")
@@ -628,6 +662,20 @@ class OpenAsSavedTest(unittest.TestCase):
         doc, report = self._open(path)
         self.assertEqual(report["verdict"], "not compared")
         self.assertEqual(CompatCheck.waitingToCompare(), [doc.Name])
+
+    def testComparedOnceWithAPastedObject(self):
+        """The paste after a recompute of everything brings a mark without a file: the older file is
+        the one that waits, and it is compared once"""
+        self._patch(CompatLater, "freeMemoryGB", lambda: 64.0)
+        doc, _report = self._open(self._saved(length=12))
+        doc.getObject("Box").touch()
+        doc.recompute()
+        App.setOlderResults(doc, 3, "")
+        self.assertEqual(CompatCheck.waitingToCompare(), [doc.Name])
+        self.assertEqual(self._compare(asked=False), [doc.Name])
+        self.assertIsNotNone(CompatCheck.heldFile(doc))
+        self.assertEqual(CompatCheck.waitingToCompare(), [])
+        self.assertEqual(CompatCheck.compareLater(), (None, {}))
 
     def testAnOddMarkIsNoFailure(self):
         """The attribute is text in a file: anything can be in it"""

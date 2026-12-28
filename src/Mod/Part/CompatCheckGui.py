@@ -47,6 +47,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 
 import CompatCheck
+import CompatLater
 from PySide import QtCore
 
 COLUMNS = ("Feature", "What changed")
@@ -242,7 +243,13 @@ def compareLater(asked=False):
         if asked:
             _notify(App.ActiveDocument, _translate("another comparison is still running"))
         return _showNote()
-    _comparison, answers = CompatCheck.compareLater(asked)
+    active = App.ActiveDocument
+    names = [active.Name] if asked and active else CompatCheck.waitingToCompare()
+    try:
+        _comparison, answers = CompatCheck.compareLater(asked)
+    except Exception as e:  # none of them stays without a word
+        App.Console.PrintError(f"The comparison with older results did not start: {e}\n")
+        answers = dict.fromkeys(names, str(e) or type(e).__name__)
     if _comparison is not None:  # first of all: whatever fails below, its end is seen
         if _timer is None:
             _timer = QtCore.QTimer()
@@ -278,15 +285,20 @@ def _notifyNotCompared(doc, why):
             + f" ({why})",
         )
         return
-    if CompatCheck.PARTLY in why or LINKED in why:  # another time ends the same
+    if CompatCheck.PARTLY in why:  # another time ends the same
         _notify(doc, _translate("shown as saved") + f": {why}")
         return
-    _notify(
-        doc,
-        _translate("shown as saved, not compared with this build")
-        + f" ({why}). "
-        + _translate("Tools > Compare with Older Results does it"),
-    )
+    text = _translate("shown as saved, not compared with this build") + f" ({why})"
+    if not (LINKED in why and _readsNamed(doc, why)):  # nor does it help there
+        text += ". " + _translate("Tools > Compare with Older Results does it")
+    _notify(doc, text)
+
+
+def _readsNamed(doc, why):
+    """Whether `doc` reads the file that `why` names: the reason is told to every document of the
+    comparison, and those that don't read it can be compared alone"""
+    others = [other for other in CompatLater.readBy(doc) if other.Name != doc.Name]
+    return any(f"'{os.path.basename(other.FileName)}'" in why for other in others if other.FileName)
 
 
 def _busy():
@@ -295,7 +307,8 @@ def _busy():
 
 
 def stopComparing():
-    """Ends the second process; its documents are compared again at their next open"""
+    """Ends the second process. Its documents are compared at the next open of a file that still
+    says that it holds older results"""
     global _comparison
     if _timer is not None:
         _timer.stop()
@@ -332,7 +345,7 @@ def _look():
         doc = App.listDocuments().get(name)
         if doc is not None and name not in differ and name not in missed and _holds(doc, file):
             missed[name] = why or _translate("no result")
-    _tellClosed(documents, differ)
+    _tellClosed(documents)
     for name, reason in missed.items():
         doc = App.listDocuments().get(name)
         if doc is not None:
@@ -350,21 +363,21 @@ def _look():
     compareLater()  # a document opened meanwhile
 
 
-def _tellClosed(documents, differ):
+def _tellClosed(documents):
     """A difference of a document closed or read again since: an entry. Its file can hold this
     build's results by now, and then no later open would tell it"""
     found = {entry.get("sha256"): entry for entry in documents}
     for name, file in _comparing.items():
         entry = found.get((file or "").split(":")[0])
-        doc = App.listDocuments().get(name)
-        if entry is None or name in differ or (doc is not None and _holds(doc, file)):
+        # by the file: another document can have the name, and the document another name
+        if entry is None or any(_holds(doc, file) for doc in App.listDocuments().values()):
             continue
         report = entry.get("report") or {}
         if report.get("verdict") != "differ" or report.get("quiet"):
             continue
         closed = types.SimpleNamespace(Label=os.path.basename(entry.get("place") or name))
         text = _headline(report) or _translate("computes differently in this build")
-        _notify(closed, text + " " + _translate("(found after it was closed)"))
+        _notify(closed, text + " " + _translate("(found after it was closed or read again)"))
 
 
 def _reopen(name):

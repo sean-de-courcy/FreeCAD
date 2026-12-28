@@ -68,7 +68,7 @@ def compare(job):
     for doc in App.listDocuments().values():
         if doc.FileName and CompatCheck._canonical(doc.FileName) not in known:
             name = os.path.basename(doc.FileName)
-            raise NotTheCopies(f"it links to '{name}' by a path that leads to the file itself")
+            raise NotTheCopies(f"a link to '{name}' is stored as a path that leads to the file itself")
     for doc in App.listDocuments().values():
         if doc.FileName and doc.Name in CompatCheck.reports:
             reports[CompatCheck._canonical(doc.FileName)] = CompatCheck.reports[doc.Name]

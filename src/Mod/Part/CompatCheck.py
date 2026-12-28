@@ -3030,9 +3030,9 @@ def _filesToCompare(doc):
     return files
 
 
-def _tryKey(doc, marked):
+def _tryKey(doc):
     """What _tried holds for it: pasted objects bring no file, and are refused once per document"""
-    return marked[1] or doc.Name
+    return heldFile(doc) or doc.Name
 
 
 def _toCompare(doc):
@@ -3040,9 +3040,11 @@ def _toCompare(doc):
     not tried in this session, not compared before"""
     if getattr(doc, "Temporary", False):
         return None
-    for marked in _heldResults(doc):
-        if _tryKey(doc, marked) not in _tried and not _comparedBefore(marked[1]):
-            return marked
+    held = _heldResults(doc)
+    # with objects pasted since, the older file is still the one to compare, and once
+    marked = next((m for m in held if m[1]), held[0] if held else None)
+    if marked and _tryKey(doc) not in _tried and not _comparedBefore(marked[1]):
+        return marked
     return None
 
 
@@ -3068,7 +3070,7 @@ def compareLater(asked=False):
             marked = _toCompare(doc)
         if not marked:
             continue
-        _tried.add(_tryKey(doc, marked))
+        _tried.add(_tryKey(doc))
         try:
             files.update(_filesToCompare(doc))
             main.append(doc.FileName)
