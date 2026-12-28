@@ -66,6 +66,7 @@
 #include <Mod/PartDesign/App/ShapeBinder.h>
 
 #include "TaskFeaturePick.h"
+#include "PickMessage.h"  // FreeCAD-CH (ops#1455): wrongPick
 #include "Utils.h"
 #include "ViewProviderBody.h"
 #include "WorkflowManager.h"
@@ -891,8 +892,7 @@ void CmdPartDesignMoveTip::activated(int iMsg)
     }
 
     if (!selFeature) {
-        QMessageBox::warning(
-            nullptr,
+        PartDesignGui::wrongPick(
             QObject::tr("Selection error"),
             QObject::tr("Select exactly one Part Design feature or a body.")
         );
@@ -913,8 +913,7 @@ void CmdPartDesignMoveTip::activated(int iMsg)
         !selFeature->isDerivedFrom(PartDesign::Feature::getClassTypeId()) && selFeature != body
         && body->BaseFeature.getValue() != selFeature
     ) {
-        QMessageBox::warning(
-            nullptr,
+        PartDesignGui::wrongPick(
             QObject::tr("Selection error"),
             QObject::tr("Only a solid feature can be the tip of a body.")
         );
@@ -1020,8 +1019,7 @@ void CmdPartDesignRollTo::activated(int iMsg)
     App::DocumentObject* member = nullptr;
     auto vp = selectedBodyViewProvider(&member);
     if (!vp || !member) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Selection error"),
             QObject::tr("Select one feature, sketch or datum of a body.")
         );
@@ -1063,8 +1061,7 @@ void CmdPartDesignRollToEnd::activated(int iMsg)
     Q_UNUSED(iMsg);
     auto vp = selectedBodyViewProvider();
     if (!vp) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Selection error"),
             QObject::tr("Select a body or one of its features, or activate a body.")
         );
@@ -1215,8 +1212,7 @@ void CmdPartDesignMoveFeature::activated(int iMsg)
 
     if (source_bodies.size() != 1) {
         // show messagebox and cancel
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Features cannot be moved"),
             QObject::tr("Only features of a single source body can be moved")
         );
@@ -1418,8 +1414,7 @@ void CmdPartDesignMoveFeatureInTree::activated(int iMsg)
                 break;
             }
             if (bodyBase == feat) {
-                QMessageBox::warning(
-                    nullptr,
+                PartDesignGui::wrongPick(
                     QObject::tr("Selection error"),
                     QObject::tr("Impossible to move the base feature of a body.")
                 );
@@ -1428,8 +1423,7 @@ void CmdPartDesignMoveFeatureInTree::activated(int iMsg)
         }
     }
     if (!body || !allFeaturesFromSameBody) {
-        QMessageBox::warning(
-            nullptr,
+        PartDesignGui::wrongPick(
             QObject::tr("Selection error"),
             QObject::tr("Select one or more features from the same body.")
         );

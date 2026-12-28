@@ -5241,6 +5241,17 @@ void ViewProviderSketch::UpdateSolverInformation()
     // names what the solve left out before it counts the rest of the group. It says "not applied",
     // not "the last one added": after an edit the solve can leave out an older constraint
     const bool onshape = Gui::ForkKeymap::isOnshape();
+    const auto partialsHold = [this]() {
+        const auto* sketch = getSketchObject();
+        if (sketch->getLastSolverStatus() != 0) {
+            return false;
+        }
+        const auto errors = sketch->getSolvedSketch().calculateConstraintErrors();
+        return std::ranges::all_of(sketch->getLastPartiallyRedundant(), [&](int number) {
+            const auto error = errors.find(number);  // by tag, 1-based
+            return error != errors.end() && std::abs(error->second) < 1e-7;
+        });
+    };
     auto conflictText = [&](const std::vector<int>& group) {
         std::vector<int> leftOut;
         if (onshape && solvedAround) {
@@ -5298,7 +5309,8 @@ void ViewProviderSketch::UpdateSolverInformation()
             QStringLiteral("#redundant"),
             conflictText(getSketchObject()->getLastRedundant()));
     }
-    else if (hasPartiallyRedundant) {
+    // FreeCAD-CH (ops#1455): partially redundant constraints that hold are no fault either
+    else if (hasPartiallyRedundant && !(Gui::ForkKeymap::isOnshape() && !solvedAround && partialsHold())) {
         signalSetUp(QStringLiteral("partially_redundant_constraints"),
                     solvedAround ? couldNotSolve
                                  : tr("Partially redundant:") + QLatin1String(" "),

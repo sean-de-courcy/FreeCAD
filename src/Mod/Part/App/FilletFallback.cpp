@@ -30901,7 +30901,8 @@ std::string Recorder::report(const std::string& name) const
     line << name << ": built by the exact construction where OCCT failed: " << edges
          << (edges == 1 ? " edge, " : " edges, ") << corners
          << (corners == 1 ? " corner" : " corners");
-    Base::Console().message("%s\n", line.str().c_str());
+    // To the log: a success, and nothing to do about it (ops#1455)
+    Base::Console().log("%s\n", line.str().c_str());
     return line.str();
 }
 

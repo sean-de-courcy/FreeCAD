@@ -36,6 +36,7 @@
 
 #include "SketchWorkflow.h"
 #include "DlgActiveBody.h"
+#include "PickMessage.h"  // FreeCAD-CH (ops#1455): wrongPick
 #include "TaskFeaturePick.h"
 #include "TaskSketchPlane.h"
 #include "Utils.h"
@@ -1142,15 +1143,13 @@ void SketchWorkflow::createSketch()
     catch (const RejectException&) {
     }
     catch (const WrongSelectionException&) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        wrongPick(
             QObject::tr("Several sub-elements selected"),
             QObject::tr("Select a single face as support for a sketch!")
         );
     }
     catch (const WrongSupportException&) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        wrongPick(
             QObject::tr("No support face selected"),
             QObject::tr("Select a face as support for a sketch!")
         );

@@ -850,7 +850,19 @@ App::DocumentObjectExecReturn* SketchObject::execute()
             }
         }
     }
-    auto withExternalError = [&externalError](std::string msg) {
+    auto withExternalError = [this, &externalError](std::string msg) {
+        // FreeCAD-CH (ops#1455): a line that turned (rebuildExternalGeometry() warns of it) may be
+        // why the solve fails, and a sketch in error shows its error only
+        if (const char* warning = isWarning() && getDocument()
+                ? getDocument()->getWarningDescription(this)
+                : nullptr) {
+            std::istringstream lines(warning);
+            for (std::string line; std::getline(lines, line);) {
+                if (line.find(" turned past 90 degrees or was re-made ") != std::string::npos) {
+                    msg += (msg.ends_with('\n') ? "" : "\n") + line + "\n";
+                }
+            }
+        }
         return externalError.empty() ? msg : externalError + "\n" + msg;
     };
 
@@ -1048,7 +1060,11 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         }
         // In a reference solver document the recompute check has worded the missing references
         // as the warning (ops#127); otherwise the sketch words them
-        if (!(isWarning() && ExternalGeometry.inSolverDocument())) {
+        // (its words for them: a warning about something else says nothing of these)
+        const char* said = isWarning() && ExternalGeometry.inSolverDocument() && getDocument()
+            ? getDocument()->getWarningDescription(this)
+            : nullptr;
+        if (!said || std::string(said).find("computed on ") == std::string::npos) {
             externalWarning = "Some external references are missing: " + externalError;
             if (externalWarning.back() != '\n') {
                 externalWarning += '\n';
