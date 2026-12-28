@@ -792,7 +792,8 @@ names it.
 | `cand/train12` | infra | ops#1303 | - | `cand/train11` `553238fb2b` (fork PR 848) | (fork PR 857) | never (train 12: 840, 850, 851, 852, 853, and the parts without a PR of their own: ops#1455, ops#1471, ops#1528) |
 | `fix/i1509-carried-start` | fix | ops#1509 | - | `cand/train12` `61ec279c1d` | (fork PR 819) | never (fork fix; a sketch whose references all turn by 60 degrees or more turns with them, except one with a figure at a distance straight from a reference's point) |
 | `fix/i1471-held-arc-half-turn` | fix | ops#1471 | - | `cand/train12` `647601635e` | (fork PR 863) | never (fork fix; an arc held at a point may grow past a half turn) |
-| `cand/train13` | infra | ops#1303 | - | `cand/train12` `647601635e` (fork PR 857) | (fork PR 863) | never (train 13: 819, and the parts without a PR of their own: ops#1471; the steps of ops#1512 and ops#1506 taken out) |
+| `cand/train13` | infra | ops#1303 | - | `cand/train12` `647601635e` (fork PR 857) | `50bb5783a4` (fork PR 863), 2026-12-28 | never (train 13: 819, and the parts without a PR of their own: ops#1471; the steps of ops#1512 and ops#1506 taken out) |
+| `infra/i1560-older-file-records` | test | ops#1560 | - | `integration` `50bb5783a4` | (fork PR 870) | never (fork tests: an older file is made from version 13 records too) |
 
 ## Fork-only commits in carried topics
 
