@@ -1572,6 +1572,39 @@ PyObject* SketchObjectPy::toggleActive(PyObject* args)
     Py_Return;
 }
 
+PyObject* SketchObjectPy::getTurnedConstraints(PyObject* args) const
+{
+    if (!PyArg_ParseTuple(args, "")) {
+        return nullptr;
+    }
+    Py::List marked;
+    for (int index : getSketchObjectPtr()->getTurnedConstraints()) {
+        marked.append(Py::Long(index));
+    }
+    return Py::new_reference_to(marked);
+}
+
+PyObject* SketchObjectPy::acceptTurnedConstraints(PyObject* args)
+{
+    PyObject* object = nullptr;
+    if (!PyArg_ParseTuple(args, "O", &object)) {
+        return nullptr;
+    }
+    std::vector<int> indices;
+    Py::Sequence list(object);
+    for (Py::Sequence::iterator it = list.begin(); it != list.end(); ++it) {
+        indices.push_back(static_cast<int>(PyLong_AsLong((*it).ptr())));
+        if (PyErr_Occurred()) {
+            return nullptr;
+        }
+    }
+    if (getSketchObjectPtr()->acceptTurnedConstraints(indices) != 0) {
+        PyErr_SetString(PyExc_ValueError, "Invalid constraint index");
+        return nullptr;
+    }
+    Py_Return;
+}
+
 PyObject* SketchObjectPy::getLabelPosition(PyObject* args) const
 {
     int constrid {};

@@ -35,6 +35,7 @@
 #include <Mod/Sketcher/App/SketchObject.h>
 
 #include "GeometryCreationMode.h"
+#include "PickRefusal.h"  // FreeCAD-CH (ops#1455): wrongPick
 #include "Utils.h"
 #include "ViewProviderSketch.h"
 
@@ -226,7 +227,7 @@ void CmdSketcherToggleConstruction::activated(int iMsg)
 
         // only one sketch with its subelements are allowed to be selected
         if (selection.size() != 1) {
-            Gui::TranslatedUserWarning(
+            wrongPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select edges from the sketch")
@@ -237,7 +238,7 @@ void CmdSketcherToggleConstruction::activated(int iMsg)
         // get the needed lists and objects
         const std::vector<std::string>& SubNames = selection[0].getSubNames();
         if (SubNames.empty()) {
-            Gui::TranslatedUserWarning(
+            wrongPick(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select edges from the sketch")

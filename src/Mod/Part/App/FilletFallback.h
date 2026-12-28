@@ -1183,7 +1183,7 @@ public:
         return ran;
     }
 
-    /// Prints the Report-view line if it did, and returns it (else empty):
+    /// Writes the line to the log if it did, and returns it (else empty):
     /// "<name>: built by the exact construction where OCCT failed: N edges, M corners" (OCCT
     /// refused, or left a face of zero width or an invalid result)
     std::string report(const std::string& name) const;

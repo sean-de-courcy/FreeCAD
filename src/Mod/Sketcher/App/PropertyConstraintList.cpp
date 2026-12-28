@@ -25,6 +25,8 @@
 #include <cassert>
 #include <limits>
 
+#include <App/Document.h>
+#include <App/DocumentObject.h>
 #include <App/ExpressionParser.h>
 #include <App/ObjectIdentifier.h>
 #include <Base/QuantityPy.h>
@@ -154,6 +156,26 @@ void PropertyConstraintList::changeOrientations(
     aboutToSetValue();
     for (const auto& [constr, wanted] : changes) {
         constr->Orientation = wanted;
+    }
+    hasSetValue();
+}
+
+void PropertyConstraintList::changeTurned(const std::function<TurnedMark(const Constraint&)>& changed)
+{
+    std::vector<std::pair<Constraint*, TurnedMark>> changes;
+    for (Constraint* constr : _lValueList) {
+        TurnedMark wanted = changed(*constr);
+        if (wanted.isSet != constr->turned.isSet
+            || wanted.from.has_value() != constr->turned.from.has_value()) {
+            changes.emplace_back(constr, std::move(wanted));
+        }
+    }
+    if (changes.empty()) {
+        return;
+    }
+    aboutToSetValue();
+    for (auto& [constr, wanted] : changes) {
+        constr->turned = std::move(wanted);
     }
     hasSetValue();
 }
@@ -362,11 +384,19 @@ void PropertyConstraintList::Restore(Base::XMLReader& reader)
     // get the value of my attribute
     int count = reader.getAttribute<long>("count");
 
+    // FreeCAD-CH (ops#1486): a sketch copied or inserted from a file has not turned itself
+    const auto* owner = freecad_cast<const App::DocumentObject*>(getContainer());
+    const bool copied = owner && owner->getDocument()
+        && owner->getDocument()->testStatus(App::Document::Importing);
+
     std::vector<Constraint*> values;
     values.reserve(count);
     for (int i = 0; i < count; i++) {
         Constraint* newC = new Constraint();
         newC->Restore(reader);
+        if (copied) {
+            newC->turned = {};
+        }
         // To keep upward compatibility ignore unknown constraint types
         if (newC->Type < Sketcher::NumConstraintTypes) {
             values.push_back(newC);

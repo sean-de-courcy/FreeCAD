@@ -25,10 +25,13 @@
 #pragma once
 
 #include <array>
+#include <optional>
+#include <utility>
 
 #include <Base/Persistence.h>
 #include <Base/Quantity.h>
 #include <Base/Bitmask.h>
+#include <Base/Vector3D.h>
 
 #include <boost/uuid/uuid.hpp>
 #include <boost/uuid/uuid_generators.hpp>
@@ -116,6 +119,24 @@ enum class ConstraintOrientations
     HalfTurn = 1 << 16
 };
 using ConstraintOrientation = Base::Flags<ConstraintOrientations>;
+
+/// FreeCAD-CH (ops#1486, ops#1455): the mark of a constraint whose line a recompute turned to a side that
+/// is the user's to check. It stays until it is accepted, the line or the constraint is edited, or the
+/// lines are back. Saved as the constraint's `Turned` attribute, only where set
+struct TurnedMark
+{
+    bool isSet {false};
+    /// How the lines ran before the turn: the directions of the constraint's First and Second; of a
+    /// Distance or a Tangent (ops#1455) that of the external line its side is read against, and its side
+    struct Before
+    {
+        Base::Vector3d first;
+        Base::Vector3d second;
+        ConstraintOrientation side {ConstraintOrientations::None};
+    };
+    /// Not saved: known only while the file is open
+    std::optional<Before> from;
+};
 
 class SketcherExport Constraint: public Base::Persistence
 {
@@ -252,6 +273,8 @@ public:
     ConstraintOrientation Orientation {ConstraintOrientations::None};
     /// FreeCAD-CH (ops#1523): whether an Angle's direction is its value plus half a turn
     inline bool isHalfTurn() const;
+    /// FreeCAD-CH (ops#1486): clone() keeps it, copy() does not: a copy has not turned
+    TurnedMark turned;
 
     std::string Name;
     std::string MetaData;

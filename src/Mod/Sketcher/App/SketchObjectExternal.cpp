@@ -86,6 +86,7 @@
 #include <gp_Pln.hxx>
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/regex.hpp>
 
 #include <HLRAlgo_Projector.hxx>
 #include <HLRBRep_Algo.hxx>
@@ -5583,7 +5584,7 @@ bool SketchObject::dropPendingLineage()
     return dropped;
 }
 
-void SketchObject::armExternalLineage()
+void SketchObject::armExternalLineage(bool afterUndo)
 {
     const std::vector<std::string> entries = ExternalLineage.getValues();
     if (entries.empty()) {
@@ -5592,9 +5593,12 @@ void SketchObject::armExternalLineage()
     std::vector<std::string> kept;
     try {
         App::Document* doc = getDocument();
-        // a paste or a merge (Importing), a sketch saved in error, or another version: nothing
-        bool usable = doc && doc->testStatus(App::Document::Restoring)
-            && !doc->testStatus(App::Document::Importing) && !isError()
+        // a paste or a merge (Importing), a sketch saved in error, or another version: nothing.
+        // After an undo the error shown is of the step undone, and constraints withheld would read
+        // as a link without sides
+        bool usable = doc && !doc->testStatus(App::Document::Importing)
+            && (afterUndo ? !Constraints.isWithheld()
+                          : doc->testStatus(App::Document::Restoring) && !isError())
             && entries.front() == lineageVersion;
         // an entry that does not parse whole discards them all (a truncated or a hand-edited
         // property)
@@ -5609,23 +5613,24 @@ void SketchObject::armExternalLineage()
         if (!usable) {
             parsed.clear();
         }
-        const auto& geos = ExternalGeo.getValues();
+        std::map<std::string, std::vector<Part::Geometry*>> geosOf;
+        for (const auto& geo : ExternalGeo.getValues()) {
+            geosOf[ExternalGeometryFacade::getFacade(geo)->getRef()].push_back(geo);
+        }
         const auto& constraints = Constraints.getValues();
         for (auto& [entry, text] : parsed) {
             // the link as restored: the same ref and Ids, its lines within 1e-9 (the file keeps
             // 16 digits), its other geometry and its sides (index, key and side) unchanged
-            const std::vector<long> ids = idsOf(entry.ref);
-            if (ids.empty() || ids != entry.ids || trusted(entry.ref)) {
+            const auto& geos = geosOf[entry.ref];
+            const std::vector<long> ids = idsOf(entry.ref, geos);
+            if (ids.empty() || ids != entry.ids || (!afterUndo && trusted(entry.ref, geos))) {
                 continue;
             }
             std::map<long, std::pair<Base::Vector3d, Base::Vector3d>> lines;
             bool holds = true;
             for (const auto& geo : geos) {
-                if (!holds || ExternalGeometryFacade::getFacade(geo)->getRef() != entry.ref) {
-                    continue;
-                }
                 auto* line = freecad_cast<const Part::GeomLineSegment*>(geo);
-                if (!line) {
+                if (!holds || !line) {
                     continue;
                 }
                 auto saved = entry.lines.find(GeometryFacade::getId(geo));
@@ -5655,15 +5660,29 @@ void SketchObject::armExternalLineage()
             record.sides = sides;
             record.digests = SourceDigests {entry.sub, entry.whole};
             record.fromFile = true;
-            externalFrameRecords[entry.ref] = std::move(record);
             ExternalFrameSeen seen;
+            // the shapes this session read for the same source save the next rebuild its digests
+            if (const auto was = externalFramesSeen.find(entry.ref);
+                afterUndo && was != externalFramesSeen.end()
+                && was->second.digests == record.digests) {
+                record.sub = seen.sub = was->second.sub;
+                record.whole = seen.whole = was->second.whole;
+            }
+            externalFrameRecords[entry.ref] = std::move(record);
             seen.frame = entry.frame;
             seen.sides = signedSideTagsOf(entry.ref);
             seen.digests = SourceDigests {entry.sub, entry.whole};
             seen.fromFile = true;
             externalFramesSeen[entry.ref] = std::move(seen);
-            trustedExternalIds.insert(ids.begin(), ids.end());
+            for (long id : ids) {
+                if (trustedExternalIds.insert(id).second && afterUndo) {
+                    trustedByUndo[id] = doc->getAvailableRedos();
+                }
+            }
             kept.push_back(*text);
+        }
+        if (afterUndo) {
+            return;  // no property is written: that would open a step and clear Redo
         }
         // only what was armed stays, so a save before any rebuild keeps no entry that failed
         if (!kept.empty()) {
@@ -5675,6 +5694,9 @@ void SketchObject::armExternalLineage()
     }
     catch (...) {
         dropPendingLineage();
+        if (afterUndo) {
+            return;
+        }
         try {
             ExternalLineage.setValues(std::vector<std::string> {});
         }
@@ -5908,6 +5930,32 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         undecidedTypeKeys.clear();
     }
     bool typesRepaired = false;  // a full rebuild decided an undecided link's type
+    // A projection that failed. Where the sketch says so itself (its warning or error names the
+    // reference), the line goes to the log (ops#1455)
+    const auto reportFailedProjection = [this](const std::string& ref, const std::string& sub, int link, const char* why) {
+        const auto* doc = getDocument();
+        // as the texts name it: `Edge3`, not the mapped name the key holds
+        std::string element = sub.substr(sub.find_last_of(".;?") + 1);
+        const auto names = [&element](const char* text, const std::string& before, const std::string& after) {
+            return text && !element.empty()
+                && boost::regex_search(text, boost::regex(before + element + "\\b" + after));
+        };
+        // the warning's reference is this link's, not the same element of another object
+        const std::string slot = "[^;\n]*\\(ExternalGeometry\\[" + std::to_string(link) + "\\]";
+        if (!std::ranges::all_of(element, [](unsigned char c) { return std::isalnum(c); })) {
+            element.clear();
+        }
+        if (doc
+            && ((isError() && names(doc->getErrorDescription(this), "\\b", ""))
+                || names(doc->getWarningDescription(this), "Missing \\w+ reference: ", slot))) {
+            FC_LOG("Failed to project external geometry in " << getFullName() << ": " << ref
+                                                             << std::endl << why);
+        }
+        else {
+            FC_ERR("Failed to project external geometry in " << getFullName() << ": " << ref
+                                                             << std::endl << why);
+        }
+    };
     // links whose sub-element is set again below, because their element is back (ops#72)
     std::set<std::size_t> relinked;
 
@@ -6604,20 +6652,16 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         try {
             build();
         } catch (Base::Exception &e) {
-            FC_ERR("Failed to project external geometry in "
-                   << getFullName() << ": " << key << std::endl << e.what());
+            reportFailedProjection(key, SubElement, i, e.what());
             continue;
         } catch (Standard_Failure &e) {
-            FC_ERR("Failed to project external geometry in "
-                   << getFullName() << ": " << key << std::endl << e.GetMessageString());
+            reportFailedProjection(key, SubElement, i, e.GetMessageString());
             continue;
         } catch (std::exception &e) {
-            FC_ERR("Failed to project external geometry in "
-                   << getFullName() << ": " << key << std::endl << e.what());
+            reportFailedProjection(key, SubElement, i, e.what());
             continue;
         } catch (...) {
-            FC_ERR("Failed to project external geometry in "
-                   << getFullName() << ": " << key << std::endl << "Unknown exception");
+            reportFailedProjection(key, SubElement, i, "Unknown exception");
             continue;
         }
         if (geos.empty()) {
@@ -7227,6 +7271,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
 
     std::set<int> reversedGeoIds;
     std::set<std::string> unsure;
+    std::map<int, Base::Vector3d> unsureLines;  // with their directions before
     for (std::size_t index = 0; index < geoms.size(); ++index) {
         auto* line = freecad_cast<const Part::GeomLineSegment*>(geoms[index]);
         if (!line) {
@@ -7251,6 +7296,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 };
                 if (across(line->getStartPoint()) || across(line->getEndPoint())) {
                     unsure.insert(ref);
+                    unsureLines.emplace(-static_cast<int>(index) - 1, previous->second);
                 }
             }
         }
@@ -7289,13 +7335,12 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     rebuildVertexIndex();
 
     for (const auto& ref : unsure) {
-        Base::Console().warning("%s: the external line from %s turned past 90 degrees or was re-made "
-                                "reversed inside its source; the sides of the constraints on it "
-                                "were read again from the sketch's place (ops#1455)\n",
-                                getFullLabel().c_str(),
-                                ref.c_str());
+        // the constraints whose sides are read again against it get a mark, which words the warning
+        // (ops#1455, turnedSideNotes)
+        FC_LOG(getFullName() << ": the external line from " << ref
+                             << " turned past 90 degrees or was re-made reversed inside its source");
     }
-    orientConstraintsAfterRebuild(reversedGeoIds, decided, decidedReversed, turnedOver);
+    orientConstraintsAfterRebuild(reversedGeoIds, decided, decidedReversed, turnedOver, unsureLines);
     if (oriented) {
         *oriented = true;
     }

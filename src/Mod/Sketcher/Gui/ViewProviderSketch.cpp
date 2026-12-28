@@ -4477,6 +4477,11 @@ void ViewProviderSketch::updateData(const App::Property* prop) {
     if (prop != &getSketchObject()->Constraints) {
         signalElementsChanged();
     }
+    // FreeCAD-CH (ops#1455): the marks of turned lines are set after the last solve, which has
+    // already told the status line
+    else if (isInEditMode() && getSketchObject()->getTurnedConstraints() != turnedShown) {
+        UpdateSolverInformation();
+    }
 
     if (isInEditMode() && isParkedRecord(*prop)) {
         redrawParked(getSketchObject());
@@ -5225,8 +5230,21 @@ inline QString intListHelper(const std::vector<int>& ints)
     return results;
 }
 
+std::vector<int> ViewProviderSketch::turnedToAccept() const
+{
+    std::vector<int> offered;
+    if (turnedOffered) {
+        std::ranges::set_intersection(
+            turnedShown, getSketchObject()->getTurnedConstraints(), std::back_inserter(offered));
+    }
+    return offered;
+}
+
 void ViewProviderSketch::UpdateSolverInformation()
 {
+    std::vector<int> turned = getSketchObject()->getTurnedConstraints();
+    turnedShown = turned;
+    turnedOffered = false;
     // Updates Solver Information with the Last solver execution at SketchObject level
     int dofs = getSketchObject()->getLastDoF();
     bool hasConflicts = getSketchObject()->getLastHasConflicts();
@@ -5241,6 +5259,17 @@ void ViewProviderSketch::UpdateSolverInformation()
     // names what the solve left out before it counts the rest of the group. It says "not applied",
     // not "the last one added": after an edit the solve can leave out an older constraint
     const bool onshape = Gui::ForkKeymap::isOnshape();
+    const auto partialsHold = [this]() {
+        const auto* sketch = getSketchObject();
+        if (sketch->getLastSolverStatus() != 0) {
+            return false;
+        }
+        const auto errors = sketch->getSolvedSketch().calculateConstraintErrors();
+        return std::ranges::all_of(sketch->getLastPartiallyRedundant(), [&](int number) {
+            const auto error = errors.find(number);  // by tag, 1-based
+            return error != errors.end() && std::abs(error->second) < 1e-7;
+        });
+    };
     auto conflictText = [&](const std::vector<int>& group) {
         std::vector<int> leftOut;
         if (onshape && solvedAround) {
@@ -5298,7 +5327,8 @@ void ViewProviderSketch::UpdateSolverInformation()
             QStringLiteral("#redundant"),
             conflictText(getSketchObject()->getLastRedundant()));
     }
-    else if (hasPartiallyRedundant) {
+    // FreeCAD-CH (ops#1455): partially redundant constraints that hold are no fault either
+    else if (hasPartiallyRedundant && !(Gui::ForkKeymap::isOnshape() && !solvedAround && partialsHold())) {
         signalSetUp(QStringLiteral("partially_redundant_constraints"),
                     solvedAround ? couldNotSolve
                                  : tr("Partially redundant:") + QLatin1String(" "),
@@ -5310,6 +5340,24 @@ void ViewProviderSketch::UpdateSolverInformation()
                     tr("Solver failed to converge"),
                     QStringLiteral(""),
                     QStringLiteral(""));
+    }
+    // FreeCAD-CH (ops#1455, ops#1486): lines a recompute turned to a side that is a guess: named by
+    // their constraints' numbers until they are accepted. All of them, on lines of their own where
+    // they are many: the link accepts them all
+    else if (!turned.empty()) {
+        turnedOffered = true;
+        constexpr std::size_t perLine = 5;
+        QString numbers = QLatin1String(turned.size() < perLine ? "" : "\n");
+        for (std::size_t i = 0; i < turned.size(); ++i) {
+            if (i > 0) {
+                numbers += QLatin1String(i % perLine == 0 ? ",\n" : ", ");
+            }
+            numbers += QString::number(turned[i] + 1);
+        }
+        signalSetUp(QStringLiteral("partially_redundant_constraints"),
+                    tr("Lines turned, check constraints (%1):").arg(numbers) + QLatin1String(" "),
+                    QStringLiteral("#turnedlines"),
+                    tr("Accept"));
     }
     else if (dofs > 0) {
         signalSetUp(QStringLiteral("under_constrained"),

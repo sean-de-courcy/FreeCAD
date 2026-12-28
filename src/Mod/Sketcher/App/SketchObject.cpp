@@ -26,6 +26,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -536,10 +537,13 @@ bool isRigidCopy(const std::vector<Part::Geometry*>& now, const GeometryCopies& 
 /// The one rigid motion in the sketch's plane that took every reference the driving constraints use
 /// from \a before (the external geometry before its rebuild) to where it is now; nothing when they
 /// did not move, moved apart or changed size, and where the carried sketch is not the one to take.
-/// \a sourceMoves: how each link's source moved, for those that kept their shape.
+/// \a sourceMoves: how each link's source moved, for those that kept their shape. \a toCarry: only where
+/// Onshape carries the sketch; false asks for the motion alone. \a earlierMoves: the same from one step
+/// earlier, for a source whose last place is not the one the old points came from (after an undo)
 std::optional<Base::Placement> motionOfReferences(
     const SketchObject& sketch, const GeometryCopies& before,
-    const std::map<std::string, Base::Placement>& sourceMoves)
+    const std::map<std::string, Base::Placement>& sourceMoves, bool toCarry = true,
+    const std::map<std::string, Base::Placement>& earlierMoves = {})
 {
     const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
     std::set<int> used;
@@ -639,18 +643,26 @@ std::optional<Base::Placement> motionOfReferences(
         const Base::Vector3d turned = motion->getRotation().multVec(Base::Vector3d(1, 0, 0));
         for (int geoId : used) {
             const auto facade = ExternalGeometryFacade::getFacade(sketch.getGeometry(geoId));
-            const auto move = sourceMoves.find(facade->getRef());
             const std::vector<Base::Vector3d> from = placeOf(oldOf(geoId));
             const std::vector<Base::Vector3d> to = placeOf(sketch.getGeometry(geoId));
             // (after an undo the source's last place is not the one the old points came from)
-            bool known = move != sourceMoves.end();
-            for (std::size_t i = 0; known && i < from.size(); ++i) {
-                Base::Vector3d at;
-                move->second.multVec(from[i], at);
-                known = std::hypot(at.x - to[i].x, at.y - to[i].y) < 1e-6;
+            auto explaining = [&](const std::map<std::string, Base::Placement>& moves) {
+                const auto move = moves.find(facade->getRef());
+                bool explains = move != moves.end();
+                for (std::size_t i = 0; explains && i < from.size(); ++i) {
+                    Base::Vector3d at;
+                    move->second.multVec(from[i], at);
+                    explains = std::hypot(at.x - to[i].x, at.y - to[i].y) < 1e-6;
+                }
+                return explains ? &move->second : nullptr;
+            };
+            const Base::Placement* move = explaining(sourceMoves);
+            if (!move) {
+                move = explaining(earlierMoves);
             }
+            bool known = move != nullptr;
             if (known) {
-                const Base::Rotation rotation = move->second.getRotation();
+                const Base::Rotation rotation = move->getRotation();
                 if (rotation.multVec(Base::Vector3d(0, 0, 1)).z < 1.0 - 1e-9) {
                     return std::nullopt;
                 }
@@ -661,7 +673,10 @@ std::optional<Base::Placement> motionOfReferences(
                     known = false;  // a point or a circle, which may shift with the turn and not spin
                 }
             }
-            if (!known && !believed) {
+            // (a mark also stays where the source moved, but not by a move that is known: two undo steps)
+            const bool unexplained = !toCarry && !move
+                && (sourceMoves.contains(facade->getRef()) || earlierMoves.contains(facade->getRef()));
+            if (!known && (unexplained || !believed)) {
                 return std::nullopt;
             }
         }
@@ -673,7 +688,7 @@ std::optional<Base::Placement> motionOfReferences(
     // sketch held in these ways is carried: points on points, at an angle, of equal length,
     // and a curve tangent to an edge with an end tied to a reference (T1 to T3), also with a point of
     // it on that edge
-    if (std::abs(angle) > rightAngle - 1e-6) {
+    if (toCarry && std::abs(angle) > rightAngle - 1e-6) {
         auto isExternal = [](int geoId) {
             return geoId <= GeoEnum::RefExt && geoId != GeoEnum::GeoUndef;
         };
@@ -802,6 +817,12 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     // setup and diagnose the sketch
     const GeometryCopies referencesBefore = copiesOf(ExternalGeo.getValues());
     const auto sourcesBefore = externalFramesSeen;
+    if (getDocument()->getAvailableRedos() == 0) {
+        trustedByUndo.clear();  // a new step since: the one that lost the trust can't come back
+    }
+    // (withheld constraints read as none: their old marks would look new)
+    const bool marksKnown = !Constraints.isWithheld();
+    const std::vector<int> markedBefore = getTurnedConstraints();
     std::string externalError;
     try {
         rebuildExternalGeometry(std::nullopt, false, turnedOver, &oriented);
@@ -847,7 +868,12 @@ App::DocumentObjectExecReturn* SketchObject::execute()
             }
         }
     }
-    auto withExternalError = [&externalError](std::string msg) {
+    auto withExternalError = [this, &externalError](std::string msg) {
+        // FreeCAD-CH (ops#1455): an external line that turned may be why the solve fails, and a sketch
+        // in error shows its error only
+        if (const std::string notes = turnedSideNotes(); !notes.empty()) {
+            msg += (msg.ends_with('\n') ? "" : "\n") + notes;
+        }
         return externalError.empty() ? msg : externalError + "\n" + msg;
     };
 
@@ -855,22 +881,51 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     // ensues
     std::optional<Base::Placement> motion;
     GeometryCopies drawn;
+    // FreeCAD-CH (ops#1455): the constraints the rebuild just marked, since it read their sides again,
+    // and the motion that would make those sides right
+    std::vector<int> justMarked;
+    std::optional<Base::Placement> turn;
     if (externalError.empty() && !turnedOver) {
-        std::map<std::string, Base::Placement> sourceMoves;
-        for (const auto& [ref, now] : externalFramesSeen) {
-            const auto was = sourcesBefore.find(ref);
-            if (was != sourcesBefore.end()
-                && ((!now.sub.IsNull() && !was->second.sub.IsNull()
-                     && now.sub.TShape() == was->second.sub.TShape())
-                    || (now.digests && was->second.digests && *now.digests == *was->second.digests))) {
-                sourceMoves.emplace(ref, now.frame * was->second.frame.inverse());
+        auto movesFrom = [this](const std::map<std::string, ExternalFrameSeen>& before) {
+            std::map<std::string, Base::Placement> sourceMoves;
+            for (const auto& [ref, now] : externalFramesSeen) {
+                const auto was = before.find(ref);
+                if (was != before.end()
+                    && ((!now.sub.IsNull() && !was->second.sub.IsNull()
+                         && now.sub.TShape() == was->second.sub.TShape())
+                        || (now.digests && was->second.digests
+                            && *now.digests == *was->second.digests))) {
+                    sourceMoves.emplace(ref, now.frame * was->second.frame.inverse());
+                }
             }
-        }
+            return sourceMoves;
+        };
+        const std::map<std::string, Base::Placement> sourceMoves = movesFrom(sourcesBefore);
         motion = motionOfReferences(*this, referencesBefore, sourceMoves);
-        if (motion) {
+        if (marksKnown) {
+            std::ranges::set_difference(
+                getTurnedConstraints(), markedBefore, std::back_inserter(justMarked));
+        }
+        if (!justMarked.empty()) {
+            // (not motion itself: after an undo only the earlier places tell of a source turned over)
+            turn = motionOfReferences(
+                *this, referencesBefore, sourceMoves, false, movesFrom(externalFramesEarlier));
+        }
+        if (motion || turn) {
             drawn = copiesOf(Geometry.getValues());
         }
     }
+    for (const auto& [ref, was] : sourcesBefore) {
+        const auto now = externalFramesSeen.find(ref);
+        if (now == externalFramesSeen.end() || !(now->second.frame == was.frame)) {
+            ExternalFrameSeen& earlier = externalFramesEarlier[ref];
+            earlier = was;
+            earlier.whole.Nullify();  // not read, and it would keep the source's old shape alive
+        }
+    }
+    std::erase_if(externalFramesEarlier, [&](const auto& entry) {  // of links that are gone
+        return !externalFramesSeen.contains(entry.first) && !sourcesBefore.contains(entry.first);
+    });
     // the references' old places, for the solve to see what they moved past (ops#1455). Not for a
     // sketch turned over: its references are mirrored, which is no way they went
     auto lendReferences = [&]() {
@@ -883,7 +938,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     };
     lendReferences();
     Base::StateLocker noting(notingEdgeSides, true);  // ops#1486
-    edgeSideNotes.clear();
+    turnedNow.clear();
     int err = this->solve(true);
 
     // FreeCAD-CH (ops#1509): the references all moved by one rigid motion. A solve that failed, was
@@ -916,7 +971,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
                     Base::StateLocker lock(managedoperation, true);
                     Geometry.setValues(values);  // copies them
                 }
-                edgeSideNotes.clear();  // of the solution this one replaces
+                turnedNow.clear();  // of the solution this one replaces
                 return this->solve(true);
             };
             err = solveFrom(image);
@@ -932,6 +987,19 @@ App::DocumentObjectExecReturn* SketchObject::execute()
                                     getFullLabel().c_str(),
                                     Base::toDegrees(turnOf(*motion)));
             }
+        }
+    }
+
+    // FreeCAD-CH (ops#1455): a sketch that ended as drawn, carried along with its references, is right:
+    // its sides were read again as they were, and there is nothing to check
+    if (turn && err == 0 && !lastSolvedAroundConflict) {
+        GeometryCopies image;
+        for (const auto& geo : drawn) {
+            image.emplace_back(geo->clone());
+            image.back()->transform(turn->toMatrix());
+        }
+        if (samePlaces(Geometry.getValues(), image, 1e-5)) {
+            acceptTurnedConstraints(justMarked);
         }
     }
 
@@ -987,6 +1055,9 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         appendRedundantMsg(lastRedundant, msg);
         Base::Console().log(this->getFullLabel(), "%s", msg.c_str());
     }
+
+    // FreeCAD-CH (ops#1486): before anything below can end the recompute: the geometry is written
+    std::string turnedNotes = settleTurnedMarks();
 
     // this is not necessary for sketch representation in edit mode, unless we want to trigger an
     // update of the objects that depend on this sketch (like pads)
@@ -1045,7 +1116,11 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         }
         // In a reference solver document the recompute check has worded the missing references
         // as the warning (ops#127); otherwise the sketch words them
-        if (!(isWarning() && ExternalGeometry.inSolverDocument())) {
+        // (its words for them: a warning about something else says nothing of these)
+        const char* said = isWarning() && ExternalGeometry.inSolverDocument() && getDocument()
+            ? getDocument()->getWarningDescription(this)
+            : nullptr;
+        if (!said || std::string(said).find("computed on ") == std::string::npos) {
             externalWarning = "Some external references are missing: " + externalError;
             if (externalWarning.back() != '\n') {
                 externalWarning += '\n';
@@ -1054,9 +1129,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         FC_LOG(getFullName() << ": " << externalError);
     }
 
-    // FreeCAD-CH (ops#1486): a line that turned with a used edge to a side nobody chose is told once, in
-    // the recompute that turned it: from the next one on it is drawn that way
-    for (const std::string* warning : {&externalWarning, &conflictWarning, &edgeSideNotes}) {
+    for (const std::string* warning : {&externalWarning, &conflictWarning, &turnedNotes}) {
         if (warning->empty()) {
             continue;
         }
@@ -2469,6 +2542,14 @@ void SketchObject::onUndoRedoFinished()
     // trusted Ids stay: a link distrusted before the undo stays so after it; a frame seen stays
     // evidence only while the sides it was seen with are all still there (the rebuild checks it)
     externalFrameRecords.clear();
+    // FreeCAD-CH (ops#1570): the step that lost a link's trust is redone, and its state has none
+    std::erase_if(trustedByUndo, [this](const auto& entry) {
+        const bool redone = getDocument()->getAvailableRedos() < entry.second;
+        if (redone) {
+            trustedExternalIds.erase(entry.first);
+        }
+        return redone;
+    });
     // An undone mark never lowers the IDs given (ops#526 D2)
     geoLastId = std::max<long>(geoLastId, _GeoLastId.getValue());
     syncGeoLastId();
@@ -2522,6 +2603,9 @@ void SketchObject::onUndoRedoFinished()
     lastSolvedDatums.clear();
     noteSavedDatums();
     solve();
+    // FreeCAD-CH (ops#1570): the frames this state was built from, or the next rebuild can't tell a
+    // source that turns over from one that turns
+    armExternalLineage(/*afterUndo*/ true);
 }
 
 void SketchObject::synchroniseGeometryState()

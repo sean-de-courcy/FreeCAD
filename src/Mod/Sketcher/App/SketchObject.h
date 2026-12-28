@@ -610,6 +610,12 @@ public:
     /// toggle the driving status of this constraint
     int toggleActive(int ConstrId);
 
+    /// FreeCAD-CH (ops#1486): the constraints that carry the mark of a turned line (Constraint::turned)
+    std::vector<int> getTurnedConstraints() const;
+    /// FreeCAD-CH (ops#1486): takes the mark off these constraints: the user accepts how their lines run.
+    /// The warning goes with the next recompute. -1, with nothing changed, when an index is invalid
+    int acceptTurnedConstraints(const std::vector<int>& constrIds);
+
     /// set the label position of the constraint
     int setLabelPosition(int ConstrId, float value);
     /// get the label position of the constraint
@@ -1424,9 +1430,21 @@ protected:
     /// FreeCAD-CH (ops#1486): the constraints (1-based) that hold a line to a used edge, drawn a right
     /// angle off, and that the solver's solution meets against the way Onshape's edge is known to run
     std::vector<int> pairsAgainstTheirEdge() const;
-    /// FreeCAD-CH (ops#1486): adds to edgeSideNotes each line the solver's solution turned a right angle
-    /// to a used edge on a side that is a guess (the edge's direction is not known) or against the edge
-    void noteEdgeSides();
+    /// FreeCAD-CH (ops#1486): notes in turnedNow each constraint whose line the solver's solution turned a
+    /// right angle to a used edge, to a side that is a guess (the edge's direction is not known) or against
+    /// the edge. \a externalsBefore: the external geometry from before its rebuild, or empty
+    void noteEdgeSides(const std::vector<std::unique_ptr<Part::Geometry>>& externalsBefore);
+    /// FreeCAD-CH (ops#1486): after the last solve of execute(): marks the constraints in turnedNow, takes
+    /// the mark off where the lines are back or run as the edge does, and returns the warning's lines
+    std::string settleTurnedMarks();
+    /// FreeCAD-CH (ops#1455): the lines of the warning, or of a failed sketch's error, for the marked
+    /// Distances and Tangents: one per external line
+    std::string turnedSideNotes() const;
+    /// FreeCAD-CH (ops#1455): whether a marked Distance or Tangent has its external line running as before
+    /// the turn (within 60 degrees), and its side
+    bool isSideBack(const Constraint& constr) const;
+    /// FreeCAD-CH (ops#1486): takes the mark off the constraints of a line the user edits
+    void forgetTurned(const std::vector<GeoElementId>& edited);
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
     /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run.
     /// \a newcomer: the index of the constraint the user has just added, or -1
@@ -1554,10 +1572,13 @@ private:
     /// when @p turnedOver, then the re-read when it references @p reversedGeoIds. A signed
     /// constraint left to today's rule that wrote a side, or that touches a decided link, takes
     /// the trust from the links it references (lineage).
+    /// @p unsureLines: the external lines that came back reversed and off their old carrier, with their
+    /// directions before: a side read again against one may be wrong, and marks its constraint (turned)
     void orientConstraintsAfterRebuild(const std::set<int>& reversedGeoIds,
                                        const std::map<std::string, bool>& decided,
                                        const std::set<int>& decidedReversed,
-                                       bool turnedOver);
+                                       bool turnedOver,
+                                       const std::map<int, Base::Vector3d>& unsureLines);
     /// Inverts the side of every signed constraint touching an external (execute()'s turn-over)
     static bool invertSignedSide(Constraint* constr);
 
@@ -1612,8 +1633,10 @@ private:
     /// still matches (the link's Ids, lines, other geometry and sides) becomes a pending record
     /// and frame seen, and its link is trusted; the first rebuild that reads the sources
     /// decides with it when the sources' digests are the saved ones. Any other entry, an entry
-    /// of another version, a paste or a sketch saved in error arms nothing
-    void armExternalLineage();
+    /// of another version, a paste or a sketch saved in error arms nothing.
+    /// @p afterUndo (ops#1570): the same after an undo, a redo or an abort (onUndoRedoFinished()), where
+    /// the records are of the step undone: also for a link still trusted, and no property is written
+    void armExternalLineage(bool afterUndo = false);
     /// The records and frames seen restored from ExternalLineage, and their links' trust, gone
     /// (a rebuild while the document is restoring)
     bool dropPendingLineage();
@@ -1621,10 +1644,13 @@ private:
     /// recorded sides a frame may decide. A link's Ids go in when addExternal creates it in this
     /// session, and one leaves when a rebuild that does not decide its link writes a side on a
     /// constraint touching it (the turn-over inversion, a re-read) or changes the link's
-    /// geometry. None comes back: Ids are never given twice, and undo, redo and an abort keep
-    /// this set. Links present at open never get in, since a saved side may be a wrong fallback
+    /// geometry. Ids are never given twice, and undo, redo and an abort keep this set; one comes
+    /// back only with an entry of ExternalLineage that holds after them (ops#1570). Links present at open never get in, since a saved side may be a wrong fallback
     /// of an earlier session. A link is trusted when all its Ids are here. Transient.
     std::set<long> trustedExternalIds;
+    /// FreeCAD-CH (ops#1570): the Ids whose trust came back with an undo, and how many steps could be
+    /// redone then. With fewer left the step that lost the trust is redone, and it goes again. Transient.
+    std::map<long, int> trustedByUndo;
     /// Per link, the sub-shape and frame the last rebuild read, whatever the fingerprint, and
     /// the sides it left: the evidence that a link the next rebuild does not decide did not
     /// turn over (a turn-over about the line itself leaves the line as it was). Transient.
@@ -1639,6 +1665,10 @@ private:
         bool fromFile = false;
     };
     std::map<std::string, ExternalFrameSeen> externalFramesSeen;
+    /// FreeCAD-CH (ops#1455): the frame each link was seen in before the one in externalFramesSeen, where
+    /// an undo can have put the sketch's external geometry back to. Only to tell a side that is right
+    /// from one that is a guess (execute()), never to compute one. Without the whole shapes. Transient.
+    std::map<std::string, ExternalFrameSeen> externalFramesEarlier;
     /// The Ids of the external geometry link @p ref gave
     std::vector<long> idsOf(const std::string& ref) const;
     std::vector<long> idsOf(const std::string& ref, const std::vector<Part::Geometry*>& geos) const;
@@ -1680,9 +1710,9 @@ private:
     float lastSolveTime;
     bool lastSolvedAroundConflict {false};
     std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
-    /// FreeCAD-CH (ops#1486): noteEdgeSides()'s lines for the recompute's warning, over the solves of one
+    /// FreeCAD-CH (ops#1486): noteEdgeSides()'s marks by constraint index, over the solves of one
     /// execute(); no other solve writes them
-    std::string edgeSideNotes;
+    std::map<int, TurnedMark> turnedNow;
     bool notingEdgeSides {false};
     bool lastSolveAccepted {false};   // FreeCAD-CH (ops#1455 PR 4)
     /// FreeCAD-CH (ops#1455): the external geometry from before its rebuild, lent to the next solve()

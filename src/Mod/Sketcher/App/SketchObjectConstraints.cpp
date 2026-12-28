@@ -1574,8 +1574,21 @@ std::vector<int> SketchObject::pairsAgainstTheirEdge() const
     return tags;
 }
 
-void SketchObject::noteEdgeSides()
+void SketchObject::noteEdgeSides(const std::vector<std::unique_ptr<Part::Geometry>>& externalsBefore)
 {
+    const auto before = [&](int geoId) -> std::optional<Base::Vector3d> {
+        const Part::Geometry* geo = getGeometry(geoId);
+        if (geoId < 0) {
+            const auto index = static_cast<std::size_t>(-geoId - 1);
+            if (index >= externalsBefore.size()
+                || GeometryFacade::getId(externalsBefore[index].get()) != GeometryFacade::getId(geo)) {
+                return std::nullopt;
+            }
+            geo = externalsBefore[index].get();
+        }
+        const auto* line = dynamic_cast<const Part::GeomLineSegment*>(geo);
+        return line ? std::optional(line->getEndPoint() - line->getStartPoint()) : std::nullopt;
+    };
     const std::vector<Constraint*>& constraints = Constraints.getValues();
     for (int index = 0; index < static_cast<int>(constraints.size()); ++index) {
         const Constraint* c = constraints[index];
@@ -1587,12 +1600,129 @@ void SketchObject::noteEdgeSides()
         if (sense != 0 && !endsAgainst(solvedSketch, c, sense)) {
             continue;
         }
-        edgeSideNotes += "Edge" + std::to_string(std::max(c->First, c->Second) + 1)
+        TurnedMark mark;
+        mark.isSet = true;
+        const auto first = before(c->First);
+        const auto second = before(c->Second);
+        if (first && second) {
+            mark.from = TurnedMark::Before {*first, *second};
+        }
+        turnedNow.emplace(index, mark);  // the first solve's: it starts from the drawn sketch
+    }
+}
+
+namespace
+{
+// Whether a line runs within 60 degrees of how it ran before: as it would without the turn, whose
+// right angle or more is well past that. So the mark goes with a source put back and with another
+// edge picked for the external line, which need not be exactly as the old one was
+bool runsAsBefore(const Base::Vector3d& now, const Base::Vector3d& before)
+{
+    return now * before > 0.5 * now.Length() * before.Length();
+}
+}  // namespace
+
+std::vector<int> SketchObject::getTurnedConstraints() const
+{
+    std::vector<int> marked;
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    for (int index = 0; index < static_cast<int>(constraints.size()); ++index) {
+        if (constraints[index]->turned.isSet) {
+            marked.push_back(index);
+        }
+    }
+    return marked;
+}
+
+int SketchObject::acceptTurnedConstraints(const std::vector<int>& constrIds)
+{
+    Base::StateLocker lock(managedoperation, true);
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    std::set<const Constraint*> accepted;
+    for (int index : constrIds) {
+        if (index < 0 || index >= static_cast<int>(constraints.size())) {
+            return -1;
+        }
+        accepted.insert(constraints[index]);
+    }
+    Constraints.changeTurned([&accepted](const Constraint& c) {
+        return accepted.contains(&c) ? TurnedMark() : c.turned;
+    });
+    return 0;
+}
+
+std::string SketchObject::settleTurnedMarks()
+{
+    const std::map<int, TurnedMark> found = std::exchange(turnedNow, {});
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    std::map<const Constraint*, TurnedMark> settled;
+    std::string notes;
+    for (int index = 0; index < static_cast<int>(constraints.size()); ++index) {
+        const Constraint* c = constraints[index];
+        if (c->turned.isSet && isSideBack(*c)) {
+            settled.emplace(c, TurnedMark());
+            continue;
+        }
+        const auto now = found.find(index);
+        if ((c->Type != Parallel && c->Type != Perpendicular)
+            || (!c->turned.isSet && now == found.end())) {
+            continue;
+        }
+        // one marked before keeps the directions from before its first turn, or none after a reopen
+        const TurnedMark mark = c->turned.isSet ? c->turned : now->second;
+        double product = 0.0;
+        const int edge = std::min(c->First, c->Second);
+        if (edge > GeoEnum::RefExt || !linePair(*this, solvedSketch, index, c, product)) {
+            settled.emplace(c, mark);  // switched off or left out: marked, with nothing to say
+            continue;
+        }
+        const auto direction = [this](int geoId) {
+            const auto* line = static_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
+            return line->getEndPoint() - line->getStartPoint();
+        };
+        // an external line stands for its edge here, whose own direction is not known: either way round
+        const auto lineAsBefore = [](int geoId, const Base::Vector3d& now, const Base::Vector3d& before) {
+            return runsAsBefore(now, before) || (geoId < 0 && runsAsBefore(-now, before));
+        };
+        const Base::Vector3d first = direction(c->First);
+        const Base::Vector3d second = direction(c->Second);
+        const int sense = externalEdgeSense(edge);
+        const double side = c->Type == Parallel ? first * second : first.x * second.y - first.y * second.x;
+        const bool settledItself = sense != 0
+            ? sense * side > 0.0
+            : mark.from && lineAsBefore(c->First, first, mark.from->first)
+                && lineAsBefore(c->Second, second, mark.from->second);
+        if (settledItself) {
+            settled.emplace(c, TurnedMark());
+            continue;
+        }
+        settled.emplace(c, mark);
+        notes += "Edge" + std::to_string(std::max(c->First, c->Second) + 1)
             + " turned a right angle to be " + (c->Type == Parallel ? "parallel" : "perpendicular")
             + " to ExternalEdge" + std::to_string(-edge - 2)
             + (sense == 0 ? ". It could have turned either way: check its direction\n"
                           : ", but runs against that edge: check its direction\n");
     }
+    notes += turnedSideNotes();
+    if (!settled.empty()) {
+        Base::StateLocker lock(managedoperation, true);
+        Constraints.changeTurned([&settled](const Constraint& c) {
+            const auto it = settled.find(&c);
+            return it != settled.end() ? it->second : c.turned;
+        });
+    }
+    return notes;
+}
+
+void SketchObject::forgetTurned(const std::vector<GeoElementId>& edited)
+{
+    Base::StateLocker lock(managedoperation, true);
+    Constraints.changeTurned([&edited](const Constraint& c) {
+        const bool isEdited = std::ranges::any_of(edited, [&c](const GeoElementId& element) {
+            return element.GeoId >= 0 && c.involvesGeoId(element.GeoId);
+        });
+        return isEdited ? TurnedMark() : c.turned;
+    });
 }
 
 namespace
@@ -3539,7 +3669,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 
     // FreeCAD-CH (ops#1486): before the drawn geometry, which tells the saddle, is written over
     if (notingEdgeSides && !held && err == 0 && lastSolverStatus == 0) {
-        noteEdgeSides();
+        noteEdgeSides(externalsBefore);
     }
 
     // FreeCAD-CH (ops#1455 group D): a corner the edit opened, its twin tied, is kept closed when a
@@ -3800,6 +3930,7 @@ int SketchObject::setActive(int ConstrId, bool isactive)
     // clone the changed Constraint
     Constraint* constNew = vals[ConstrId]->clone();
     constNew->isActive = isactive;
+    constNew->turned = {};  // FreeCAD-CH (ops#1486): the user has seen to it
     setOrientation(constNew, constNew->isActive);
 
     newVals[ConstrId] = constNew;
@@ -3859,6 +3990,7 @@ int SketchObject::toggleActive(int ConstrId)
     // clone the changed Constraint
     Constraint* constNew = vals[ConstrId]->clone();
     constNew->isActive = !constNew->isActive;
+    constNew->turned = {};  // FreeCAD-CH (ops#1486)
     setOrientation(constNew, constNew->isActive);
 
     newVals[ConstrId] = constNew;
@@ -5272,12 +5404,62 @@ int sideLineOf(const Sketcher::SketchObject& sketch, const Sketcher::Constraint&
     }
     return GeoEnum::GeoUndef;
 }
+
+// that line when it is an external one, else GeoUndef
+int externalSideLineOf(const Sketcher::SketchObject& sketch, const Sketcher::Constraint& constr)
+{
+    using namespace Sketcher;
+    const int line = sideLineOf(sketch, constr);
+    return line <= GeoEnum::RefExt && line != GeoEnum::GeoUndef
+            && freecad_cast<const Part::GeomLineSegment*>(sketch.getGeometry(line))
+        ? line
+        : GeoEnum::GeoUndef;
+}
+
+// +1 or -1 for a side read against a line, 0 for none
+int signOf(Sketcher::ConstraintOrientation side)
+{
+    using Sketcher::ConstraintOrientations;
+    return static_cast<int>(side.testFlag(ConstraintOrientations::CounterClockwise))
+        - static_cast<int>(side.testFlag(ConstraintOrientations::Clockwise));
+}
 }  // namespace
+
+bool SketchObject::isSideBack(const Constraint& constr) const
+{
+    const int geoId = externalSideLineOf(*this, constr);
+    if (geoId == GeoEnum::GeoUndef || !constr.turned.from) {
+        return false;
+    }
+    const auto* line = freecad_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
+    return signOf(constr.Orientation) == signOf(constr.turned.from->side)
+        && runsAsBefore(line->getEndPoint() - line->getStartPoint(), constr.turned.from->first);
+}
+
+std::string SketchObject::turnedSideNotes() const
+{
+    std::set<int> lines;
+    for (const Constraint* constr : Constraints.getValues()) {
+        const int geoId = externalSideLineOf(*this, *constr);
+        if (constr->turned.isSet && constr->isActive && geoId != GeoEnum::GeoUndef
+            && !isSideBack(*constr)) {
+            lines.insert(-geoId - 2);
+        }
+    }
+    std::string notes;
+    for (int line : lines) {
+        notes += "ExternalEdge" + std::to_string(line)
+            + " turned past 90 degrees or was re-made reversed inside its source; the sides of the "
+              "constraints on it were read again from the sketch's place: check them\n";
+    }
+    return notes;
+}
 
 void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGeoIds,
                                                  const std::map<std::string, bool>& decided,
                                                  const std::set<int>& decidedReversed,
-                                                 bool turnedOver)
+                                                 bool turnedOver,
+                                                 const std::map<int, Base::Vector3d>& unsureLines)
 {
     const auto& externals = ExternalGeo.getValues();
     auto refOf = [&externals](int geoId) -> const std::string* {
@@ -5339,6 +5521,7 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
         // today's result: the turn-over inversion, then the re-read, which is absolute. A side
         // written so may be the wrong one, and a signed side left so on a decided link (links
         // that disagree) is no longer vouched for: the links it touches lose their trust
+        const ConstraintOrientation drawnSide = constr->Orientation;
         const auto sideBefore = constr->Orientation.toUnderlyingType();
         bool wrote = ccw != cw && touchesDecided;
         if (turnedOver && invertSignedSide(constr)) {
@@ -5349,6 +5532,12 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
             setOrientation(constr, true);
             changed = true;
             wrote = wrote || ccw != cw || constr->Orientation.toUnderlyingType() != sideBefore;
+            // one marked before keeps what it was before its first turn
+            const auto unsure = unsureLines.find(externalSideLineOf(*this, *constr));
+            if (unsure != unsureLines.end() && !constr->turned.isSet && signOf(constr->Orientation) != 0) {
+                constr->turned.isSet = true;
+                constr->turned.from = TurnedMark::Before {unsure->second, Base::Vector3d(), drawnSide};
+            }
         }
         if (wrote) {
             distrustLinksOf(*constr);

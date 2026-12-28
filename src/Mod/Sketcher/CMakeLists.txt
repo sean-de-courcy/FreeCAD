@@ -49,6 +49,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchTwinCorner.py
     SketcherTests/TestSketchEditSweep.py
     SketcherTests/TestSketchExternalFrames.py
+    SketcherTests/TestSketchFramesAfterUndo.py
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchTrimDimensions.py
     SketcherTests/TestSketchCircleCollapse.py
@@ -101,6 +102,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchRound3Gui.py
           SketcherTests/TestSketchRound4Gui.py
           SketcherTests/TestSketchSaddleStartGui.py
+          SketcherTests/TestSketchTurnedMarkGui.py
           SketcherTests/TestSketchPatternGui.py
           SketcherTests/TestSketchCancelGui.py
           SketcherTests/TestSketchEditModifiedGui.py
