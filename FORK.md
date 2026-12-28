@@ -769,7 +769,8 @@ names it.
 | `fix/i1303-contract-measure-speed` | fix | ops#1303 | - | `cand/train9` `a333d467ec` | (fork PR 841) | never (fork speed fix; the contract's measure is the fork's own) |
 | `fix/i1455-quiet-picks` | fix | ops#1455 | - | `cand/train9` `a333d467ec` | (fork PR 842) | never (fork fix; a wrong or repeated pick, and a cut, say nothing loud) |
 | `fix/i1523-edge-through-zero` | fix | ops#1523 | - | `cand/train9` `a333d467ec` | (fork PR 843) | never (fork fix; a line with an Angle keeps its length when a changed dimension would turn it round) |
-| `cand/train10` | infra | ops#1303 | - | `cand/train9` `a333d467ec` (fork PR 830) | (fork PR 844) | never (train 10: 823, 825, 826, 827, 829, 837, 838, 839, 841, 842, 843) |
+| `cand/train10` | infra | ops#1303 | - | `cand/train9` `a333d467ec` (fork PR 830) | `40268b0b53` (fork PR 844), 2026-12-27 | never (train 10: 823, 825, 826, 827, 829, 837, 838, 839, 841, 842, 843) |
+| `infra/i1535-ci-by-hand` | infra | ops#1535 | - | `integration` `40268b0b53` | (fork PR 856) | never (fork CI) |
 
 ## Fork-only commits in carried topics
 
