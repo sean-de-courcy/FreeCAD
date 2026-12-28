@@ -1022,7 +1022,7 @@ void EditDatumDialog::applyValue()
     const Sketcher::SketchObject::FirstDatumScope typed(*sketch, firstDatum);
     Gui::cmdAppObjectArgs(
         sketch,
-        "setDatum(%i,App.Units.Quantity('%.8g %s'))",
+        "setDatum(%i,App.Units.Quantity('%.15g %s'))",
         ConstrNbr,
         newDatum,
         unitString
@@ -1115,7 +1115,7 @@ void EditDatumDialog::accepted()
                     const Sketcher::SketchObject::FirstDatumScope typed(*sketch, firstDatum);
                     Gui::cmdAppObjectArgs(
                         sketch,
-                        "setDatum(%i,App.Units.Quantity('%.8g %s'))",
+                        "setDatum(%i,App.Units.Quantity('%.15g %s'))",
                         ConstrNbr,
                         newDatum,
                         unitString

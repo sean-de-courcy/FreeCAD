@@ -631,6 +631,136 @@ class TestDimensionInPlaceGui(SketcherGuiTestCase):
         self.assertAlmostEqual(self.sketch.Geometry[0].Radius, 7.0, places=7)
         self.assert_one_undo_step()
 
+    def test_d65_typed_digits_are_all_kept(self):
+        """12345.6789 has nine digits; the value was written with eight, 12345.679"""
+        state = self.place_distance([{"text": "12345.6789", "key": QtCore.Qt.Key_Return}])
+        self.wait_answered(state, 1)
+        self.assertAlmostEqual(self.constraints_of("Distance")[0].Value, 12345.6789, places=9)
+
+    def test_d66_the_dimension_tool_keeps_the_drawn_length(self):
+        """The Dimension tool on a line 12.3456789 long, Enter on the shown value: neither the new
+        dimension nor the Enter rounds the length to eight digits (12.345679)"""
+        length = 12.3456789
+        self.add_line(end=V(length, 0, 0))
+        self.start_edit()
+        FreeCADGui.Selection.clearSelection()
+        FreeCADGui.Selection.addSelection(self.doc.Name, self.sketch.Name, "Edge1")
+        FreeCADGui.runCommand("Sketcher_Dimension")
+        self.flush_gui(150)
+        state = self.answer_fields([{"key": QtCore.Qt.Key_Return}])
+        empty = self.screen_point(5, 12)
+        self.move(self.viewport, empty)
+        self.click(self.viewport, empty)
+        self.wait_answered(state, 1)
+        values = [c.Value for c in self.sketch.Constraints if c.Type in ("Distance", "DistanceX")]
+        self.assertEqual(len(values), 1)
+        self.assertAlmostEqual(values[0], length, places=10)
+        self.assertAlmostEqual(self.line_end().x, length, places=10)
+
+    def place_gap(self, steps, *setup, first="Edge1"):
+        """Line 0 from (0, 0) to (10, 0), line 1 from (1, 5) to (9, 5), the constraints of setup,
+        then the Dimension tool on first and line 1, in that order, placed and answered"""
+        self.add_line(anchored=False)
+        self.sketch.addGeometry(Part.LineSegment(V(1, 5, 0), V(9, 5, 0)), False)
+        for constraint in setup:
+            self.sketch.addConstraint(constraint)
+        self.doc.recompute()
+        self.start_edit()
+        FreeCADGui.Selection.clearSelection()
+        for sub in (first, "Edge2"):
+            FreeCADGui.Selection.addSelection(self.doc.Name, self.sketch.Name, sub)
+        FreeCADGui.runCommand("Sketcher_Dimension")
+        self.flush_gui(150)
+        state = self.answer_fields(steps)
+        empty = self.screen_point(5, 12)
+        self.move(self.viewport, empty)
+        self.click(self.viewport, empty)
+        return state
+
+    def assert_lines(self, *ends):
+        for line, (start, end) in zip(self.sketch.Geometry, ends, strict=True):
+            self.assert_point(line.StartPoint, *start)
+            self.assert_point(line.EndPoint, *end)
+
+    def test_d67_a_gap_between_two_lines_keeps_them_parallel(self):
+        """8 typed for the 5 between two free level lines: the line picked first stays, the other
+        moves up as a whole. The tool stores a Parallel with the distance, in the same undo step.
+        Deleting the dimension leaves the Parallel"""
+        state = self.place_gap([{"text": "8", "key": QtCore.Qt.Key_Return}])
+        self.wait_answered(state, 1)
+        self.assertEqual([c.Type for c in self.sketch.Constraints], ["Parallel", "Distance"])
+        self.assertTrue(self.sketch.Constraints[1].Driving)
+        self.assert_lines(((0, 0), (10, 0)), ((1, 8), (9, 8)))
+        self.assert_one_undo_step()
+
+        self.doc.undo()
+        self.assertEqual(self.sketch.ConstraintCount, 0)
+        self.assert_lines(((0, 0), (10, 0)), ((1, 5), (9, 5)))
+        self.doc.redo()
+        self.sketch.delConstraint(1)
+        self.assertEqual([c.Type for c in self.sketch.Constraints], ["Parallel"])
+
+    def test_d68_no_second_parallel_where_one_is_implied(self):
+        """Two Horizontal lines, two lines with a Parallel, and a line whose other end has the same
+        distance already: the tool adds the distance alone"""
+        C = Sketcher.Constraint
+        for name, setup in (
+            ("horizontal", (C("Horizontal", 0), C("Horizontal", 1))),
+            ("parallel", (C("Parallel", 1, 0),)),
+            ("far end", (C("Distance", 1, 2, 0, 5.0),)),
+        ):
+            with self.subTest(name):
+                self.sketch.deleteAllGeometry()
+                try:
+                    state = self.place_gap([{"key": QtCore.Qt.Key_Return}], *setup)
+                    self.wait_answered(state, 1)
+                    self.assertEqual(
+                        [c.Type for c in self.sketch.Constraints],
+                        [c.Type for c in setup] + ["Distance"],
+                    )
+                    self.assertEqual(list(self.sketch.RedundantConstraints), [])
+                finally:
+                    FreeCADGui.ActiveDocument.resetEdit()
+                    self.flush_gui(100)
+
+    def test_d69_a_gap_that_is_known_already_stores_no_parallel(self):
+        """Line 0 fully defined and line 1's start fixed, line 1 free to turn: the gap is given, so the
+        dimension is a driven one and must not take the turn away"""
+        C = Sketcher.Constraint
+        state = self.place_gap(
+            [{"key": QtCore.Qt.Key_Return}],
+            C("Coincident", 0, 1, -1, 1),
+            C("Horizontal", 0),
+            C("Distance", 0, 10.0),
+            C("DistanceX", -1, 1, 1, 1, 1.0),
+            C("DistanceY", -1, 1, 1, 1, 5.0),
+        )
+        self.assert_no_field(state)
+        self.assertEqual(self.constraints_of("Parallel"), [])
+        self.assertEqual([c.Driving for c in self.constraints_of("Distance")], [True, False])
+        self.sketch.solve()
+        self.assertEqual(self.sketch.DoF, 2)
+
+    def test_d70_a_gap_to_a_line_that_cannot_move(self):
+        """The first line blocked, or the horizontal axis picked in its place: the other line moves
+        up as a whole for the 8 typed, and is level still"""
+        for name, first, setup in (
+            ("blocked", "Edge1", (Sketcher.Constraint("Block", 0),)),
+            ("axis", "H_Axis", ()),
+        ):
+            with self.subTest(name):
+                self.sketch.deleteAllGeometry()
+                try:
+                    state = self.place_gap(
+                        [{"text": "8", "key": QtCore.Qt.Key_Return}], *setup, first=first
+                    )
+                    self.wait_answered(state, 1)
+                    self.assertEqual(len(self.constraints_of("Parallel")), 1)
+                    self.assert_lines(((0, 0), (10, 0)), ((1, 8), (9, 8)))
+                finally:
+                    FreeCADGui.ActiveDocument.resetEdit()
+                    self.flush_gui(100)
+
     # D12: angle --------------------------------------------------------------------------------
 
     def test_d12_angle(self):

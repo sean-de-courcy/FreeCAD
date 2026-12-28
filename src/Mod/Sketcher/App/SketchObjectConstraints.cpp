@@ -7101,11 +7101,7 @@ void SketchObject::appendConstraintsMsg(const std::vector<int>& vector,
     if (msg.length() > 0)
         ss << msg;
     if (!vector.empty()) {
-        if (vector.size() == 1)
-            ss << singularmsg << std::endl;
-        else
-            ss << pluralmsg;
-        ss << vector[0] << std::endl;
+        ss << (vector.size() == 1 ? singularmsg : pluralmsg) << " " << vector[0];
         for (unsigned int i = 1; i < vector.size(); i++)
             ss << ", " << vector[i];
         ss << "\n";

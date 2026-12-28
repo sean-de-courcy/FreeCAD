@@ -469,6 +469,17 @@ void showNoConstraintBetweenFixedGeometry(const App::DocumentObject* obj)
                                            "such as B-spline knot points."));
 }
 
+/// FreeCAD-CH (ops#1455): the measured value a new dimension starts with. Eight digits where that is
+/// what is drawn (they leave the solver's noise out), else all of them: a dimension that repeats what
+/// the sketch already says must agree with it to 1e-7 (ops#656), and a value rounded to eight digits
+/// is up to 5e-7 off from 10 mm on, which made the preview of a slanted one a conflict.
+double measuredValue(double value)
+{
+    constexpr double noise = 1e-8;
+    const double rounded = QString::number(value, 'g', 8).toDouble();
+    return std::abs(rounded - value) < noise ? rounded : value;
+}
+
 bool isGeoConcentricCompatible(const Part::Geometry* geo)
 {
     return (isEllipse(*geo) || isArcOfEllipse(*geo) || isCircle(*geo) || isArcOfCircle(*geo));
@@ -3862,11 +3873,7 @@ protected:
             const Part::Geometry* geom = Obj->getGeometry(GeoId2);
 
             if (isLineSegment(*geom)) {
-                auto lineSeg = static_cast<const Part::GeomLineSegment*>(geom);
-                Base::Vector3d pnt1 = lineSeg->getStartPoint();
-                Base::Vector3d pnt2 = lineSeg->getEndPoint();
-                Base::Vector3d d = pnt2 - pnt1;
-                ActDist = std::abs(-pnt.x * d.y + pnt.y * d.x + pnt1.x * pnt2.y - pnt2.x * pnt1.y) / d.Length();
+                ActDist = distanceToLine(pnt, GeoId2);
             }
             else if (isCircle(*geom)) {
                 auto circle = static_cast<const Part::GeomCircle*>(geom);
@@ -3881,8 +3888,8 @@ protected:
                 ActDist = std::abs(di.Length() - arc->getRadius());
             }
 
-            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Distance',%d,%d,%d,%.8g)) ",
-                GeoId1, static_cast<int>(PosId1), GeoId2, ActDist);
+            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Distance',%d,%d,%d,%.15g)) ",
+                GeoId1, static_cast<int>(PosId1), GeoId2, measuredValue(ActDist));
         }
         // Circle/arc - line, circle/arc - circle/arc cases
         else if (PosId1 == Sketcher::PointPos::none && PosId2 == Sketcher::PointPos::none) {
@@ -3923,10 +3930,10 @@ protected:
                             - radius1);
 
                 Gui::cmdAppObjectArgs(Obj,
-                                      "addConstraint(Sketcher.Constraint('Distance',%d,%d,%.8g))",
+                                      "addConstraint(Sketcher.Constraint('Distance',%d,%d,%.15g))",
                                       GeoId1,
                                       GeoId2,
-                                      ActDist);
+                                      measuredValue(ActDist));
             }
             // Circle/arc - circle/arc case
             else if ((isCircle(*geo1) || isArcOfCircle(*geo1))
@@ -3948,10 +3955,10 @@ protected:
                 }
 
                 Gui::cmdAppObjectArgs(Obj,
-                                      "addConstraint(Sketcher.Constraint('Distance',%d,%d,%.8g))",
+                                      "addConstraint(Sketcher.Constraint('Distance',%d,%d,%.15g))",
                                       GeoId1,
                                       GeoId2,
-                                      ActDist);
+                                      measuredValue(ActDist));
             }
         }
         else {  // both points
@@ -3959,12 +3966,12 @@ protected:
             Base::Vector3d pnt2 = Obj->getPoint(GeoId2, PosId2);
 
             Gui::cmdAppObjectArgs(Obj,
-                                  "addConstraint(Sketcher.Constraint('Distance',%d,%d,%d,%d,%.8g)) ",
+                                  "addConstraint(Sketcher.Constraint('Distance',%d,%d,%d,%d,%.15g)) ",
                                   GeoId1,
                                   static_cast<int>(PosId1),
                                   GeoId2,
                                   static_cast<int>(PosId2),
-                                  (pnt2 - pnt1).Length());
+                                  measuredValue((pnt2 - pnt1).Length()));
         }
 
         finishDimensionCreation(GeoId1, GeoId2, onSketchPos);
@@ -3988,12 +3995,12 @@ protected:
         }
 
         if (type == Sketcher::DistanceY) {
-            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('DistanceY',%d,%d,%d,%d,%.8g)) ",
-                GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), ActLength);
+            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('DistanceY',%d,%d,%d,%d,%.15g)) ",
+                GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), measuredValue(ActLength));
         }
         else {
-            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('DistanceX',%d,%d,%d,%d,%.8g)) ",
-                GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), ActLength);
+            Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('DistanceX',%d,%d,%d,%d,%.15g)) ",
+                GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), measuredValue(ActLength));
         }
 
         finishDimensionCreation(GeoId1, GeoId2, onSketchPos);
@@ -4031,12 +4038,12 @@ protected:
                 (!firstCstr && !dimensioningRadius && dimensioningDiameter) ||
                 (firstCstr && dimensioningRadius && dimensioningDiameter && !isCircleGeom) ||
                 (!firstCstr && dimensioningRadius && dimensioningDiameter && isCircleGeom) ) {
-                Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Radius',%d,%.8g)) ",
-                    GeoId, radius);
+                Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Radius',%d,%.15g)) ",
+                    GeoId, measuredValue(radius));
             }
             else {
-                Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Diameter',%d,%.8g)) ",
-                    GeoId, radius * 2);
+                Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Diameter',%d,%.15g)) ",
+                    GeoId, measuredValue(radius * 2));
             }
         }
 
@@ -4089,6 +4096,52 @@ protected:
         addConstraintIndex();
     }
 
+    /// FreeCAD-CH (ops#1455, item 7): the distance between two parallel lines keeps them parallel, as
+    /// in Onshape (which stores nothing for it). The solver's distance runs from one line's start to
+    /// the other line, so alone it lets a typed value tilt them. Called before the distance is added:
+    /// the tool takes its last constraint for the dimension. Nothing is added where the sketch
+    /// implies the parallel already, or where the distance would not be a driving one.
+    void keepLinesParallel(int pointGeoId, int lineGeoId)
+    {
+        if (constraintCreationMode == Reference
+            || areBothPointsOrSegmentsFixed(Obj, pointGeoId, lineGeoId)) {
+            return;
+        }
+
+        Sketcher::Constraint parallel;
+        parallel.Type = Sketcher::Parallel;
+        parallel.First = lineGeoId;
+        parallel.Second = pointGeoId;
+
+        Sketcher::Constraint distance;
+        distance.Type = Sketcher::Distance;
+        distance.First = pointGeoId;
+        distance.FirstPos = Sketcher::PointPos::start;
+        distance.Second = lineGeoId;
+        distance.setValue(distanceToLine(Obj->getPoint(pointGeoId, Sketcher::PointPos::start), lineGeoId));
+
+        // Each has one equation: both take a degree of freedom, or one of them is implied. In a
+        // sketch in conflict a repeat can take one too, but then the solver names it.
+        const int dof = Obj->diagnoseAdditionalConstraints({});
+        const std::vector<int> conflicting = Obj->getLastConflicting();
+        if (Obj->diagnoseAdditionalConstraints({&parallel, &distance}) != dof - 2
+            || Obj->getLastConflicting() != conflicting) {
+            return;
+        }
+
+        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Parallel',%d,%d))",
+            lineGeoId, pointGeoId);
+    }
+
+    double distanceToLine(const Base::Vector3d& pnt, int lineGeoId) const
+    {
+        auto lineSeg = static_cast<const Part::GeomLineSegment*>(Obj->getGeometry(lineGeoId));
+        Base::Vector3d pnt1 = lineSeg->getStartPoint();
+        Base::Vector3d pnt2 = lineSeg->getEndPoint();
+        Base::Vector3d d = pnt2 - pnt1;
+        return std::abs(-pnt.x * d.y + pnt.y * d.x + pnt1.x * pnt2.y - pnt2.x * pnt1.y) / d.Length();
+    }
+
     void createAngleConstrain(int GeoId1, int GeoId2, Base::Vector2d onSketchPos) {
         Sketcher::PointPos PosId1 = Sketcher::PointPos::none;
         Sketcher::PointPos PosId2 = Sketcher::PointPos::none;
@@ -4101,12 +4154,13 @@ protected:
         if (ActAngle == 0.0) {
             //Here we are sure that GeoIds are lines. So 0.0 means that lines are parallel, we change to distance
             restartCommand(QT_TRANSLATE_NOOP("Command", "Add Distance constraint"));
+            keepLinesParallel(selLine[1].GeoId, selLine[0].GeoId);
             createDistanceConstrain(selLine[1].GeoId, Sketcher::PointPos::start, selLine[0].GeoId, selLine[0].PosId, onSketchPos);
             return;
         }
 
-        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Angle',%d,%d,%d,%d,%.8g)) ",
-            GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), ActAngle);
+        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Angle',%d,%d,%d,%d,%.15g)) ",
+            GeoId1, static_cast<int>(PosId1), GeoId2, static_cast<int>(PosId2), measuredValue(ActAngle));
 
         finishDimensionCreation(GeoId1, GeoId2, onSketchPos);
     }
@@ -4120,8 +4174,8 @@ protected:
         const auto* arc = static_cast<const Part::GeomArcOfCircle*>(geom);
         double ActLength = arc->getAngle(false) * arc->getRadius();
 
-        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Distance',%d,%.8g))",
-            GeoId, ActLength);
+        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Distance',%d,%.15g))",
+            GeoId, measuredValue(ActLength));
 
         finishDimensionCreation(GeoId, GeoEnum::GeoUndef, onSketchPos);
     }
@@ -4135,8 +4189,8 @@ protected:
         const auto* arc = static_cast<const Part::GeomArcOfCircle*>(geom);
         double angle = arc->getAngle(/*EmulateCCWXY=*/true);
 
-        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Angle',%d,%.8g))",
-            GeoId, angle);
+        Gui::cmdAppObjectArgs(Obj, "addConstraint(Sketcher.Constraint('Angle',%d,%.15g))",
+            GeoId, measuredValue(angle));
 
         finishDimensionCreation(GeoId, GeoEnum::GeoUndef, onSketchPos);
     }
