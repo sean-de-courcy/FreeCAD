@@ -185,6 +185,32 @@ class TestSketchTouchingCorner(unittest.TestCase):
                 self.assertLess((s.getPoint(0, 2) - s.getPoint(1, 2)).Length, JOINED / 2)
                 self.assertEqual(len(s.Shape.Wires), 1)
 
+    # --- what is free, where the equations of such an end repeat to first order
+
+    def assertNothingFree(self, s, what):
+        self.assertEqual(s.solve(), 0, what)
+        self.assertEqual(s.RedundantConstraints, [], what)
+        self.assertEqual(s.getGeometryWithDependentParameters(), [], what)
+        self.assertTrue(s.FullyConstrained, what)
+
+    def testNothingFreeAfterAnEdit(self):
+        for r in (1.0, 1000.0, 10.0):
+            s = self.halfCircle(r)
+            self.assertNothingFree(s, "as drawn")
+            for cy in (2.5 * r, 2.2 * r):
+                self.edit(s, cy=cy)
+                self.assertNothingFree(s, "edited")
+                s.touch()
+                self.doc.recompute()
+                self.assertNothingFree(s, "recomputed")
+            if r != 10.0:
+                self.doc.removeObject("S")
+                self.doc.removeObject("P")
+        s.addGeometry(line(50, 0, 60, 5), False)
+        s.solve()
+        self.assertFalse(s.FullyConstrained)
+        self.assertEqual({g for g, _ in s.getGeometryWithDependentParameters()}, {4})
+
     # --- what must stay as it is
 
     def testAFreeCornerIsNotClosed(self):

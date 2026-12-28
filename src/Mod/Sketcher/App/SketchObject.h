@@ -1487,6 +1487,10 @@ protected:
     /// refused (`kept`: the solution, with the solver set up at it). \a byEquation: the solution was
     /// found by the retry that leaves out one equation of a repeat, not the whole constraint
     bool placeTouchingEnds(std::vector<std::unique_ptr<Part::Geometry>>& kept, bool byEquation);
+    /// FreeCAD-CH (ops#1557): takes the degrees of freedom, the repeats and the free ends from beside the
+    /// place of the ends that lie on their touching point, in the solution. \a kept as above: the
+    /// solution, if there are such ends. The solver is set up at the solution
+    void diagnoseBesideTouchingEnds(std::vector<std::unique_ptr<Part::Geometry>>& kept);
 
     // retrieves whether a geometry blocked state corresponds to this constraint
     // returns true of the constraint is of Block type, false otherwise

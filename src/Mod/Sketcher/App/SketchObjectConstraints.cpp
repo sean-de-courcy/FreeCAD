@@ -2989,6 +2989,69 @@ bool SketchObject::placeTouchingEnds(
     return true;
 }
 
+// FreeCAD-CH (ops#1557 case 1): sets the solver up with \a groups a little beside their place, where the diagnosis is right. The
+// degrees of freedom there; none if that figure can't tell. The caller sets the solver up again.
+static std::optional<int> setUpBeside(const SketchObject& sketch,
+                                      Sketch& solver,
+                                      const std::vector<Part::Geometry*>& geometry,
+                                      const std::vector<TouchingEnds>& groups)
+{
+    const auto beside = besideTheirPlace(geometry, groups, 1.0);
+    const int dof = solver.setUpSketch(pointersTo(beside),
+                                       sketch.Constraints.getValues(),
+                                       sketch.getExternalGeometryCount());
+    if (dof < 0 || solver.hasConflicts() || solver.hasMalformedConstraints()) {
+        return std::nullopt;
+    }
+    return dof;
+}
+
+// On its place a touching end is called free, or a constraint repeated. With neither the diagnosis is
+// right, and a corner that is no double root (its centre level with it) costs nothing
+static bool anyIsFree(const Sketch& solver, const std::vector<TouchingEnds>& groups)
+{
+    return std::any_of(groups.begin(), groups.end(), [&](const TouchingEnds& group) {
+        return std::any_of(group.ends.begin(), group.ends.end(), [&](const auto& end) {
+            const auto state = solver.getSolverExtension(end.first);
+            return state
+                && state->getPoint(end.second).getStatus() == SolverGeometryExtension::Dependent;
+        });
+    });
+}
+
+void SketchObject::diagnoseBesideTouchingEnds(std::vector<std::unique_ptr<Part::Geometry>>& kept)
+{
+    std::vector<std::unique_ptr<Part::Geometry>> solution;
+    if (kept.empty()) {
+        for (Part::Geometry* geo : solvedSketch.extractGeometry(true, true)) {
+            solution.emplace_back(geo);
+        }
+    }
+    const std::vector<Part::Geometry*> list = pointersTo(kept.empty() ? solution : kept);
+    const auto groups = endsOnTheirPlace(
+        list, getExternalGeometryCount(), Constraints.getValues());
+    if (groups.empty()
+        || !(lastHasRedundancies || lastHasPartialRedundancies
+             || anyIsFree(solvedSketch, groups))) {
+        return;
+    }
+    if (kept.empty()) {
+        kept = std::move(solution);
+    }
+    if (const std::optional<int> dof = setUpBeside(*this, solvedSketch, list, groups)) {
+        lastDoF = *dof;
+        retrieveSolverDiagnostics();
+        // what is free, for the geometry that is written
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            if (const auto there = solvedSketch.getSolverExtension(static_cast<int>(i))) {
+                list[i]->setExtension(there->copy());
+            }
+        }
+    }
+    solvedSketch.setUpSketch(list, Constraints.getValues(), getExternalGeometryCount());
+    tellWhatIsFree(solvedSketch, list);
+}
+
 // FreeCAD-CH (ops#1455): a point that Trim left for a dimension of a cut-away end can stop a solve that
 // works without it: a corner's edge that a wider step takes through zero length, with a point on its
 // line, has no way round in the least squares nor in the ramp, though a solution is there. So, only after
@@ -3872,6 +3935,19 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         catch (const Standard_Failure&) {
         }
     }
+    // ... and what is free with ends on their touching point, placed or drawn there. Not after the B2
+    // retry, whose diagnosis is its own
+    if (mayTouch && way != Found::ByEquation) {
+        try {
+            diagnoseBesideTouchingEnds(keptGeometry);
+        }
+        catch (const Base::Exception&) {  // the solution stands, with the diagnosis it had
+            solverNeedsUpdate = true;
+        }
+        catch (const Standard_Failure&) {
+            solverNeedsUpdate = true;
+        }
+    }
 
     if (lastHasMalformedConstraints) {
         Base::Console().error(
@@ -4623,6 +4699,41 @@ int SketchObject::setUpSketch()
     const std::vector<int> namedBySolve = lastSolvedAroundConflict ? lastConflicting
                                                                    : std::vector<int>();
     retrieveSolverDiagnostics();
+    if (lastDoF >= 0 && !lastHasConflict && !lastHasMalformedConstraints && !lastSolvedAroundConflict) {
+        // FreeCAD-CH (ops#1557 case 1): as solve() reports it, with ends on their touching point
+        const std::vector<Part::Geometry*> drawn = getCompleteGeometry();
+        const auto groups =
+            endsOnTheirPlace(drawn, getExternalGeometryCount(), Constraints.getValues());
+        if (!groups.empty()
+            && (lastHasRedundancies || lastHasPartialRedundancies || anyIsFree(solvedSketch, groups))) {
+            const auto asDrawn = [&]() {  // as it was, if the figure beside can't be set up
+                lastDoF = solvedSketch.setUpSketch(
+                    drawn, Constraints.getValues(), getExternalGeometryCount());
+                retrieveSolverDiagnostics();
+            };
+            try {
+                const auto dof = setUpBeside(*this, solvedSketch, drawn, groups);
+                if (dof) {
+                    lastDoF = *dof;
+                    retrieveSolverDiagnostics();
+                }
+                std::vector<std::unique_ptr<Part::Geometry>> there;  // as diagnosed
+                for (Part::Geometry* geo : solvedSketch.extractGeometry(true, true)) {
+                    there.emplace_back(geo);
+                }
+                solvedSketch.setUpSketch(drawn, Constraints.getValues(), getExternalGeometryCount());
+                if (dof) {
+                    tellWhatIsFree(solvedSketch, pointersTo(there));
+                }
+            }
+            catch (const Base::Exception&) {
+                asDrawn();
+            }
+            catch (const Standard_Failure&) {
+                asDrawn();
+            }
+        }
+    }
     if (!namedBySolve.empty()) {
         std::set<int> named(lastConflicting.begin(), lastConflicting.end());
         for (int tag : namedBySolve) {
