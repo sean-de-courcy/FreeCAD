@@ -169,6 +169,77 @@ class RefineDirectPlanesTest(unittest.TestCase):
         self.assertSolid(refined, PLATE_VOLUME - 2 * 8)
         self.assertNormalsOut(refined)
 
+    def testAPlateAndItsMirrorImageMergeDirectly(self):
+        """ops#1516: a mirrored plane is left-handed, so its face's normal is against the plane's axis.
+        A holed plate 40 x 4 ny x 2 fused with its mirror image over one side: the top and the bottom,
+        each a right- and a left-handed plane, merge directly, whichever comes first, below and above
+        the 100 wires up to which the direct face gets the shape check. The merged face takes the first
+        face's plane and orientation: all four kinds lead a group here, a reversed left-handed one too"""
+
+        def kind(face):
+            s = face.Surface
+            return ("left" if s.normal(0, 0).dot(s.Axis) < 0 else "right", face.Orientation)
+
+        leads = {
+            ("plate", 0): ("right", "Reversed"),
+            ("plate", 2): ("right", "Forward"),
+            ("image", 0): ("left", "Forward"),
+            ("image", 2): ("left", "Reversed"),
+        }
+        for ny in (4, 8):
+            holes = [
+                Part.makeBox(2, 2, 2, V(4 * i + 1, 4 * j + 1, 0)) for i in range(10) for j in range(ny)
+            ]
+            plate = Part.makeBox(40, 4 * ny, 2).cut(Part.makeCompound(holes))
+            image = plate.mirror(V(0, 0, 0), V(1, 0, 0))
+            count = 2 * len(holes)
+            for name, first, second in (("plate", plate, image), ("image", image, plate)):
+                with self.subTest(ny=ny, first=name):
+                    fused = first.fuse(second)
+                    refined, direct, _ = refine(fused)
+                    self.assertEqual(direct, 2)
+                    for z in (0, 2):
+                        self.assertEqual(kind(planeFaces(fused, "z", z)[0]), leads[name, z])
+                        self.assertEqual(kind(planeFaces(refined, "z", z)[0]), leads[name, z])
+                    self.assertEqual(len(refined.Faces), 6 + 4 * count)
+                    self.assertSolid(refined, (80 * 4 * ny - 4 * count) * 2)
+                    top = planeFaces(refined, "z", 2)
+                    self.assertEqual(len(top), 1)
+                    self.assertEqual(len(top[0].Wires), 1 + count)
+                    self.assertTrue(top[0].isValid())
+                    self.assertAlmostEqual(top[0].Area, 80 * 4 * ny - 4 * count, delta=1e-6)
+                    # the merged faces only: a point test per wall of every hole took four minutes
+                    for z, out in ((0, -1), (2, 1)):
+                        p, n = pointOn(planeFaces(refined, "z", z)[0])
+                        self.assertAlmostEqual(n.z, out, delta=1e-9)
+                        self.assertFalse(refined.isInside(p + n * 1e-3, 1e-7, False))
+                        self.assertTrue(refined.isInside(p - n * 1e-3, 1e-7, False))
+
+    def testAMirroredPlaneWithTheSameNormalMergesDirectly(self):
+        """ops#1516: a right- and a left-handed plane, both faces forward, one normal and opposite axes: the
+        axes alone read as opposite normals, and the pair went the old way. (Two opposite normals can't be
+        shown here: Part.Shell() turns one of the faces.)"""
+
+        def square(x0, y0, x1, y1):
+            return Part.makePolygon([V(x0, y0, 0), V(x1, y0, 0), V(x1, y1, 0), V(x0, y1, 0), V(x0, y0, 0)])
+
+        left = holed(square(0, 0, 50, 100), [square(10, 10, 20, 20)])
+        right = holed(square(50, 0, 100, 100), [square(60, 10, 70, 20)])
+        right = right.mirror(V(0, 0, 0), V(0, 0, 1)).Faces[0]
+        shell = Part.Shell([left, right])
+        faces = shell.Faces
+        self.assertEqual([f.Orientation for f in faces], ["Forward", "Forward"])
+        self.assertLess(faces[0].Surface.Axis.z * faces[1].Surface.Axis.z, -0.999)
+        normal = pointOn(faces[0])[1]
+        self.assertGreater(normal.dot(pointOn(faces[1])[1]), 0.999)
+        refined, direct, _ = refine(shell)
+        self.assertEqual(direct, 1)
+        self.assertEqual(len(refined.Faces), 1)
+        self.assertEqual(len(refined.Faces[0].Wires), 3)
+        self.assertTrue(refined.isValid())
+        self.assertAlmostEqual(refined.Area, 100 * 100 - 200, delta=1e-6)
+        self.assertGreater(pointOn(refined.Faces[0])[1].dot(normal), 0.999)
+
     def touchingPlate(self):
         """A square pocket turned 45 degrees with a corner on the front side, and two pockets
         sharing one corner"""

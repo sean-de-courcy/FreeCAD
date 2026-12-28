@@ -730,6 +730,7 @@ TopoDS_Face directPlaneFace(
     }
     const gp_Pln plane = firstPlane->Pln();
     const gp_Dir axis = plane.Axis().Direction();
+    const bool firstDirect = plane.Direct();
     const bool firstReversed = faces.front().Orientation() == TopAbs_REVERSED;
     double tolerance = 0.0;
     TopTools_IndexedDataMapOfShapeListOfShape uses;
@@ -748,10 +749,11 @@ TopoDS_Face directPlaneFace(
         if (!ownAxis.IsParallel(axis, 1e-12)) {
             return {};
         }
-        // the outward normal: the plane's axis, negated for a REVERSED face
-        const bool sameAxis = ownAxis.Dot(axis) > 0.0;
+        // the outward normal: the surface's own, X x Y (the plane's axis, negated for a
+        // left-handed plane, as a mirror makes it: ops#1516), negated for a REVERSED face
+        const bool sameNormal = (ownAxis.Dot(axis) > 0.0) == (own->Pln().Direct() == firstDirect);
         const bool reversed = face.Orientation() == TopAbs_REVERSED;
-        if (sameAxis != (reversed == firstReversed)) {
+        if (sameNormal != (reversed == firstReversed)) {
             return {};
         }
         tolerance = std::max(tolerance, BRep_Tool::Tolerance(face));
