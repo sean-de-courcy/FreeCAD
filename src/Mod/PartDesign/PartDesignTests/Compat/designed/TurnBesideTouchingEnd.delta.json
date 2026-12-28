@@ -1,0 +1,33 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchTouchingCorner.testABarHeldByADistanceTurns",
+   "here": "expected right: solved, the line turns round, every dimension met",
+   "integration": "24 of 36 edits left out, with a warning; the 12 that pass no ends solve"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testAnImpossibleValueIsStillLeftOut",
+   "here": "expected unchanged",
+   "integration": "right: left out, with a warning"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testABarWithItsLengthHeldIsStillLeftOut",
+   "here": "expected unchanged",
+   "integration": "right: left out, with a warning"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1455",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1455",
+  "objectTypes": "Sketcher::SketchObject",
+  "release": 25,
+  "text": "an edited dimension that takes the ends of a line past each other turns that line round also in a sketch where another line or arc ends on the point where two curves only touch; the dimension was left out with a warning and the figure stayed as it was. Opening a file changes nothing, and neither does a recompute, unless it gives a dimension a new value, as an expression can (ops#1455)"
+ },
+ "releaseNote": "Changing a dimension so far that the ends of a line pass each other now also works where another line or arc ends on the point where two curves touch: the line turns round. Before, the dimension was refused.",
+ "why": "ops#1455, ops#1557; notes/sketcher-touching-corner-1557.md in the ops repo. A failed solve beside a touching end asked only for a turn by an angle; it now asks for one by a distance's side too, last and only where nothing else solves. Written before a build with the change: the results before it were measured on train 16, those with it are what the tests expect."
+}
