@@ -1507,19 +1507,68 @@ bool sameSolid(const TopoShape& today, const TopoShape& rule)
     }
 }
 
+// The volumes of a cut's tool, base and result, each measured once: the two miss checks below
+// read the same three (ops#1564)
+class CutVolumes
+{
+public:
+    CutVolumes(const TopoShape& tool, const TopoShape& base, const TopoShape& result)
+        : toolShape(tool)
+        , baseShape(base)
+        , resultShape(result)
+    {}
+    double tool() const
+    {
+        return measured(toolVolume, toolShape);
+    }
+    double base() const
+    {
+        return measured(baseVolume, baseShape);
+    }
+    double result() const
+    {
+        return measured(resultVolume, resultShape);
+    }
+    const TopoShape& resultOf() const
+    {
+        return resultShape;
+    }
+
+private:
+    static double measured(std::optional<double>& volume, const TopoShape& shape)
+    {
+        if (!volume) {
+            volume = volumeOf(shape);
+        }
+        return *volume;
+    }
+    const TopoShape& toolShape;
+    const TopoShape& baseShape;
+    const TopoShape& resultShape;
+    mutable std::optional<double> toolVolume;
+    mutable std::optional<double> baseVolume;
+    mutable std::optional<double> resultVolume;
+};
+
 // Whether a Remove's tool missed its base (ops#640 H3), the cut done: judged by volume, not by
 // contact, so a tool that only shares a face with the base (a sketch on the top face, the cut
 // pointing out of the part: hands-on check R5) counts as a miss. The tolerance scales with the
 // tool (a real cut removes a fair part of it) plus the base's own rounding
-bool cutMissed(const TopoShape& tool, const TopoShape& base, const TopoShape& result)
+bool cutMissed(const CutVolumes& volumes)
 {
+    const TopoShape& result = volumes.resultOf();
     if (result.isNull() || !result.hasSubShape(TopAbs_SOLID)) {
         return false;
     }
-    const double baseVolume = volumeOf(base);
-    const double removed = baseVolume - volumeOf(result);
-    const double tolerance = 1e-6 * std::fabs(volumeOf(tool)) + 1e-9 * std::fabs(baseVolume);
+    const double baseVolume = volumes.base();
+    const double removed = baseVolume - volumes.result();
+    const double tolerance = 1e-6 * std::fabs(volumes.tool()) + 1e-9 * std::fabs(baseVolume);
     return std::fabs(removed) <= tolerance;
+}
+
+bool cutMissed(const TopoShape& tool, const TopoShape& base, const TopoShape& result)
+{
+    return cutMissed(CutVolumes(tool, base, result));
 }
 
 // Whether a cut removed nothing of what its tool holds (ops#1168): the miss of cutMissed judged
@@ -1530,13 +1579,14 @@ bool cutMissed(const TopoShape& tool, const TopoShape& base, const TopoShape& re
 // 3). Check b keeps cutMissed: a rung it refuses only makes a dropped cut fail loudly, while a
 // tolerance under the noise would let a rung that removes nothing through (fix reviews F2, G2; a
 // measure near the tool was read wrong on model T's dropped cut itself)
-bool cutRemovedNothing(const TopoShape& tool, const TopoShape& base, const TopoShape& result)
+bool cutRemovedNothing(const CutVolumes& volumes)
 {
+    const TopoShape& result = volumes.resultOf();
     if (result.isNull() || !result.hasSubShape(TopAbs_SOLID)) {
         return false;
     }
-    const double removed = volumeOf(base) - volumeOf(result);
-    return std::fabs(removed) <= 1e-6 * std::fabs(volumeOf(tool));
+    const double removed = volumes.base() - volumes.result();
+    return std::fabs(removed) <= 1e-6 * std::fabs(volumes.tool());
 }
 
 // The point an end up to a vertex goes to (FreeCAD-CH ops#640 rank 22), in global coordinates:
@@ -4991,6 +5041,9 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
             // a rung kept removed material the tool was seen to hold: no "do not intersect" note
             // (fix review F3)
             bool keptRung = false;
+            // measured once for both checks; only a kept rung changes the result, and then the
+            // second check doesn't run (ops#1564)
+            const CutVolumes volumes(prism, base, result);
             if (cuts && booleanOperation == BooleanOperation::Subtraction && !apart
                 && !result.isNull() && countSolids(base.getShape()) == 1) {
                 const SectorLadder ladder = sectorLadder();
@@ -4998,7 +5051,7 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                     result = base;  // tests only: the state of a dropped cut
                 }
                 const std::optional<PlainCylinder> cylinder =
-                    ladder.off || !cutRemovedNothing(prism, base, result)
+                    ladder.off || !cutRemovedNothing(volumes)
                     ? std::nullopt
                     : plainCylinderTool(prism.getShape(), startSketch.getShape());
                 if (cylinder && toolHoldsMaterial(base.getShape(), *cylinder)) {
@@ -5086,7 +5139,7 @@ App::DocumentObjectExecReturn* FeatureExtrude::buildExtrusion(ExtrudeOptions opt
                 return App::DocumentObject::StdReturn;
             }
             const bool cutMisses = cuts && booleanOperation == BooleanOperation::Subtraction
-                && (apart || (!keptRung && cutMissed(prism, base, result)));
+                && (apart || (!keptRung && cutMissed(volumes)));
             if (cutMisses) {
                 // a cut that misses computes its base unchanged: kept as computed, with the note
                 noteReachesNothing();
