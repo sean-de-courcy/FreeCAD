@@ -397,6 +397,7 @@ public:
     void selectItems(SelectionReason reason = SR_SELECT);
 
     void testStatus();
+    QVariant data(int column, int role) const override;
     void setData(int column, int role, const QVariant& value) override;
     void populateItem(DocumentObjectItem* item, bool refresh = false, bool delayUpdate = true);
     /// Puts the roll-back bar row where the item's view provider wants it (ops#127)

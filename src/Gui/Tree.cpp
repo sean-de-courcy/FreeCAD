@@ -6587,10 +6587,6 @@ void DocumentItem::updateDocumentIcon()
             0,
             BitmapFactory().merge(base, insideMarkPixmap(level), BitmapFactoryInst::TopRight)
         );
-        // setBaseIcon() has just set the row's own tip (a read-only file's) or none
-        const QString tip = toolTip(0);
-        const QString inside = insideText(nullptr, isExpanded());
-        setToolTip(0, tip.isEmpty() ? inside : tip + QLatin1Char('\n') + inside);
     }
     else {
         setBaseIcon(0, base);
@@ -6635,6 +6631,19 @@ void DocumentItem::testStatus()
         }
     }
     updateDocumentIcon();
+}
+
+QVariant DocumentItem::data(int column, int role) const
+{
+    // Made when it is asked for, since it goes through all objects: testStatus() runs at each change
+    if (column == 0 && role == Qt::ToolTipRole) {
+        const QString inside = insideText(nullptr, isExpanded());
+        if (!inside.isEmpty()) {
+            const QString tip = QTreeWidgetItem::data(column, role).toString();
+            return tip.isEmpty() ? inside : tip + QLatin1Char('\n') + inside;
+        }
+    }
+    return QTreeWidgetItem::data(column, role);
 }
 
 void DocumentItem::setData(int column, int role, const QVariant& value)
