@@ -1422,7 +1422,8 @@ struct AppExport SolveOutcome
  *   with all of them and more. The one candidate on both faces that lies on the saved line and holds
  *   all of the saved edge (Entry::fingerprint), its faces on the same sides, is the only one that
  *   counts, if its last section agrees with the old name's (NameAncestry::topAgrees()). Not for an
- *   ordered twin, a pattern's instance, a record in another frame or one without sides.
+ *   ordered twin, a pattern's instance, a record in another frame or one without
+ *   both faces' sides.
  * - A missing generator (ops#454): an edge or vertex whose making section carries GEN and links
  *   an edge or vertex L named after its faces (UPP, two linked names at least), e.g. a hole's
  *   vertex where a refined pipe's joint edge enters the hole. When L's faces are armed as for

@@ -12366,7 +12366,7 @@ TEST(SolveOwner, renamedNeighbourNeedsTheSameSides)
     RenamedTop slab;
     auto input = slab.input();
     auto edge = RenamedTop::along(21, 40);
-    edge.sides = {{0, Base::Vector3d(0, 1, 0)}, {'+', Base::Vector3d()}};
+    edge.sides = {{0, Base::Vector3d(0, 1, 0)}, {0, Base::Vector3d(0, 0, -1)}};
     input.entries[0].fingerprint = edge;
     RenamedTop::edgeNow(input, edge);
     const auto outcome = Data::solveOwner(input)[0];
@@ -12377,6 +12377,14 @@ TEST(SolveOwner, renamedNeighbourNeedsTheSameSides)
     edge.sides.front().direction = Base::Vector3d(0, -1, 0);
     RenamedTop::edgeNow(input, edge);
     expectBroken(input, "the other edge of the two faces");
+
+    //   both edges of a bar whose round face is no cylinder (an ellipse's) have the flat's side alone
+    input = slab.input();
+    input.entries[0].fingerprint.sides = {{0, Base::Vector3d(0, 0, 1)}};
+    edge = RenamedTop::along(5, 40);
+    edge.sides = {{0, Base::Vector3d(0, 0, 1)}};
+    RenamedTop::edgeNow(input, edge);
+    expectBroken(input, "one face's side on record");
 
     //   and without the sides nothing tells the two apart
     input = slab.input();

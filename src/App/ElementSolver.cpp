@@ -7308,8 +7308,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
     // the one face of the target that the same operation named so, from some of the same edges and no
     // others, or from all of them and more. The edge lies on both, and on the saved line holding all
     // of the saved edge, with its faces on the same sides: its faces and its place agree. Anything
-    // less, a record without sides included, is no answer. An ordered twin isn't asked for: its
-    // counter says nothing about which of the group this is.
+    // less is no answer, nor is a record without both faces' sides: a face that is no plane, cylinder
+    // or cone has none. An ordered twin isn't asked for: its counter says nothing about which of the
+    // group this is.
     auto betweenRenamedFaces = [&](const Pool& pool,
                                    const std::set<int>& dropped,
                                    const std::vector<int>& members,
@@ -7319,7 +7320,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         const ElementFingerprint* saved = savedFingerprint(members);
         const DecodedMappedSection made = decodeSection(NameAncestry::splitSections(oldName).front());
         if (!saved || saved->type != 'E' || saved->kind != "Line" || saved->twinCount > 1
-            || saved->sides.empty() || linked.size() != 2 || !faces.merged.empty() || faces.lost != 1
+            || saved->sides.size() != 2 || linked.size() != 2 || !faces.merged.empty() || faces.lost != 1
             || faces.holders.size() != 1 || made.hasMapperFlag(MAPPER_FLAG_ORDERED)
             || made.duplicateCount.find("of") != std::string::npos  // `0of2`: its key is its order
             || !patternInstances(oldName).empty()
@@ -7385,18 +7386,20 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         for (int k : dropped) {
             const auto on = input.facesOf(pool.elements[k].index);
             const auto& names = pool.elements[k].names;
-            const ElementFingerprint& now = fingerprintOf(pool.elements[k]);
             // Tier 1 takes no edge whose last section differs (a later cut's piece): geometry may
             if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
                     return NameAncestry::topAgrees(oldName, n);
                 })
                 || std::find(on.begin(), on.end(), kept) == on.end()
-                || std::find(on.begin(), on.end(), renamed) == on.end()
-                || !holdsOldEdge(*saved,
-                                 now,
-                                 input.diagonal,
-                                 input.tolerances,
-                                 input.continuationDistance)
+                || std::find(on.begin(), on.end(), renamed) == on.end()) {
+                continue;
+            }
+            const ElementFingerprint& now = fingerprintOf(pool.elements[k]);
+            if (!holdsOldEdge(*saved,
+                              now,
+                              input.diagonal,
+                              input.tolerances,
+                              input.continuationDistance)
                 // The other straight edge of a half cylinder and its flat, moved to the old one's place
                 || !sidesAgree(saved->sides, now.sides, input.tolerances.angle)) {
                 continue;
