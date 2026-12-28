@@ -1297,6 +1297,16 @@ public:
     void setValues(std::vector<DocumentObject*>&&,
                    std::vector<std::string>&& subs,
                    std::vector<ShadowSub>&& ShadowSubList = {});
+    /** Sets the references, told which old one each is (FreeCAD-CH, ops#1576): two references on one
+     * element look the same, and the setter above can give one the other's records.
+     * \a oldEntries holds per reference the index it had, or -1 for a new one, which takes its
+     * records from \a records (parallel too, or empty).
+     */
+    void setValues(std::vector<DocumentObject*>&&,
+                   std::vector<std::string>&& subs,
+                   std::vector<ShadowSub>&& ShadowSubList,
+                   const std::vector<int>& oldEntries,
+                   std::vector<ElementRecords>&& records = {});
 
     /**
      * @brief setValue: PropertyLinkSub-compatible overload
