@@ -513,7 +513,9 @@ std::string guessedText(const ReferenceReport::Slot& slot,
         evidence = "the piece at the saved centre";
     }
     else if (guess.kind == "rejoin") {
-        evidence = "joined with others on one curve";
+        // A face: the one left of a split face (ops#1568)
+        evidence = type == "face" ? "the one face left of a split face"
+                                  : "joined with others on one curve";
     }
     else if (guess.kind == "merged") {
         evidence = "this build merged the old " + type + " into it; check what depends on it";
