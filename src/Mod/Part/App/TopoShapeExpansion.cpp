@@ -10007,6 +10007,7 @@ bool FilletFallback::rebuildRefused(
     if (recorder.built() || edges.empty() || !(radius > 0)) {
         return false;
     }
+    takeCornerBlend();  // ops#1536: the refused build's corner-blend note is for a result nobody keeps
     TopoShape again = rebuilt;
     try {
         RefusedResultScope refusedScope;
