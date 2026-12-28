@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # SPDX-FileCopyrightText: 2026 Crawlspace Habitats LLC
-"""Tests of CompatLater, plain files, and of the older release a document's results come from
-(App.setOlderResults), both ops#1556 b."""
+"""Tests of CompatLater, plain files, of the older release a document's results come from
+(App.setOlderResults), and of the open that leaves a large document as saved: ops#1556 b."""
 
 import hashlib
 import os
@@ -12,6 +12,7 @@ import zipfile
 
 import FreeCAD as App
 
+import CompatCheck
 import CompatLater
 
 
@@ -188,6 +189,160 @@ class OlderResultsTest(unittest.TestCase):
         marked.copyObject(source.getObject("Box"))
         self.assertEqual(App.getOlderResults(marked), (5, "ffff:1"))
         self.assertEqual(App.getOlderResults(source), self.MARK)
+
+
+PART_PARAMS = "User parameter:BaseApp/Preferences/Mod/Part/General"
+RELEASE = re.compile(r'(<Document\b[^>]*\bForkRelease=")(\d+)(")')
+
+
+class OpenAsSavedTest(unittest.TestCase):
+    """The limit for the check at the open at 0 stands for a large document. The stand-in for a
+    change of results: the box is 1 longer when the check recomputes it, which must not happen."""
+
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="openassaved-"))
+        cache = os.path.join(self.dir, "cache", "cache.json")
+        self._patch(CompatCheck, "cachePath", lambda: cache)
+        self._patch(CompatCheck, "beforeRecompute", self._change)
+        self._env = os.environ.pop("FREECAD_COMPAT_CHECK", None)
+        self.addCleanup(self._restore)
+        self._limit(0)
+
+    def _patch(self, owner, name, value):
+        self.addCleanup(setattr, owner, name, getattr(owner, name))
+        setattr(owner, name, value)
+
+    @staticmethod
+    def _change(doc):
+        doc.getObject("Box").Length = 11
+
+    def _restore(self):
+        if self._env is not None:
+            os.environ["FREECAD_COMPAT_CHECK"] = self._env
+        App.ParamGet(PART_PARAMS).RemInt("CheckAtOpenSeconds")
+        for name in list(App.listDocuments()):
+            if name.startswith("OpenAsSaved"):
+                App.closeDocument(name)
+
+    @staticmethod
+    def _limit(seconds):
+        App.ParamGet(PART_PARAMS).SetInt("CheckAtOpenSeconds", seconds)
+
+    def _saved(self, name="OpenAsSavedModel", release=None):
+        """A box of 10 saved by the release before this one"""
+        doc = App.newDocument(name)
+        doc.addObject("Part::Box", "Box")
+        doc.recompute()
+        path = os.path.join(self.dir, name + ".FCStd")
+        doc.saveAs(path)
+        App.closeDocument(name)
+        release = App.getForkRelease() - 1 if release is None else release
+        temp = path + ".tmp"
+        with zipfile.ZipFile(path) as source, zipfile.ZipFile(temp, "w") as target:
+            for item in source.infolist():
+                data = source.read(item.filename)
+                if item.filename == "Document.xml":
+                    text = RELEASE.sub(rf"\g<1>{release}\g<3>", data.decode("utf-8"), count=1)
+                    data = text.encode("utf-8")
+                target.writestr(item, data)
+        os.replace(temp, path)
+        return path
+
+    @staticmethod
+    def _open(path):
+        CompatCheck.reports.clear()
+        doc = App.openDocument(path)
+        return doc, CompatCheck.reports.get(doc.Name, {})
+
+    @staticmethod
+    def _bytes(path):
+        with open(path, "rb") as fh:
+            return fh.read()
+
+    def _kept(self):
+        folder = os.path.join(self.dir, f"legacy-before-{CompatCheck._folderTag()}")
+        if not os.path.isdir(folder):
+            return []
+        return [os.path.join(folder, n) for n in sorted(os.listdir(folder)) if n != "LEGACY.txt"]
+
+    def testShownAsSavedWithOneLine(self):
+        """Nothing is recomputed or touched, one line says so, and the document tells whose
+        results it holds: the file on disk."""
+        path = self._saved()
+        doc, report = self._open(path)
+        self.assertEqual(doc.getObject("Box").Length.Value, 10)
+        self.assertNotIn("Touched", doc.getObject("Box").State)
+        self.assertEqual(report["verdict"], "not compared")
+        self.assertEqual(len(report["lines"]), 1)
+        release, file = App.getOlderResults(doc)
+        self.assertEqual(release, App.getForkRelease() - 1)
+        sha256, size = file.split(":")
+        self.assertEqual(CompatLater.findOldFile(path, sha256, int(size)), path)
+        self.assertEqual(self._kept(), [])
+
+    def testCheckedBelowTheLimit(self):
+        """A limit the small model stays below, and one that always waits: today's check"""
+        for limit in (300, -1):
+            with self.subTest(limit=limit):
+                self._limit(limit)
+                doc, report = self._open(self._saved(f"OpenAsSavedSmall{abs(limit)}"))
+                self.assertEqual(report["verdict"], "differ")
+                self.assertIsNone(App.getOlderResults(doc))
+
+    def testTheFirstSaveKeepsTheOldFile(self):
+        """Edited and saved twice: one kept copy, the old file byte for byte, found again by what
+        the saved file says."""
+        path = self._saved()
+        old = self._bytes(path)
+        doc, _report = self._open(path)
+        mark = App.getOlderResults(doc)
+        doc.getObject("Box").Width = 7
+        doc.recompute()
+        doc.save()
+        doc.save()
+        kept = self._kept()
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(self._bytes(kept[0]), old)
+        self.assertEqual(App.getOlderResults(doc), mark)
+        sha256, size = mark[1].split(":")
+        self.assertEqual(CompatLater.findOldFile(path, sha256, int(size)), kept[0])
+
+    def testALaterReleaseDoesNotTakeItForChecked(self):
+        """Saved by this build without a comparison, opened by the next one (the file's number
+        lowered): the mark still names the first release and its file, whatever the limit."""
+        path = self._saved()
+        doc, _report = self._open(path)
+        mark = App.getOlderResults(doc)
+        doc.save()
+        App.closeDocument(doc.Name)
+        real = App.getForkRelease
+        self._patch(App, "getForkRelease", lambda *d: real(*d) if d else real() + 1)
+        self._limit(-1)
+        doc = App.openDocument(path)
+        self.assertEqual(CompatCheck.snapshot(doc), CompatCheck.SKIP)
+        CompatCheck.finish([], [])
+        self.assertEqual(App.getOlderResults(doc), mark)
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "not compared")
+
+    def testNamesThatNeedTheUpdateGetTheCheck(self):
+        """Such a document is recomputed at the open anyway"""
+        self._patch(CompatCheck, "_staleNames", lambda doc: True)
+        doc, report = self._open(self._saved())
+        self.assertEqual(report["verdict"], "differ")
+        self.assertIsNone(App.getOlderResults(doc))
+
+    def testAKnownVerdictIsUsed(self):
+        """A file this release has checked is not marked, however large it is"""
+        self._limit(-1)
+        self._patch(CompatCheck, "beforeRecompute", None)
+        path = self._saved()
+        doc, report = self._open(path)
+        self.assertEqual(report["verdict"], "same")
+        App.closeDocument(doc.Name)
+        self._limit(0)
+        doc, report = self._open(path)
+        self.assertIsNone(App.getOlderResults(doc))
+        self.assertNotEqual(report.get("verdict"), "not compared")
 
 
 if __name__ == "__main__":

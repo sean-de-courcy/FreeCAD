@@ -53,6 +53,7 @@ import zipfile
 import FreeCAD as App
 import Part
 
+import CompatLater
 import CompatRecord
 
 # What snapshot() answers Application::openDocuments
@@ -934,6 +935,11 @@ _state = {}  # document name -> what the hooks found, for one openDocuments call
 _pending = {}
 _opened = []
 
+# For the open under way (ops#1556): {document name: whether it is left as saved, its check being too
+# long to wait for}, and the keys of the files read for that, by path
+_notWaitedFor = {}
+_keys = {}
+
 # The check's report of each document since this session started, by document name: "verdict"
 # ("same", "same in part", "differ", "differ, warned before", "legacy", "not checked"), "lines"
 # (what the report view showed), and for a difference "objects" {name: summary line}, "copy" and "explained" (the
@@ -1421,6 +1427,97 @@ def _noteCopies(copies):
 # ---------------------------------------------------------------------------------------------
 
 
+def _keyOf(path):
+    if path not in _keys:
+        _keys[path] = fileKey(path)
+    return _keys[path]
+
+
+def _checkable(doc):
+    """Whether the open checks `doc`: an older fork release's file of the user's own."""
+    if not _enabled() or getattr(doc, "Temporary", False) or App.getNewerFormat(doc):
+        return False
+    return BETA_RELEASE <= App.getForkRelease(doc) < App.getForkRelease() and not _underHome(
+        doc.FileName
+    )
+
+
+def _olderResults(doc):
+    """(release, file) of the older release whose results `doc` holds (App.getOlderResults), or None"""
+    get = getattr(App, "getOlderResults", None)  # not in a build before ops#1556
+    return get(doc) if get else None
+
+
+def _limitSeconds():
+    """How long the check at an open may take (ops#1556). Without a GUI nobody waits for the
+    window, and the rebuilds count on the check: always, unless the parameter says otherwise"""
+    params = App.ParamGet("User parameter:BaseApp/Preferences/Mod/Part/General")
+    return params.GetInt("CheckAtOpenSeconds", CompatLater.LIMIT_SECONDS if App.GuiUp else -1)
+
+
+def _staleNames(doc):
+    """Whether the open recomputes `doc` for its names anyway (Application.cpp, touchStale())"""
+    for obj in doc.Objects:
+        version = getattr(obj, "_ElementMapVersion", "")
+        if version and version != obj.getCorrectElementMapVersion():
+            return True
+    return False
+
+
+def _leftAsSaved(doc):
+    """Whether `doc` is shown as saved, its check not made (ops#1556). Decided once for all the
+    documents of the open, read by now but not yet restored to the end: checking a small part alone
+    would recompute the large assembly that reads it. A document whose names need the update at
+    the open is recomputed there whatever is decided, and then the check costs little more."""
+    if not hasattr(App, "setOlderResults"):
+        return False
+    if doc.Name not in _notWaitedFor:
+        files = {}
+        names = [doc.Name]
+        stale = False
+        for other in App.listDocuments().values():
+            if other.Name != doc.Name and not other.Restoring:
+                continue
+            names.append(other.Name)
+            path = other.FileName
+            if not path or getattr(other, "Partial", False) or isLegacyCopy(path):
+                continue
+            if not _checkable(other) or _olderResults(other):
+                continue
+            try:
+                if _cacheEntry(_keyOf(path)) is not None:
+                    continue  # its verdict is known: no check, or of a few objects
+            except OSError:
+                continue
+            files[path] = None
+            stale = stale or _staleNames(other)
+        later = not stale and CompatLater.takesTooLong(files, _limitSeconds())
+        _notWaitedFor.update((name, later) for name in names)
+    return _notWaitedFor[doc.Name]
+
+
+def _noteNotCompared(doc, state):
+    """Shows `doc` as saved and says so, once: the document and every file saved from it tell whose
+    results it holds (App.setOlderResults), and the first save keeps the file as it was."""
+    marked = _olderResults(doc)
+    if marked:
+        release = marked[0]  # an earlier release's, saved since by another one that didn't compare
+    else:
+        release = state["release"]
+        key = state["key"]
+        App.setOlderResults(doc, release, f"{key['sha256']}:{key['size']}")
+    pending = _pending.get(_canonical(state["path"]))
+    if pending is not None:
+        pending.update(left=True, quiet=True, later=True)
+    _report(doc.Name, verdict="not compared")
+    _warn(
+        f"'{doc.Label}' is shown as {releaseName(release)} saved it: checking a document this large "
+        f"takes too long to wait for. It has not been compared with {buildName()}'s results, which "
+        f"the features you edit get",
+        doc.Name,
+    )
+
+
 def snapshot(doc):
     """Before `doc`'s afterRestore(): whether it is checked (CHECK), a legacy copy (LEGACY, which
     the naming migration at the open leaves as saved too) or neither (SKIP). A checked document's
@@ -1453,21 +1550,27 @@ def snapshot(doc):
             # describes the version read
             _flag(doc, "LegacyCopy", message, bound=not asSaved)
             return LEGACY
-        if not _enabled() or getattr(doc, "Temporary", False) or App.getNewerFormat(doc):
+        if not _checkable(doc):
             return SKIP
         release = App.getForkRelease(doc)
-        if release < BETA_RELEASE or release >= App.getForkRelease() or _underHome(path):
-            return SKIP
         pending = {"path": path, "release": release, "key": None, "files": _opened}
         _pending[_canonical(path)] = pending
-        key = fileKey(path)
+        key = _keyOf(path)
         pending["key"] = key
         _opened.append({"path": path, "release": release, "key": key})
         state = {"path": path, "release": release, "key": key, "label": doc.Label}
         _state[doc.Name] = state
         reports[doc.Name] = {"lines": [], "verdict": "not checked", "path": _canonical(path)}
+        if _olderResults(doc):
+            # Saved by a release that hadn't compared them either: this file is no record of any
+            # one release's results
+            _noteNotCompared(doc, state)
+            return SKIP
         cached = _cacheEntry(key)
         only = None
+        if cached is None and _leftAsSaved(doc):
+            _noteNotCompared(doc, state)
+            return SKIP
         if cached is not None:
             state["cached"] = cached.get("verdict")
             state["copy"] = cached.get("copy")
@@ -1719,6 +1822,8 @@ def finish(checked, migrated, stoppedDocs=()):
                 _warn(f"'{state.get('label', name)}': no record ({type(e).__name__}: {e})")
     finally:
         _state.clear()
+        _notWaitedFor.clear()
+        _keys.clear()
         _opened = []  # the pending files of this open keep its list
 
 
@@ -2612,6 +2717,11 @@ def keepBeforeSave(path):
     for doc in App.listDocuments().values():
         if doc.FileName and _canonical(doc.FileName) == place:
             _flag(doc, "NoLegacyCopy", why)
+    if pending.get("later"):
+        return (
+            f"it holds {releaseName(pending['release'])}'s results, not compared with "
+            f"{buildName()}'s, and {why}. Save again to replace it"
+        )
     if quiet:
         return (
             f"{buildName()} divides or stores its shapes differently than "
@@ -2909,8 +3019,9 @@ def _purgeHeld(doc, state, uncompared=()):
 def _showsSaved(doc):
     """Whether `doc`, open now, shows the results an older build saved and this open doesn't
     recompute: a legacy copy or a file reopened as saved (its LegacyCopy flag, which holds while
-    the document has that file), or a file warned before in this open (touched at finish())."""
-    if _state.get(doc.Name, {}).get("warned"):
+    the document has that file), a file warned before in this open (touched at finish()), or one
+    whose results nobody has compared yet (ops#1556)."""
+    if _state.get(doc.Name, {}).get("warned") or _olderResults(doc):
         return True
     try:
         return bool(App.getCompatFlag(doc, "LegacyCopy"))
