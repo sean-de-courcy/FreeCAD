@@ -4121,6 +4121,84 @@ bool isNameWithoutOrder(std::string_view name)
     return name.find(NameTable::Marker) == std::string_view::npos && holdsNoOrder(name);
 }
 
+std::optional<std::uint64_t> faceDigestWithoutOrder(
+    const std::vector<std::string>& names,
+    const std::function<const std::vector<std::vector<std::string>>&()>& others,
+    std::size_t own
+)
+{
+    // A name that can't be read could be any: kept by no face, and never found on another
+    const auto unread = [](const auto& name) {
+        return name.find(NameTable::Marker) != std::string::npos;
+    };
+    if (std::any_of(names.begin(), names.end(), unread)) {
+        return std::nullopt;
+    }
+    std::vector<std::string> kept;
+    std::copy_if(names.begin(), names.end(), std::back_inserter(kept), [](const auto& name) {
+        return isNameWithoutOrder(name);
+    });
+    if (kept.empty()) {
+        return std::nullopt;
+    }
+    if (kept.size() == names.size()) {
+        return ElementFingerprint::namesDigest(std::move(kept));
+    }
+    const auto given = [](const std::string& embedded) {
+        return !embedded.empty() && embedded != Data::EMPTY_VALUE;
+    };
+    // Whether two different sections name pieces of one element, the first without marks of its own.
+    // A projected element's pieces are numbered in the index, and have MOD only with marks
+    const auto siblings = [&](std::string_view unmarked, std::string_view other) {
+        const DecodedMappedSection a = decodeSection(unmarked);
+        const DecodedMappedSection b = decodeSection(other);
+        const bool projected = a.hasMapperFlag(MAPPER_FLAG_PROJECTION)
+            && b.hasMapperFlag(MAPPER_FLAG_PROJECTION);
+        const bool sameWay = a.index == b.index
+            && a.hasMapperFlag(MAPPER_FLAG_MODIFIED) == b.hasMapperFlag(MAPPER_FLAG_MODIFIED);
+        return std::none_of(a.connectedElements.begin(), a.connectedElements.end(), given)
+            && a.referenceIDs == b.referenceIDs && a.linkedNames == b.linkedNames
+            && a.iterationTag == b.iterationTag && a.opCode == b.opCode
+            && a.elementType == b.elementType && (projected || sameWay);
+    };
+    std::vector<std::vector<std::string_view>> keptSections;
+    for (const auto& name : kept) {
+        keptSections.push_back(NameAncestry::splitSections(name));
+    }
+    // Whether the name other says that the face with the sections name was split
+    const auto split = [&](const auto& name, const std::string& other) {
+        const auto sections = NameAncestry::splitSections(other);
+        const auto count = std::min(name.size(), sections.size());
+        for (std::size_t i = 0; i < count; ++i) {
+            if (name[i] != sections[i]) {
+                return siblings(name[i], sections[i]);
+            }
+        }
+        if (sections.size() <= name.size()) {
+            return sections.size() == name.size();
+        }
+        // A copy's name (a pattern's, a second side's, a mirror's, a boundary's) goes on from the
+        // original's, which stays whole
+        const DecodedMappedSection next = decodeSection(sections[name.size()]);
+        return !isCopySection(next) && next.opCode != mirrorOpCode;
+    };
+    const auto& faces = others();
+    for (std::size_t i = 0; i < faces.size(); ++i) {
+        if (i == own) {
+            continue;
+        }
+        for (const auto& other : faces[i]) {
+            if (unread(other)
+                || std::any_of(keptSections.begin(), keptSections.end(), [&](const auto& name) {
+                       return split(name, other);
+                   })) {
+                return std::nullopt;
+            }
+        }
+    }
+    return ElementFingerprint::namesDigest(std::move(kept));
+}
+
 bool isClosedTwinName(std::string_view name)
 {
     return isClosedTwin(name);
@@ -5281,9 +5359,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             // place: its place among its twins counts from the edge's seam, and an edit that turns
             // the seam past them gives its name to another twin, which may sit anywhere, the old
             // place included, or nowhere near it. Its own twin there (below) is no proof either.
-            // Unless the hit is the sole edge of the two faces, named without any order, whose sole
-            // edge the old piece was, or the only edge of its shape as that was (ops#1560,
-            // `notes/closed-rim-ends-1560.md`), and it lies on its circle where the old piece did:
+            // Unless the hit is the sole edge of the two faces, told apart by names without any order,
+            // whose sole edge the old piece was, or the only edge of its shape as that was
+            // (ops#1560, `notes/closed-rim-ends-1560.md`), and it lies on its circle where the old piece did:
             // seen from the circle's centre, the centres of mass of two separate arcs are 0.40 of
             // the shorter one's length apart or more, so an arc that took the old one's place as
             // the sole edge is refused. Only a circle has a location; on another curve arcs can

@@ -700,6 +700,23 @@ AppExport bool isOrderKeyedName(std::string_view name);
  */
 AppExport bool isNameWithoutOrder(std::string_view name);
 
+/** The digest (ElementFingerprint::namesDigest()) of the \a names (plain) of a face that hold no
+ * order (isNameWithoutOrder()), or none when they don't tell the face apart. A face merged from
+ * several has a name after each of them, and the ones that say which edges bound it can hold an
+ * order: those are left out, whichever twin they name (ops#1560). None when every name holds an
+ * order. Where a name was left out, \a others gives the names of the shape's faces, those of this
+ * face's own index \a own left aside, and it is none too when one of those names is a name kept,
+ * goes on from it by anything but a copy, or is its sibling, a piece of the same source told apart
+ * by marks where the name kept has none: the face was split, and the name alone doesn't say into
+ * which piece. None too when any of these names can't be read (a reference to the name table).
+ * \a others isn't asked where no name holds an order.
+ */
+AppExport std::optional<std::uint64_t> faceDigestWithoutOrder(
+    const std::vector<std::string>& names,
+    const std::function<const std::vector<std::vector<std::string>>&()>& others,
+    std::size_t own
+);
+
 /** True if \a name has a section told apart from its twins by its place on a closed edge, counted
  * from the edge's seam (the CLS flag).
  */
@@ -1078,8 +1095,8 @@ struct AppExport SolveInput
     std::function<std::vector<std::vector<std::uint64_t>>(const std::string& index)> endFacesOf;
     /// The target's edge \a index now as a record of a closed edge's piece keeps it
     /// (ElementFingerprint's soleEdge, ops#1560); none when it shares its two faces with another
-    /// edge, or a name of theirs holds an order. Unset: no edge has one, so every moved piece of a
-    /// closed edge breaks.
+    /// edge, or the names of one of them don't tell it apart without an order. Unset: no edge has
+    /// one, so every moved piece of a closed edge breaks.
     std::function<std::optional<std::vector<std::uint64_t>>(const std::string& index)> soleEdgeOf;
     /// The corner of the target's vertex \a index now, as a record keeps it (ElementFingerprint's
     /// corner, ops#1455); empty when it has none. Unset: no vertex has one.

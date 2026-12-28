@@ -6563,6 +6563,78 @@ TEST(NameWithoutOrder, readsEveryDepth)
     EXPECT_FALSE(Data::isNameWithoutOrder(""));
 }
 
+TEST(NameWithoutOrder, aFaceIsToldApartByItsNamesWithoutOrder)
+{
+    using Names = std::vector<std::string>;
+    int asked = 0;
+    const auto digest = [&asked](const Names& names, const Names& others) {
+        const std::vector<Names> faces {names, others};
+        return Data::faceDigestWithoutOrder(
+            names,
+            [&]() -> const std::vector<Names>& {
+                ++asked;
+                return faces;
+            },
+            0
+        );
+    };
+    const std::string disc = section({}, {sketchEdge(1)}, 7, "MKR", 0, 'F', {"LOW"});
+    const std::string bar = section({}, {sketchEdge(2)}, 8, "XTR", 0, 'F', {"GEN"});
+    const std::string wall = section({}, {sketchEdge(3)}, 8, "XTR", 0, 'F', {"GEN"});
+    // Merged from both, with a name that says which piece of the rim bounds it
+    const auto marked = [&](int k) {
+        const auto twin = rimTwin(k, {"MOD", "ORD", "CLS"});
+        return disc + "|" + section({}, {}, 9, "FUS", 0, 'F', {"MOD"}, {twin});
+    };
+    const auto plain = digest({disc, bar}, {wall});
+    ASSERT_TRUE(plain);
+    EXPECT_EQ(*plain, ElementFingerprint::namesDigest({disc, bar}));
+    // No name with an order: the other faces' names aren't read
+    EXPECT_EQ(digest({disc, bar}, {bar}), plain);
+    EXPECT_EQ(asked, 0);
+    // Names with an order don't count, whichever twin they name, nor the sequence of the names
+    EXPECT_EQ(digest({marked(0), disc, bar}, {wall}), plain);
+    EXPECT_EQ(digest({bar, disc, marked(1)}, {wall}), plain);
+    // No longer merged: another face
+    EXPECT_NE(digest({disc}, {bar, wall}), plain);
+    // None without an order: a piece of a split face
+    EXPECT_FALSE(digest({marked(0)}, {wall}));
+    EXPECT_FALSE(digest({}, {wall}));
+    // Merged, and a name kept is on another face too, or goes on there: the face was split
+    const Names merged {marked(0), disc, bar};
+    const auto fused = [](const std::string& of, const std::vector<std::string>& marks) {
+        return of + "|" + section({}, {}, 9, "FUS", 0, 'F', {"MOD"}, marks);
+    };
+    EXPECT_FALSE(digest(merged, {bar}));
+    EXPECT_FALSE(digest(merged, {marked(1)}));
+    EXPECT_FALSE(digest(merged, {fused(bar, {})}));
+    // A sibling told apart by marks where the name kept has none, there or a step later
+    const Names unmarked {marked(0), fused(bar, {})};
+    const auto one = digest(unmarked, {wall});
+    ASSERT_TRUE(one);
+    EXPECT_FALSE(digest(unmarked, {fused(bar, {wall})}));
+    const auto later = "|" + section({}, {}, 10, "CUT", 0, 'F', {"MOD"});
+    EXPECT_FALSE(digest(unmarked, {fused(bar, {wall}) + later}));
+    // Pieces of a projected cap: numbered in the index, MOD only with marks
+    const auto cap = [](int index, const std::vector<std::string>& flags, const std::vector<std::string>& marks) {
+        return section({}, {sketchEdge(4)}, 8, "XTR", index, 'F', flags, marks);
+    };
+    EXPECT_TRUE(digest({marked(0), cap(0, {"PRJ"}, {})}, {wall}));
+    EXPECT_FALSE(digest({marked(0), cap(0, {"PRJ"}, {})}, {cap(1, {"PRJ"}, {})}));
+    EXPECT_FALSE(digest({marked(0), cap(0, {"PRJ"}, {})}, {cap(0, {"PRJ", "MOD"}, {bar})}));
+    // Marks of its own tell a piece apart; another source's piece is no sibling
+    EXPECT_TRUE(digest({marked(0), fused(bar, {wall})}, {fused(bar, {}), fused(bar, {disc})}));
+    EXPECT_EQ(digest(unmarked, {fused(wall, {disc})}), one);
+    // A copy's name goes on from the original's, which stays whole
+    for (const char* copy : {"CPY", "TRF", "MIR", "EXT"}) {
+        const auto other = bar + "|" + section({}, {}, 9, copy, 2, 'F', {"MOD"});
+        EXPECT_EQ(digest(merged, {other}), plain) << copy;
+    }
+    // A name that can't be read, on either side
+    EXPECT_FALSE(digest({disc, bar, "~a"}, {wall}));
+    EXPECT_FALSE(digest(merged, {wall, "~a"}));
+}
+
 TEST(Moved, closedEdgeTwinInPlaceKeepsItsName)
 {
     // The arc the name gives holds its old place unchanged: the reference stands.

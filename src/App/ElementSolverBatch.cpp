@@ -4974,18 +4974,41 @@ std::optional<std::vector<std::uint64_t>> elementSoleEdge(const GeoFeature* geo,
     if (!elementSoleEdgeFunction(geo, element, faces) || (!faces.empty() && faces.size() != 2)) {
         return std::nullopt;
     }
-    std::vector<std::uint64_t> digests;
-    for (const auto& face : faces) {
+    if (faces.empty()) {
+        return std::vector<std::uint64_t> {};
+    }
+    const auto namesOf = [data](int face) {
         std::vector<std::string> names;
-        for (const auto& mapped : data->getElementMappedNames(Data::IndexedName(face.c_str()))) {
+        const auto index = Data::IndexedName::fromConst("Face", face);
+        for (const auto& mapped : data->getElementMappedNames(index)) {
             names.push_back(plainName(mapped.first.toString()));
         }
-        if (names.empty() || !std::all_of(names.begin(), names.end(), [](const auto& name) {
-                return Data::isNameWithoutOrder(name);
-            })) {
+        return names;
+    };
+    // The names of every face, read once, and only for a face with a name that holds an order
+    std::vector<std::vector<std::string>> all;
+    const auto allNames = [&]() -> const std::vector<std::vector<std::string>>& {
+        if (all.empty()) {
+            const auto count = data->countSubElements("Face");
+            all.resize(count + 1);
+            for (std::size_t i = 1; i <= count; ++i) {
+                all[i] = namesOf(static_cast<int>(i));
+            }
+        }
+        return all;
+    };
+    std::vector<std::uint64_t> digests;
+    for (const auto& face : faces) {
+        const int own = Data::IndexedName(face.c_str()).getIndex();
+        if (own < 1) {
             return std::nullopt;
         }
-        digests.push_back(Data::ElementFingerprint::namesDigest(std::move(names)));
+        const auto digest
+            = Data::faceDigestWithoutOrder(namesOf(own), allNames, static_cast<std::size_t>(own));
+        if (!digest) {
+            return std::nullopt;
+        }
+        digests.push_back(*digest);
     }
     std::sort(digests.begin(), digests.end());
     if (!Data::ElementFingerprint::validSoleEdge(digests)) {

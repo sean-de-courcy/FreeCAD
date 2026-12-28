@@ -520,7 +520,8 @@ AppExport void setElementSoleEdgeFunction(ElementSoleEdgeFunction function);
 /** What shows the edge \a element of \a geo, a piece of a closed edge by its name
  * (Data::isClosedTwinName()), without its order among the pieces, as the record keeps it
  * (ElementFingerprint's soleEdge, ops#1560). None for another edge, for one that shares its two
- * faces with a second one, or with a name of theirs that holds an order at any depth.
+ * faces with a second one, or where the names of one of them that hold no order don't tell it apart
+ * (Data::faceDigestWithoutOrder()).
  */
 AppExport std::optional<std::vector<std::uint64_t>> elementSoleEdge(const GeoFeature* geo, const char* element);
 
