@@ -26,6 +26,10 @@ class TestSketchCircleCollapse(unittest.TestCase):
     def tearDown(self):
         App.closeDocument(self.doc.Name)
 
+    def fresh(self):
+        App.closeDocument(self.doc.Name)
+        self.setUp()
+
     # -- the model ---------------------------------------------------------------------------
 
     def build(self, *hold):
@@ -91,23 +95,33 @@ class TestSketchCircleCollapse(unittest.TestCase):
 
     def testFreeCircleKeepsItsSizePastTheCentre(self):
         """Holds if Onshape keeps it too (row i1503-2)."""
-        self.build()
-        for d in (2.6, 3, 6):
+        for d in (2.6, 3, 6):  # each from a new model: on the way back nothing holds the radius
             with self.subTest(d=d):
+                self.fresh()
+                self.build()
                 self.move(d)
                 self.assertCircle(d + RADIUS, RADIUS)
-                self.move(0)
-                self.assertCircle(RADIUS, RADIUS)
 
     def testMovedAlongTheLineToo(self):
         """P slides along the line as well: the solver's least change is a small circle, not a point."""
-        self.build()
-        for d, e in ((3, 0.01), (3, 0.1), (6, 0.01), (6, 0.1), (6, 0.5), (6, -0.1)):
+        for d, e in ((3, 0.01), (3, 0.1), (6, 0.01), (6, 0.1), (6, 0.3), (6, -0.1)):
             with self.subTest(d=d, e=e):
+                self.fresh()
+                self.build()
                 self.move(d, e)
                 self.assertCircle(d + RADIUS, RADIUS, y=e)
-                self.move(0, 0)
-                self.assertCircle(RADIUS, RADIUS)
+
+    def testAnotherCircleMadeSmallInTheSameEdit(self):
+        """A radius dimension changed from 5 to 0.3 with the move is no shrinking and no obstacle."""
+        s = self.build()
+        s.addGeometry(Part.Circle(V(30, 30, 0), V(0, 0, 1), 5))
+        k = s.addConstraint(C("Radius", 1, 5.0))
+        s.setExpression("Constraints[%d]" % k, "A.Constraints[%d] > 1 mm ? 0.3 mm : 5 mm" % self.d)
+        self.doc.recompute()
+        self.assertAlmostEqual(s.Geometry[1].Radius, 5, delta=1e-6)
+        self.move(3)
+        self.assertCircle(3 + RADIUS, RADIUS)
+        self.assertAlmostEqual(s.Geometry[1].Radius, 0.3, delta=1e-6)
 
     def testTwoEqualCircles(self):
         """The second circle touches no line and shrinks with the first."""

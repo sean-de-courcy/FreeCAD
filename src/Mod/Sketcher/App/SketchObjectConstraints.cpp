@@ -1967,8 +1967,8 @@ static bool everyConstraintHolds(const std::vector<Constraint*>& constraints, co
 // lines count from their place before the edit (\a before). False, with the solution as it was, where no
 // circle has shrunk or that is no solution. Moved a little along the line too, the circle ends small
 // rather than as a point, so what counts is a tenth of its size and a line past its centre as drawn. A
-// radius that something else decides is no shrinking: held, it conflicts, and the solution stands. Only a
-// solution that the plain solve found.
+// radius that something else decides is no shrinking: held, it conflicts, and the solution stands. Other
+// circles that got small are not looked at. Only a solution that the plain solve found.
 static bool keepsShrunkCircles(const SketchObject& sketch,
                                Sketch& solver,
                                const std::vector<std::unique_ptr<Part::Geometry>>& before,
@@ -2057,7 +2057,7 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
         }
         return found;
     };
-    const std::map<int, double> shrunk = shrunkIn(kept);
+    const std::map<int, double> small = shrunkIn(kept);
     // how far each circle as drawn has to go to touch the line where that is now, from its side
     struct Way
     {
@@ -2065,10 +2065,10 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
         double length;
     };
     std::map<int, Way> ways;  // the longest one where a circle touches several lines
-    bool past = false;
+    std::map<int, double> shrunk;  // those whose line is past their centre
     for (const Side& side : sides) {
-        const auto size = shrunk.find(side.circle);
-        if (size == shrunk.end()) {
+        const auto size = small.find(side.circle);
+        if (size == small.end()) {
             continue;
         }
         const Base::Vector3d from = solver.getPoint(side.line, PointPos::start);
@@ -2078,15 +2078,17 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
         }
         const auto* circle = static_cast<const Part::GeomCircle*>(sketch.getGeometry(side.circle));
         const double off = normal * (circle->getCenter() - from);
-        past = past || off < 1e-5
-            || static_cast<const Part::GeomCircle*>(kept[side.circle].get())->getRadius() < 1e-7;
+        if (off < 1e-5
+            || static_cast<const Part::GeomCircle*>(kept[side.circle].get())->getRadius() < 1e-7) {
+            shrunk.insert(*size);
+        }
         const Way way {normal, size->second - off};
         const auto [known, isNew] = ways.emplace(side.circle, way);
         if (!isNew && known->second.length < way.length) {
             known->second = way;
         }
     }
-    if (!past) {
+    if (shrunk.empty()) {
         return false;
     }
 
@@ -2108,6 +2110,9 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
     std::vector<Part::Geometry*> start = sketch.getCompleteGeometry();
     std::vector<std::unique_ptr<Part::GeomCircle>> placed;  // outlive the solver's use of them
     for (const auto& [id, way] : ways) {
+        if (!shrunk.contains(id)) {
+            continue;
+        }
         const auto* drawn = static_cast<const Part::GeomCircle*>(start[id]);
         placed.emplace_back(static_cast<Part::GeomCircle*>(drawn->clone()));
         placed.back()->setCenter(drawn->getCenter() + way.normal * way.length);
@@ -2133,13 +2138,17 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
     };
     const auto isSound = [&]() {
         const auto now = solution();
-        if (!shrunkIn(now).empty() || collapsesACurve(sketch, solver)
+        const auto smallNow = shrunkIn(now);
+        if (std::any_of(shrunk.begin(),
+                        shrunk.end(),
+                        [&](const auto& circle) { return smallNow.contains(circle.first); })
+            || collapsesACurve(sketch, solver)
             || meetsAnAngleByShrinking(sketch, solver).level != Shrunk::No) {
             return false;
         }
         // a Block has no error to read: the other blocked curves are where they were found
         return blockedCurvesStay(sketch, solver, [&](int id) {
-                   return (shrunk.contains(id) ? now : kept)[id].get();
+                   return (small.contains(id) ? now : kept)[id].get();
                })
             && std::all_of(sides.begin(), sides.end(), [&](const Side& side) {
                    const Base::Vector3d from = solver.getPoint(side.line, PointPos::start);
