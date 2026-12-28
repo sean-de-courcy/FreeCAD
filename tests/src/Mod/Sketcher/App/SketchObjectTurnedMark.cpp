@@ -163,7 +163,7 @@ TEST_F(SketchObjectTurnedMarkTest, theEarlierPlacesLetOldShapesGo)
         }
     }
     ASSERT_GT(index, 0);
-    const Handle(TopoDS_TShape) oldWhole = box.TShape();
+    Handle(TopoDS_TShape) oldWhole = box.TShape();
     const Handle(TopoDS_TShape) oldEdge = edges(index).TShape();
     source->Shape.setValue(box);
     box.Nullify();
@@ -188,6 +188,7 @@ TEST_F(SketchObjectTurnedMarkTest, theEarlierPlacesLetOldShapesGo)
     ASSERT_TRUE(sketch->isValid());
     expectCenter(start + shift);
     EXPECT_EQ(oldWhole->GetRefCount(), 1);  // this test's own
+    oldWhole.Nullify();  // two of its faces hold the edge too
 
     ASSERT_EQ(sketch->delExternal(0), 0);
     for (int i = 0; i < 2; ++i) {
