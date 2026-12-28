@@ -361,6 +361,9 @@ class TestJoinedHalvesInSketch(unittest.TestCase):
         self.checkRightOrLost((0, 18), (25, 40))
 
     def testOneOfTwoCutsTurnedOver(self):
+        """The right end piece now ends at the cut's other wall, so its name comes back nowhere. It
+        is guessed on the piece where it was, not on the one at the middle of the whole edge, and the
+        sketch says so (ops#1597)."""
         for title, notches, at in (
             ("one profile", [[(8, 12), (25, 30)]], {"number": 1}),
             ("two pockets", [[(8, 12)], [(25, 30)]], {"which": 1}),
@@ -372,7 +375,72 @@ class TestJoinedHalvesInSketch(unittest.TestCase):
                 self.turnOver(33, 27, **at)
                 self.recompute()
                 self.part()
-                self.checkRightOrLost((0, 8), (12, 27), (33, 40))
+                pieces = self.pieces()
+                self.assertEqual(self.links(), [pieces[p] for p in ((0, 8), (12, 27), (33, 40))])
+                self.checkLines({0: (0, 8), 1: (12, 27), 2: (33, 40)})
+                self.assertIn("ExternalGeometry[2], the piece", self.user.getStatusString())
+
+    def testNoPieceWhereTheOriginalWas(self):
+        """The cut, turned over, now lies where the end piece was: that piece is lost, with a message,
+        and not guessed on the middle one (ops#1597)."""
+        self.plate([(8, 12)], [(25, 30)])
+        self.use((0, 8), (12, 25), (30, 40))
+        self.join()
+        self.turnOver(37, 33, which=1)
+        self.recompute()
+        self.part()
+        self.assertEqual(sorted(self.pieces()), [(0, 8), (12, 33), (37, 40)])
+        self.assertTrue(self.used()[self.ids[2]][2])
+        self.assertIn("Missing edge", self.user.getStatusString())
+
+    def testThePlateMovedWhileJoined(self):
+        """The plate and its cuts moved along the edge while the pieces are joined: where the middle
+        piece was lies the first one now. The middle one's name is back, and its guess stays."""
+        self.plate([(8, 12), (25, 30)])
+        self.use((0, 8), (12, 25), (30, 40))
+        self.join()
+        base, notch = self.doc.getObject("Base"), self.notches[0].Profile[0]
+        for sketch, name, x in (
+            (base, "x1_0", 52),
+            (base, "x0_0", 12),
+            (notch, "x1_1", 42),
+            (notch, "x0_1", 37),
+            (notch, "x1_0", 24),
+            (notch, "x0_0", 20),
+        ):
+            sketch.setDatum(name, App.Units.Quantity(f"{x} mm"))
+        self.recompute()
+        self.assertEqual(list(self.pieces()), [(12, 52)])
+        self.part()
+        pieces = self.pieces()
+        self.assertEqual(self.links(), [pieces[p] for p in ((12, 20), (24, 37), (42, 52))])
+        self.checkLines({0: (12, 20), 1: (24, 37), 2: (42, 52)})
+
+    def testThePlatesEdgeMovedWhileJoined(self):
+        """The edge itself moved: the place each piece was at is on none of them any more."""
+        self.plate([(8, 12), (25, 30)])
+        self.use((0, 8), (12, 25), (30, 40))
+        self.join()
+        self.doc.getObject("Base").setDatum("y0_0", App.Units.Quantity("-1 mm"))
+        self.recompute()
+        self.part()
+        self.assertTrue(self.user.isValid(), self.user.getStatusString())
+        used = self.used()
+        self.assertEqual(
+            [used[self.ids[k]] for k in range(3)], [(0, 8, False), (12, 25, False), (30, 40, False)]
+        )
+
+    def testThreePiecesOneNotchOpenAtOnce(self):
+        """Both notches closed in one recompute, then one opened: the third piece is whole again, and
+        its link goes there, not to the piece at the whole edge's middle (ops#1597)."""
+        self.plate([(8, 12)], [(25, 30)])
+        self.use((0, 8), (12, 25), (30, 40))
+        self.join()
+        self.depth(THROUGH, self.notches[1])
+        self.assertTrue(self.user.isValid(), self.user.getStatusString())
+        self.checkLines({0: (0, 25), 1: (0, 25), 2: (30, 40)})
+        self.depth(THROUGH, self.notches[0])
+        self.checkParted((0, 8), (12, 25), (30, 40))
 
     def testTheCutFromTheEdgesOwnSketch(self):
         """The plate and the notch from one sketch: the walls have the edge's own maker too."""
