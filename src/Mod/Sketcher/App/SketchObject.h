@@ -1481,6 +1481,9 @@ protected:
         SolveInputs inputs;  ///< without the constraints' sides, which are put back with the figure
         std::vector<Base::Vector3d> frame;       ///< the sketch's own place
         std::map<long, std::string> seenFrom;    ///< by Id: how the source of a used line is seen (getEndNames)
+        /// by link: where the object of a used link is placed. A line turned half round and one redrawn from
+        /// its other end can lie the same and have the same names: only this tells them apart
+        std::map<std::string, std::vector<Base::Vector3d>> placedAt;
         std::vector<long> structure;  ///< which constraints and curves there are, those not in force too
         std::vector<ConstraintOrientations> sides;  ///< of each constraint
         std::vector<TurnedMark> turned;  ///< of each constraint: ops#1486's mark, which goes with the figure

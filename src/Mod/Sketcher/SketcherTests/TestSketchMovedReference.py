@@ -168,8 +168,14 @@ class TestSketchMovedReference(unittest.TestCase):
         self.move((103, 30), (143, 30))
         low = 30 - math.sqrt(R * R - 17 * 17)
         self.assertAt(g, 120, low)
+        # near its first place, where it has never been: the solution nearer to the last drawing
+        self.move((100.5, 20), (140.5, 20))
+        h = math.sqrt(R * R - 19.5 * 19.5)
+        self.assertEqual(nearest(low, 20, h), 20 - h)
+        self.assertAt(g, 120, 20 - h)
         self.move(A, B)
-        self.assertAt(g, 120, nearest(low, 20, H))
+        # back at its first place, and so is the circle (ops#1551), though 20 - H is nearer to low
+        self.assertAt(g, 120, 20 + H)
         self.move((100, 32), B)
         self.assertAt(g, 120, 32 - H)
 

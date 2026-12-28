@@ -2594,6 +2594,10 @@ bool SketchObject::FigureState::hasSameInputs(const FigureState& other) const
         && std::ranges::none_of(seenFrom, [&](const auto& line) {
                const auto it = other.seenFrom.find(line.first);
                return it != other.seenFrom.end() && saysTurnedOver(line.second, it->second);
+           })
+        && std::ranges::none_of(placedAt, [&](const auto& source) {
+               const auto it = other.placedAt.find(source.first);
+               return it != other.placedAt.end() && !samePoints(source.second, it->second);
            });
 }
 
@@ -2605,10 +2609,22 @@ SketchObject::FigureState SketchObject::figureStateNow() const
         rule.what[1] = 0;  // the side: it returns with the figure
     }
     state.frame = pointsOf(Placement.getValue());
+    std::set<std::string> usedLinks;
     for (const Part::Geometry* geo : ExternalGeo.getValues()) {
         const auto facade = ExternalGeometryFacade::getFacade(geo);
-        if (!facade->getEndNames().empty() && state.inputs.outside.contains(facade->getId())) {
+        if (!state.inputs.outside.contains(facade->getId())) {
+            continue;
+        }
+        usedLinks.insert(facade->getRef());
+        if (!facade->getEndNames().empty()) {
             state.seenFrom.emplace(facade->getId(), facade->getEndNames());
+        }
+    }
+    const std::vector<App::DocumentObject*>& sources = ExternalGeometry.getValues();
+    for (std::size_t i = 0; i < sources.size() && i < externalGeoRef.size(); ++i) {
+        const auto* source = freecad_cast<const App::GeoFeature*>(sources[i]);
+        if (source && usedLinks.contains(externalGeoRef[i])) {
+            state.placedAt.emplace(externalGeoRef[i], pointsOf(source->Placement.getValue()));
         }
     }
     for (const Constraint* c : Constraints.getValues()) {
