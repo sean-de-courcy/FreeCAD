@@ -146,12 +146,17 @@ def fields():
 
 
 def unfold():
-    """The card's "More" opened (chshell/forms.py folds the rows seldom used): these tests look at
-    every field a dialog shows. Does nothing for a dialog the card lays out no form for."""
+    """The card's "More" opened (chshell/forms.py folds the rows seldom used), and an Extrude's
+    Direction gate ticked (ticking writes nothing): these tests look at every field a dialog
+    shows. Does nothing for a dialog the card lays out no form for."""
     from chshell import formcheck
 
     if waitFor(lambda: Gui.Control.activeDialog()) and formcheck.wait_for(lambda: formcheck.form() is not None, 1.0):
         formcheck.unfold()
+        gate = Gui.getMainWindow().findChild(QtWidgets.QCheckBox, "gate_Direction")
+        if gate is not None and gate.isVisible() and not gate.isChecked():
+            gate.click()
+            formcheck.pump(0.25)
 
 
 def entries(field):
