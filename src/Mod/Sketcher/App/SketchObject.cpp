@@ -53,6 +53,7 @@
 #include <App/ElementNamingUtils.h>
 #include <App/Expression.h>
 #include <App/FeaturePythonPyImp.h>
+#include <App/ForkRelease.h>
 #include <App/IndexedName.h>
 #include <App/MappedName.h>
 #include <Mod/Part/App/TopoShapeOpCode.h>
@@ -982,6 +983,12 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         }
         else {
             appendRedundantMsg(lastRedundant, conflictWarning);
+        }
+        if (lastSolveHeld) {
+            // FreeCAD-CH (ops#1557)
+            conflictWarning += "This was so before, and nothing it depends on has changed: the sketch "
+                               "stays as it is. Change a dimension or a constraint of the sketch, or "
+                               "switch a constraint off and on, to apply them\n";
         }
     }
     // FreeCAD-CH (ops#656): repeated constraints that agree with the others solved (solve()
@@ -2333,6 +2340,135 @@ void SketchObject::onUpdateElementReference(const App::Property *prop)
     }
 }
 
+// FreeCAD-CH (ops#1557, notes/sketcher-held-as-saved-1557.md): a sketch whose drawing misses some of its
+// constraints, because a release before left them out with a warning, stays as it came until something
+// it depends on changes. Without this the first recompute of a saved file applied them, and a figure
+// whose corner had lost its tie took the features after it along (MANDATE R3: never silently).
+namespace
+{
+/// where a curve lies and how large it is
+std::vector<Base::Vector3d> placeAndSizeOf(const Part::Geometry* geo)
+{
+    std::vector<Base::Vector3d> place = placeOf(geo);
+    if (const auto* circle = freecad_cast<const Part::GeomCircle*>(geo)) {
+        place.emplace_back(circle->getRadius(), 0, 0);
+    }
+    else if (const auto* ellipse = freecad_cast<const Part::GeomEllipse*>(geo)) {
+        place.push_back(ellipse->getMajorAxisDir() * ellipse->getMajorRadius());
+        place.emplace_back(ellipse->getMinorRadius(), 0, 0);
+    }
+    else if (const auto* arc = freecad_cast<const Part::GeomArcOfEllipse*>(geo)) {
+        place.push_back(arc->getMajorAxisDir() * arc->getMajorRadius());
+        place.emplace_back(arc->getMinorRadius(), 0, 0);
+    }
+    else if (const auto* spline = freecad_cast<const Part::GeomBSplineCurve*>(geo)) {
+        const std::vector<Base::Vector3d> poles = spline->getPoles();
+        place.insert(place.end(), poles.begin(), poles.end());
+        for (const double weight : spline->getWeights()) {
+            place.emplace_back(weight, 0, 0);
+        }
+        for (const double knot : spline->getKnots()) {
+            place.emplace_back(knot, 0, 0);
+        }
+    }
+    return place;
+}
+
+bool samePoints(const std::vector<Base::Vector3d>& a, const std::vector<Base::Vector3d>& b)
+{
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](const Base::Vector3d& p, const Base::Vector3d& q) {
+                          return (p - q).Length() < 1e-7;  // false for NaN
+                      });
+}
+
+bool savedTouched(const App::DocumentObject* obj)
+{
+    const auto touches = App::restoreTouchesOf(obj->getDocument());
+    return std::any_of(touches.begin(), touches.end(), [obj](const auto& touch) {
+        return touch.second == "saved touched" && touch.first == obj->getNameInDocument();
+    });
+}
+}  // namespace
+
+bool SketchObject::SolveInputs::isSame(const SolveInputs& other) const
+{
+    // the same value written another way is a double next to it. NaN equals nothing: a change
+    const auto sameValue = [](double a, double b) {
+        return a == b || std::abs(a - b) <= 1e-9 * std::max({1e-3, std::abs(a), std::abs(b)});
+    };
+    return std::equal(rules.begin(), rules.end(), other.rules.begin(), other.rules.end(),
+                      [&](const Rule& a, const Rule& b) {
+                          return a.what == b.what && a.text == b.text
+                              && sameValue(a.value, b.value);
+                      })
+        && std::equal(outside.begin(), outside.end(), other.outside.begin(), other.outside.end(),
+                      [&](const auto& a, const auto& b) {
+                          const auto& [kind, place] = a.second;
+                          const auto& [otherKind, otherPlace] = b.second;
+                          return a.first == b.first && kind == otherKind
+                              && samePoints(place, otherPlace);
+                      });
+}
+
+bool SketchObject::liesTheSame(const std::vector<Part::Geometry*>& a, const std::vector<Part::Geometry*>& b)
+{
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                      [](const Part::Geometry* one, const Part::Geometry* other) {
+                          return one->getTypeId() == other->getTypeId()
+                              && samePoints(placeAndSizeOf(one), placeAndSizeOf(other));
+                      });
+}
+
+SketchObject::SolveInputs SketchObject::solveInputs() const
+{
+    SolveInputs inputs;
+    for (const Constraint* c : Constraints.getValues()) {
+        if (!c->isDriving || !c->isActive) {
+            continue;  // no rule; one switched on or off changes the list
+        }
+        SolveInputs::Rule rule;
+        rule.what = {static_cast<long>(c->Type), static_cast<long>(c->Orientation.toUnderlyingType()),
+                     static_cast<long>(c->AlignmentType), c->InternalAlignmentIndex};
+        for (std::size_t i = 0; i < c->getElementsSize(); ++i) {
+            const int geoId = c->getGeoId(i);
+            rule.what.push_back(geoId);
+            rule.what.push_back(c->getPosIdAsInt(i));
+            if (geoId == GeoEnum::GeoUndef || geoId > GeoEnum::RefExt) {
+                continue;
+            }
+            if (const Part::Geometry* geo = getGeometry(geoId)) {
+                // the facade throws without them; the GeoId is no Id, those are positive
+                const bool hasId = geo->hasExtension(SketchGeometryExtension::getClassTypeId())
+                    && geo->hasExtension(ExternalGeometryExtension::getClassTypeId());
+                const long id = hasId ? ExternalGeometryFacade::getFacade(geo)->getId() : geoId;
+                rule.what.push_back(id);
+                inputs.outside.try_emplace(
+                    id, geo->getTypeId().getName(), placeAndSizeOf(geo));
+            }
+        }
+        const bool hasValue = c->isDimensional() || c->Type == Tangent || c->Type == Perpendicular;
+        rule.value = hasValue ? c->getValue() : 0.0;
+        if (c->Type == Text) {
+            rule.text = c->MetaData;
+        }
+        inputs.rules.push_back(std::move(rule));
+    }
+    return inputs;
+}
+
+bool SketchObject::inputsAreSettled()
+{
+    if (!settledInputs) {
+        return false;
+    }
+    if (!settledInputs->isSame(solveInputs())) {
+        settledInputs.reset();
+        return false;
+    }
+    return true;
+}
+
 void SketchObject::onUndoRedoFinished()
 {
     // upon undo/redo, PropertyConstraintList does not have updated valid geometry keys, which
@@ -2395,6 +2531,7 @@ void SketchObject::onUndoRedoFinished()
     }
 
     acceptGeometry();
+    settledInputs = solveInputs();  // FreeCAD-CH (ops#1557): this state came back as it was
     synchroniseGeometryState();
     // FreeCAD-CH (ops#1523): the values last solved are of the step undone: this state's own count, as on
     // opening a file, or a width that comes back in conflict looks edited and turns a line
@@ -2501,6 +2638,10 @@ void SketchObject::onDocumentRestored()
         // recompute (a touch would be purged when the restore ends)
         if (externalFramesChanged(/*restored*/ true)) {
             getDocument()->addRecomputeObject(this);
+        }
+        // FreeCAD-CH (ops#1557): saved touched or failed, an edit still waits for its recompute
+        if (!isError() && !savedTouched(this)) {
+            settledInputs = solveInputs();
         }
     }
     catch (...) {

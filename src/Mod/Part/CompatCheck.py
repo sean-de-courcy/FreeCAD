@@ -684,6 +684,14 @@ RESULT_CHANGES = [
         "as saved, though not at the point, is solved as before (ops#1471)",
     },
     {
+        "release": 23,
+        "issue": "ops#1557",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("HeldAsSaved",),
+        "text": "a sketch saved with constraints left out keeps its drawing, with a warning that says "
+        "how to apply them, until something it depends on is changed (ops#1557)",
+    },
+    {
         "release": 21,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),

@@ -1438,6 +1438,28 @@ protected:
     /// FreeCAD-CH (ops#1455): puts the entity a just added constraint moves where Onshape puts it;
     /// true when that solved the sketch, false with the solver as it was
     bool placeNewcomer(const std::vector<Constraint*>& constraints, int newcomer);
+    /// FreeCAD-CH (ops#1557): what a solve goes by, to tell whether anything was changed: the
+    /// constraints in force, and where the outside geometry they name lies
+    struct SolveInputs
+    {
+        struct Rule
+        {
+            std::vector<long> what;  // type, orientation, alignment, then each element, its position
+                                     // and the Id of outside geometry
+            double value;            // of a dimension, a Tangent or a Perpendicular, else 0
+            std::string text;        // of a Text: what it says and how
+        };
+        std::vector<Rule> rules;
+        /// by Id: the kind, and the points and sizes that say where it lies
+        std::map<long, std::pair<std::string, std::vector<Base::Vector3d>>> outside;
+
+        bool isSame(const SolveInputs& other) const;
+    };
+    SolveInputs solveInputs() const;
+    /// Whether nothing was changed since settledInputs were noted; empties them once something was
+    bool inputsAreSettled();
+    /// Whether each curve lies where the other list has it, at the same size, within 1e-7
+    static bool liesTheSame(const std::vector<Part::Geometry*>& a, const std::vector<Part::Geometry*>& b);
     /// the ladder's rungs in order, each saying what may move; false if it does not apply
     bool ladderRungs(const std::vector<Constraint*>& constraints,
                      std::vector<std::function<bool(int geoId, PointPos pos, int index)>>& rungs,
@@ -1690,6 +1712,10 @@ private:
     bool firstDatum {false};   // FirstDatumScope: the next setDatum() is the user's first value
     // FreeCAD-CH (ops#1523): the same as the file was saved, until the first solve
     std::vector<std::pair<std::array<int, 7>, double>> savedDatums;
+    /// FreeCAD-CH (ops#1557): the inputs of a drawing that came as it is: from the file, or by an undo,
+    /// a redo or an aborted step. Never noted after a solve, never saved. None once an input changed
+    std::optional<SolveInputs> settledInputs;
+    bool lastSolveHeld {false};  // the last solve kept what the drawing misses as it came
 
     std::vector<int> lastConflicting;
     std::vector<int> lastRedundant;

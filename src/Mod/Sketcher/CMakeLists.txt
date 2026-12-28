@@ -27,6 +27,8 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketcherEllipse.py
     SketcherTests/TestSketchMissingExternal.py
     SketcherTests/TestSketchWithheldConstraints.py
+    SketcherTests/TestSketchHeldAsSaved.py
+    SketcherTests/TestSketchAbortedStep.py
     SketcherTests/TestSketchD4Solve.py
     SketcherTests/TestSketchExternalTypes.py
     SketcherTests/TestSketchExternalArcToCircle.py
@@ -104,6 +106,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchEditModifiedGui.py
           SketcherTests/TestSketchReleaseGui.py
           SketcherTests/TestSketchNewcomerGui.py
+          SketcherTests/TestSketchHeldAsSavedGui.py
           SketcherTests/TestSketchDxfGui.py
     )
 endif(BUILD_GUI)

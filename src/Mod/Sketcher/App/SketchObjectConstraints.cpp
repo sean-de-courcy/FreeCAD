@@ -781,7 +781,7 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags)
     //    Taken only where the solution set up anew names the pair again: the warning stays until the
     //    user settles it. Otherwise nothing is kept of it.
     std::set<int> edgePairs;
-    if (lastHasConflict) {
+    if (lastHasConflict && !lastSolveHeld) {  // held as saved (ops#1557): left out as before
         solvedSketch.setSkippedConstraints({});
         for (int index : indicesOf(tags, {})) {
             if (isEdgeSaddle(*this, solvedSketch, index)) {
@@ -2958,6 +2958,8 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // Reset the initial movement in case of a dragging operation was ongoing on the solver.
     solvedSketch.resetInitMove();
     solverSetUpIsCurrent = false;  // FreeCAD-CH (ops#1303)
+    // FreeCAD-CH (ops#1557): whether the solve before left constraints out because nothing was changed
+    const bool leftOutBefore = std::exchange(lastSolveHeld, false) && lastSolvedAroundConflict;
     lastSolvedAroundConflict = false;
     lastNotApplied.clear();
     lastSolveAccepted = false;
@@ -2992,6 +2994,31 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     solverNeedsUpdate = false;
 
     retrieveSolverDiagnostics();
+
+    // FreeCAD-CH (ops#1557, notes/sketcher-held-as-saved-1557.md): the drawing came like this, from the
+    // file or by an undo, it misses some of its constraints, and nothing it depends on was changed. It
+    // is solved as fork-2.4.1 did, which left them out: none of the ways found since to meet them all,
+    // which would move the figure though nobody edited it. Asked here, while the solver holds the
+    // drawing, and only in the first pass of a solve. A way added later has to ask `held` too.
+    const bool held = inputsAreSettled() && heldTangents == Sketch::HeldTangents::UnlessMet
+        && !sweepsMayPass && !everyConstraintHolds(Constraints.getValues(), solvedSketch);
+    if (held) {
+        lastSolveHeld = true;
+        // no dimension was changed: nothing to ramp, and no line to keep or to turn (ops#658, ops#1523)
+        lastSolvedDatums.clear();
+        noteSavedDatums();
+        if (solvedSketch.hasTangentAtHeldPoint()) {
+            solvedSketch.setTangentsAtHeldPoints(Sketch::HeldTangents::Never);
+            lastDoF = solvedSketch.setUpSketch(
+                getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
+            retrieveSolverDiagnostics();
+        }
+    }
+    else if (leftOutBefore && !settledInputs) {
+        Base::Console().log(this->getFullLabel(),
+                            "Changed: the constraints left out so far are solved with the rest\n");
+    }
+
     // ops#1471: a solve writes the reference dimensions' values, so an attempt given up restores them
     const bool tangentAtHeldPoint = solvedSketch.hasTangentAtHeldPoint();
     const bool heldTangentMetAsDrawn = solvedSketch.hasHeldTangentMetAsDrawn();
@@ -3067,7 +3094,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                     byContinuation = lastSolverStatus == 0;
                 }
             }
-            if (lastSolverStatus != 0) {
+            if (lastSolverStatus != 0 && !held) {
                 trimDoF = solveTrimPointsLast(*this, solvedSketch);
                 if (trimDoF) {
                     lastSolverStatus = 0;
@@ -3105,6 +3132,9 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 });
             if (allHold) {
                 err = 0;
+            }
+            else if (held && firstStatus != 0) {
+                err = -1;  // ops#1557
             }
             else {
                 // FreeCAD-CH (ops#1455, B2): the diagnosis called a two-equation tag fully
@@ -3195,7 +3225,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     const bool onlyPastHalfTurn = tangentAtHeldPoint && !pointFailsButForSweeps && !sweepsMayPass
         && leavesTheDrawnSide(*this, solvedSketch);
     const bool pointFails = pointFailsButForSweeps || onlyPastHalfTurn;
-    if (pointFails || (heldTangentMetAsDrawn && err != 0)) {
+    if (pointFails || (heldTangentMetAsDrawn && err != 0 && !held)) {
         for (const auto& [constraint, value] : referencesBefore) {
             constraint->setValue(value);
         }
@@ -3315,6 +3345,9 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         return true;
     };
     auto solveTogether = [&]() {
+        if (held) {
+            return false;
+        }
         try {
             return trySolveTogether();
         }
@@ -3328,6 +3361,10 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // sketch: its constraints are left out and the rest is solved (Onshape SK7b, SK8b). The same
     // for a repeated constraint that contradicts the others (a redundant one that does not hold).
     // The diagnosis above is kept: it names the constraints the marks show.
+    if (held) {
+        // ops#1557: nor the ways that go on from a plain solution, which ask this below
+        byContinuation = true;
+    }
     bool solvedAsIs = err == 0 && !byContinuation && !byEquation;
     // ops#1471: the solution at the held point that was put aside, before anything is left out
     bool backToThePoint = false;
@@ -3339,7 +3376,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // a line's ends past each other. Asked only once the solve has failed or shrunk a curve, so that
     // it costs and changes nothing where a sketch solves. Leaves the solver set up as drawn if not.
     auto turnsWithNothingFree = [&]() {
-        if (!updateGeoAfterSolving || lastDoF != 0 || newcomer >= 0) {
+        if (held || !updateGeoAfterSolving || lastDoF != 0 || newcomer >= 0) {
             return false;
         }
         solvedSketch.setSkippedConstraints({});
@@ -3356,7 +3393,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
-            if (retryFromTurnedStart(lastConflicting) || solveTogether() || solvesAtThePoint()
+            if ((!held && retryFromTurnedStart(lastConflicting)) || solveTogether() || solvesAtThePoint()
                 || solveAroundConflict(lastConflicting)) {
                 err = 0;
             }
@@ -3467,7 +3504,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             // left out to keep the curve, the solution stands as before. FreeCAD-CH (ops#1455): with a
             // point that Trim left, the solve without it first can keep the curve and every constraint;
             // not traded for a figure that flipped, since the user was warned before
-            if (const auto dof = solveTrimPointsLast(
+            if (const auto dof = held ? std::nullopt : solveTrimPointsLast(
                     *this, solvedSketch, [&] { return !leavesTheDrawnSide(*this, solvedSketch); })) {
                 lastDoF = *dof;
                 retrieveSolverDiagnostics();
@@ -3501,7 +3538,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     }
 
     // FreeCAD-CH (ops#1486): before the drawn geometry, which tells the saddle, is written over
-    if (notingEdgeSides && err == 0 && lastSolverStatus == 0) {
+    if (notingEdgeSides && !held && err == 0 && lastSolverStatus == 0) {
         noteEdgeSides();
     }
 
@@ -3575,6 +3612,13 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                     geomlist.push_back(geo.release());
                 }
             }
+            if (held && liesTheSame(geomlist, Geometry.getValues())) {
+                // ops#1557: exactly as it came, not next to it
+                for (std::size_t i = 0; i < geomlist.size(); ++i) {
+                    delete geomlist[i];
+                    geomlist[i] = Geometry.getValues()[i]->clone();
+                }
+            }
             Part::PropertyGeometryList tmp;
             tmp.setValues(std::move(geomlist));
             Geometry.moveValues(std::move(tmp));
@@ -3645,10 +3689,14 @@ int SketchObject::setDatum(int ConstrId, double Datum)
     if (first && type != Tangent && type != Perpendicular) {  // FreeCAD-CH (ops#1455)
         pendingNewcomer = ConstrId;
     }
+    // FreeCAD-CH (ops#1557): a value set is an edit, also the same one again
+    auto settled = std::exchange(settledInputs, std::nullopt);
     int err = solve();
 
-    if (err)
+    if (err) {
         this->Constraints.getValues()[ConstrId]->setValue(oldDatum);// newVals is a shell now
+        settledInputs = std::move(settled);
+    }
 
     return err;
 }
