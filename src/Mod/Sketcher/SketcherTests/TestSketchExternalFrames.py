@@ -9,6 +9,7 @@
 # through the line's middle (DoF 0); the expected centre is the move's image of the old one.
 
 import io
+import itertools
 import math
 import os
 import re
@@ -244,6 +245,33 @@ class TestSketchExternalFrames(unittest.TestCase):
                 self._assertAt(sk, 0, self._turnBy(120).multVec(drawn), name)
                 self.assertEqual(sk.getStatusString(), "Valid")
                 self.assertEqual(sk.getTurnedConstraints(), [])
+
+    def testASourceTurnedOverAfterAnUndoIsMarked(self):
+        """The line the circle is at a distance from turns over across itself, and another one goes half
+        round in the plane: by their ends both went round. After an undo the circle goes along with that,
+        to the wrong side; the line's places before the undone turns tell, so the mark stays"""
+        half = App.Placement(V(), App.Rotation(Z, 180), V(6, 19, 0))
+        # about an axis across the line, and on along that axis
+        over = App.Placement(V(-2, 8, 0), App.Rotation(V(-2, 8, 0), 180), V(7, 15, 0))
+        cases = (("lone", self.PAIR[1:]), ("pair", self.PAIR[::-1]))
+        for (name, edges), undone in itertools.product(cases, ((135,), (135, 30))):
+            with self.subTest(edges=name, undone=undone):
+                sk, move = self._beside(False, *edges)
+                drawn = V(sk.Geometry[0].Center)
+                self.doc.UndoMode = 1
+                for deg in undone:
+                    self.doc.openTransaction("turn")
+                    move(self._turnBy(deg))
+                    self.doc.recompute()
+                    self.doc.commitTransaction()
+                for _ in undone:
+                    self.doc.undo()
+                move(half)
+                move(over, (0,))
+                self.doc.recompute()
+                self._assertAt(sk, 0, half.multVec(drawn), name)
+                self.assertEqual(len(sk.getTurnedConstraints()), 1)
+                self.assertIn("turned past 90 degrees", sk.getStatusString())
 
     def testATurnThatCanBeNoneIsMarked(self):
         """What reads as a turn but need not be one stays marked: a lone line re-made, two on one

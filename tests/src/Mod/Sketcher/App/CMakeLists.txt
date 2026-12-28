@@ -9,6 +9,7 @@ add_executable(Sketcher_tests_run
         SketchObjectPark.cpp
         SketchObjectRestore.cpp
         SketchObjectSymmetric.cpp
+        SketchObjectTurnedMark.cpp
         SketchObjectWithheld.cpp
 )
 

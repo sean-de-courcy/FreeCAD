@@ -537,12 +537,12 @@ bool isRigidCopy(const std::vector<Part::Geometry*>& now, const GeometryCopies& 
 /// from \a before (the external geometry before its rebuild) to where it is now; nothing when they
 /// did not move, moved apart or changed size, and where the carried sketch is not the one to take.
 /// \a sourceMoves: how each link's source moved, for those that kept their shape. \a toCarry: only where
-/// Onshape carries the sketch; false asks for the motion alone. \a mustKnow: believes a turn only where
-/// \a sourceMoves shows it for every reference, never from the points
+/// Onshape carries the sketch; false asks for the motion alone. \a earlierMoves: the same from one step
+/// earlier, for a source whose last place is not the one the old points came from (after an undo)
 std::optional<Base::Placement> motionOfReferences(
     const SketchObject& sketch, const GeometryCopies& before,
     const std::map<std::string, Base::Placement>& sourceMoves, bool toCarry = true,
-    bool mustKnow = false)
+    const std::map<std::string, Base::Placement>& earlierMoves = {})
 {
     const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
     std::set<int> used;
@@ -642,18 +642,26 @@ std::optional<Base::Placement> motionOfReferences(
         const Base::Vector3d turned = motion->getRotation().multVec(Base::Vector3d(1, 0, 0));
         for (int geoId : used) {
             const auto facade = ExternalGeometryFacade::getFacade(sketch.getGeometry(geoId));
-            const auto move = sourceMoves.find(facade->getRef());
             const std::vector<Base::Vector3d> from = placeOf(oldOf(geoId));
             const std::vector<Base::Vector3d> to = placeOf(sketch.getGeometry(geoId));
             // (after an undo the source's last place is not the one the old points came from)
-            bool known = move != sourceMoves.end();
-            for (std::size_t i = 0; known && i < from.size(); ++i) {
-                Base::Vector3d at;
-                move->second.multVec(from[i], at);
-                known = std::hypot(at.x - to[i].x, at.y - to[i].y) < 1e-6;
+            auto explaining = [&](const std::map<std::string, Base::Placement>& moves) {
+                const auto move = moves.find(facade->getRef());
+                bool explains = move != moves.end();
+                for (std::size_t i = 0; explains && i < from.size(); ++i) {
+                    Base::Vector3d at;
+                    move->second.multVec(from[i], at);
+                    explains = std::hypot(at.x - to[i].x, at.y - to[i].y) < 1e-6;
+                }
+                return explains ? &move->second : nullptr;
+            };
+            const Base::Placement* move = explaining(sourceMoves);
+            if (!move) {
+                move = explaining(earlierMoves);
             }
+            bool known = move != nullptr;
             if (known) {
-                const Base::Rotation rotation = move->second.getRotation();
+                const Base::Rotation rotation = move->getRotation();
                 if (rotation.multVec(Base::Vector3d(0, 0, 1)).z < 1.0 - 1e-9) {
                     return std::nullopt;
                 }
@@ -664,7 +672,10 @@ std::optional<Base::Placement> motionOfReferences(
                     known = false;  // a point or a circle, which may shift with the turn and not spin
                 }
             }
-            if (!known && (mustKnow || !believed)) {
+            // (a mark also stays where the source moved, but not by a move that is known: two undo steps)
+            const bool unexplained = !toCarry && !move
+                && (sourceMoves.contains(facade->getRef()) || earlierMoves.contains(facade->getRef()));
+            if (!known && (unexplained || !believed)) {
                 return std::nullopt;
             }
         }
@@ -892,13 +903,9 @@ App::DocumentObjectExecReturn* SketchObject::execute()
                 getTurnedConstraints(), markedBefore, std::back_inserter(justMarked));
         }
         if (!justMarked.empty()) {
-            turn = motion ? motion : motionOfReferences(*this, referencesBefore, sourceMoves, false);
-            // An undo since: the sketch stands where its references were seen before that. Only on what
-            // the sources show: the first try may have refused one that turned over
-            if (!turn) {
-                turn = motionOfReferences(
-                    *this, referencesBefore, movesFrom(externalFramesEarlier), false, true);
-            }
+            // (not motion itself: after an undo only the earlier places tell of a source turned over)
+            turn = motionOfReferences(
+                *this, referencesBefore, sourceMoves, false, movesFrom(externalFramesEarlier));
         }
         if (motion || turn) {
             drawn = copiesOf(Geometry.getValues());
