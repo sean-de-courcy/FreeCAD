@@ -168,3 +168,15 @@ class TestTwoEditsKeepTheFace(unittest.TestCase):
                 self.assertNotIn("moved", self.kinds())
             self.tearDown()
             self.setUp()
+
+    def testFrontTurnedBackInTwoEdits(self):
+        """The turn goes in one edit, a lower pad in the next: the warning goes with the second."""
+        self.build(False, CORNER)
+        self.turnFront(30)
+        self.doc.PadB.Length = 4
+        self.turnFront(0)
+        self.assertOnFront()
+        self.doc.PadB.Length = 5
+        self.doc.recompute()
+        self.assertOnFront()
+        self.assertNotIn("moved", self.kinds())

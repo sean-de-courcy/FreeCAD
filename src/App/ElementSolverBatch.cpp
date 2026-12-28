@@ -3048,9 +3048,11 @@ bool solveElementReferences(DocumentObject* feature,
         // face on the saved plane that covers the old face is the old one: the reference goes there.
         // Otherwise it stays, a face can turn in an edit. Warned both ways, never broken. A pass of
         // its own after the solver's: an owner isn't solved for it, so its other references are
-        // left as they are, and what they took is known here.
+        // left as they are, and what they took is known here. Nothing on a target that failed, as
+        // for the solver's guesses.
+        std::set<const SolverEntry*> keptBySolver;  // moved, and kept for a reason it gives
         auto checkEdgeMade = [&]() {
-            if (reverse) {
+            if (reverse || feature->isError()) {
                 return;
             }
             for (const auto* entry : entries) {
@@ -3061,7 +3063,7 @@ bool solveElementReferences(DocumentObject* feature,
                     || (!entry->guess.empty() && !kept) || entry->frame || entry->turned
                     || entry->oldFingerprint.empty() || indexType(entry->oldIndex) != "Face"
                     || passThroughOf(*entry) != PassThrough::None
-                    || !isEdgeMadeFaceName(entry->exactName)) {
+                    || keptBySolver.count(entry) > 0 || !isEdgeMadeFaceName(entry->exactName)) {
                     continue;
                 }
                 auto& settled = resolutions[entry->prop];
@@ -3073,20 +3075,17 @@ bool solveElementReferences(DocumentObject* feature,
                 const std::string& hit = entry->oldIndex;
                 const auto saved = recordOf(*entry, entry->oldRecord(), tolerances.angle);
                 const auto now = fingerprintOf(hit);
-                if (!saved.isValid() || !now.isValid() || saved.type != 'F'
-                    || !turnedOrOtherKind(saved, now, tolerances.angle)) {
+                if (!saved.isValid() || !now.isValid() || saved.type != 'F') {
                     continue;
                 }
                 SolverResolution resolution;
-                ReferenceReport::Entry item;
-                item.status = ReferenceReport::Status::Resolved;
                 if (kept) {
                     const auto original =
                         recordOf(*entry,
                                  Data::ElementFingerprint::fromString(entry->guess.origFingerprint),
                                  tolerances.angle);
                     if (original.isValid() && fingerprintsAgree(original, now, diagonal)) {
-                        // Turned back to where it was saved: held plainly again
+                        // Back as it was saved, in one edit or several: held plainly again
                         resolutionFor(*entry, hit, entry->exactName, resolution);
                         settled.push_back(resolution);
                         FC_LOG(referenceName(entry->prop)
@@ -3095,6 +3094,11 @@ bool solveElementReferences(DocumentObject* feature,
                         continue;
                     }
                 }
+                if (!turnedOrOtherKind(saved, now, tolerances.angle)) {
+                    continue;
+                }
+                ReferenceReport::Entry item;
+                item.status = ReferenceReport::Status::Resolved;
                 std::vector<std::string> old;
                 const auto* data = geo->getPropertyOfGeometry()
                     ? geo->getPropertyOfGeometry()->getComplexData()
@@ -3950,6 +3954,7 @@ bool solveElementReferences(DocumentObject* feature,
                     FC_LOG(referenceName(entry.prop) << "[" << entry.index << "]: "
                                                      << outcome.element << " kept ("
                                                      << outcome.evidence << ")");
+                    keptBySolver.insert(&entry);
                 }
                 continue;
             }
