@@ -498,6 +498,43 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
         volume = 10 * (34 * 26 + (right - 26) * (top - 34) / 2)
         self.assertAlmostEqual(pad.Shape.Volume, volume, delta=1e-3)
 
+    # The same in a Body that allows one solid only: the Pad refuses, and the width put back, by Undo or typed,
+    # brings the one solid back.
+    def testPadOfOneSolidOnly(self):
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        body.AllowCompound = False
+        body.addObject(self.sk)
+        self._corner()
+        pad = body.newObject("PartDesign::Pad", "Pad")
+        pad.Profile, pad.Length = self.sk, 10
+        self.Doc.recompute()
+        drawn = self._figure()
+
+        def oneSolid():
+            self.assertFalse(self._half())
+            self._sameFigure(drawn, 1e-6)
+            self.assertTrue(pad.isValid(), pad.getStatusString())
+            self.assertEqual(len(pad.Shape.Solids), 1)
+            self.assertAlmostEqual(pad.Shape.Volume, volume, delta=1e-3)
+
+        volume = pad.Shape.Volume
+        oneSolid()
+        for undo in (True, False):
+            with self.subTest(undo=undo):
+                self.Doc.openTransaction("width")
+                self._set("w", 34.0)
+                self.Doc.commitTransaction()
+                self._edge(34.0)
+                self.assertTrue(self._half())
+                self.assertFalse(pad.isValid())
+                self.assertIn("multiple solids", pad.getStatusString())
+                if undo:
+                    self.Doc.undo()
+                    self.Doc.recompute()
+                else:
+                    self._set("w", 44.0)
+                oneSolid()
+
     # A line drawn against its Angle is still a conflict, before and after reopening: only an edit turns a line.
     def testDrawnAgainstItsAngle(self):
         self.sk.addGeometry(_ls(0, 0, 10, 0))
@@ -628,6 +665,35 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
             self.Doc.getObject("Sheet").set("A1", "34 mm")
             self.Doc.recompute()
             self._edge(34.0)
+            self.assertTrue(self._half())
+
+    # Saved in conflict, with a width that the 16 digits of a file don't give back exactly: the expression writes
+    # the exact one again after reopening, which is no edit. Only a real one turns the line.
+    def testConflictReopenedIsNoEdit(self):
+        value = 20.1 * 1.02
+        self.assertNotEqual(float("{:.16g}".format(value)), value)
+        self._corner()
+        self._named(h=C("Distance", 4, 26.0))
+        self.sk.delConstraint(self._index("w"))
+        self._named(w=C("Distance", 0, 1, 0, 2, value))
+        self.sk.setExpression("Constraints.w", "20.1 mm * 1.02")
+        self.Doc.recompute()
+        self.assertEqual(self.sk.Constraints[self._index("w")].Value, value)
+        drawn = self._figure()
+        self.assertGreater(abs(self.sk.Geometry[0].length() - value), 1.0)  # not met, so saved in conflict
+        self.assertFalse(self._half())
+        with tempfile.TemporaryDirectory() as folder:
+            for _ in range(2):
+                self._reopen(folder)
+                self.sk.touch()
+                self.Doc.recompute()
+                self.assertEqual(self.sk.Constraints[self._index("w")].Value, value)
+                self.assertFalse(self._half())
+                self._sameFigure(drawn)
+            self._reopen(folder)
+            self.sk.setExpression("Constraints.w", "20.2 mm * 1.02")
+            self.Doc.recompute()
+            self._edge(20.2 * 1.02)
             self.assertTrue(self._half())
 
     # A constraint added to the drawing is no changed dimension: solved as before.
