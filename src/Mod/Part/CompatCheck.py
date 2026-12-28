@@ -877,6 +877,73 @@ RESULT_CHANGES = [
         "or a line. Opening or recomputing a file changes nothing, and a sketch saved on the "
         "wrong side stays as it is (ops#1551)",
     },
+    {
+        "release": 25,
+        "issue": "ops#1545",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("FaceBySource",),
+        "text": "a cut can leave a trimmed face without saying which face it came from; its name is "
+        "then made from its edges, and a reference to it broke as soon as an edit trimmed "
+        "the face or no longer did. A reference to a flat face that would break is now also "
+        "looked for by the name of the face it came from, and stays when exactly one face "
+        "on the same plane and sharing a part with the old face has it (ops#1545)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1545",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("ConfirmedGuess",),
+        "text": "a reference to a flat face that an edit made the solver find by its geometry has "
+        "no warning any more where the face is also the only one with the name of the face "
+        "the reference was made on, or of its source, on the same plane and at the same "
+        "place (ops#1545)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1568",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("SplitFacePiece",),
+        "text": "when a cut had split a face and an edit leaves only one of the pieces, a reference "
+        "to that piece stays on it, and one to a piece that is gone breaks: before, both "
+        "broke, or on an imported solid the second went to the other piece without a "
+        "message. Where the pieces join, a reference stays on the joined face and returns "
+        "to its piece when they part again; a warning shows only where the face left can be "
+        "another piece (ops#1568)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1565",
+        "types": ("PartDesign::Revolution",),
+        "records": ("ThreadEndFuse",),
+        "text": "a revolution that adds material and failed because its fuse with the body lost "
+        "volume or was given up by the geometry kernel is built, where the same fuse "
+        "without a tolerance gives one sound solid: the rounded end of a thread on a large "
+        "ring, for instance. A revolution that was built before does not change (ops#1565)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
