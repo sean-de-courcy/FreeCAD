@@ -7,6 +7,7 @@ add_executable(PartDesign_tests_run
         FirstContactConstruction.cpp
         FirstContactJumps.cpp
         ShapeBinder.cpp
+        ShapesTouch.cpp
         Pad.cpp
         Pipe.cpp
         Revolution.cpp
