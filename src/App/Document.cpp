@@ -166,10 +166,13 @@ bool onlySamePlace(const std::string& text)
 }
 
 // That line for @p obj, or none. Only for an object with a place of its own: a measured variable
-// or a joint isn't placed, and works with the places of what it reads
+// or a joint isn't placed, and works with the places of what it reads. Nor for a sketch: its used
+// edges and its support are taken where they stand, whatever container holds them
 std::string placedApartLine(const DocumentObject* obj)
 {
-    if (!obj->isDerivedFrom<GeoFeature>() || GeoFeatureGroupExtension::areLinksValid(obj)) {
+    const auto sketch = Base::Type::fromName("Sketcher::SketchObject");  // bad if not loaded
+    if (!obj->isDerivedFrom<GeoFeature>() || (!sketch.isBad() && obj->isDerivedFrom(sketch))
+        || GeoFeatureGroupExtension::areLinksValid(obj)) {
         return {};
     }
     const auto place = [](const DocumentObject* group) {
