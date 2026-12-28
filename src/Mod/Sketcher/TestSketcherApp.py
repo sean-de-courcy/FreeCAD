@@ -75,6 +75,7 @@ from SketcherTests.TestSketchSaddleStart import TestSketchSaddleStart  # FreeCAD
 from SketcherTests.TestSketchRedundancy import TestSketchRedundancy  # FreeCAD-CH, ops#1453
 from SketcherTests.TestSketchHeldTangent import TestSketchHeldTangent  # FreeCAD-CH, ops#1471
 from SketcherTests.TestSketchFalseConflict import TestSketchFalseConflict  # FreeCAD-CH, ops#1455
+from SketcherTests.TestSketchTouchingEnd import TestSketchTouchingEnd  # FreeCAD-CH, ops#1561
 from SketcherTests.TestSketchWidestPoint import TestSketchWidestPoint  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchMovedReference import TestSketchMovedReference  # FreeCAD-CH, ops#1512
 from SketcherTests.TestSketchMovedReference import (  # FreeCAD-CH, ops#1512, ops#1531, ops#1534
