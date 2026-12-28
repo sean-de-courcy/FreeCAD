@@ -65,6 +65,9 @@ class GuiExport TaskContent {
 class GuiExport TaskBox: public QSint::ActionGroup, public TaskContent
 {
     Q_OBJECT
+    // FreeCAD-CH (ops#1447): Python (the card, which hides the first box's header with its fold
+    // button) reads whether the box is folded and opens it
+    Q_PROPERTY(bool groupVisible READ isGroupVisible)
 
 public:
     /** Constructor. Creates TaskBox without header.
@@ -92,8 +95,11 @@ public:
     QSize minimumSizeHint() const override;
 
     ~TaskBox() override;
-    void hideGroupBox();
+    Q_INVOKABLE void hideGroupBox();
     bool isGroupVisible() const;
+    /// FreeCAD-CH (ops#1447): unfolds a folded box at once, with no animation, at the height its
+    /// layout asks for. Does nothing while a fold or unfold animates.
+    Q_INVOKABLE void showGroupBox();
 
 protected:
     void showEvent(QShowEvent*) override;
