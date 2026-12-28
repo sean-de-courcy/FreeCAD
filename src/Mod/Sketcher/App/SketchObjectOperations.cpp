@@ -62,7 +62,7 @@ using namespace Sketcher;
 using namespace Base;
 
 int SketchObject::moveGeometries(const std::vector<GeoElementId>& geoEltIds, const Base::Vector3d& toPoint, bool relative,
-                            bool updateGeoBeforeMoving)
+                            bool updateGeoBeforeMoving, MoveKind kind)
 {
 
     // no need to check input data validity as this is an sketchobject managed operation.
@@ -96,7 +96,7 @@ int SketchObject::moveGeometries(const std::vector<GeoElementId>& geoEltIds, con
         return -1;
 
     // move the point and solve
-    lastSolverStatus = solvedSketch.moveGeometries(geoEltIds, toPoint, relative);
+    lastSolverStatus = solvedSketch.moveGeometries(geoEltIds, toPoint, relative, kind);
 
     // moving the point can not result in a conflict that we did not have
     // or a redundancy that we did not have before, or a change of DoF

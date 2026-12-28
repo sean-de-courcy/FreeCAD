@@ -2624,6 +2624,43 @@ bool ViewProviderSketch::doDragStep(double x, double y)
     return false;
 }
 
+namespace
+{
+
+/// FreeCAD-CH (ops#1455): whether each geometry is where it was
+bool isUnmoved(
+    const std::vector<std::unique_ptr<Part::Geometry>>& before,
+    const std::vector<Part::Geometry*>& after
+)
+{
+    constexpr double angleTolerance = 1e-9;
+    return std::ranges::equal(before, after, [](const auto& was, const Part::Geometry* is) {
+        if (was->template is<Part::GeomLineSegment>() && is->is<Part::GeomLineSegment>()) {
+            const auto* oldLine = static_cast<const Part::GeomLineSegment*>(was.get());
+            const auto* newLine = static_cast<const Part::GeomLineSegment*>(is);
+            return Base::Distance(oldLine->getStartPoint(), newLine->getStartPoint())
+                <= Precision::Confusion()
+                && Base::Distance(oldLine->getEndPoint(), newLine->getEndPoint())
+                <= Precision::Confusion();
+        }
+        if (!was->isSame(*is, Precision::Confusion(), angleTolerance)) {
+            return false;
+        }
+        if (was->isDerivedFrom(Part::GeomArcOfConic::getClassTypeId())) {
+            // its angles alone let the ends of a large arc move by more than the tolerance
+            const auto* oldArc = static_cast<const Part::GeomArcOfConic*>(was.get());
+            const auto* newArc = static_cast<const Part::GeomArcOfConic*>(is);
+            return Base::Distance(oldArc->getStartPoint(true), newArc->getStartPoint(true))
+                <= Precision::Confusion()
+                && Base::Distance(oldArc->getEndPoint(true), newArc->getEndPoint(true))
+                <= Precision::Confusion();
+        }
+        return true;
+    });
+}
+
+}  // namespace
+
 void ViewProviderSketch::commitDragMove(double x, double y)
 {
     const char* cmdName = (drag.Dragged.size() == 1) ?
@@ -2691,6 +2728,12 @@ void ViewProviderSketch::commitDragMove(double x, double y)
     }
     cmd << ")";
 
+    std::vector<std::unique_ptr<Part::Geometry>> before;
+    for (const Part::Geometry* geo : getSketchObject()->Geometry.getValues()) {
+        before.emplace_back(geo->clone());
+    }
+    const int constraintsBefore = getSketchObject()->Constraints.getSize();
+
     try {
         Gui::cmdAppObjectArgs(getObject(), cmd.str().c_str());
         if (dragAutoConstraintHandler) {
@@ -2708,7 +2751,14 @@ void ViewProviderSketch::commitDragMove(double x, double y)
         return;
     }
 
-    getDocument()->commitCommand();
+    // FreeCAD-CH (ops#1455): a drag that moved nothing (a line held at an end) leaves no undo step
+    if (getSketchObject()->Constraints.getSize() == constraintsBefore
+        && isUnmoved(before, getSketchObject()->Geometry.getValues())) {
+        getDocument()->abortCommand();
+    }
+    else {
+        getDocument()->commitCommand();
+    }
 
     tryAutoRecomputeIfNotSolve(getSketchObject());
     if (dragAutoConstraintHandler) {

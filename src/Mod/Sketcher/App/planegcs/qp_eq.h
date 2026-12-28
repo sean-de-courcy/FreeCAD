@@ -32,3 +32,7 @@ int qp_eq(
     Eigen::MatrixXd& Y,
     Eigen::MatrixXd& Z
 );
+
+// FreeCAD-CH (ops#1455): the null space of A in Z, by the decomposition qp_eq uses and with its
+// threshold; -1, and Z as it was, where qp_eq refuses A
+int qp_null_space(const Eigen::MatrixXd& A, Eigen::MatrixXd& Z);
