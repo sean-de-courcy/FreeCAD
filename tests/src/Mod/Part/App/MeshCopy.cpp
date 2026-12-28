@@ -37,6 +37,7 @@
 #include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
+#include <TopoDS_Iterator.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 
 #include <Mod/Part/App/MeshCopy.h>
@@ -144,6 +145,14 @@ TopoDS_Shape reopened(const TopoDS_Shape& shape)
     TopoDS_Shape read;
     BinTools::Read(read, file);
     return read;
+}
+
+/// A place that moves nothing, yet is one: a Body's Shape has them where its Tip's has none
+TopLoc_Location idlePlace()
+{
+    gp_Trsf move;
+    move.SetValues(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0);
+    return TopLoc_Location(move);
 }
 
 gp_Trsf turned()
@@ -260,6 +269,42 @@ TEST(MeshCopyTest, edgesWithAPlaceOfTheirOwnAreFoundAfterAnOpen)
     EXPECT_TRUE(result.complete);
     EXPECT_EQ(result.faces, 1);
     EXPECT_EQ(numbers(copy), own);
+}
+
+TEST(MeshCopyTest, aPlaceThatMovesNothingIsNone)
+{
+    ASSERT_FALSE(idlePlace().IsIdentity());
+    const TopoDS_Shape source = model();
+    TopoDS_Compound copy;
+    BRep_Builder builder;
+    builder.MakeCompound(copy);
+    const TopoDS_Shape copied = copyOf(source);
+    for (TopoDS_Iterator it(copied); it.More(); it.Next()) {
+        builder.Add(copy, it.Value().Moved(idlePlace()));
+    }
+    mesh(copy);
+    const auto own = numbers(copy);
+    BRepTools::Clean(copy, Standard_True);
+    mesh(source);
+    const Part::MeshCopy result = Part::copyMesh(source, copy);
+    EXPECT_TRUE(result.complete);
+    EXPECT_EQ(result.faces, countFaces(source));
+    EXPECT_EQ(numbers(copy), own);
+
+    // on an edge in its face, and on one side only
+    const TopoDS_Edge circle = BRepBuilderAPI_MakeEdge(gp_Circ(gp_Ax2(gp::Origin(), gp::DZ()), 5));
+    const auto disc = [](const TopoDS_Shape& edge) {
+        return BRepBuilderAPI_MakeFace(BRepBuilderAPI_MakeWire(TopoDS::Edge(edge)).Wire()).Shape();
+    };
+    const TopoDS_Shape plain = reopened(disc(circle));
+    const TopoDS_Shape idle = reopened(disc(circle.Moved(idlePlace())));
+    ASSERT_FALSE(TopExp_Explorer(idle, TopAbs_EDGE).Current().Location().IsIdentity());
+    mesh(idle);
+    const auto idleOwn = numbers(idle);
+    BRepTools::Clean(idle, Standard_True);
+    mesh(plain);
+    EXPECT_TRUE(Part::copyMesh(plain, idle).complete);
+    EXPECT_EQ(numbers(idle), idleOwn);
 }
 
 TEST(MeshCopyTest, aPlacedShapeIsCopiedWholeOrNotAtAll)
