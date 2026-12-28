@@ -29,6 +29,8 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <numeric>
+#include <sstream>
 #include <string_view>
 #include <tuple>
 #include <iterator>
@@ -50,7 +52,9 @@
 #include <GeomAPI_IntCS.hxx>
 #include <GeomConvert.hxx>
 #include <GeomConvert_BSplineCurveKnotSplitting.hxx>
+#include <Geom2d_Curve.hxx>
 #include <GeomLProp_CLProps.hxx>
+#include <GeomLProp_SLProps.hxx>
 #include <Geom_BSplineCurve.hxx>
 #include <Geom_BSplineSurface.hxx>
 #include <Geom_BezierCurve.hxx>
@@ -5446,6 +5450,115 @@ std::string endNamesOf(const Part::TopoShape& source,
     }
     return startName + ";" + endName + (up > 0 ? ";+" : ";-") + "xyz"[axis];
 }
+
+// FreeCAD-CH (ops#1574): which way the faces at the source edge of a projected line look
+// (ExternalGeometryExtension::getSourceFaces), each at the edge's middle. The arguments are endNamesOf()'s
+std::string sourceFacesOf(const Part::TopoShape& source,
+                          const TopoDS_Shape& sub,
+                          const std::string& sourceEdge,
+                          const Base::Placement& toSketch)
+{
+    if (source.isNull() || sub.IsNull()) {
+        return {};
+    }
+    try {
+        TopoDS_Shape shape = sub;
+        if (shape.ShapeType() == TopAbs_FACE) {
+            const Data::IndexedName index = sourceEdge.empty()
+                ? Data::IndexedName()
+                : source.getIndexedName(Data::MappedName(sourceEdge));
+            if (!index || std::strcmp(index.getType(), "Edge") != 0) {
+                return {};
+            }
+            shape = source.getSubShape(index.toString().c_str(), true);
+        }
+        if (shape.IsNull() || shape.ShapeType() != TopAbs_EDGE) {
+            return {};
+        }
+        const TopoDS_Edge edge = TopoDS::Edge(shape);
+        std::vector<std::array<int, 3>> looks;
+        for (const TopoDS_Shape& at : source.findAncestorsShapes(edge, TopAbs_FACE)) {
+            const TopoDS_Face face = TopoDS::Face(at);
+            Standard_Real from = 0.0;
+            Standard_Real to = 0.0;
+            const Handle(Geom2d_Curve) curve = BRep_Tool::CurveOnSurface(edge, face, from, to);
+            if (curve.IsNull()) {
+                return {};
+            }
+            const gp_Pnt2d middle = curve->Value((from + to) / 2.0);
+            GeomLProp_SLProps props(BRep_Tool::Surface(face), middle.X(), middle.Y(), 1, 1e-9);
+            if (!props.IsNormalDefined()) {
+                return {};
+            }
+            const gp_Dir normal = props.Normal();
+            Base::Vector3d out(normal.X(), normal.Y(), normal.Z());
+            if (face.Orientation() == TopAbs_REVERSED) {
+                out = -out;
+            }
+            out = toSketch.getRotation().multVec(out);
+            looks.push_back({static_cast<int>(std::lround(out.x * 1000.0)),
+                             static_cast<int>(std::lround(out.y * 1000.0)),
+                             static_cast<int>(std::lround(out.z * 1000.0))});
+        }
+        std::ranges::sort(looks);
+        std::string text;
+        for (const auto& [x, y, z] : looks) {
+            text += (text.empty() ? "" : ";") + std::to_string(x) + "," + std::to_string(y) + ","
+                + std::to_string(z);
+        }
+        return text;
+    }
+    catch (const Standard_Failure&) {
+        return {};
+    }
+}
+
+constexpr const char* sketchHasNoFaces = "sketch";
+constexpr double looksTheSame = 0.9063077870366499;  // cos 25 degrees: an edit of a taper, no turn
+
+// Whether the faces at an edge look as they did, once @p move has carried them along: each before has
+// one of its own now. For a sketch, which has none, its frame says it all
+bool facesFollow(const std::string& before, const std::string& now, const Base::Rotation& move)
+{
+    if (before.empty() || now.empty()) {
+        return false;
+    }
+    if (before == sketchHasNoFaces || now == sketchHasNoFaces) {
+        return before == now;
+    }
+    const auto read = [](const std::string& text) {
+        std::vector<Base::Vector3d> looks;
+        std::istringstream all(text);
+        std::string one;
+        while (std::getline(all, one, ';')) {
+            std::istringstream numbers(one);
+            Base::Vector3d look;
+            char comma = 0;
+            if (!(numbers >> look.x >> comma >> look.y >> comma >> look.z) || look.Length() < 1.0) {
+                return std::vector<Base::Vector3d> {};
+            }
+            looks.push_back(look.Normalize());
+        }
+        return looks;
+    };
+    const std::vector<Base::Vector3d> olds = read(before);
+    const std::vector<Base::Vector3d> news = read(now);
+    if (olds.empty() || olds.size() != news.size() || olds.size() > 4) {
+        return false;
+    }
+    std::vector<std::size_t> order(olds.size());
+    std::iota(order.begin(), order.end(), 0);
+    do {
+        bool all = true;
+        for (std::size_t i = 0; all && i < olds.size(); ++i) {
+            all = move.multVec(olds[i]) * news[order[i]] >= looksTheSame;
+        }
+        if (all) {
+            return true;
+        }
+    } while (std::next_permutation(order.begin(), order.end()));
+    return false;
+}
 }  // namespace
 
 std::optional<Base::Placement> SketchObject::frameInSketch(const TopoDS_Shape& sub,
@@ -5804,6 +5917,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         Base::Placement frame;  // externalFrame()
         TopoDS_Shape whole;     // the resolved source's whole shape (the sub-shape for a datum)
         Part::TopoShape named;  // the same with its element names; null for a datum (ops#1531)
+        bool ofSketch = false;  // the resolved source is a sketch (ops#1574)
     };
     std::map<std::string, FrameRead> framesRead;
     // option B: the digests of what each link read, once per rebuild, taken from the last
@@ -6270,7 +6384,8 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                     framesRead[key] = {refSubShape,
                                        frame,
                                        refWholeShape.IsNull() ? refSubShape : refWholeShape,
-                                       refNamedShape};
+                                       refNamedShape,
+                                       freecad_cast<SketchObject*>(resolvedObj) != nullptr};
                 }
                 if (!isIdentityFrame(frame)) {
                     refSubShape = refSubShape.Moved(
@@ -7142,17 +7257,80 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             framesNow[ref] = *frame;
         }
     }
+    // FreeCAD-CH (ops#1531): the lines that run from and to the same vertices as last time: such a
+    // line turned, however far, and the sides of the constraints on it turned with it, as in Onshape
+    std::set<int> sameEnds;
+    for (std::size_t index = 0; index < geoms.size(); ++index) {
+        auto egf = ExternalGeometryFacade::getFacade(geoms[index]);
+        auto* line = freecad_cast<const Part::GeomLineSegment*>(geoms[index]);
+        const auto read = framesRead.find(egf->getRef());
+        if (!line || read == framesRead.end() || egf->testFlag(ExternalGeometryExtension::Missing)
+            || egf->testFlag(ExternalGeometryExtension::Frozen)) {
+            continue;  // left as it was, and so are its names
+        }
+        const std::string names = endNamesOf(read->second.named,
+                                             read->second.sub,
+                                             egf->getSource(),
+                                             Placement.getValue().inverse() * read->second.frame,
+                                             *line);
+        const auto old = previousGeometry.find(egf->getId());
+        const auto* oldLine = old != previousGeometry.end()
+            ? freecad_cast<const Part::GeomLineSegment*>(old->second.get())
+            : nullptr;
+        // ends that changed places exactly: redrawn from the other end (a sketch gives the new line the
+        // old one's name) as likely as turned about the middle, so the side is read as before. A line
+        // redrawn so and also moved before this recompute is not seen: it counts as turned
+        const auto exchanged = [&]() {
+            const double close = 1e-6 * std::max(1.0, (line->getEndPoint() - line->getStartPoint()).Length());
+            return (line->getStartPoint() - oldLine->getEndPoint()).Length() <= close
+                && (line->getEndPoint() - oldLine->getStartPoint()).Length() <= close;
+        };
+        if (!names.empty() && oldLine
+            && ExternalGeometryFacade::getFacade(old->second.get())->getEndNames() == names
+            && !exchanged()) {
+            sameEnds.insert(-static_cast<int>(index) - 1);
+        }
+        egf->setEndNames(names);
+        // FreeCAD-CH (ops#1574): the faces at its edge; the last ones while the source and its frame stay
+        const auto seen = externalFramesSeen.find(egf->getRef());
+        const auto frame = framesNow.find(egf->getRef());
+        const std::string known = oldLine
+            ? ExternalGeometryFacade::getFacade(old->second.get())->getSourceFaces()
+            : std::string();
+        if (read->second.ofSketch) {
+            egf->setSourceFaces(sketchHasNoFaces);
+        }
+        else if (!known.empty() && seen != externalFramesSeen.end() && frame != framesNow.end()
+                 && seen->second.frame == frame->second && !seen->second.whole.IsNull()
+                 && seen->second.whole.TShape() == read->second.whole.TShape()
+                 && !seen->second.sub.IsNull()
+                 && seen->second.sub.TShape() == read->second.sub.TShape()
+                 && ExternalGeometryFacade::getFacade(old->second.get())->getSource()
+                     == egf->getSource()) {
+            egf->setSourceFaces(known);
+        }
+        else {
+            egf->setSourceFaces(sourceFacesOf(read->second.named,
+                                              read->second.sub,
+                                              egf->getSource(),
+                                              Placement.getValue().inverse() * read->second.frame));
+        }
+    }
+
     std::map<std::string, bool> decided;
     std::set<int> decidedReversed;
     for (const auto& [ref, now] : framesNow) {
         auto previous = previousFrames.find(ref);
         // lineage: no side on the link written by today's rule, nor its geometry changed or its
         // frame turned over unseen, since it was added in this session
-        if (previous == previousFrames.end()
-            || !sameSource(previous->second.sub, previous->second.digests, ref)
-            || !trusted(ref, geoms)) {
+        if (previous == previousFrames.end() || !trusted(ref, geoms)) {
             continue;
         }
+        // FreeCAD-CH (ops#1574): a source with a new shape decides by its move too, where every line runs
+        // along the move's image of the old one and the faces at its edge look the way the move says.
+        // A source remade the other way round, or a location moved into the geometry, fails that
+        const bool sameShape = sameSource(previous->second.sub, previous->second.digests, ref);
+        bool anyLine = sameShape;
         const Base::Placement move = now * previous->second.frame.inverse();
         Base::Vector3d normal(0, 0, 1);
         move.getRotation().multVec(normal, normal);
@@ -7188,6 +7366,26 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 predicted = false;
                 break;
             }
+            if (!sameShape) {
+                const auto before = previousGeometry.find(GeometryFacade::getId(geoms[index]));
+                const Base::Vector3d run = line->getEndPoint() - line->getStartPoint();
+                const double along = run * (end - start) / (run.Length() * (end - start).Length());
+                // the other way round between the same ends: the line turned inside its source, and
+                // its sides with it (ops#1531)
+                predicted = std::abs(along) >= looksTheSame && before != previousGeometry.end()
+                    && (along > 0.0 || sameEnds.count(-static_cast<int>(index) - 1) == 0)
+                    && facesFollow(ExternalGeometryFacade::getFacade(before->second.get())->getSourceFaces(),
+                                   egf->getSourceFaces(),
+                                   move.getRotation());
+                if (!predicted) {
+                    break;
+                }
+                anyLine = true;
+                if (along < 0.0) {
+                    reversedHere.insert(-static_cast<int>(index) - 1);
+                }
+                continue;
+            }
             auto at = [](const Base::Vector3d& point, const Base::Vector3d& target) {
                 return Base::Vector3d(point.x - target.x, point.y - target.y, 0).Length() <= 1e-7;
             };
@@ -7206,6 +7404,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         // container's and the sketch's move, when that keeps the sketch's plane. A turn-over that
         // comes through the container (a Body turned over) is the rest's, for every link alike
         bool reflected = normal.z < 0.0;
+        predicted = predicted && anyLine;
         if (predicted) {
             const Base::Placement& sketchBefore = previous->second.sketch;
             const Base::Placement sketchNow = Placement.getValue();
@@ -7225,48 +7424,13 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                                      Base::Placement(),
                                      locationNow * locationBefore.inverse())) {
                 reflected = restNormal.z < 0.0;
+                predicted = sameShape;  // what the line was before is not known to be on the axis
             }
         }
         if (predicted) {
             decided[ref] = reflected;
             decidedReversed.insert(reversedHere.begin(), reversedHere.end());
         }
-    }
-
-    // FreeCAD-CH (ops#1531): the lines that run from and to the same vertices as last time: such a
-    // line turned, however far, and the sides of the constraints on it turned with it, as in Onshape
-    std::set<int> sameEnds;
-    for (std::size_t index = 0; index < geoms.size(); ++index) {
-        auto egf = ExternalGeometryFacade::getFacade(geoms[index]);
-        auto* line = freecad_cast<const Part::GeomLineSegment*>(geoms[index]);
-        const auto read = framesRead.find(egf->getRef());
-        if (!line || read == framesRead.end() || egf->testFlag(ExternalGeometryExtension::Missing)
-            || egf->testFlag(ExternalGeometryExtension::Frozen)) {
-            continue;  // left as it was, and so are its names
-        }
-        const std::string names = endNamesOf(read->second.named,
-                                             read->second.sub,
-                                             egf->getSource(),
-                                             Placement.getValue().inverse() * read->second.frame,
-                                             *line);
-        const auto old = previousGeometry.find(egf->getId());
-        const auto* oldLine = old != previousGeometry.end()
-            ? freecad_cast<const Part::GeomLineSegment*>(old->second.get())
-            : nullptr;
-        // ends that changed places exactly: redrawn from the other end (a sketch gives the new line the
-        // old one's name) as likely as turned about the middle, so the side is read as before. A line
-        // redrawn so and also moved before this recompute is not seen: it counts as turned
-        const auto exchanged = [&]() {
-            const double close = 1e-6 * std::max(1.0, (line->getEndPoint() - line->getStartPoint()).Length());
-            return (line->getStartPoint() - oldLine->getEndPoint()).Length() <= close
-                && (line->getEndPoint() - oldLine->getStartPoint()).Length() <= close;
-        };
-        if (!names.empty() && oldLine
-            && ExternalGeometryFacade::getFacade(old->second.get())->getEndNames() == names
-            && !exchanged()) {
-            sameEnds.insert(-static_cast<int>(index) - 1);
-        }
-        egf->setEndNames(names);
     }
 
     std::set<int> reversedGeoIds;

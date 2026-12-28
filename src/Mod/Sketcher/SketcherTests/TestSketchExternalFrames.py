@@ -1448,10 +1448,10 @@ class TestSketchExternalFrames(unittest.TestCase):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
-    def testSourceRemadeBeforeSaveLosesLineage(self):
+    def testSourceResizedBeforeSaveKeepsLineage(self):
         """A Part::Box whose Width changed and saved unrecomputed (case 25): the linked edge is
-        the same but the whole source is not, so after the open the recompute keeps today's
-        rule and the link loses its trust (no entry left)"""
+        the same but the whole source is not. The faces at the edge look as they did, so after the
+        open the recompute decides by the source's frame and the link keeps its trust (ops#1574)"""
         box = self.doc.addObject("Part::Box", "Box")
         box.Length, box.Width, box.Height = 10, 4, 2
         sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
@@ -1473,7 +1473,7 @@ class TestSketchExternalFrames(unittest.TestCase):
             sk = self.doc.getObject("Sketch")
             self.assertEqual(len(self._lineage(sk)), 2, "armed at open")
             self.doc.recompute()
-            self.assertEqual(self._lineage(sk), [])
+            self.assertEqual(len(self._lineage(sk)), 2)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 

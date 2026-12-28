@@ -50,6 +50,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchEditSweep.py
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchFramesAfterUndo.py
+    SketcherTests/TestSketchResizedSource.py
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchTrimDimensions.py
     SketcherTests/TestSketchCircleCollapse.py
