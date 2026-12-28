@@ -43,6 +43,22 @@ namespace
 // UnsortedElementMapScope's count on this thread
 thread_local int unsortedScopes = 0;
 
+// ElementMapListScope's lists on this thread (ops#1564): by map, each kept alive by its entry so
+// that no other map takes its address meanwhile
+struct ListedMap
+{
+    std::shared_ptr<const ElementMap> map;
+    std::size_t names = 0;
+    qsizetype children = 0;
+    std::vector<MappedElement> list;
+};
+struct ListScopes
+{
+    int depth = 0;
+    std::unordered_map<const ElementMap*, ListedMap> lists;
+};
+thread_local ListScopes listScopes;
+
 // A V2 name in a map's form (NameTable.h, ops#6): interned in an interned map, full in a plain
 // one. A full, interned or mixed name of one content gives the same string.
 MappedName toMapForm(const MappedName& name, bool interned)
@@ -132,6 +148,18 @@ UnsortedElementMapScope::~UnsortedElementMapScope()
 bool UnsortedElementMapScope::active()
 {
     return unsortedScopes > 0;
+}
+
+ElementMapListScope::ElementMapListScope()
+{
+    ++listScopes.depth;
+}
+
+ElementMapListScope::~ElementMapListScope()
+{
+    if (--listScopes.depth == 0) {
+        listScopes.lists.clear();
+    }
 }
 
 
@@ -1768,6 +1796,21 @@ std::vector<MappedElement> ElementMap::getAll() const
 {
     ZoneScoped;
 
+    // Listed already in this ElementMapListScope (ops#1564): only interned maps, whose list is
+    // sorted; a plain one's costs no more than the copy. The entry's reference also makes
+    // TopoShape's retag copy a listed map rather than change it in place (use_count())
+    const bool listing = listScopes.depth > 0 && interned && !UnsortedElementMapScope::active();
+    if (listing) {
+        auto listed = listScopes.lists.find(this);
+        if (listed != listScopes.lists.end()) {
+            if (listed->second.names == this->mappedNames.size()
+                && listed->second.children == this->childElements.size()) {
+                return listed->second.list;
+            }
+            listScopes.lists.erase(listed);
+        }
+    }
+
     std::vector<MappedElement> ret;
     ret.reserve(size());
     for (auto& mappedName : this->mappedNames) {
@@ -1809,6 +1852,13 @@ std::vector<MappedElement> ElementMap::getAll() const
                 name += child.postfix;
                 ret.emplace_back(name, idx);
             }
+        }
+    }
+    if (listing) {
+        // a map no shared_ptr holds (none in practice) isn't kept
+        if (auto self = weak_from_this().lock()) {
+            listScopes.lists[this] =
+                {std::move(self), this->mappedNames.size(), this->childElements.size(), ret};
         }
     }
     return ret;

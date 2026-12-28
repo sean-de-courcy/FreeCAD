@@ -36,6 +36,7 @@
 #include "Document.h"
 #include "DocumentObject.h"
 #include "ElementFingerprint.h"
+#include "ElementMapOrder.h"
 #include "ElementNamingUtils.h"
 #include "ElementSolver.h"
 #include "ElementSolverEdits.h"
@@ -2054,6 +2055,9 @@ bool solveElementReferences(DocumentObject* feature,
             --solving;
         }
     } solvingGuard;
+    // The target's map is read once per element type and once per name match, each read sorting
+    // all its names: listed once for the whole solve, which doesn't change it (ops#1564)
+    Data::ElementMapListScope listScope;
     SolverSiteTimer solveTimer(SolverSite::Solve);
 
     // Pass 1: the exact lookup, per property.

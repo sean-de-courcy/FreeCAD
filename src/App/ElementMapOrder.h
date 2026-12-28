@@ -29,4 +29,23 @@ public:
     static bool active();
 };
 
+/** While one exists on this thread, ElementMap::getAll() lists each map once and gives that list
+ * again on later calls while the map keeps its size (ops#1564).
+ *
+ * The reference solve reads its target's map several times (a pool per element type, the name
+ * matches), and each read of an interned map sorts all its names. The solve doesn't change its
+ * target's map, so the list stays the same; the size check is a guard. An
+ * UnsortedElementMapScope opened inside it still gets its own, unsorted, list.
+ */
+class AppExport ElementMapListScope
+{
+public:
+    ElementMapListScope();
+    ~ElementMapListScope();
+    ElementMapListScope(const ElementMapListScope&) = delete;
+    ElementMapListScope& operator=(const ElementMapListScope&) = delete;
+    ElementMapListScope(ElementMapListScope&&) = delete;
+    ElementMapListScope& operator=(ElementMapListScope&&) = delete;
+};
+
 }  // namespace Data
