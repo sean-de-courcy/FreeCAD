@@ -791,6 +791,13 @@ names it.
 | `fix/i1471-held-arc-half-turn` | fix | ops#1471 | - | `cand/train12` `647601635e` | - | never (fork fix; an arc held at a point may grow past a half turn) |
 | `cand/train13` | infra | ops#1303 | - | `cand/train12` `647601635e` (fork PR 857) | - | never (train 13: 819, and the parts without a PR of their own: ops#1471; the steps of ops#1512 and ops#1506 taken out) |
 | `fix/i1303-contract-misreads-2` | fix | ops#1303, ops#1471 | - | `cand/train11` `553238fb2b` | (fork PR 859) | never (fork fix; the dress-up contract's misread classes fixed and its verdict measured against the copy a result was built on, refusing no round train 11 keeps; replaces fork PRs 756 and 800) |
+| `fix/i1523-turned-edge` | fix | ops#1523 | - | `cand/train13` `1323d193e8` | - | never (fork fix; a line whose ends an edited dimension takes past each other turns round) |
+| `feat/i1530-quiet-upgrade-check` | feat | ops#1530, ops#1543 | - | `cand/train12` `647601635e` | - | never (fork feature; the upgrade check is silent about shapes only divided or stored differently, and reports one that moved with equal values) |
+| `fix/i1497-quiet-lone-crossing` | fix | ops#1497 | - | `cand/train11` `553238fb2b` | (fork PR 858) | never (fork fix; a moved crossing is kept without a warning where geometry allows only one) |
+| `feat/i1455-lone-corner` | feat | ops#1455 | - | `fix/i1497-quiet-lone-crossing` `4ca2bbb30c` (fork PR 858) | - | never (fork feature; a crossing that slides along a round wall is kept by its three named edges) |
+| `fix/i1303-gltf-missing-mesh` | fix | ops#1303 | - | `cand/train11` `553238fb2b` | (fork PR 855) | never (fork fix; the glTF export meshes what has no display mesh) |
+| `fix/i1303-body-tip-mesh` | fix | ops#1303 | - | `cand/train12` `647601635e` | - | never (fork fix; a Body and its Tip share one display mesh where they are the same) |
+| `cand/train14` | infra | ops#1303 | - | `cand/train13` `1323d193e8` | - | never (train 14: 855, 858, 859, and the parts without a PR of their own: ops#1303, ops#1455, ops#1523, ops#1530, ops#1543) |
 
 ## Fork-only commits in carried topics
 
