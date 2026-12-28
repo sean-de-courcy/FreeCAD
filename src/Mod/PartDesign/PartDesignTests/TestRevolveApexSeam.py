@@ -227,6 +227,21 @@ class TestRevolveApexSeam(unittest.TestCase):
             label = "cone groove delta %g" % delta
             self.assertEqual(self.checkResult(groove, base, expected, label), "right", label)
 
+    @unittest.skipIf(App.GuiUp, "the console goes elsewhere")
+    def testAKeptFirstResultIsNoWarning(self):
+        """ops#1592: the retry only confirms the first result: nothing to tell, so nothing among
+        the warnings. A result the retry really built is still told."""
+        for delta in (-1e-10, -1e-9, 1e-9):
+            groove, _base, _expected = self.coneGrooveModel(delta)
+            groove.touch()
+            log = self.recomputeCapturingStderr(groove.Document)
+            self.assertTrue(groove.isValid())
+            self.assertNotIn("OCCT missed", log, "cone groove delta %g" % delta)
+        groove, _base, _expected = self.discGrooveModel(-1e-9, 8.0)
+        groove.touch()
+        log = self.recomputeCapturingStderr(groove.Document)
+        self.assertIn("surfaces at the apex (built)", log)
+
     def discGrooveModel(self, delta, radius):
         """Review r3: the cone's apex part under a disc of the given radius, grooved into a
         cylinder of height Z0 + 1 (the profile from A: (0, 0), (0, 3), (radius, 3), (radius, 1.5),

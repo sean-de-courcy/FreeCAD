@@ -3330,15 +3330,16 @@ App::DocumentObjectExecReturn* Revolved::executeRevolved(Part::RevolMode revolMo
         skipPointCheck = false;
     }
     const bool built = retried == App::DocumentObject::StdReturn;
-    // one line per retry, so a sweep's logs show where this path acts
-    Base::Console().warning(
-        "%s: OCCT missed where the revolution's apex meets the base; rebuilt with revolution "
-        "surfaces at the apex (%s)\n",
-        getFullLabel().c_str(),
-        !built           ? "refused"
-            : firstRight ? "the first result agrees: kept"
-                         : "built"
-    );
+    // one line per retry, so a sweep's logs show where this path acts. To the log where the first
+    // result was right all along: a warning pops up, and there is nothing to tell (ops#1592)
+    const char* line = "%s: OCCT missed where the revolution's apex meets the base; rebuilt with "
+                       "revolution surfaces at the apex (%s)\n";
+    if (built && firstRight) {
+        Base::Console().log(line, getFullLabel().c_str(), "the first result agrees: kept");
+    }
+    else {
+        Base::Console().warning(line, getFullLabel().c_str(), built ? "built" : "refused");
+    }
     return retried;
 }
 
