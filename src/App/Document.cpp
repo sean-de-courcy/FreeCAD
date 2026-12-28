@@ -6276,6 +6276,16 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
 
     tracker.checkpoint("Recompute total");
 
+    // What the observers wrote may have cleared Redo and destroyed an object that was recomputed
+    // here: only those still in a document are read below (ops#1455)
+    std::unordered_set<const DocumentObject*> stillThere;
+    for (const auto* doc : GetApplication().getDocuments()) {
+        stillThere.insert(doc->d->objectArray.begin(), doc->d->objectArray.end());
+    }
+    std::erase_if(topoSortedObjects, [&stillThere](const DocumentObject* obj) {
+        return !stillThere.contains(obj);
+    });
+
     // References re-derived from geometry in this recompute (a naming migration, ops#103)
     reportReferenceMigration();
 

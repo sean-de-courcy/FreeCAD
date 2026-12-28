@@ -31,12 +31,12 @@ from PartDesignTests.Scenarios.harness import Z, edge
 from PartDesignTests.TestExpressionFieldsGui import pump
 
 
-def withTree(read):
-    """read(tree) of the first model tree that answers (stale wrappers are passed over)."""
+def modelTree():
+    """The first model tree that has rows (stale wrappers are passed over)."""
     for tree in Gui.getMainWindow().findChildren(QtWidgets.QTreeWidget):
         try:
             if tree.metaObject().className() == "Gui::TreeWidget" and tree.topLevelItemCount():
-                return read(tree)
+                return tree
         except RuntimeError:
             continue
     raise AssertionError("no model tree")
@@ -76,20 +76,18 @@ class RingRow:
         return None
 
 
-def findRow(tree, *path):
-    """The row at path: labels from the document's row down. Read and used at once: PySide drops
-    a child item's wrapper with its parent's."""
-    item = tree.invisibleRootItem()
-    kept = [item]
+def withRow(read, *path):
+    """read(row) of the row at path: labels from the document's row down. The rows above are held
+    meanwhile: PySide drops a child item's wrapper with its parent's."""
+    tree = modelTree()
+    kept = [tree.invisibleRootItem()]
     for label in path:
-        found = [
-            item.child(i) for i in range(item.childCount()) if item.child(i).text(0) == label
-        ]
+        children = [kept[-1].child(i) for i in range(kept[-1].childCount())]
+        found = [child for child in children if child.text(0) == label]
         if not found:
             raise AssertionError(f"no row {label} in {path}")
-        item = found[0]
-        kept.append(item)
-    return item, kept
+        kept.append(found[0])
+    return read(kept[-1])
 
 
 class TestMarksInsideGui(unittest.TestCase):
@@ -111,23 +109,19 @@ class TestMarksInsideGui(unittest.TestCase):
     # ------------------------------------------------------------------------------- helpers
 
     def open(self, on, *path):
-        withTree(lambda tree: findRow(tree, self.doc.Label, *path)[0].setExpanded(on))
+        withRow(lambda row: row.setExpanded(on), self.doc.Label, *path)
         pump()
 
     def inside(self, *path):
         """The line of the row's tooltip about what is inside it, or empty."""
-        tip = withTree(
-            lambda tree: findRow(tree, self.doc.Label, *path)[0].data(0, QtCore.Qt.ToolTipRole)
-        )
+        tip = withRow(lambda row: row.data(0, QtCore.Qt.ToolTipRole), self.doc.Label, *path)
         lines = [line for line in str(tip or "").split("\n") if line.startswith("Inside: ")]
         self.assertLessEqual(len(lines), 1)
         return lines[0] if lines else ""
 
     def picture(self, *path):
         """The row's icon, to compare with itself in another state."""
-        image = withTree(
-            lambda tree: findRow(tree, self.doc.Label, *path)[0].icon(0).pixmap(16, 16).toImage()
-        )
+        image = withRow(lambda row: row.icon(0).pixmap(16, 16).toImage(), self.doc.Label, *path)
         return [image.pixel(x, y) for x in range(image.width()) for y in range(image.height())]
 
     def guessed(self, body, name="", x=0):
@@ -177,7 +171,7 @@ class TestMarksInsideGui(unittest.TestCase):
         self.assertNotEqual(self.picture("Body"), closed)
         self.open(False, "Body")
         self.assertEqual(self.picture("Body"), closed)
-        fillet.Base = (pad, edge("line", direction=Z, through=(20, 0, 0)).one(pad.Shape))
+        App.acceptReference(fillet, "Base", 0)
         self.doc.recompute()
         pump()
         self.assertNotIn("Warning", fillet.State)
@@ -206,6 +200,7 @@ class TestMarksInsideGui(unittest.TestCase):
         self.open(False, "Body")
         warned = self.picture("Body")
         self.failing(body)
+        self.open(False, "Body")  # a new feature opens its Body's row
         self.assertEqual(self.inside("Body"), "Inside: 1 failed, 1 warning (Pocket, Fillet)")
         self.assertNotEqual(self.picture("Body"), warned)
 
@@ -266,6 +261,10 @@ class TestMarksInsideGui(unittest.TestCase):
         def row(label):
             return TestFeaturesViewGui.rowItem(label, view.list)
 
+        def folder(label):
+            items = [view.list.item(i) for i in range(view.list.count())]
+            return next((item for item in items if item.text() == label), None)
+
         self.assertTrue(waitFor(lambda: row("Fillet") and row("Fillet").data(status) == "warning"))
         self.assertTrue(waitFor(lambda: not view.warnings.isHidden()))
         self.assertIn("1 feature", view.warnings.toolTip())
@@ -275,8 +274,9 @@ class TestMarksInsideGui(unittest.TestCase):
                 view._save_folders(
                     [{"name": "Kept", "members": ["Pad", "Fillet"], "closed": closed}]
                 )
-                self.assertTrue(waitFor(lambda: row("Kept (2)")))
-                self.assertEqual(row("Kept (2)").data(status) or "", "warning" if closed else "")
+                label = ("▸" if closed else "▾") + " Kept (2)"
+                self.assertTrue(waitFor(lambda: folder(label)))
+                self.assertEqual(folder(label).data(status) or "", "warning" if closed else "")
         finally:
             view._save_folders([])  # kept in the preferences, by document
         view.warnings.click()
@@ -371,9 +371,7 @@ class TestMarksInsideGui(unittest.TestCase):
         pump()
         self.open(False)
         self.assertEqual(self.inside(), "Inside: 1 warning (Fillet)")
-        tip = withTree(
-            lambda tree: findRow(tree, self.doc.Label)[0].data(0, QtCore.Qt.ToolTipRole)
-        )
+        tip = withRow(lambda row: row.data(0, QtCore.Qt.ToolTipRole), self.doc.Label)
         self.assertEqual(tip.count("read-only file"), 1, tip)
 
     def testAClosedDocumentShowsWhatItHolds(self):

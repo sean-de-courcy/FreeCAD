@@ -7094,7 +7094,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                     return std::abs(from.x * unit.y - from.y * unit.x) > 1e-7;
                 };
                 if (across(line->getStartPoint()) || across(line->getEndPoint())) {
-                    unsure.insert(ref);
+                    unsure.insert("ExternalEdge" + std::to_string(index - 1));  // as shown
                 }
             }
         }
@@ -7135,7 +7135,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     for (const auto& ref : unsure) {
         // A mark on the sketch until its next recompute; the document's recompute puts it in the
         // report view (ops#1455)
-        const std::string text = "The external line from " + ref
+        const std::string text = "The external line " + ref
             + " turned past 90 degrees or was re-made reversed inside its source; the sides of the "
               "constraints on it were read again from the sketch's place";
         FC_LOG(getFullName() << ": " << text);

@@ -68,8 +68,8 @@ class TestProblemMessagesGui(unittest.TestCase):
         pump()
 
     def popUps(self, edit):
-        """The messages edit() and the recompute after it raise. Not Qt's own about the bubble
-        ("This plugin does not support raise()")."""
+        """The messages edit() and the recompute after it raise. Not Qt's own, off screen
+        ("This plugin does not support raise()", "No valid GL context found!")."""
         pump()
         before = area()
         edit()
@@ -79,7 +79,12 @@ class TestProblemMessagesGui(unittest.TestCase):
         for message in before:
             if message in after:
                 after.remove(message)
-        return [message for message in after if "raise()" not in message]
+        return [
+            message
+            for message in after
+            if not message.startswith(("This plugin does not support ", "No valid GL context"))
+            and not message.endswith(" is not supported on this platform.")
+        ]
 
     def padWithFillet(self, name="", x=0, corners=((20, 0),)):
         body = self.doc.addObject("PartDesign::Body", "Body" + name)

@@ -448,7 +448,8 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
 
     def partly_repeated(self):
         """T2 of TestSketchFalseConflict: line A tangent to B at their shared end, C from the same
-        point, A's start at a signed distance from C. One row of the Coincident repeats what the
+        point, A's start at a signed distance from C, added in the open sketch: a solve that starts
+        from the solved place calls the whole Coincident a repeat. One row of the Coincident repeats what the
         rest says; every constraint holds"""
         at, along = V(40, 25, 0), V(-math.sqrt(0.5), -math.sqrt(0.5), 0)
         across = V(1, 0, 0)
@@ -462,21 +463,21 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
                 Sketcher.Constraint("Distance", 0, 1, 2, 6 * math.sqrt(0.5) * 1.05),
             ]
         )
-        self.doc.recompute()
+        self.assertEqual(self.sketch.solve(), 0)
+        self.flush_gui(150)
 
     def testAPartialRepeatThatHoldsIsQuiet(self):
         """ops#1455: under Onshape's keymap the panel says the DoF state"""
-        self.partly_repeated()
         self.enter()
-        self.assertEqual(self.sketch.solve(), 0)
+        self.partly_repeated()
         self.assertEqual(list(self.sketch.PartiallyRedundantConstraints), [3])
         status = self.widget(QtWidgets.QLabel, "labelStatusLink")
         self.assertIn("degrees of freedom", status.text())
 
     def testAPartialRepeatUnderTheFreeCADKeymap(self):
         self.set_param(KEYMAP_PARAMS, "String", "Keymap", "FreeCAD")
-        self.partly_repeated()
         self.enter()
+        self.partly_repeated()
         self.assertEqual(list(self.sketch.PartiallyRedundantConstraints), [3])
         status = self.widget(QtWidgets.QLabel, "labelStatus")
         self.assertIn("Partially redundant", status.text())

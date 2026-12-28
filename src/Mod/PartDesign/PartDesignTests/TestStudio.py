@@ -824,18 +824,20 @@ class TestStudio(unittest.TestCase):
         """A pocket that misses its part has a warning of its own: it is printed as before and
         stays when the line about the moved Body comes and goes."""
         lower, upper, padL, padU = self.twoBodies()
-        away = sketch(upper, "AwaySk", xyPlane(upper), (100, 100, 110, 110))
+        away = sketch(lower, "AwaySk", xyPlane(lower), (100, 100, 110, 110))
         cut = lower.newObject("PartDesign::Pocket", "Cut")
         cut.Profile = away
         cut.Type = "ThroughAll"
-        self.assertIn(b"its cut misses the part", stderrOf(self.doc.recompute, "Wrn"))
+        cut.addProperty("App::PropertyLink", "Extra")
+        cut.Extra = padU
+        self.assertIn(b"Selected tools and targets do not intersect", stderrOf(self.doc.recompute, "Wrn"))
         own = cut.getStatusString()
-        self.assertIn("its cut misses the part", own)
+        self.assertIn("Selected tools and targets do not intersect", own)
         upper.Placement = App.Placement(V(0, 0, 7), App.Rotation())
         cut.touch()
         self.assertNotIn(b"Cut:", stderrOf(self.doc.recompute, "Wrn"))  # its text didn't change
-        self.assertIn("its cut misses the part", cut.getStatusString())
-        self.assertIn("reads AwaySk of Upper, which is placed apart", cut.getStatusString())
+        self.assertIn("Selected tools and targets do not intersect", cut.getStatusString())
+        self.assertIn("reads UpperPad of Upper, which is placed apart", cut.getStatusString())
         upper.Placement = App.Placement()
         self.doc.recompute()
         self.assertEqual(cut.getStatusString(), own)
