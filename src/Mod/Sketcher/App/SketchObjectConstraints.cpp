@@ -3923,16 +3923,19 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         way = Found::OtherWay;  // a plain solve does not repeat it
         return true;
     };
+    auto mayTurnBySide = [&]() {
+        return updateGeoAfterSolving && newcomer < 0
+            && std::ranges::any_of(Constraints.getValues(), [](const Constraint* c) {
+                   return c->isDriving && c->isActive && (c->Type == Distance || c->Type == Tangent);
+               });
+    };
     // FreeCAD-CH (ops#1455, notes/sketcher-ends-pass-1455.md): the same for a line that has no Angle
     // but a distance measured from it, whose side turns with it, and with freedom left too. Asked only
     // where the sketch did not converge, just before constraints are left out: nothing that solves
     // comes here. Never worse than without it: a trial that throws is one that is refused.
     auto turnsASidedLine = [&]() {
         const std::vector<Constraint*>& constraints = Constraints.getValues();
-        if (!updateGeoAfterSolving || newcomer >= 0
-            || std::ranges::none_of(constraints, [](const Constraint* c) {
-                   return c->isDriving && c->isActive && (c->Type == Distance || c->Type == Tangent);
-               })) {
+        if (!mayTurnBySide()) {
             return false;
         }
         try {
@@ -3963,7 +3966,9 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     // FreeCAD-CH (ops#1557 case 1): from an end that lies on its touching point the solver can see a
     // conflict that is not there, since the equations repeat to first order. So before anything is
     // left out, once more from the drawing with these ends a little beside it, to one side and to the
-    // other: all together, or with a line turned round (ops#1523)
+    // other: all together, or with a line turned round (ops#1523). Last, and only where the sketch
+    // did not solve, with a line turned by its side: such a conflict hides that turnsASidedLine()
+    // is to be asked
     auto solvesBeside = [&]() {
         if (held) {
             return false;
@@ -3974,18 +3979,16 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         if (groups.empty()) {
             return false;
         }
-        const auto solvesFrom = [&](const std::vector<Part::Geometry*>& from) {
-            if (trySolveTogether(from)) {
-                return true;
-            }
+        const auto turnsFrom = [&](const std::vector<Part::Geometry*>& from, bool sided) {
             if (!updateGeoAfterSolving || newcomer >= 0) {
                 return false;
             }
             solvedSketch.setSkippedConstraints({});
             const int dof = solvedSketch.setUpSketch(
                 from, Constraints.getValues(), getExternalGeometryCount());
-            if (dof != 0 || solvedSketch.hasMalformedConstraints() || solvedSketch.hasConflicts()
-                || !solveTurningLines(from)) {  // nothing free, as turnsWithNothingFree() asks
+            // by an Angle only with nothing free, as turnsWithNothingFree() asks
+            if (dof < 0 || (dof > 0 && !sided) || solvedSketch.hasMalformedConstraints()
+                || solvedSketch.hasConflicts() || !solveTurningLines(from, sided)) {
                 return false;
             }
             lastSolverStatus = 0;
@@ -3994,17 +3997,45 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         };
         try {
             // a tenth of how far from its place an end misses the curves by the solver's bar
-            for (const double shift : {0.05, -0.05}) {
-                if (solvesFrom(pointersTo(besideTheirPlace(drawn, groups, shift)))) {
-                    way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
-                    return true;
+            constexpr double usual = 0.05;
+            // A turn is refused where anything but the edited dimension is missed by 1e-5. Beside a
+            // large radius the usual step is longer than that, and a length that ends there misses by
+            // all of it. So for a turn a shorter one too: two ends moved apart stay under the bar
+            double widest = 0.0;
+            for (const TouchingEnds& group : groups) {
+                widest = std::max(widest, group.reach);
+            }
+            const double shorter = 4.5e-6 / widest;
+            for (const double step : {usual, shorter}) {
+                if (step > usual || (step < usual && err == 0)) {
+                    break;
+                }
+                for (const bool sided : {false, true}) {
+                    if (sided && (err == 0 || !mayTurnBySide())) {
+                        break;
+                    }
+                    for (const double shift : {step, -step}) {
+                        const auto beside = besideTheirPlace(drawn, groups, shift);
+                        const std::vector<Part::Geometry*> from = pointersTo(beside);
+                        if ((!sided && step == usual && trySolveTogether(from))
+                            || turnsFrom(from, sided)) {
+                            way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
+                            return true;
+                        }
+                    }
                 }
             }
         }
         catch (const Base::Exception&) {  // refused, as if it had not been tried
+            solvedSketch.setTurnedLines({});
             solverNeedsUpdate = true;
         }
         catch (const Standard_Failure&) {
+            solvedSketch.setTurnedLines({});
+            solverNeedsUpdate = true;
+        }
+        catch (const std::exception&) {
+            solvedSketch.setTurnedLines({});
             solverNeedsUpdate = true;
         }
         return false;
