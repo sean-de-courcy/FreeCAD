@@ -260,6 +260,63 @@ public:
     int addConstraint(const Constraint* constraint);
     /// add constraint
     int addConstraint(std::unique_ptr<Constraint> constraint);
+    /** FreeCAD-CH (ops#1455): the user adds one constraint. While it is open, the solve right after
+     * the first addConstraint() moves the entity Onshape moves (placeNewcomer()). It is for an act
+     * that adds one constraint: with several, all but the first would be solved as before, so such a
+     * site passes \a one false and nothing changes. Everything that opens none (a recompute, a script,
+     * an importer, the drawing tools, undo) solves as before.
+     */
+    class NewcomerScope
+    {
+    public:
+        explicit NewcomerScope(SketchObject& sketchObject, bool one = true)
+            : sketch(one ? &sketchObject : nullptr)
+        {
+            if (sketch && sketch->newcomerScopes++ == 0) {
+                sketch->newcomerAdds = 0;
+                sketch->pendingNewcomer = -1;
+            }
+        }
+        ~NewcomerScope()
+        {
+            if (sketch && --sketch->newcomerScopes == 0) {
+                sketch->pendingNewcomer = -1;
+            }
+        }
+        NewcomerScope(const NewcomerScope&) = delete;
+        NewcomerScope(NewcomerScope&&) = delete;
+        NewcomerScope& operator=(const NewcomerScope&) = delete;
+        NewcomerScope& operator=(NewcomerScope&&) = delete;
+
+    private:
+        SketchObject* sketch;
+    };
+    /** FreeCAD-CH (ops#1455): the user gives a dimension just placed its first value. While it is
+     * open, the solve of the next setDatum() takes that dimension as one just added, as in a
+     * NewcomerScope. A later edit of the value opens none (\a first false) and solves as before.
+     */
+    class FirstDatumScope
+    {
+    public:
+        explicit FirstDatumScope(SketchObject& sketchObject, bool first = true)
+            : sketch(sketchObject)
+            , outer(sketchObject.firstDatum)
+        {
+            sketch.firstDatum = first;
+        }
+        ~FirstDatumScope()
+        {
+            sketch.firstDatum = outer;
+        }
+        FirstDatumScope(const FirstDatumScope&) = delete;
+        FirstDatumScope(FirstDatumScope&&) = delete;
+        FirstDatumScope& operator=(const FirstDatumScope&) = delete;
+        FirstDatumScope& operator=(FirstDatumScope&&) = delete;
+
+    private:
+        SketchObject& sketch;
+        bool outer;
+    };
     /// delete constraint
     int delConstraint(int ConstrId, DeleteOptions options = DeleteOption::UpdateGeometry);
     /** deletes a group of constraints at once, if norecomputes is active, the default behaviour is
@@ -1331,6 +1388,14 @@ protected:
     /// Must be called once the external geometry of the sketch is available.
     void migrateConstraintOrientations();
 
+    /// FreeCAD-CH (ops#1525): true, with a message, when the constraints are withheld (one of them
+    /// names geometry the sketch doesn't have, so they all read as none). An edit that writes the
+    /// list back must stop then, before it changes anything. The flag can be stale: checked again
+    bool refusesEditOfConstraints();
+
+    /// FreeCAD-CH (ops#1525): what an open left out for constraints that were withheld then
+    void prepareReleasedConstraints();
+
     static void appendConstraintsMsg(
         const std::vector<int>& vector,
         const std::string& singularmsg,
@@ -1350,14 +1415,30 @@ protected:
     /// against the line as stored: +1 the same way, -1 the other way, 0 not known
     int externalEdgeSense(int geoId) const;
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
-    /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run
-    int solveLadder(const std::vector<Constraint*>& constraints);
+    /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run.
+    /// \a newcomer: the index of the constraint the user has just added, or -1
+    int solveLadder(const std::vector<Constraint*>& constraints, int newcomer = -1);
+    /// FreeCAD-CH (ops#1455): puts the entity a just added constraint moves where Onshape puts it;
+    /// true when that solved the sketch, false with the solver as it was
+    bool placeNewcomer(const std::vector<Constraint*>& constraints, int newcomer);
+    /// the ladder's rungs in order, each saying what may move; false if it does not apply
+    bool ladderRungs(const std::vector<Constraint*>& constraints,
+                     std::vector<std::function<bool(int geoId, PointPos pos, int index)>>& rungs,
+                     std::map<int, double>& allowedErrors) const;
+    /// FreeCAD-CH (ops#1523): notes the dimensions as they are in the restored file
+    void noteSavedDatums();
+    /// FreeCAD-CH (ops#1523): when a changed dimension would take a line with an Angle through zero
+    /// length, solves with that line's drawn length kept, then under the sketch's own constraints
+    /// alone. True: the solver holds that solution. False: no such line, or refused, with the
+    /// solver set up as before
+    bool solveKeepingTurnedLines();
     /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was
     /// closed as drawn and whose mirrored twin is tied, solve again with that corner tied in the
     /// solver only. True: the solver holds the closed solution of the sketch's own constraints.
     /// False: nothing opened (`kept` empty), or refused (`kept`: the solution just found, internal
     /// then external geometry, for the caller to write; the solver is set up at it)
-    bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept);
+    /// \a newcomer as for solveLadder()
+    bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept, int newcomer);
 
     // retrieves whether a geometry blocked state corresponds to this constraint
     // returns true of the constraint is of Block type, false otherwise
@@ -1565,6 +1646,13 @@ private:
     /// three elements; another constraint at that index has no entry): where a continuation
     /// starts when a changed datum doesn't solve at once
     std::vector<std::pair<std::array<int, 7>, double>> lastSolvedDatums;
+    // FreeCAD-CH (ops#1455): NewcomerScope's state. Never saved
+    int newcomerScopes {0};    // how many are open, one in another
+    int newcomerAdds {0};      // the constraints added since the outer one opened
+    int pendingNewcomer {-1};  // the constraint the next solve() takes as the user's, or -1
+    bool firstDatum {false};   // FirstDatumScope: the next setDatum() is the user's first value
+    // FreeCAD-CH (ops#1523): the same as the file was saved, until the first solve
+    std::vector<std::pair<std::array<int, 7>, double>> savedDatums;
 
     std::vector<int> lastConflicting;
     std::vector<int> lastRedundant;

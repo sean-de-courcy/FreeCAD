@@ -41,6 +41,7 @@
 
 namespace zipios
 {
+class FileEntry;
 class ZipInputStream;
 }
 
@@ -278,6 +279,12 @@ public:
     const char* addFile(const char* Name, Base::Persistence* Object);
     /// process the requested file writes
     void readFiles(zipios::ZipInputStream& zipstream) const;
+
+private:
+    struct PendingFiles;
+    void reportFailedFile(const std::string& fileName, const zipios::FileEntry& entry) const;
+
+public:
     /// Returns whether reader has any registered filenames
     bool hasFilenames() const;
     /// returns true if reading the file \a filename has failed

@@ -692,7 +692,7 @@ void ComplexGeoData::SaveDocFile(Base::Writer& writer) const
     if (_elementMap) {
         writer.Stream() << "BeginElementMap v1\n";
         // References as indices into the file's name table, if its save made one (ops#6 T2)
-        NameRefCollector::FileFormScope fileForm(&writer);
+        NameRefCollector::FileFormScope fileForm(writer.fileWriter());
         _elementMap->save(writer.Stream());
     }
 }

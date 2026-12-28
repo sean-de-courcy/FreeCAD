@@ -37,6 +37,7 @@
 #include <Mod/Sketcher/App/SketchObject.h>
 
 #include "DrawSketchHandler.h"
+#include "PickRefusal.h"
 #include "Utils.h"
 #include "ViewProviderSketch.h"
 #include "SnapManager.h"
@@ -436,6 +437,10 @@ public:
         // then splits into two arcs joined at both points. An ellipse still can't be split.
         const Part::Geometry* geom = sketchgui->getSketchObject()->getGeometry(GeoId);
         if (geom->is<Part::GeomEllipse>()) {
+            if (refusesInHintLine()) {
+                refuse(tr("Cannot split an ellipse: it has no ends"));
+                return true;
+            }
             Gui::NotifyUserError(
                 sketchgui->getObject(),
                 QT_TRANSLATE_NOOP("Notifications", "Cannot split an ellipse"),

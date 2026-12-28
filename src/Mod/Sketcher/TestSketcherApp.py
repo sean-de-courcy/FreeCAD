@@ -46,6 +46,7 @@ from SketcherTests.TestSketchMissingExternal import (
 from SketcherTests.TestSketchD4Solve import TestSketchDatumAtScale, TestSketchAngleCycle  # ops#656 D4
 from SketcherTests.TestSketchExternalTypes import TestSketchExternalTypes
 from SketcherTests.TestSketchExternalTypes import TestSketchImplicitExternals  # ops#634
+from SketcherTests.TestSketchWithheldConstraints import TestSketchWithheldConstraints  # ops#1525
 from SketcherTests.TestSketchExternalArcToCircle import TestSketchExternalArcToCircle  # ops#1464
 from SketcherTests.TestSketchCarbonCopyElements import TestSketchCarbonCopyElements
 from SketcherTests.TestSketchCarbonCopyElements import TestCarbonCopySelfReference
@@ -68,12 +69,14 @@ from SketcherTests.TestSketchExtend import (  # FreeCAD-CH, Onshape's Extend, Tr
 )
 from SketcherTests.TestSketchConflicts import TestSketchConflicts  # FreeCAD-CH, ops#640
 from SketcherTests.TestSketchLadder import TestSketchLadder  # FreeCAD-CH, ops#656 D4 row 1
+from SketcherTests.TestSketchNewcomer import TestSketchNewcomer  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchSaddleStart import TestSketchSaddleStart  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchRedundancy import TestSketchRedundancy  # FreeCAD-CH, ops#1453
 from SketcherTests.TestSketchFalseConflict import TestSketchFalseConflict  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchRepeats import TestSketchRepeats  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTwinCorner import TestSketchTwinCorner  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTrimDimensions import TestSketchTrimDimensions  # FreeCAD-CH, ops#1455 4a
+from SketcherTests.TestSketchEdgeThroughZero import TestSketchEdgeThroughZero  # FreeCAD-CH, ops#1523
 from SketcherTests.TestSketchTrimOrphan import TestSketchTrimOrphan  # FreeCAD-CH, ops#1455 rule G
 from SketcherTests.TestSketchFilletCornerPoint import (  # FreeCAD-CH, ops#1455 rule G part 4
     TestSketchFilletCornerPoint,

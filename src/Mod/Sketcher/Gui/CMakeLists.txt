@@ -163,6 +163,8 @@ SET(SketcherGui_SRCS
     SketcherRegularPolygonDialog.cpp
     ConflictRefusal.cpp
     ConflictRefusal.h
+    PickRefusal.cpp
+    PickRefusal.h
     ModelSnap.cpp
     ModelSnap.h
     SnapManager.cpp

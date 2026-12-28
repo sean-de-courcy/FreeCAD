@@ -196,6 +196,21 @@ std::string Persistence::validateXMLString(const std::string& str)
     return out;
 }
 
+DocFileMode Persistence::docFileMode(const std::string& /*fileName*/) const
+{
+    return DocFileMode::Barrier;
+}
+
+std::function<void(std::ostream&)> Persistence::docFileSaver() const
+{
+    return {};
+}
+
+std::function<std::function<void()>(Reader&)> Persistence::docFileLoader()
+{
+    return {};
+}
+
 void Persistence::dumpToStream(std::ostream& stream, int compression)
 {
     // we need to close the zipstream to get a good result, the only way to do this is to delete the

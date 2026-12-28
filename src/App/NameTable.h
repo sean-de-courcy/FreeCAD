@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -329,9 +330,9 @@ public:
     void add(std::string_view text);
 
     /// The distinct references added so far.
-    const std::set<NameId>& refs() const
+    std::set<NameId> refs() const
     {
-        return _refs;
+        return {_order.begin(), _order.end()};
     }
 
     /** The entries of \a table reachable from the references added: those referenced, and
@@ -403,7 +404,7 @@ public:
 private:
     void number(const NameId& root, const NameTable& table);
 
-    std::set<NameId> _refs;
+    std::unordered_set<NameId, NameTable::IdHash> _refs;  // a save asks it for every reference
     std::vector<NameId> _order;  // _refs in the order they were first added
     std::size_t _numbered = 0;   // the references of _order numbered so far
     std::vector<NameTable::SavedEntry> _entries;  // by index

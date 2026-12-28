@@ -3309,9 +3309,15 @@ void Document::writeObjectDeps(const std::vector<DocumentObject*>& objs,
 {
     for (auto o : objs) {
         // clang-format off
-        const auto& outList = o->getOutList(DocumentObject::OutListNoHidden |
-                                            DocumentObject::OutListNoXLinked);
+        auto outList = o->getOutList(DocumentObject::OutListNoHidden |
+                                     DocumentObject::OutListNoXLinked);
         // clang-format on
+        // FreeCAD-CH (ops#1303): in the order of creation. Links from expressions come in the
+        // order of the objects' addresses, so two saves of one document differed. Restoring reads
+        // these into a set.
+        std::ranges::stable_sort(outList, {}, [](const DocumentObject* dep) {
+            return dep ? dep->getID() : 0L;
+        });
 
         auto objName = o->getNameInDocument();
         writer.Stream() << writer.ind()

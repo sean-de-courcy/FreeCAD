@@ -64,6 +64,13 @@ void ZipOutputStream::putNextEntry(const std::string& entryName) {
 }
 
 
+void ZipOutputStream::putRawEntry( const std::string& entryName, uint32 crc, uint32 size,
+				   const std::string& deflated ) {
+  if ( ! ozf->putRawEntry( ZipCDirEntry( entryName ), crc, size, deflated ) )
+    setstate( std::ios::badbit ) ;
+}
+
+
 void ZipOutputStream::setComment( const std::string &comment ) {
   ozf->setComment( comment ) ;
 }

@@ -388,6 +388,10 @@ PyObject* SketchObjectPy::addConstraint(PyObject* args)
             return nullptr;
         }
         int ret = this->getSketchObjectPtr()->addConstraint(constr);
+        if (ret < 0) {  // FreeCAD-CH (ops#1525): refused
+            PyErr_SetString(PyExc_ValueError, "The sketch has a constraint on missing geometry");
+            return nullptr;
+        }
         // this solve is necessary because:
         // 1. The addition of constraint is part of a command addition
         // 2. This solve happens before the command is committed
@@ -436,6 +440,10 @@ PyObject* SketchObjectPy::addConstraint(PyObject* args)
             }
         }
         int ret = getSketchObjectPtr()->addConstraints(values) + 1;
+        if (ret == 0 && !values.empty()) {  // FreeCAD-CH (ops#1525): refused
+            PyErr_SetString(PyExc_ValueError, "The sketch has a constraint on missing geometry");
+            return nullptr;
+        }
         std::size_t numCon = values.size();
         Py::Tuple tuple(numCon);
         for (std::size_t i = 0; i < numCon; ++i) {
@@ -448,6 +456,16 @@ PyObject* SketchObjectPy::addConstraint(PyObject* args)
     std::string error = std::string("type must be 'Constraint' or list of 'Constraint', not ");
     error += pcObj->ob_type->tp_name;
     throw Py::TypeError(error);
+}
+
+PyObject* SketchObjectPy::addConstraintAsUser(PyObject* args)
+{
+    PyObject* constraint {};
+    if (!PyArg_ParseTuple(args, "O!", &(Sketcher::ConstraintPy::Type), &constraint)) {
+        return nullptr;
+    }
+    const SketchObject::NewcomerScope userAct(*getSketchObjectPtr());
+    return addConstraint(args);
 }
 
 PyObject* SketchObjectPy::delConstraint(PyObject* args)
@@ -1266,6 +1284,12 @@ PyObject* SketchObjectPy::getDatum(PyObject* args) const
     return new Base::QuantityPy(new Base::Quantity(datum));
 }
 
+PyObject* SketchObjectPy::setDatumAsUser(PyObject* args)
+{
+    const SketchObject::FirstDatumScope userAct(*getSketchObjectPtr());
+    return setDatum(args);
+}
+
 PyObject* SketchObjectPy::setDriving(PyObject* args)
 {
     PyObject* driving;
@@ -1976,7 +2000,7 @@ PyObject* SketchObjectPy::addSymmetric(PyObject* args)
                       )
             + 1;
 
-        if (ret == -1) {
+        if (ret == -1 || (ret == 0 && getSketchObjectPtr()->Constraints.isWithheld())) {
             throw Py::TypeError("Symmetric operation unsuccessful!");
         }
 
@@ -2021,7 +2045,7 @@ PyObject* SketchObjectPy::addCopy(PyObject* args)
             int ret = this->getSketchObjectPtr()->addCopy(geoIdList, vect, false, Base::asBoolean(clone))
                 + 1;
 
-            if (ret == -1) {
+            if (ret == -1 || (ret == 0 && getSketchObjectPtr()->Constraints.isWithheld())) {
                 throw Py::TypeError("Copy operation unsuccessful!");
             }
 
@@ -2063,7 +2087,10 @@ PyObject* SketchObjectPy::addMove(PyObject* args)
             }
         }
 
-        this->getSketchObjectPtr()->addCopy(geoIdList, vect, true);
+        if (this->getSketchObjectPtr()->addCopy(geoIdList, vect, true) < 0
+            && this->getSketchObjectPtr()->Constraints.isWithheld()) {
+            throw Py::TypeError("Move operation unsuccessful!");  // FreeCAD-CH (ops#1525)
+        }
 
         Py_Return;
     }
@@ -2122,7 +2149,7 @@ PyObject* SketchObjectPy::addRectangularArray(PyObject* args)
                       )
                 + 1;
 
-            if (ret == -1) {
+            if (ret == -1 || (ret == 0 && getSketchObjectPtr()->Constraints.isWithheld())) {
                 throw Py::TypeError("Copy operation unsuccessful!");
             }
         }
@@ -2157,7 +2184,7 @@ PyObject* SketchObjectPy::removeAxesAlignment(PyObject* args)
 
         int ret = this->getSketchObjectPtr()->removeAxesAlignment(geoIdList) + 1;
 
-        if (ret == -1) {
+        if (ret == -1 || (ret == 0 && getSketchObjectPtr()->Constraints.isWithheld())) {
             throw Py::TypeError("Operation unsuccessful!");
         }
 

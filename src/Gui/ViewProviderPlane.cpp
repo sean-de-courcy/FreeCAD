@@ -46,6 +46,7 @@
 
 #include <Utilities.h>
 #include <Base/Tools.h>
+#include <Inventor/SoFullPath.h>
 #include <Inventor/SoPickedPoint.h>
 #include <Inventor/events/SoEvent.h>
 #include <Inventor/nodes/SoFontStyle.h>
@@ -247,6 +248,30 @@ void ViewProviderPlane::onSelectionChanged(const SelectionChanges& msg)
     }
 }
 
+namespace
+{
+/// Where an origin plane at rest begins, on both of its axes
+constexpr float restingOffset = 8.0F;
+}  // namespace
+
+std::array<SbVec3f, 4> ViewProviderPlane::restingCorners() const
+{
+    const auto params = ViewParams::instance();
+    const float size = params->getDatumPlaneSize() * Base::fromPercent(params->getDatumScale());
+    const float start = getRole().empty() ? -size : restingOffset;
+    return {
+        SbVec3f(size, size, 0),
+        SbVec3f(size, start, 0),
+        SbVec3f(start, start, 0),
+        SbVec3f(start, size, 0)
+    };
+}
+
+bool ViewProviderPlane::isOnLabel(const SoPickedPoint& pick) const
+{
+    return static_cast<SoFullPath*>(pick.getPath())->containsNode(labelSwitch.get());
+}
+
 void ViewProviderPlane::updatePlaneSize()
 {
     if (!pcObject->isAttachedToDocument()) {
@@ -256,17 +281,13 @@ void ViewProviderPlane::updatePlaneSize()
     const auto params = ViewParams::instance();
 
     const float size = params->getDatumPlaneSize() * Base::fromPercent(params->getDatumScale());
-    const float offset = 8.0F;
 
-    SbVec3f verts[4];
+    std::array<SbVec3f, 4> verts;
 
     bool isSelectedOrHovered = isSelected || isHovered;
 
     if (!getRole().empty() && !isSelectedOrHovered) {
-        verts[0] = SbVec3f(size, size, 0);
-        verts[1] = SbVec3f(size, offset, 0);
-        verts[2] = SbVec3f(offset, offset, 0);
-        verts[3] = SbVec3f(offset, size, 0);
+        verts = restingCorners();
     }
     else {
         verts[0] = SbVec3f(size, size, 0);
@@ -283,7 +304,7 @@ void ViewProviderPlane::updatePlaneSize()
         pTextTranslation->translation.setValue(verts[0] / 2 - SbVec3f(2, 6, 0));  // NOLINT
     }
     pCoords->point.setNum(4);
-    pCoords->point.setValues(0, 4, verts);
+    pCoords->point.setValues(0, 4, verts.data());
 }
 
 unsigned long ViewProviderPlane::getColor(const std::string& role) const

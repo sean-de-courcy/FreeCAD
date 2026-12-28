@@ -23,6 +23,13 @@
 
 #include <FCConfig.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <vector>
+
+#include <Inventor/SbLine.h>
+#include <Inventor/SbPlane.h>
 #include <Inventor/SoFullPath.h>
 #include <Inventor/SoPickedPoint.h>
 
@@ -49,6 +56,7 @@
 #include <Inventor/elements/SoShapeStyleElement.h>
 #include <Inventor/elements/SoSwitchElement.h>
 #include <Inventor/elements/SoTextureEnabledElement.h>
+#include <Inventor/elements/SoViewVolumeElement.h>
 #include <Inventor/events/SoLocation2Event.h>
 #include <Inventor/events/SoMouseButtonEvent.h>
 #include <Inventor/misc/SoChildList.h>
@@ -95,6 +103,7 @@
 #include "ViewParams.h"
 #include "ViewProvider.h"
 #include "ViewProviderDocumentObject.h"
+#include "ViewProviderPlane.h"
 
 
 FC_LOG_LEVEL_INIT("SoFCUnifiedSelection", false, true, true)
@@ -146,6 +155,7 @@ std::size_t choosePreferredPick(const std::vector<Candidate>& picked)
     std::size_t preferred = 0;
     int pickedPriority = picked.front().priority;
     const void* firstOwner = picked.front().owner;
+    const void* firstPlane = picked.front().plane;
     bool preferredIsAnnotation = picked.front().isAnnotation;
 
     for (std::size_t i = 1; i < picked.size(); ++i) {
@@ -155,6 +165,13 @@ std::size_t choosePreferredPick(const std::vector<Candidate>& picked)
         }
 
         if (!info.closeToFirst) {
+            continue;
+        }
+
+        // FreeCAD-CH (ops#1454): which origin plane is picked is settled by their depth (they come
+        // in that order). Zoomed in they are small in the scene, the next one's outline is close to
+        // the first's face, and would win over it
+        if (firstPlane && info.plane && info.plane != firstPlane) {
             continue;
         }
 
@@ -179,6 +196,47 @@ std::size_t choosePreferredPick(const std::vector<Candidate>& picked)
     }
 
     return preferred;
+}
+
+std::vector<std::size_t> nearestPlaneFirst(const std::vector<PlanePick>& picks)
+{
+    struct Plane
+    {
+        const void* plane;
+        float depth;
+        bool resting;
+        std::vector<std::size_t> picks;
+    };
+    std::vector<Plane> planes;
+    for (std::size_t i = 0; i < picks.size(); ++i) {
+        auto it = std::ranges::find(planes, picks[i].plane, &Plane::plane);
+        if (it == planes.end()) {
+            planes.push_back({picks[i].plane, picks[i].depth, picks[i].resting, {i}});
+            continue;
+        }
+        it->depth = std::min(it->depth, picks[i].depth);
+        it->resting = it->resting || picks[i].resting;
+        it->picks.push_back(i);
+    }
+
+    std::vector<std::size_t> order;
+    order.reserve(picks.size());
+    while (!planes.empty()) {
+        const auto first = std::ranges::min_element(planes, [](const Plane& a, const Plane& b) {
+            return a.resting != b.resting ? a.resting : a.depth < b.depth;
+        });
+        // Single precision: two planes in one place differ by its noise
+        const float same = first->depth + 1e-5F * std::max(1.F, std::abs(first->depth));
+        auto it = std::ranges::find_if(planes, [same, resting = first->resting](const Plane& p) {
+            return p.resting == resting && p.depth <= same;
+        });
+        if (it == planes.end()) {
+            it = first;  // a depth that is no number
+        }
+        order.insert(order.end(), it->picks.begin(), it->picks.end());
+        planes.erase(it);
+    }
+    return order;
 }
 
 }  // namespace Gui::SelectionPickPolicy
@@ -371,6 +429,12 @@ SelectionPickPolicy::Candidate SoFCUnifiedSelection::getPickCandidate(
     candidate.hasGate = hasSelectionGate(info);
     candidate.passesGate = passesSelectionGate(info);
 
+    if (doc && info.pp) {
+        auto path = Gui::toFullPath(info.pp->getPath());
+        auto vp = path ? doc->getViewProviderByPathFromTail(path) : nullptr;
+        candidate.plane = Base::freecad_cast<ViewProviderPlane*>(vp);
+    }
+
     if (firstPicked && info.pp && firstPicked->pp) {
         candidate.closeToFirst = info.pp->getPoint().equals(firstPicked->pp->getPoint(), 0.2F);
     }
@@ -398,6 +462,104 @@ bool SoFCUnifiedSelection::canFinalizeSinglePick(const std::vector<PickedInfo>& 
     return SelectionPickPolicy::canFinalizeSinglePick(getPickCandidates(picked, nullptr));
 }
 
+// FreeCAD-CH (ops#1454): a pick on an origin plane as the plane at rest would give it, also while the
+// plane is hovered or selected and drawn larger: from the mouse and the resting square alone, so the
+// answer at one place never changes with what is hovered. As in SoRayPickAction::intersect(), the
+// square's outline is picked from up to the pick radius away
+static SelectionPickPolicy::PlanePick planePick(
+    const SoHandleEventAction& action,
+    const SbViewVolume& volume,
+    const ViewProviderPlane& plane,
+    const SoPickedPoint& pick
+)
+{
+    const SbVec3f eye = volume.getProjectionPoint();
+    const SbVec3f direction = volume.getProjectionDirection();
+    const auto depthOf = [&](const SbVec3f& point) { return (point - eye).dot(direction); };
+    const float pickDepth = depthOf(pick.getPoint());
+    if (plane.isOnLabel(pick)) {
+        return {&plane, pickDepth, true};
+    }
+
+    const SbViewportRegion& region = action.getViewportRegion();
+    SbLine ray;
+    volume.projectPointToLine(action.getEvent()->getNormalizedPosition(region), ray);
+    std::array<SbVec3f, 4> corners = plane.restingCorners();
+    for (SbVec3f& corner : corners) {
+        const SbVec3f local = corner;
+        pick.getObjectToWorld().multVecMatrix(local, corner);
+    }
+
+    SbVec3f point;
+    if (SbPlane(corners[0], corners[1], corners[2]).intersect(ray, point)) {
+        const auto within = [&](const SbVec3f& side) {
+            const float along = (point - corners[0]).dot(side);
+            return along >= 0.F && along <= side.sqrLength();
+        };
+        if (within(corners[1] - corners[0]) && within(corners[3] - corners[0])) {
+            return {&plane, depthOf(point), true};
+        }
+    }
+
+    float nearest = action.getPickRadius();
+    SelectionPickPolicy::PlanePick found {&plane, pickDepth, false};
+    for (std::size_t i = 0; i < corners.size(); ++i) {
+        const SbVec3f& start = corners[i];
+        const SbVec3f& end = corners[(i + 1) % corners.size()];
+        const SbLine edge(start, end);
+        SbVec3f onRay;
+        SbVec3f onEdge;
+        if (!ray.getClosestPoints(edge, onRay, onEdge)) {
+            continue;
+        }
+        if ((onEdge - start).dot(edge.getDirection()) < 0.F) {
+            onEdge = start;
+        }
+        else if ((end - onEdge).dot(edge.getDirection()) < 0.F) {
+            onEdge = end;
+        }
+        float pixel = volume.getHeight() / float(region.getViewportSizePixels()[1]);
+        if (volume.getProjectionType() == SbViewVolume::PERSPECTIVE) {
+            pixel *= depthOf(onRay) / volume.getNearDist();
+        }
+        const float distance = (onRay - onEdge).length() / pixel;
+        if (distance >= 0.F && distance <= nearest) {
+            nearest = distance;
+            found = {&plane, depthOf(onEdge), true};
+        }
+    }
+    return found;
+}
+
+// FreeCAD-CH (ops#1454): the picked points, nearest first. The origin planes are picked on top of
+// everything (SoPickStyle::SHAPE_ON_TOP), for which Coin counts every one of them at distance 0:
+// among themselves they came in scene order, Top before Front wherever the two overlapped. They
+// keep their places in the list and are put in them by their real depth
+static std::vector<const SoPickedPoint*> pickedPoints(SoHandleEventAction* action, const Document* doc)
+{
+    const SoPickedPointList& list = action->getPickedPointList();
+    std::vector<const SoPickedPoint*> points;
+    std::vector<std::size_t> places;
+    std::vector<SelectionPickPolicy::PlanePick> planes;
+    const bool order = doc && action->getEvent() && list.getLength() > 1;
+    for (int i = 0, count = list.getLength(); i < count; ++i) {
+        points.push_back(list[i]);
+        auto path = order ? Gui::toFullPath(list[i]->getPath()) : nullptr;
+        auto vp = path ? doc->getViewProviderByPathFromTail(path) : nullptr;
+        if (auto* plane = Base::freecad_cast<ViewProviderPlane*>(vp)) {
+            places.push_back(points.size() - 1);
+            const SbViewVolume& volume = SoViewVolumeElement::get(action->getState());
+            planes.push_back(planePick(*action, volume, *plane, *list[i]));
+        }
+    }
+    const std::vector<const SoPickedPoint*> found = points;
+    const std::vector<std::size_t> ranked = SelectionPickPolicy::nearestPlaneFirst(planes);
+    for (std::size_t i = 0; i < ranked.size(); ++i) {
+        points[places[i]] = found[places[ranked[i]]];
+    }
+    return points;
+}
+
 std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getPickedList(
     SoHandleEventAction* action,
     bool singlePick
@@ -405,10 +567,9 @@ std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getPickedLis
 {
     ViewProvider* last_vp = nullptr;
     std::vector<PickedInfo> ret;
-    const SoPickedPointList& points = action->getPickedPointList();
-    for (int i = 0, count = points.getLength(); i < count; ++i) {
+    for (const SoPickedPoint* point : pickedPoints(action, this->pcDocument)) {
         PickedInfo info;
-        info.pp = points[i];
+        info.pp = point;
         info.vpd = nullptr;
         ViewProvider* vp = nullptr;
         auto path = Gui::toFullPath(info.pp->getPath());

@@ -195,6 +195,15 @@ private:
     std::set<std::string> knownMembers;
     std::set<std::string> newSteps;
     bool membersSeen = false;
+    /// FreeCAD-CH (ops#1457): a feature the Body showed has left it (a studio feature's delete
+    /// takes its step out without ViewProvider::onDelete(), which shows the one before): a Body
+    /// left showing none of its features shows its Tip (showNewStepTip())
+    bool shownFeatureGone = false;
+    /// The step showNewStepTip() showed in a Body that showed none (its feature hidden by the
+    /// user, ops#637), and the transaction it did so in: taken out again in that transaction (the
+    /// dialog's Result set to New, a part taken out of its scope), the Body shows none again
+    std::string shownOverNone;
+    int shownOverNoneIn = 0;
     void noteNewSteps();
     void showNewStepTip(bool editEnding = false);
 

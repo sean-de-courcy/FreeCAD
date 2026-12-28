@@ -79,6 +79,27 @@ ConstEntryPointer ZipInputStreambuf::getNextEntry() {
 }
 
 
+void ZipInputStreambuf::readRawEntry( string &bytes, std::size_t extra ) {
+  bytes.clear() ;
+  if ( ! _open_entry )
+    return ;
+
+  // In steps, since the size of a damaged entry can be anything
+  const std::size_t step = 1 << 24 ;
+  std::size_t left = static_cast< std::size_t >( _curr_entry.getCompressedSize() ) + extra ;
+  while ( left > 0 ) {
+    const std::size_t have = bytes.size() ;
+    const std::size_t want = left < step ? left : step ;
+    bytes.resize( have + want ) ;
+    const std::streamsize got = _inbuf->sgetn( &( bytes[ have ] ), want ) ;
+    bytes.resize( have + ( got > 0 ? static_cast< std::size_t >( got ) : 0 ) ) ;
+    if ( got < static_cast< std::streamsize >( want ) )
+      break ;
+    left -= want ;
+  }
+}
+
+
 ZipInputStreambuf::~ZipInputStreambuf() {
 }
 

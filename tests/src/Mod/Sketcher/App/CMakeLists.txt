@@ -7,6 +7,7 @@ add_executable(Sketcher_tests_run
         SketchObjectChanges.cpp
         SketchObjectPark.cpp
         SketchObjectSymmetric.cpp
+        SketchObjectWithheld.cpp
 )
 
 add_subdirectory(planegcs)

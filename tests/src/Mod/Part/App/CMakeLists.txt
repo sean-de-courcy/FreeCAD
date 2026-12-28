@@ -5,6 +5,7 @@ add_executable(Part_tests_run
         AttachExtension.cpp
         BRepMesh.cpp
         ChamferChain.cpp
+        DocFileWorkers.cpp
         FaceMakerBullseye.cpp
         FaceMakerUnified.cpp
         FeatureChamfer.cpp

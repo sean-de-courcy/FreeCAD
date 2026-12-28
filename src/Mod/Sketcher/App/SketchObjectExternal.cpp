@@ -7555,6 +7555,9 @@ std::vector<int> SketchObject::unusedImplicitExternals() const
 // (ops#264 e2). Onshape keeps the constraint with a warning and leaves the points where they are
 int SketchObject::addPierce(int pointGeoId, PointPos pos, App::DocumentObject* obj, const char* edgeSub)
 {
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        throw Base::ValueError("Pierce: a constraint of the sketch is on geometry that is missing");
+    }
     if (!obj || !obj->isAttachedToDocument() || !edgeSub || !*edgeSub) {
         throw Base::ValueError("Pierce: no model edge given");
     }

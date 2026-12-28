@@ -25,6 +25,10 @@
 
 #pragma once
 
+#include <functional>
+#include <iosfwd>
+#include <string>
+
 #include "BaseClass.h"
 
 namespace Base
@@ -32,6 +36,22 @@ namespace Base
 class Reader;
 class Writer;
 class XMLReader;
+
+/** How a member file added with addFile() may be saved and restored (ops#1303)
+ * The files' order is kept in any case, in the zip and in what a restore changes.
+ */
+enum class DocFileMode
+{
+    /// By SaveDocFile() and RestoreDocFile() on the zip's own stream, once every file before it is
+    /// done. The default: right for any code.
+    Barrier,
+    /// By the same functions, on the same thread and at the same place in the order, but on a
+    /// stream in memory, while worker threads do other files. They use nothing but that stream and
+    /// their object, and add no files.
+    Ordered,
+    /// By docFileSaver() and docFileLoader(), whose work runs on a worker thread
+    Parallel,
+};
 
 /// Persistence class and root of the type system
 class BaseExport Persistence: public BaseClass
@@ -146,6 +166,21 @@ public:
      * @see Base::Reader,Base::XMLReader
      */
     virtual void RestoreDocFile(Reader& /*reader*/);
+
+    /// How this object's member file \a fileName may be saved and restored
+    virtual DocFileMode docFileMode(const std::string& fileName) const;
+    /** What SaveDocFile() writes, for a Parallel file
+     * Called at the file's place in the order. The function returned runs on a worker thread and
+     * holds copies of all it needs: this object can change meanwhile. An empty function: the file
+     * is empty. When it throws, SaveDocFile() is called instead.
+     */
+    virtual std::function<void(std::ostream&)> docFileSaver() const;
+    /** What RestoreDocFile() does, for a Parallel file
+     * The function returned reads the file on a worker thread, without touching this object. What it
+     * returns is called on the restoring thread at the file's place in the order and puts the
+     * result into this object. When the first throws, RestoreDocFile() is called instead.
+     */
+    virtual std::function<std::function<void()>(Reader&)> docFileLoader();
     /// Encodes an attribute upon saving.
     static std::string encodeAttribute(const std::string&);
     /// Replaces all characters with '_' that are not allowed in XML

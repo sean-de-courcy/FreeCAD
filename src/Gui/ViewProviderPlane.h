@@ -29,7 +29,12 @@
 #include "Selection/Selection.h"
 #include "ParamHandler.h"
 
+#include <array>
 
+#include <Inventor/SbVec3f.h>
+
+
+class SoPickedPoint;
 class SoSwitch;
 class SoTranslation;
 class SoAsciiText;
@@ -64,6 +69,13 @@ public:
      * it once the plane is its element (getLCS())
      */
     void applyLook();
+
+    /** FreeCAD-CH (ops#1454): the corners, in order and in the plane's coordinates, of the square the
+     * plane shows at rest. An origin plane hovered or selected is drawn larger, over the others
+     */
+    std::array<SbVec3f, 4> restingCorners() const;
+    /// Whether \a pick, on this plane, is on its name, which stays where it is
+    bool isOnLabel(const SoPickedPoint& pick) const;
 
 private:
     void updatePlaneSize();

@@ -58,6 +58,10 @@ from SketcherTests.TestSketchOnshapeToolsGui import (  # FreeCAD-CH, ops#640 (C-
     TestSketchExtendGui,  # FreeCAD-CH, sketch tools 2 (Onshape GA3-25)
     TestSketchTrimDragGui,  # FreeCAD-CH, sketch tools 2 (Onshape GA3-25)
 )
+from SketcherTests.TestSketchQuietPicksGui import (  # FreeCAD-CH, ops#1455
+    TestSketchQuietCutsGui,
+    TestSketchQuietPicksGui,
+)
 from SketcherTests.TestSketchRound3Gui import (  # FreeCAD-CH, ops#640 (sketch round 3)
     TestSketchModelInferenceGui,
     TestSketchModelInferenceOnFaceGui,
@@ -79,6 +83,7 @@ from SketcherTests.TestSketchRound4Gui import (  # FreeCAD-CH, ops#640 (sketch r
 from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH, ops#640 (round 5)
 from SketcherTests.TestSketchEditModifiedGui import TestSketchEditModifiedGui  # FreeCAD-CH, ops#1395
 from SketcherTests.TestSketchReleaseGui import TestSketchReleaseGui  # FreeCAD-CH, ops#1455
+from SketcherTests.TestSketchNewcomerGui import TestSketchNewcomerGui  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchSaddleStartGui import TestSketchSaddleStartGui  # FreeCAD-CH, ops#1455
 
 # Use the module so that code checkers don't complain (flake8)
@@ -142,5 +147,8 @@ from SketcherTests.TestSketchSaddleStartGui import TestSketchSaddleStartGui  # F
     and TestSketchCancelGui
     and TestSketchEditModifiedGui
     and TestSketchReleaseGui
+    and TestSketchNewcomerGui
+    and TestSketchQuietCutsGui
+    and TestSketchQuietPicksGui
     else False
 )

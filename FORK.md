@@ -757,7 +757,19 @@ names it.
 | `fix/i1455-fillet-corner-point` | fix | ops#1455 | - | `fix/i1455-trim-orphan-point` `53ec99ed43` | (fork PR 815, via fork PR 830) | never (fork fix; what sat on a corner that a sketch fillet cuts away stays, on a point of both curves) |
 | `fix/i1455-l3-cut-rejoin` | fix | ops#1455 | - | `integration` `41b32109ab` | (fork PR 820, via fork PR 830; holds PR 821) | never (fork fix; a reference to a piece of a cut edge takes the whole edge when the pieces join again) |
 | `fix/i1456-dressup-preview` | fix | ops#1456 | - | `integration` `41b32109ab` | (fork PR 824, via fork PR 830) | never (fork fix: studio features are the fork's) |
-| `cand/train9` | infra | ops#1455 | - | `cand/train8` `6cd3db9fee` (fork PR 822) | (fork PR 830) | never (train 9: 831, 832, 833, 834, 835, 836, 809, 815, 820, 821, 824) |
+| `cand/train9` | infra | ops#1455 | - | `cand/train8` `6cd3db9fee` (fork PR 822) | `dc5862e7d1` (fork PR 830), 2026-12-27 | never (train 9: 831, 832, 833, 834, 835, 836, 809, 815, 820, 821, 824) |
+| `fix/i1303-save-on-workers` | fix | ops#1303 | - | `integration` `41b32109ab`, on `fix/i1303-open-reference-update` | (fork PR 826) | never (fork speed fix; shapes saved on worker threads) |
+| `fix/i1303-members-on-workers` | fix | ops#1303 | - | `fix/i1303-save-on-workers` `4c23139ff8` | (fork PR 827) | never (fork speed fix; shapes opened on worker threads) |
+| `fix/i1525-withheld-constraints` | fix | ops#1525 | - | `fix/i1455-trim-edit-zero-length` `a333d467ec` | (fork PR 839) | when upstream no longer writes a flagged list back |
+| `fix/i1457-shown-after-delete` | fix | ops#1457 | - | `integration` `41b32109ab` | (fork PR 823) | never (fork fix: studio features are the fork's) |
+| `fix/i1454-nearest-origin-plane` | fix | ops#1454 | - | `integration` `41b32109ab` | (fork PR 825) | when the origin planes are no longer picked on top |
+| `feat/i1455-newcomer-lines` | feat | ops#1455 | - | `feat/i1455-slice1` `e9dc276a94` | (fork PR 829) | never (fork feature; a constraint added by hand to lines moves the line Onshape moves) |
+| `feat/i1455-newcomer-circles` | feat | ops#1455 | - | `feat/i1455-newcomer-lines` `b7d96121e6` | (fork PR 837) | never (fork feature; a constraint added by hand to circles and points moves the one Onshape moves) |
+| `feat/i1455-newcomer-angle` | feat | ops#1455 | - | `feat/i1455-newcomer-circles` `709040a326` | (fork PR 838) | never (fork feature; the first value of a new angle turns the later line about the crossing) |
+| `fix/i1303-contract-measure-speed` | fix | ops#1303 | - | `cand/train9` `a333d467ec` | (fork PR 841) | never (fork speed fix; the contract's measure is the fork's own) |
+| `fix/i1455-quiet-picks` | fix | ops#1455 | - | `cand/train9` `a333d467ec` | (fork PR 842) | never (fork fix; a wrong or repeated pick, and a cut, say nothing loud) |
+| `fix/i1523-edge-through-zero` | fix | ops#1523 | - | `cand/train9` `a333d467ec` | (fork PR 843) | never (fork fix; a line with an Angle keeps its length when a changed dimension would turn it round) |
+| `cand/train10` | infra | ops#1303 | - | `cand/train9` `a333d467ec` (fork PR 830) | (fork PR 844) | never (train 10: 823, 825, 826, 827, 829, 837, 838, 839, 841, 842, 843) |
 
 ## Fork-only commits in carried topics
 

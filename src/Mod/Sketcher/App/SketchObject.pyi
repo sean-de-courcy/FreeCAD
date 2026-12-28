@@ -252,6 +252,23 @@ class SketchObject(Part2DObject):
         """
         ...
 
+    def addConstraintAsUser(self, constraint: Constraint, /) -> int:
+        """
+        Add one constraint to the sketch as the sketch window's constraint tools do, and solve it.
+
+        A horizontal, vertical, parallel, perpendicular or equal constraint on lines, an equal one on
+        circles, a tangent one on a line and a circle, a coincident or point on object one on a
+        point, and an angle between two lines move one entity where the sketch allows it, and leave
+        the rest where it is.
+        addConstraint() shares the motion among all that is free.
+
+        addConstraintAsUser(constraint:Constraint) -> int
+
+        Returns:
+            The zero-based index of the newly added constraint.
+        """
+        ...
+
     def delConstraint(self, constraintIndex: int, noSolve: bool, /) -> None:
         """
         Delete a constraint from the sketch.
@@ -531,6 +548,22 @@ class SketchObject(Part2DObject):
                 value (float or Quantity): The value to set for the constraint. When
                     using floats, values for linear dimensions are interpreted as
                     millimeter, angular ones as radians.
+        """
+        ...
+
+    def setDatumAsUser(self, constraint: Union[int, str], value: Union[float, Quantity], /) -> None:
+        """
+        Set the first value of a dimension just placed, as the sketch window's dimension tools do.
+
+        The first value of an angle between two lines turns the line made later about the point
+        where the two lines cross, its length kept, where the sketch allows it, and leaves the rest
+        where it is. For any other dimension it is setDatum().
+
+        setDatumAsUser(constraint, value)
+
+            Args:
+                constraint (int or str): The index or name of the constraint to set.
+                value (float or Quantity): The value to set for the constraint, as in setDatum().
         """
         ...
 

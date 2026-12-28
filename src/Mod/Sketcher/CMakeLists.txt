@@ -26,6 +26,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchNamesV1.py
     SketcherTests/TestSketcherEllipse.py
     SketcherTests/TestSketchMissingExternal.py
+    SketcherTests/TestSketchWithheldConstraints.py
     SketcherTests/TestSketchD4Solve.py
     SketcherTests/TestSketchExternalTypes.py
     SketcherTests/TestSketchExternalArcToCircle.py
@@ -34,6 +35,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchTrimSplit.py
     SketcherTests/TestSketchConflicts.py
     SketcherTests/TestSketchLadder.py
+    SketcherTests/TestSketchNewcomer.py
     SketcherTests/TestSketchSaddleStart.py
     SketcherTests/TestSketchRedundancy.py
     SketcherTests/TestSketchFalseConflict.py
@@ -43,6 +45,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchTrimDimensions.py
+    SketcherTests/TestSketchEdgeThroughZero.py
     SketcherTests/TestSketchTrimOrphan.py
     SketcherTests/TestSketchFilletCornerPoint.py
     SketcherTests/TestSketchPierce.py
@@ -86,6 +89,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchOnshapeGui.py
           SketcherTests/TestSketchHelpersGui.py
           SketcherTests/TestSketchOnshapeToolsGui.py
+          SketcherTests/TestSketchQuietPicksGui.py
           SketcherTests/TestSketchRound3Gui.py
           SketcherTests/TestSketchRound4Gui.py
           SketcherTests/TestSketchSaddleStartGui.py
@@ -93,6 +97,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchCancelGui.py
           SketcherTests/TestSketchEditModifiedGui.py
           SketcherTests/TestSketchReleaseGui.py
+          SketcherTests/TestSketchNewcomerGui.py
           SketcherTests/TestSketchDxfGui.py
     )
 endif(BUILD_GUI)

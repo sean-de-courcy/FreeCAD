@@ -1100,6 +1100,26 @@ class NarrowCheckTest(unittest.TestCase):
             self.skipTest("a check's switch is set: it times or tests the default checks")
         self.assertEqual(self.verdicts(*self.result(bad=5)), (True, False))
 
+    def testFacesCheckedLeavesTheShellAndTheSolid(self):
+        """With facesChecked, for a shape whose whole check has just passed (ops#1303): no face is
+        read again, not even the invalid changed one here; a shell with a face turned round, and
+        one that is not closed, still fail"""
+        if os.environ.get("FREECAD_CH_FAST_ORIENTATION") or os.environ.get("FREECAD_CH_NARROW_CHECK"):
+            self.skipTest("a check's switch is set: it times or tests the default checks")
+        faces = list(Part.makeBox(10, 10, 10).Faces)
+        base = Part.Solid(Part.Shell(faces))
+        changed = list(faces)
+        changed[4] = rebuilt(faces, 4, 0.5)
+        result = Part.Solid(Part.Shell(changed))
+        self.assertFalse(Part.kernelCheckChanged(result, base))
+        self.assertTrue(Part.kernelCheckChanged(result, base, True))
+        turned = list(faces)
+        turned[2] = turned[2].reversed()
+        self.assertFalse(Part.kernelCheckChanged(Part.Solid(Part.Shell(turned)), base, True))
+        opened = Part.Solid(Part.Shell(faces[:5]))
+        self.assertFalse(Part.kernelCheckChanged(opened, base))
+        self.assertFalse(Part.kernelCheckChanged(opened, base, True))
+
     def testWithoutBaseTheWholeIsChecked(self):
         result, _ = self.result(bad=5)
         self.assertEqual(self.verdicts(result, Part.Shape()), (False, False))

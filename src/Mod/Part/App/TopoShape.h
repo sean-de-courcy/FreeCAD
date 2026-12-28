@@ -1828,6 +1828,12 @@ public:
 
     void flushElementMap() const override;
 
+    /// The member file of a shape is its element map, read and written by ComplexGeoData
+    Base::DocFileMode docFileMode(const std::string& /*fileName*/) const override
+    {
+        return Base::DocFileMode::Ordered;
+    }
+
     Data::ElementMapPtr resetElementMap(Data::ElementMapPtr elementMap = Data::ElementMapPtr()) override;
 
     std::vector<Data::IndexedName> getHigherElements(

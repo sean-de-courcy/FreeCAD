@@ -25,7 +25,9 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <map>
+#include <tuple>
 
 #include <Base/Persistence.h>
 #include <CXX/Objects.hxx>
@@ -87,8 +89,27 @@ public:
     /// FreeCAD-CH (ops#656): sets the whole sketch up again after solveHolding(); with @p solved,
     /// finishes the solve as solve() does. Returns GCS::Success when that finish succeeded.
     int endHolding(bool solved);
+    /** FreeCAD-CH (ops#1455): writes a pose worked out in closed form into the set up sketch and
+     * keeps it only when it is a solution the solver leaves where it is ("place, then check").
+     *
+     * @param pose the value of each parameter of the placed entity, by geometry id, point and index
+     *        in that point (or in the curve's own parameters). Each must be an unknown: a blocked or
+     *        an external one refuses the pose.
+     * @param allowedErrors as for solveHolding().
+     * @return GCS::Success with the solve finished as solve() finishes it; otherwise GCS::Failed with
+     *         the sketch as it was, ready for solve(). It makes no diagnosis: setUpSketch's holds.
+     */
+    int placeHolding(
+        const std::map<std::tuple<int, PointPos, int>, double>& pose,
+        const std::map<int, double>& allowedErrors
+    );
     /// FreeCAD-CH (ops#656): every constraint's error at the current parameters, by tag, one pass
     std::map<int, double> calculateConstraintErrors() const;
+    /// FreeCAD-CH (ops#1523): the Angles of a line (1-based tags) that hold as set up and whose line
+    /// would run the other way if the sketch met its constraints by least motion, moving only what
+    /// @p isFree says (all, if empty); no value if it cannot, or is not known. Not after solve()
+    std::optional<std::vector<int>> anglesTurnedByLeastMotion(
+        const std::function<bool(int geoId, PointPos pos, int index)>& isFree = {});
     /// resets the solver
     int resetSolver();
     /// get standard (aka fine) solver precision

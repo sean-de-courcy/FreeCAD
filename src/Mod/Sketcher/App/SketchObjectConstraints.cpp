@@ -50,8 +50,11 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <tuple>
+#include <utility>
 
 #include "ExternalGeometryFacade.h"
 #include "GeoEnum.h"
@@ -265,6 +268,23 @@ static std::array<int, 7> datumIdentity(const Constraint& c)
             static_cast<int>(c.SecondPos),
             c.Third,
             static_cast<int>(c.ThirdPos)};
+}
+
+// what lastSolvedDatums holds: each constraint, with its value if it is a driving dimension
+static std::vector<std::pair<std::array<int, 7>, double>> datumsOf(const std::vector<Constraint*>& constraints)
+{
+    std::vector<std::pair<std::array<int, 7>, double>> datums;
+    datums.reserve(constraints.size());
+    for (const Constraint* c : constraints) {
+        const bool datum = c->isDriving && c->isActive && c->isDimensional();
+        datums.emplace_back(datumIdentity(*c), datum ? c->getValue() : std::numeric_limits<double>::quiet_NaN());
+    }
+    return datums;
+}
+
+void SketchObject::noteSavedDatums()
+{
+    savedDatums = datumsOf(Constraints.getValues());
 }
 
 // FreeCAD-CH (ops#656 D4 row 4): a Perpendicular or a Parallel between two lines that the solver met
@@ -1266,6 +1286,336 @@ bool SketchObject::retryFromTurnedStart(std::vector<int> tags, bool keepLengths)
     return true;
 }
 
+namespace
+{
+// An entity as Onshape leaves it once a constraint is added: the value of each parameter it is put
+// at, as Sketch::placeHolding() takes them
+using Pose = std::map<std::tuple<int, PointPos, int>, double>;
+
+Pose posedPoint(int geoId, PointPos pos, const Base::Vector3d& at)
+{
+    return {{{geoId, pos, 0}, at.x}, {{geoId, pos, 1}, at.y}};
+}
+
+Pose posedLine(int geoId, const Base::Vector3d& start, const Base::Vector3d& end)
+{
+    Pose pose = posedPoint(geoId, PointPos::start, start);
+    pose.merge(posedPoint(geoId, PointPos::end, end));
+    return pose;
+}
+
+// whether a driving dimension gives the line \a geoId its length
+bool hasALengthDimension(const std::vector<Constraint*>& constraints, int geoId)
+{
+    return std::ranges::any_of(constraints, [geoId](const Constraint* c) {
+        return c->isDriving && c->isActive && c->First == geoId
+            && (c->Type == Sketcher::Distance || c->Type == DistanceX || c->Type == DistanceY)
+            && (c->Second == geoId || (c->Second == GeoEnum::GeoUndef && c->FirstPos == PointPos::none));
+    });
+}
+
+// whether a driving dimension gives the circle \a geoId its size
+bool hasASizeDimension(const std::vector<Constraint*>& constraints, int geoId)
+{
+    return std::ranges::any_of(constraints, [geoId](const Constraint* c) {
+        return c->isDriving && c->isActive && c->First == geoId
+            && (c->Type == Sketcher::Radius || c->Type == Sketcher::Diameter);
+    });
+}
+
+// newcomerPoses() for a constraint on a free point or a circle; none for any other
+std::vector<Pose> pointAndCirclePoses(
+    const SketchObject& sketch,
+    const Sketch& solver,
+    const std::vector<Constraint*>& constraints,
+    const Constraint& c
+)
+{
+    constexpr double shortest = 1e-7;
+
+    if (c.Third != GeoEnum::GeoUndef || c.First < 0 || c.Second < 0 || c.First == c.Second) {
+        return {};
+    }
+    const Part::Geometry* first = sketch.getGeometry(c.First);
+    const Part::Geometry* second = sketch.getGeometry(c.Second);
+    if (!first || !second) {
+        return {};
+    }
+    // as drawn, which is where the solver was set up
+    auto radius = [&](int circle) {
+        return static_cast<const Part::GeomCircle*>(sketch.getGeometry(circle))->getRadius();
+    };
+    // how far a point is from the line, produced both ways
+    struct Square
+    {
+        Base::Vector3d normal;
+        double distance;  // signed, along the normal, from the line to the point
+    };
+    auto squareTo = [&](int line, const Base::Vector3d& point) -> std::optional<Square> {
+        const Base::Vector3d start = solver.getPoint(line, PointPos::start);
+        const Base::Vector3d run = solver.getPoint(line, PointPos::end) - start;
+        const double length = run.Length();
+        if (!(length > shortest)) {
+            return std::nullopt;
+        }
+        const Base::Vector3d normal(-run.y / length, run.x / length, 0.0);
+        return Square {normal, (point - start) * normal};
+    };
+
+    if (c.Type == Coincident) {
+        // of two free points the right-hand one goes to the other, in either pick order (GS9)
+        if (!first->is<Part::GeomPoint>() || !second->is<Part::GeomPoint>()) {
+            return {};
+        }
+        const Base::Vector3d one = solver.getPoint(c.First, c.FirstPos);
+        const Base::Vector3d two = solver.getPoint(c.Second, c.SecondPos);
+        if (!(std::abs(one.x - two.x) > shortest)) {
+            return {};
+        }
+        return {one.x > two.x ? posedPoint(c.First, c.FirstPos, two)
+                              : posedPoint(c.Second, c.SecondPos, one)};
+    }
+    if (c.Type == PointOnObject) {
+        // a free point drops square onto the line (SF-B4)
+        if (!first->is<Part::GeomPoint>() || !second->is<Part::GeomLineSegment>()) {
+            return {};
+        }
+        const Base::Vector3d point = solver.getPoint(c.First, c.FirstPos);
+        const auto square = squareTo(c.Second, point);
+        if (!square) {
+            return {};
+        }
+        return {posedPoint(c.First, c.FirstPos, point - square->normal * square->distance)};
+    }
+    if (c.FirstPos != PointPos::none || c.SecondPos != PointPos::none) {
+        return {};
+    }
+    if (c.Type == Equal) {
+        // the later circle takes the other's radius, its centre stays (GS9)
+        if (!first->is<Part::GeomCircle>() || !second->is<Part::GeomCircle>()) {
+            return {};
+        }
+        return {{{{std::max(c.First, c.Second), PointPos::none, 0},
+                  radius(std::min(c.First, c.Second))}}};
+    }
+    if (c.Type == Tangent) {
+        // A later circle shifts square to the line until it touches, its radius kept (GS9). Where a
+        // dimension gives the circle its size and its centre is held, the line shifts instead, its
+        // direction and length kept (SF-B5). No fact covers a line made after the circle
+        const int circle = std::max(c.First, c.Second);
+        const int line = std::min(c.First, c.Second);
+        if (!sketch.getGeometry(circle)->is<Part::GeomCircle>()
+            || !sketch.getGeometry(line)->is<Part::GeomLineSegment>()) {
+            return {};
+        }
+        const Base::Vector3d centre = solver.getPoint(circle, PointPos::mid);
+        const auto square = squareTo(line, centre);
+        // with the centre on the line, the side to go to is not known
+        if (!square || !(std::abs(square->distance) > shortest)) {
+            return {};
+        }
+        const Base::Vector3d shift = square->normal
+            * (std::copysign(radius(circle), square->distance) - square->distance);
+        std::vector<Pose> poses {posedPoint(circle, PointPos::mid, centre + shift)};
+        if (hasASizeDimension(constraints, circle)) {
+            poses.push_back(posedLine(line,
+                                      solver.getPoint(line, PointPos::start) - shift,
+                                      solver.getPoint(line, PointPos::end) - shift));
+        }
+        return poses;
+    }
+    return {};
+}
+
+// Where Onshape puts the entity that constraint \a c, just added, moves (onshape-facts; the table is
+// in notes/sketcher-constraint-ladder-1455.md, section 5). The first pose that solves the sketch is
+// taken. None for a constraint no fact covers, and where the pose is not defined: today's solve.
+std::vector<Pose> newcomerPoses(
+    const SketchObject& sketch,
+    const Sketch& solver,
+    const std::vector<Constraint*>& constraints,
+    const Constraint& c
+)
+{
+    // The sine under which two lines are parallel (or, for the cosine, square) as drawn. A pair an
+    // earlier solve made so is off by the solver's own bar at the most: its crossing is a rounding
+    // away from anywhere, and the side to turn to is not known
+    constexpr double angular = 1e-5;
+    constexpr double shortest = 1e-7;
+
+    const bool one = c.Type == Horizontal || c.Type == Vertical;
+    const bool two = c.Type == Parallel || c.Type == Perpendicular || c.Type == Equal;
+    const bool angle = c.Type == Angle;
+    if (c.Type == Coincident || c.Type == PointOnObject || c.Type == Tangent) {
+        return pointAndCirclePoses(sketch, solver, constraints, c);
+    }
+    if (!(one || two || angle)
+        || (!angle && (c.FirstPos != PointPos::none || c.SecondPos != PointPos::none))
+        || c.Third != GeoEnum::GeoUndef || c.First < 0
+        || (one ? c.Second != GeoEnum::GeoUndef : c.Second < 0 || c.Second == c.First)) {
+        return {};
+    }
+    struct Drawn
+    {
+        int geoId;
+        Base::Vector3d start;
+        Base::Vector3d direction;
+        double length;
+    };
+    auto drawn = [&](int geoId) {
+        Drawn d {geoId, solver.getPoint(geoId, PointPos::start), Base::Vector3d(), 0.0};
+        d.direction = solver.getPoint(geoId, PointPos::end) - d.start;
+        d.length = d.direction.Length();
+        if (d.length > shortest) {
+            d.direction /= d.length;
+        }
+        return d;
+    };
+    auto isLine = [&](int geoId) {
+        const Part::Geometry* geo = sketch.getGeometry(geoId);
+        return geo && geo->is<Part::GeomLineSegment>();
+    };
+    if (!isLine(c.First) || (!one && !isLine(c.Second))) {
+        return pointAndCirclePoses(sketch, solver, constraints, c);
+    }
+
+    if (one) {
+        // the start stays, the length is kept, the nearer of the two senses (SF-B1)
+        const Drawn mover = drawn(c.First);
+        const double along = c.Type == Horizontal ? mover.direction.x : mover.direction.y;
+        if (!(mover.length > shortest) || !(std::abs(along) > angular)) {
+            return {};
+        }
+        const double reach = std::copysign(mover.length, along);
+        const Base::Vector3d run = c.Type == Horizontal ? Base::Vector3d(reach, 0.0, 0.0)
+                                                        : Base::Vector3d(0.0, reach, 0.0);
+        return {posedLine(c.First, mover.start, mover.start + run)};
+    }
+
+    const Drawn older = drawn(std::min(c.First, c.Second));
+    const Drawn later = drawn(std::max(c.First, c.Second));
+    if (!(older.length > shortest) || !(later.length > shortest)) {
+        return {};
+    }
+    if (c.Type == Equal) {
+        // the longer takes the other's length, its start and direction stay (GS9); where a
+        // dimension gives the longer its length, the shorter grows instead (SF-B3)
+        const Drawn& longer = older.length >= later.length ? older : later;
+        const Drawn& shorter = older.length >= later.length ? later : older;
+        auto resized = [](const Drawn& mover, double length) {
+            return posedLine(mover.geoId, mover.start, mover.start + mover.direction * length);
+        };
+        std::vector<Pose> poses {resized(longer, shorter.length)};
+        if (hasALengthDimension(constraints, longer.geoId)) {
+            poses.push_back(resized(shorter, longer.length));
+        }
+        return poses;
+    }
+
+    // the later line turns, by the smaller angle, its length kept (SF-B2, GS9)
+    const double sine = older.direction.x * later.direction.y - older.direction.y * later.direction.x;
+    const double cosine = older.direction.x * later.direction.x + older.direction.y * later.direction.y;
+    if (c.Type == Parallel) {
+        // about its start
+        if (!(std::abs(cosine) > angular)) {
+            return {};
+        }
+        return {posedLine(later.geoId,
+                          later.start,
+                          later.start + older.direction * std::copysign(later.length, cosine))};
+    }
+    // Perpendicular and Angle: rigidly about the crossing of the two lines' extensions
+    if (!(std::abs(sine) > angular)) {
+        return {};
+    }
+    Base::Vector3d turned;
+    if (angle) {
+        // The value is counted counter-clockwise from First to Second, each line seen from the end
+        // the dimension names (SF-B9). Which of the two lines is First says only which way that is:
+        // the tool swaps them so that the value is positive. So the later line turns here as well
+        const double value = c.Second == later.geoId ? c.getValue() : -c.getValue();
+        if (!(std::abs(std::sin(value)) > angular)) {
+            return {};  // no fact says how lines are turned parallel by an angle
+        }
+        const double sense = (c.FirstPos == PointPos::end) == (c.SecondPos == PointPos::end) ? 1.0
+                                                                                              : -1.0;
+        turned = Base::Vector3d(
+                     older.direction.x * std::cos(value) - older.direction.y * std::sin(value),
+                     older.direction.x * std::sin(value) + older.direction.y * std::cos(value),
+                     0.0
+                 )
+            * sense;
+    }
+    else {
+        const double side = std::copysign(1.0, sine);
+        turned = Base::Vector3d(-older.direction.y * side, older.direction.x * side, 0.0);
+    }
+    // where the crossing is on the later line, measured along it from its start
+    const Base::Vector3d apart = later.start - older.start;
+    const double toCrossing =
+        -(older.direction.x * apart.y - older.direction.y * apart.x) / sine;
+    // Lines drawn nearly parallel cross far off, and turning about there carries the line off the
+    // screen. Onshape's facts have only crossings close by: further out, today's solve
+    if (std::abs(toCrossing) > 2.0 * (older.length + later.length + apart.Length())) {
+        return {};
+    }
+    const Base::Vector3d crossing = later.start + later.direction * toCrossing;
+    const Base::Vector3d start = crossing - turned * toCrossing;
+    return {posedLine(later.geoId, start, start + turned * later.length)};
+}
+}  // namespace
+
+// FreeCAD-CH (ops#1455; notes/sketcher-constraint-ladder-1455.md): the constraint the user has just
+// added moves one entity, in Onshape's way for its type, where the plain solve shares the motion
+// among all that is free. The pose is worked out in closed form and kept only when the solver, run
+// from it, moves nothing; anything else is today's solve, from the geometry as drawn.
+bool SketchObject::placeNewcomer(const std::vector<Constraint*>& constraints, int newcomer)
+{
+    if (newcomer < 0 || newcomer >= static_cast<int>(constraints.size())) {
+        return false;
+    }
+    const Constraint* added = constraints[newcomer];
+    if (!added->isDriving || !added->isActive) {
+        return false;
+    }
+    const std::vector<Pose> poses = newcomerPoses(*this, solvedSketch, constraints, *added);
+    if (poses.empty()) {
+        return false;
+    }
+
+    // the bars are solveLadder()'s
+    const double changedBar = 1e-5;
+    const double holdBar = 1e-7;
+    const int newcomerTag = newcomer + 1;
+    for (const auto* named : {&solvedSketch.getRedundant(), &solvedSketch.getPartiallyRedundant()}) {
+        if (std::ranges::find(*named, newcomerTag) != named->end()) {
+            return false;
+        }
+    }
+    const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
+    std::map<int, double> allowedErrors;
+    for (std::size_t i = 0; i < constraints.size(); ++i) {
+        const int tag = static_cast<int>(i) + 1;
+        const auto found = errors.find(tag);
+        if (!constraints[i]->isDriving || !constraints[i]->isActive || found == errors.end()) {
+            continue;
+        }
+        const double error = std::abs(found->second);
+        const bool met = error <= changedBar;  // false for NaN
+        if (met == (tag == newcomerTag)) {
+            return false;  // the newcomer is met already, or it is not the only one missed
+        }
+        allowedErrors[tag] = met ? std::max(holdBar, error) : holdBar;
+    }
+    if (!allowedErrors.contains(newcomerTag)) {
+        return false;
+    }
+
+    return std::ranges::any_of(poses, [&](const Pose& pose) {
+        return solvedSketch.placeHolding(pose, allowedErrors) == GCS::Success;
+    });
+}
+
 // FreeCAD-CH (ops#640, ops#656 D4 row 1, decision 428): the ladder. A dimension whose value changed
 // (a #variable through an expression, or a typed value) moves its own entity, by least motion, and
 // everything else stays exactly, as Onshape does (onshape-facts SF-E4, SF-B6..B10;
@@ -1286,13 +1636,15 @@ bool SketchObject::retryFromTurnedStart(std::vector<int> tags, bool keepLengths)
 // length (start to end, or the line alone), an angle's Second, a radius's curve without its centre.
 // A circle or an arc moved by a distance keeps its radius (it translates, as in Onshape).
 // `constraints` is the list the solver was set up with: the sketch's own, or with ties after them.
-int SketchObject::solveLadder(const std::vector<Constraint*>& constraints)
+bool SketchObject::ladderRungs(
+    const std::vector<Constraint*>& constraints,
+    std::vector<std::function<bool(int geoId, PointPos pos, int index)>>& rungs,
+    std::map<int, double>& allowedErrors) const
 {
     using Test = std::function<bool(int geoId, PointPos pos, int index)>;
     const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
     std::vector<Test> movers;
     std::vector<Test> references;
-    std::map<int, double> allowedErrors;
     const double changedBar = 1e-5;  // the solver's convergence: err^2 < 1e-10
     const double holdBar = 1e-7;     // as the repeats' check in solve()
 
@@ -1345,7 +1697,7 @@ int SketchObject::solveLadder(const std::vector<Constraint*>& constraints)
         }
         allowedErrors[tag] = holdBar;
         if (!c->isDimensional() || named(tag)) {
-            return -1;
+            return false;
         }
         int moving = c->First;
         PointPos movingPos = c->FirstPos;
@@ -1355,7 +1707,7 @@ int SketchObject::solveLadder(const std::vector<Constraint*>& constraints)
             return geo != GeoEnum::GeoUndef && geo <= GeoEnum::RefExt;
         };
         if (external(moving) || external(other) || external(c->Third)) {
-            return -1;
+            return false;
         }
         switch (c->Type) {
             case Distance:
@@ -1363,7 +1715,7 @@ int SketchObject::solveLadder(const std::vector<Constraint*>& constraints)
             case DistanceY:
                 if (other == GeoEnum::GeoUndef) {
                     if (moving < 0) {
-                        return -1;
+                        return false;
                     }
                     if (movingPos == PointPos::none && isLine(moving)) {
                         // a length: the start stays, the end moves along the line (SF-B8, SF-E4)
@@ -1388,7 +1740,7 @@ int SketchObject::solveLadder(const std::vector<Constraint*>& constraints)
             case Angle:
                 if (other == GeoEnum::GeoUndef) {
                     if (moving < 0) {
-                        return -1;
+                        return false;
                     }
                     if (isLine(moving)) {
                         movers.push_back(point(moving, PointPos::end));
@@ -1414,7 +1766,7 @@ int SketchObject::solveLadder(const std::vector<Constraint*>& constraints)
             case Radius:
             case Diameter: {
                 if (moving < 0) {
-                    return -1;
+                    return false;
                 }
                 // the centre stays, the rest grows (SF-B10, GA3-20)
                 const int curve = moving;
@@ -1425,14 +1777,14 @@ int SketchObject::solveLadder(const std::vector<Constraint*>& constraints)
                 continue;
             }
             default:
-                return -1;
+                return false;
         }
         // two entities: the axes cannot move, so the other one does
         if (moving < 0 && other >= 0) {
             std::swap(moving, other);
         }
         if (moving < 0) {
-            return -1;
+            return false;
         }
         movers.push_back(translated(moving));
         if (other >= 0) {
@@ -1440,7 +1792,7 @@ int SketchObject::solveLadder(const std::vector<Constraint*>& constraints)
         }
     }
     if (movers.empty()) {
-        return -1;
+        return false;
     }
 
     auto any = [](const std::vector<Test>& tests, int geoId, PointPos pos, int index) {
@@ -1448,31 +1800,33 @@ int SketchObject::solveLadder(const std::vector<Constraint*>& constraints)
             return test(geoId, pos, index);
         });
     };
-    bool solved = solvedSketch.solveHolding(
-                      [&](int geoId, PointPos pos, int index) {
-                          return any(movers, geoId, pos, index);
-                      },
-                      allowedErrors
-                  )
-        == 0;
-    if (!solved && !references.empty()) {
-        solved = solvedSketch.solveHolding(
-                     [&](int geoId, PointPos pos, int index) {
-                         return !any(references, geoId, pos, index);
-                     },
-                     allowedErrors
-                 )
-            == 0;
+    rungs.emplace_back([any, movers](int geoId, PointPos pos, int index) {
+        return any(movers, geoId, pos, index);
+    });
+    if (!references.empty()) {
+        rungs.emplace_back([any, references](int geoId, PointPos pos, int index) {
+            return !any(references, geoId, pos, index);
+        });
+        rungs.emplace_back([any, references](int geoId, PointPos pos, int index) {
+            return any(references, geoId, pos, index);
+        });
     }
-    if (!solved && !references.empty()) {
-        solved = solvedSketch.solveHolding(
-                     [&](int geoId, PointPos pos, int index) {
-                         return any(references, geoId, pos, index);
-                     },
-                     allowedErrors
-                 )
-            == 0;
+    return true;
+}
+
+int SketchObject::solveLadder(const std::vector<Constraint*>& constraints, int newcomer)
+{
+    if (newcomer >= 0 && placeNewcomer(constraints, newcomer)) {
+        return 0;
     }
+    std::vector<std::function<bool(int geoId, PointPos pos, int index)>> rungs;
+    std::map<int, double> allowedErrors;
+    if (!ladderRungs(constraints, rungs, allowedErrors)) {
+        return -1;
+    }
+    const bool solved = std::any_of(rungs.begin(), rungs.end(), [&](const auto& isFree) {
+        return solvedSketch.solveHolding(isFree, allowedErrors) == 0;
+    });
     return solvedSketch.endHolding(solved) == 0 ? 0 : -1;
 }
 
@@ -1606,7 +1960,10 @@ static std::vector<std::pair<CurveEnd, CurveEnd>> untiedTwinCorners(const Sketch
     return corners;
 }
 
-bool SketchObject::closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept)
+bool SketchObject::closeTwinCorners(
+    std::vector<std::unique_ptr<Part::Geometry>>& kept,
+    int newcomer
+)
 {
     const auto corners = untiedTwinCorners(*this);  // as drawn, before this solve is written
     auto isOpen = [this](const std::pair<CurveEnd, CurveEnd>& corner) {
@@ -1701,7 +2058,7 @@ bool SketchObject::closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>
     // the solve sequence without the continuation, at the bar
     auto solves = [&](const std::vector<Constraint*>& list, int dof) {
         return dof >= 0 && !solvedSketch.hasConflicts() && !solvedSketch.hasMalformedConstraints()
-            && (solveLadder(list) == 0 || solvedSketch.solve() == 0)
+            && (solveLadder(list, newcomer) == 0 || solvedSketch.solve() == 0)
             && everyConstraintHolds(constraints, solvedSketch);
     };
     auto isSound = [&]() {
@@ -1852,11 +2209,197 @@ static bool solveTrimPointsLast(const SketchObject& sketch, Sketch& solver)
     return false;
 }
 
+// FreeCAD-CH (ops#1523): a line whose ends a changed dimension moves past each other. Least motion
+// would turn it round, which its Angle, measured from start to end, does not allow; the solver
+// then stops wherever its steps end on the way to zero length: a line of almost no length, some
+// other one, or a refusal, by rounding. Such a line keeps the length it is drawn with, and what is
+// free moves instead (the height of a rectangle whose corner it cuts). Only where a changed
+// dimension is all that is missed as drawn: after an added constraint or a moved model the drawing
+// says nothing about the way there. Not for an Angle between two lines, nor for a line whose length
+// the other constraints already say: those solve as before.
+bool SketchObject::solveKeepingTurnedLines()
+{
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    const auto isLineAngle = [this](const Constraint* c) {
+        return c->Type == Angle && c->isDriving && c->isActive && c->First >= 0
+            && c->FirstPos == PointPos::none && c->Second == GeoEnum::GeoUndef
+            && dynamic_cast<const Part::GeomLineSegment*>(getGeometry(c->First));
+    };
+    if (std::none_of(constraints.begin(), constraints.end(), isLineAngle)) {
+        return false;
+    }
+    bool changed = false;
+    const auto& known = lastSolvedDatums.empty() ? savedDatums : lastSolvedDatums;
+    const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
+    for (std::size_t i = 0; i < constraints.size(); ++i) {
+        const Constraint* c = constraints[i];
+        const auto found = errors.find(static_cast<int>(i) + 1);
+        if (!c->isDriving || !c->isActive || found == errors.end()
+            || std::abs(found->second) <= 1e-5) {  // the ladder's bar for a changed dimension
+            continue;
+        }
+        const auto external = [](int geo) {
+            return geo != GeoEnum::GeoUndef && geo <= GeoEnum::RefExt;
+        };
+        // a dimension whose value changed, not one just added to a rough drawing
+        if (!c->isDimensional() || external(c->First) || external(c->Second) || external(c->Third)
+            || i >= known.size() || known[i].first != datumIdentity(*c)
+            || !std::isfinite(known[i].second) || known[i].second == c->getValue()) {
+            return false;
+        }
+        changed = true;
+    }
+    if (!changed) {
+        return false;
+    }
+
+    // The solve tries the ladder's rungs in order: the first one that can meet the constraints says
+    // whether a line turns. Only if none can, the sketch as a whole does.
+    std::optional<std::vector<int>> turned;
+    std::vector<std::function<bool(int geoId, PointPos pos, int index)>> rungs;
+    std::map<int, double> allowedErrors;
+    if (ladderRungs(constraints, rungs, allowedErrors)) {
+        for (const auto& isFree : rungs) {
+            turned = solvedSketch.anglesTurnedByLeastMotion(isFree);
+            if (turned) {
+                break;
+            }
+        }
+    }
+    if (!turned) {
+        turned = solvedSketch.anglesTurnedByLeastMotion();
+    }
+    if (!turned || turned->empty()) {
+        return false;
+    }
+
+    // the drawn lengths, after the sketch's own constraints so that the indices stay
+    std::vector<std::unique_ptr<Constraint>> lengths;
+    std::vector<Constraint*> withLengths = constraints;
+    std::set<int> heldLines;
+    for (int tag : *turned) {
+        const std::size_t index = static_cast<std::size_t>(tag) - 1;
+        if (tag < 1 || index >= constraints.size() || !isLineAngle(constraints[index])) {
+            continue;
+        }
+        const int geoId = constraints[index]->First;
+        const auto* line = static_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
+        auto length = std::make_unique<Constraint>();
+        length->Type = Sketcher::Distance;
+        length->First = geoId;
+        length->setValue((line->getEndPoint() - line->getStartPoint()).Length());
+        withLengths.push_back(length.get());
+        lengths.push_back(std::move(length));
+        heldLines.insert(geoId);
+    }
+    if (lengths.empty()) {
+        return false;
+    }
+
+    // every solve writes the reference dimensions
+    std::vector<std::pair<Constraint*, double>> references;
+    for (Constraint* c : constraints) {
+        if (!c->isDriving) {
+            references.emplace_back(c, c->getValue());
+        }
+    }
+    auto setUpAsDrawn = [&]() {
+        for (const auto& [constraint, value] : references) {
+            constraint->setValue(value);
+        }
+        solvedSketch.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount());
+    };
+    auto isSetUp = [this](int dof) {
+        return dof >= 0 && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts()
+            && !solvedSketch.hasRedundancies();
+    };
+    // Not at the cost of the rest: a blocked curve has no error to read and must be where it is
+    // drawn, and no other line may turn round instead (the profile would cross itself)
+    auto othersStay = [&]() {
+        std::vector<std::unique_ptr<Part::Geometry>> now;
+        for (Part::Geometry* geo : solvedSketch.extractGeometry()) {
+            now.emplace_back(geo);
+        }
+        constexpr double bar = 1e-7;
+        for (const Constraint* c : constraints) {
+            if (c->Type == Block && c->isActive && c->isDriving && c->First >= 0
+                && (c->First >= static_cast<int>(now.size())
+                    || !now[c->First]->isSame(*getGeometry(c->First), bar, bar))) {
+                return false;
+            }
+        }
+        for (int geoId = 0; geoId <= getHighestCurveIndex() && geoId < static_cast<int>(now.size()); ++geoId) {
+            const auto* drawnLine = dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
+            const auto* line = dynamic_cast<const Part::GeomLineSegment*>(now[geoId].get());
+            if (drawnLine && line && !heldLines.count(geoId)
+                && (drawnLine->getEndPoint() - drawnLine->getStartPoint())
+                        * (line->getEndPoint() - line->getStartPoint()) < 0.0) {
+                return false;
+            }
+        }
+        return true;
+    };
+    auto keepsThem = [&]() {
+        int dofWith = solvedSketch.setUpSketch(
+            getCompleteGeometry(), withLengths, getExternalGeometryCount());
+        if (solvedSketch.hasRedundancies()) {
+            // a length that follows from another one held (two lines mirrored) is not asked for twice
+            const std::vector<int> repeated = solvedSketch.getRedundant();
+            for (auto tag = static_cast<int>(withLengths.size()); tag > static_cast<int>(constraints.size()); --tag) {
+                if (std::ranges::find(repeated, tag) != repeated.end()) {
+                    withLengths.erase(withLengths.begin() + (tag - 1));
+                }
+            }
+            if (withLengths.size() == constraints.size()) {
+                return false;
+            }
+            dofWith = solvedSketch.setUpSketch(
+                getCompleteGeometry(), withLengths, getExternalGeometryCount());
+        }
+        if (!isSetUp(dofWith) || (solveLadder(withLengths) != 0 && solvedSketch.solve() != 0)
+            || !everyConstraintHolds(withLengths, solvedSketch)) {
+            return false;
+        }
+        std::vector<std::unique_ptr<Part::Geometry>> placed;
+        for (Part::Geometry* geo : solvedSketch.extractGeometry()) {
+            placed.emplace_back(geo);
+        }
+        std::vector<Part::Geometry*> start = getCompleteGeometry();
+        for (std::size_t i = 0; i < placed.size() && i < start.size(); ++i) {
+            start[i] = placed[i].get();
+        }
+        const int dof = solvedSketch.setUpSketch(start, constraints, getExternalGeometryCount());
+        if (!isSetUp(dof) || solvedSketch.solve() != 0
+            || !everyConstraintHolds(constraints, solvedSketch)
+            || collapsesACurve(*this, solvedSketch)
+            || meetsAnAngleByShrinking(*this, solvedSketch).level != Shrunk::No || !othersStay()) {
+            return false;
+        }
+        lastDoF = dof;
+        retrieveSolverDiagnostics();
+        return true;
+    };
+    try {
+        if (keepsThem()) {
+            return true;
+        }
+    }
+    catch (...) {
+        setUpAsDrawn();  // the solver points at the lengths above, which end here
+        throw;
+    }
+    setUpAsDrawn();
+    return false;
+}
+
 int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 {
     Part::KernelBudget::PhaseTimer phase(Part::KernelBudget::Phase::Solve);
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+
+    // FreeCAD-CH (ops#1455): the constraint the user has just added; for this solve only
+    const int newcomer = std::exchange(pendingNewcomer, -1);
 
     // Reset the initial movement in case of a dragging operation was ongoing on the solver.
     solvedSketch.resetInitMove();
@@ -1919,7 +2462,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         auto runSolve = [&]() {
             byContinuation = false;
             // FreeCAD-CH (ops#656 D4 row 1): a changed dimension moves its own entity first
-            lastSolverStatus = solveLadder(Constraints.getValues());
+            lastSolverStatus = solveLadder(Constraints.getValues(), newcomer);
             if (lastSolverStatus != 0) {
                 lastSolverStatus = solvedSketch.solve();
             }
@@ -1948,7 +2491,13 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 byContinuation = true;  // as the ramp: a plain solve does not repeat it
             }
         };
-        runSolve();
+        if (err == 0 && lastDoF > 0 && newcomer < 0 && solveKeepingTurnedLines()) {
+            lastSolverStatus = 0;
+            byContinuation = true;  // as the ramp: a plain solve does not repeat it
+        }
+        else {
+            runSolve();
+        }
         const int firstStatus = lastSolverStatus;
         if (firstStatus != 0 && err != -2) {// solving
             err = -1;
@@ -2082,7 +2631,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                      solvedSketch.setUpSketch(getCompleteGeometry(),
                                               Constraints.getValues(),
                                               getExternalGeometryCount());
-                     lastSolverStatus = solveLadder(Constraints.getValues());
+                     lastSolverStatus = solveLadder(Constraints.getValues(), newcomer);
                      if (lastSolverStatus != 0) {
                          lastSolverStatus = solvedSketch.solve();
                      }
@@ -2146,7 +2695,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     if (solvedAsIs && updateGeoAfterSolving && lastSolverStatus == 0 && lastDoF > 0
         && !lastSolvedAroundConflict && solvedSketch.getSkippedConstraints().empty()) {
         try {
-            closeTwinCorners(keptGeometry);
+            closeTwinCorners(keptGeometry, newcomer);
         }
         catch (const Base::Exception&) {  // refused: the first solution stands
         }
@@ -2216,12 +2765,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             // FreeCAD-CH (ops#658): the datums the written geometry meets, for a continuation
             lastSolvedDatums.clear();
             if (!lastSolvedAroundConflict && lastSolverStatus == 0) {
-                for (const Constraint* c : Constraints.getValues()) {
-                    const bool datum = c->isDriving && c->isActive && c->isDimensional();
-                    lastSolvedDatums.emplace_back(
-                        datumIdentity(*c),
-                        datum ? c->getValue() : std::numeric_limits<double>::quiet_NaN());
-                }
+                lastSolvedDatums = datumsOf(Constraints.getValues());
             }
 
             // FreeCAD-CH (ops#656): a solve that takes an arc's sweep through 0 (an Angle on the
@@ -2245,6 +2789,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 
 int SketchObject::setDatum(int ConstrId, double Datum)
 {
+    const bool first = std::exchange(firstDatum, false);  // FreeCAD-CH (ops#1455): this call only
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
 
@@ -2273,6 +2818,9 @@ int SketchObject::setDatum(int ConstrId, double Datum)
 
     this->Constraints.setValues(std::move(newVals));
 
+    if (first && type != Tangent && type != Perpendicular) {  // FreeCAD-CH (ops#1455)
+        pendingNewcomer = ConstrId;
+    }
     int err = solve();
 
     if (err)
@@ -2514,6 +3062,9 @@ int SketchObject::setDatumsDriving(bool isdriving)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
     std::vector<Constraint*> newVals(vals);
@@ -2546,6 +3097,9 @@ int SketchObject::moveDatumsToEnd()
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
 
@@ -2970,6 +3524,9 @@ int SketchObject::addConstraints(const std::vector<Constraint*>& ConstraintList)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
 
@@ -2999,6 +3556,9 @@ int SketchObject::addCopyOfConstraints(const SketchObject& orig)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
 
@@ -3281,6 +3841,9 @@ int SketchObject::addConstraint(std::unique_ptr<Constraint> constraint)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
 
@@ -3301,7 +3864,11 @@ int SketchObject::addConstraint(std::unique_ptr<Constraint> constraint)
 
     this->Constraints.setValues(std::move(newVals));
 
-    return this->Constraints.getSize() - 1;
+    const int added = this->Constraints.getSize() - 1;
+    if (newcomerScopes > 0) {  // FreeCAD-CH (ops#1455): only the first of the act
+        pendingNewcomer = ++newcomerAdds == 1 ? added : -1;
+    }
+    return added;
 }
 
 int SketchObject::delConstraint(int ConstrId, DeleteOptions options)
@@ -3380,6 +3947,9 @@ int SketchObject::delConstraintOnPoint(int geoId, PointPos posId, bool onlyCoinc
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
     std::vector<Constraint*> newVals;
@@ -3517,6 +4087,9 @@ int SketchObject::transferConstraints(
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
     std::vector<Constraint*> newVals(vals);
@@ -4483,6 +5056,9 @@ int SketchObject::removeAxesAlignment(const std::vector<int>& geoIdList)
     }
 
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return -1;
+    }
 
     const std::vector<Constraint*>& currentConstraints = this->Constraints.getValues();
     std::vector<Constraint*> newConstraints;
@@ -5064,6 +5640,14 @@ void SketchObject::validateConstraints()
     else if (!Constraints.scanGeometry(geometry)) {
         Constraints.acceptGeometry(geometry);
     }
+    // FreeCAD-CH (ops#1525): the flag of an index past the geometry outlived the constraint
+    // removed, so the others still read as none and the next edit deleted them. An open left them
+    // unprepared, too
+    const bool withheld = Constraints.isWithheld();
+    Constraints.checkConstraintIndices(getHighestCurveIndex(), -getExternalGeometryCount());
+    if (withheld && !Constraints.isWithheld()) {
+        prepareReleasedConstraints();
+    }
 }
 
 std::string SketchObject::validateExpression(const App::ObjectIdentifier& path,
@@ -5304,6 +5888,9 @@ int SketchObject::changeConstraintsLocking(bool bLock)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return 0;
+    }
 
     int cntSuccess = 0;
     int cntToBeAffected = 0;//==cntSuccess+cntFail
@@ -5346,6 +5933,9 @@ int SketchObject::port_reversedExternalArcs(bool justAnalyze)
 {
     // no need to check input data validity as this is an sketchobject managed operation.
     Base::StateLocker lock(managedoperation, true);
+    if (refusesEditOfConstraints()) {  // FreeCAD-CH (ops#1525)
+        return 0;
+    }
 
     int cntToBeAffected = 0;
     const std::vector<Constraint*>& vals = this->Constraints.getValues();
