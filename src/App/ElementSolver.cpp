@@ -2434,6 +2434,71 @@ std::vector<std::string> pieceMarks(std::string_view name)
 // The op code of a Mirror's section (Part's OpCodes::Mirror): its Index says which copy.
 constexpr const char* mirrorOpCode = "MIR";
 
+/* The marks of \a name, a piece of the split face \a whole (ops#1568): the edges listed by the
+ * sections its splits added; with \a maker, the tag of the split face's maker, and \a copies, the
+ * copy sections both names end in (a Link's, a pattern instance's, a mirror's). Empty if it is no
+ * such piece, or a far cap's (PRJ). For a piece of a split edge (ops#1576) the marks are what bounds
+ * it at its ends: the split edge's own corner, and a face at each end.
+ */
+std::optional<std::vector<std::string>> splitFaceMarks(
+    std::string_view name,
+    std::string_view whole,
+    std::string& maker,
+    std::vector<std::string_view>& copies
+)
+{
+    const auto sections = NameAncestry::splitSections(name);
+    const auto wholeSections = NameAncestry::splitSections(whole);
+    std::size_t common = 0;
+    while (common < sections.size() && common < wholeSections.size()) {
+        const auto section = sections[sections.size() - 1 - common];
+        const auto& decoded = decodeSection(section);
+        if (section != wholeSections[wholeSections.size() - 1 - common]
+            || !(isCopySection(decoded) || decoded.opCode == mirrorOpCode)) {
+            break;
+        }
+        ++common;
+    }
+    const std::size_t own = sections.size() - common;
+    const std::size_t wholeOwn = wholeSections.size() - common;
+    if (wholeOwn == 0 || own <= wholeOwn) {
+        return std::nullopt;
+    }
+    const char wholeType = decodeSection(wholeSections[wholeOwn - 1]).elementType;
+    if (wholeType != 'F' && wholeType != 'E') {
+        return std::nullopt;
+    }
+    auto isMark = [wholeType](char type) {
+        return wholeType == 'F' ? type == 'E' : type == 'V' || type == 'F';
+    };
+    auto head = [common](std::string_view text, const std::vector<std::string_view>& parts) {
+        return common == 0
+            ? text
+            : text.substr(0, parts[parts.size() - common].data() - text.data() - 1);
+    };
+    if (!NameAncestry::isPieceOf(head(name, sections), head(whole, wholeSections))) {
+        return std::nullopt;
+    }
+    std::vector<std::string> marks;
+    for (std::size_t i = wholeOwn; i < own; ++i) {
+        const DecodedMappedSection& split = decodeSection(sections[i]);
+        if (split.hasMapperFlag(MAPPER_FLAG_PROJECTION)) {
+            return std::nullopt;
+        }
+        for (const auto& mark : split.connectedElements) {
+            const auto parts = NameAncestry::splitSections(mark);
+            if (mark != EMPTY_VALUE && !parts.empty()
+                && isMark(decodeSection(parts.back()).elementType)
+                && std::find(marks.begin(), marks.end(), mark) == marks.end()) {
+                marks.push_back(mark);
+            }
+        }
+    }
+    maker = decodeSection(wholeSections.front()).iterationTag;
+    copies.assign(sections.end() - static_cast<std::ptrdiff_t>(common), sections.end());
+    return marks;
+}
+
 /* True if \a section is a counter section (ops#503 class D, round 2): one whose Index is the
  * element's rank among the elements its op made alike, as a hole's two crossings of an edge
  * (`CUT;0;V` and `CUT;1;V`, numbered along the edge) or a split's pieces. GEN or MOD among its
@@ -3993,6 +4058,113 @@ bool atSamePlace(
     return true;
 }
 
+std::optional<LastPieceMarks> lastPieceMarks(
+    std::string_view piece,
+    std::string_view whole,
+    const std::vector<std::vector<std::string>>& edges
+)
+{
+    std::string maker;
+    std::vector<std::string_view> copies;
+    const auto marks = splitFaceMarks(piece, whole, maker, copies);
+    if (!marks) {
+        return std::nullopt;
+    }
+    // A tag has either sign (a Body's later feature names its elements `-<ID>`)
+    auto unsignedTag = [](const std::string& tag) {
+        return !tag.empty() && tag.front() == '-' ? tag.substr(1) : tag;
+    };
+    maker = unsignedTag(maker);
+    auto makerOf = [&](std::string_view name) {
+        const auto sections = NameAncestry::splitSections(name);
+        return sections.empty() ? std::string()
+                                : unsignedTag(decodeSection(sections.front()).iterationTag);
+    };
+    // A split edge's own mark is its corner, not a wall by the same sketch: a cut can be made from
+    // that sketch too (ops#1576)
+    auto isOwnKind = [](std::string_view name) {
+        const auto sections = NameAncestry::splitSections(name);
+        return !sections.empty() && decodeSection(sections.back()).elementType != 'F';
+    };
+    // An edge's name without the copies the two faces' names end in
+    auto withoutCopies = [&](std::string_view name) {
+        const auto sections = NameAncestry::splitSections(name);
+        if (copies.empty() || sections.size() <= copies.size()) {
+            return name;
+        }
+        const std::size_t own = sections.size() - copies.size();
+        for (std::size_t i = 0; i < copies.size(); ++i) {
+            const auto& x = decodeSection(sections[own + i]);
+            const auto& y = decodeSection(copies[i]);
+            if (x.opCode != y.opCode || x.iterationTag != y.iterationTag || x.index != y.index) {
+                return name;
+            }
+        }
+        return name.substr(0, sections[own].data() - name.data() - 1);
+    };
+    // The edges the face carries: each by its names, and a dress-up's edge on it, named after the
+    // two faces it lies between, also as the edge the dress-up's face was made from
+    std::set<std::string, std::less<>> carried;
+    for (const auto& names : edges) {
+        for (const auto& name : names) {
+            const std::string_view own = withoutCopies(name);
+            carried.emplace(own);
+            const auto sections = NameAncestry::splitSections(own);
+            if (sections.empty()) {
+                continue;
+            }
+            const auto& between = decodeSection(sections.back());
+            if (between.elementType != 'E' || !between.hasMapperFlag(MAPPER_FLAG_UPPER)) {
+                continue;
+            }
+            for (const auto& face : between.linkedNames) {
+                const auto parts = NameAncestry::splitSections(face);
+                if (parts.empty()) {
+                    continue;
+                }
+                const auto& made = decodeSection(parts.front());
+                if (made.elementType != 'F' || !made.hasMapperFlag(MAPPER_FLAG_GENERATED)) {
+                    continue;
+                }
+                for (const auto& from : made.linkedNames) {
+                    const auto source = NameAncestry::splitSections(from);
+                    if (!source.empty() && decodeSection(source.back()).elementType == 'E') {
+                        carried.insert(from);
+                    }
+                }
+            }
+        }
+    }
+    LastPieceMarks result;
+    std::set<std::string> makers;
+    for (const auto& mark : *marks) {
+        const std::string by = makerOf(mark);
+        const bool base = !maker.empty() && by == maker && isOwnKind(mark);
+        const bool held = carried.count(mark) > 0;
+        makers.insert(by);
+        const bool inPart = !held
+            && std::any_of(carried.begin(), carried.end(), [&](const auto& name) {
+                   return NameAncestry::isPieceOf(name, mark);
+               });
+        result.pieceHeld = result.pieceHeld || inPart;
+        result.basePieces += base && inPart ? 1 : 0;
+        ++result.marks;
+        result.held += held ? 1 : 0;
+        result.base += base ? 1 : 0;
+        result.baseHeld += base && held ? 1 : 0;
+    }
+    result.makers = static_cast<int>(makers.size());
+    result.baseEdge = !maker.empty()
+        && std::any_of(carried.begin(), carried.end(), [&](const auto& name) {
+               return makerOf(name) == maker;
+           });
+    result.toolEdge = std::any_of(carried.begin(), carried.end(), [&](const auto& name) {
+        const std::string by = makerOf(name);
+        return by != maker && makers.count(by) > 0;
+    });
+    return result;
+}
+
 bool isOrderedName(std::string_view name)
 {
     return isOrdered(name);
@@ -4119,6 +4291,84 @@ bool isOrderKeyedName(std::string_view name)
 bool isNameWithoutOrder(std::string_view name)
 {
     return name.find(NameTable::Marker) == std::string_view::npos && holdsNoOrder(name);
+}
+
+std::optional<std::uint64_t> faceDigestWithoutOrder(
+    const std::vector<std::string>& names,
+    const std::function<const std::vector<std::vector<std::string>>&()>& others,
+    std::size_t own
+)
+{
+    // A name that can't be read could be any: kept by no face, and never found on another
+    const auto unread = [](const auto& name) {
+        return name.find(NameTable::Marker) != std::string::npos;
+    };
+    if (std::any_of(names.begin(), names.end(), unread)) {
+        return std::nullopt;
+    }
+    std::vector<std::string> kept;
+    std::copy_if(names.begin(), names.end(), std::back_inserter(kept), [](const auto& name) {
+        return isNameWithoutOrder(name);
+    });
+    if (kept.empty()) {
+        return std::nullopt;
+    }
+    if (kept.size() == names.size()) {
+        return ElementFingerprint::namesDigest(std::move(kept));
+    }
+    const auto given = [](const std::string& embedded) {
+        return !embedded.empty() && embedded != Data::EMPTY_VALUE;
+    };
+    // Whether two different sections name pieces of one element, the first without marks of its own.
+    // A projected element's pieces are numbered in the index, and have MOD only with marks
+    const auto siblings = [&](std::string_view unmarked, std::string_view other) {
+        const DecodedMappedSection a = decodeSection(unmarked);
+        const DecodedMappedSection b = decodeSection(other);
+        const bool projected = a.hasMapperFlag(MAPPER_FLAG_PROJECTION)
+            && b.hasMapperFlag(MAPPER_FLAG_PROJECTION);
+        const bool sameWay = a.index == b.index
+            && a.hasMapperFlag(MAPPER_FLAG_MODIFIED) == b.hasMapperFlag(MAPPER_FLAG_MODIFIED);
+        return std::none_of(a.connectedElements.begin(), a.connectedElements.end(), given)
+            && a.referenceIDs == b.referenceIDs && a.linkedNames == b.linkedNames
+            && a.iterationTag == b.iterationTag && a.opCode == b.opCode
+            && a.elementType == b.elementType && (projected || sameWay);
+    };
+    std::vector<std::vector<std::string_view>> keptSections;
+    for (const auto& name : kept) {
+        keptSections.push_back(NameAncestry::splitSections(name));
+    }
+    // Whether the name other says that the face with the sections name was split
+    const auto split = [&](const auto& name, const std::string& other) {
+        const auto sections = NameAncestry::splitSections(other);
+        const auto count = std::min(name.size(), sections.size());
+        for (std::size_t i = 0; i < count; ++i) {
+            if (name[i] != sections[i]) {
+                return siblings(name[i], sections[i]);
+            }
+        }
+        if (sections.size() <= name.size()) {
+            return sections.size() == name.size();
+        }
+        // A copy's name (a pattern's, a second side's, a mirror's, a boundary's) goes on from the
+        // original's, which stays whole
+        const DecodedMappedSection next = decodeSection(sections[name.size()]);
+        return !isCopySection(next) && next.opCode != mirrorOpCode;
+    };
+    const auto& faces = others();
+    for (std::size_t i = 0; i < faces.size(); ++i) {
+        if (i == own) {
+            continue;
+        }
+        for (const auto& other : faces[i]) {
+            if (unread(other)
+                || std::any_of(keptSections.begin(), keptSections.end(), [&](const auto& name) {
+                       return split(name, other);
+                   })) {
+                return std::nullopt;
+            }
+        }
+    }
+    return ElementFingerprint::namesDigest(std::move(kept));
 }
 
 bool isClosedTwinName(std::string_view name)
@@ -4620,6 +4870,21 @@ bool sameMakerTag(const std::string& a, const std::string& b)
 {
     const auto x = tagNumber(a);
     return !a.empty() && (x ? x == tagNumber(b) : a == b);
+}
+
+// True if \a name is an edge or a vertex an extrusion or a revolution made itself at its far end
+// (PRJ on top), whole: no piece of one (MOD, ORD, or marks of its neighbours) (ops#1563)
+bool isWholeFarEnd(std::string_view name)
+{
+    const std::string own = ownSectionsOf(name);
+    const auto sections = NameAncestry::splitSections(own);
+    if (sections.empty()) {
+        return false;
+    }
+    const auto& top = decodeSection(sections.back());
+    return (top.elementType == 'E' || top.elementType == 'V')
+        && top.hasMapperFlag(MAPPER_FLAG_PROJECTION) && !top.hasMapperFlag(MAPPER_FLAG_MODIFIED)
+        && !top.hasMapperFlag(orderedFlag) && top.connectedElements.empty();
 }
 
 // R1-R4 of ops#1374 (`notes\sides-guard-3e-1374.md` 10.4) for a pick whose sides disagree with
@@ -5281,9 +5546,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             // place: its place among its twins counts from the edge's seam, and an edit that turns
             // the seam past them gives its name to another twin, which may sit anywhere, the old
             // place included, or nowhere near it. Its own twin there (below) is no proof either.
-            // Unless the hit is the sole edge of the two faces, named without any order, whose sole
-            // edge the old piece was, or the only edge of its shape as that was (ops#1560,
-            // `notes/closed-rim-ends-1560.md`), and it lies on its circle where the old piece did:
+            // Unless the hit is the sole edge of the two faces, told apart by names without any order,
+            // whose sole edge the old piece was, or the only edge of its shape as that was
+            // (ops#1560, `notes/closed-rim-ends-1560.md`), and it lies on its circle where the old piece did:
             // seen from the circle's centre, the centres of mass of two separate arcs are 0.40 of
             // the shorter one's length apart or more, so an arc that took the old one's place as
             // the sole edge is refused. Only a circle has a location; on another curve arcs can
@@ -6671,6 +6936,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // candidate, and what it found.
         std::vector<int> listed;
         int geometryTier = 0;
+        bool farEndAlone = false;  // SolveOutcome::farEndAlone
         bool geometric = false;
         std::string geometryEvidence;
         // Equivalent: the pieces that resolve as one, their representative being the only
@@ -7182,6 +7448,176 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                 input.tolerances,
                                 input.continuationDistance);
     };
+    // FreeCAD-CH (ops#1568): a reference to one piece of a split face, when one face is left of it.
+    // That face has the undivided face's name whichever piece it is, so its name can't tell; the
+    // old piece's marks do, the names of its own bounding edges (lastPieceMarks()). Decides the
+    // group and returns true if one face alone holds the undivided name. In order:
+    // 1. the face is as and where the piece was saved: it is the piece;
+    // 2. it carries all the marks, from the split face's maker or from two makers: the piece;
+    // 3. it carries none of them: the other piece, so the reference breaks; but not where all are
+    //    one cutting profile's and the face holds a point of the old piece: the profile may be gone;
+    // 4. it covers the piece's old place and carries all the marks the split face's maker made,
+    //    whole or in part (a later cut's piece): the pieces are joined and the piece is in it (Onshape's reference stands for the whole face);
+    // 5. the marks are the cutting profile's alone, all there, no edge of the split face's maker
+    //    bounds the face, and it holds a point of the old piece: the piece. (Without the point,
+    //    the other piece of a face trimmed by a later cut has no such edge either.) Otherwise,
+    //    where it covers the old place, the marks can't tell a join from the other piece grown
+    //    over it: a guess;
+    // 6. where the names alone took the face without a word, and nothing above speaks against it:
+    //    a guess, so that a reference that was right stays;
+    // 7. otherwise it breaks.
+    auto solveLastPiece = [&](GroupState& state,
+                              const std::vector<int>& members,
+                              const std::set<std::string>& rejected) {
+        const std::string& oldName = state.oldName;
+        const Pool& pool = *state.pool;
+        if (state.type != 'F' || !input.boundingEdgesOf || oldName.empty()
+            || NameAncestry::splitSections(oldName).size() < 2) {
+            return false;
+        }
+        std::string maker;
+        std::vector<std::string_view> copies;
+        // Both names start with the undivided face's: a cheap test before the sections are read
+        const std::string_view start = std::string_view(oldName).substr(0, 8);
+        auto pieceOf = [&](const std::string& piece, const std::string& whole) {
+            return whole.size() < piece.size() && whole.compare(0, start.size(), start) == 0
+                && splitFaceMarks(piece, whole, maker, copies).has_value();
+        };
+        int k = -1;
+        std::string whole;
+        for (std::size_t e = 0; e < pool.elements.size(); ++e) {
+            for (const auto& name : pool.elements[e].names) {
+                if (!pieceOf(oldName, name)) {
+                    continue;
+                }
+                if (k >= 0 && k != static_cast<int>(e)) {
+                    return false;
+                }
+                k = static_cast<int>(e);
+                if (name.size() > whole.size()) {
+                    whole = name;
+                }
+            }
+        }
+        if (k < 0 || rejected.count(pool.elements[k].index)
+            || pool.exact.count(pool.elements[k].index)) {
+            return false;
+        }
+        for (std::size_t e = 0; e < pool.elements.size(); ++e) {
+            const auto& names = pool.elements[e].names;
+            if (static_cast<int>(e) != k && std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                    return n == oldName || n == whole || pieceOf(n, whole)
+                        || NameAncestry::isTwinOf(n, whole) || isCounterSibling(n, whole, false);
+                })) {
+                return false;
+            }
+        }
+        // A reference first set on the undivided face, held on a piece since (an attachment,
+        // SW20), wants no piece: that face's name is its original's
+        if (std::any_of(members.begin(), members.end(), [&](int member) {
+                return input.entries[member].firstName == whole;
+            })) {
+            return false;
+        }
+        const std::string& index = pool.elements[k].index;
+        const auto marks = lastPieceMarks(oldName, whole, input.boundingEdgesOf(index));
+        if (!marks) {
+            return false;
+        }
+        // The place counts only where the target's frame stayed (ops#557)
+        const ElementFingerprint* saved = savedFingerprint(members);
+        if (std::any_of(members.begin(), members.end(), [&](int member) {
+                return input.entries[member].frame || input.entries[member].turned;
+            })) {
+            saved = nullptr;
+        }
+        state.saved = saved;
+        const ElementFingerprint& now = fingerprintOf(pool.elements[k]);
+        const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
+        const bool unchanged = saved && now.isValid()
+            && atSamePlace(*saved, now, input.diagonal, input.tolerances, input.continuationDistance);
+        auto holdsPlace = [&]() {
+            if (!saved || !now.isValid() || !input.holdsPointAlong || !saved->direction
+                || !planeAgrees(*saved, now, input.diagonal, input.tolerances, input.continuationDistance)) {
+                return false;
+            }
+            // Strictly inside: a ring round the old piece has its centre of mass at the piece's centre
+            const auto point = saved->pointSharedWith(now);
+            return point && input.holdsPointAlong(index, *point, *saved->direction, eps);
+        };
+        // Or their sizes leave no room beside each other. That is also true of the other piece grown
+        // over most of the place, so nothing is taken on it alone without a warning
+        auto sharesPlace = [&]() {
+            return saved && now.isValid() && saved->direction
+                && planeAgrees(*saved, now, input.diagonal, input.tolerances, input.continuationDistance)
+                && (saved->coversPartOf(now, eps) || now.coversPartOf(*saved, eps));
+        };
+        const std::string count = std::to_string(marks->held) + " of the old piece's "
+            + std::to_string(marks->marks) + " own edges bound it";
+        state.decided = true;
+        SolveOutcome& outcome = state.outcome;
+        auto take = [&](const std::string& evidence) {
+            outcome.status = SolveStatus::Resolved;
+            outcome.tier = 1;
+            outcome.element = index;
+            outcome.name = whole;
+            outcome.lastPiece = true;
+            outcome.evidence = "the one face left of a split face, " + evidence;
+            return true;
+        };
+        auto guess = [&](const std::string& evidence) {
+            outcome.status = SolveStatus::Guessed;
+            outcome.tier = 1;
+            outcome.guessKind = "rejoin";
+            outcome.lastPiece = true;
+            outcome.element = index;
+            outcome.name = whole;
+            outcome.evidence = "the one face left of a split face, " + evidence;
+            outcome.candidates = {index};
+            outcome.candidateNames = {whole};
+            outcome.candidateRoles = {"guess"};
+            outcome.candidateDistances = {nan};
+            return true;
+        };
+        if (unchanged) {
+            return take("where the old piece was");
+        }
+        if (marks->isPiece()) {
+            return take(count);
+        }
+        const bool holdsPoint = holdsPlace();
+        const bool holds = holdsPoint || sharesPlace();
+        if (marks->isOther() && !(holds && marks->onlyTool())) {
+            outcome.evidence = "the old piece is gone: " + index
+                + ", the one face left of the split face, is another piece (" + count + ")";
+            outcome.refused = index;
+            listCandidates(state, {k});
+            return true;
+        }
+        const bool mayGuess = input.guess && !input.targetFailed;
+        const bool covers = holds
+            && coversExtent(*saved, now, input.diagonal, input.continuationDistance);
+        if (covers && marks->base > 0 && marks->baseHeld + marks->basePieces == marks->base) {
+            return take("the old piece within it (" + count + ")");
+        }
+        if (holdsPoint && marks->marks > 0 && marks->held == marks->marks && !marks->baseEdge) {
+            return take(count + ", over the old piece's place");
+        }
+        if (covers) {
+            if (mayGuess) {
+                return guess("over the old piece's place (" + count + ")");
+            }
+        }
+        else if (mayGuess && (marks->held > 0 || marks->pieceHeld || !marks->baseEdge)
+                 && (!matchSource(whole).empty() || NameAncestry::topAgrees(oldName, whole))) {
+            return guess("perhaps another piece (" + count + ")");
+        }
+        outcome.evidence = "which piece " + index
+            + " is, the one face left of the split face, can't be told (" + count + ")";
+        outcome.refused = index;
+        listCandidates(state, {k});
+        return true;
+    };
     for (auto& [key, members] : groups) {
         GroupState& state = states.emplace_back();
         state.members = &members;
@@ -7283,6 +7719,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         for (int member : members) {
             const auto& excluded = input.entries[member].excluded;
             rejected.insert(excluded.begin(), excluded.end());
+        }
+        if (solveLastPiece(state, members, rejected)) {
+            continue;
         }
         // T1 (ops#167): a candidate must come from the old element's maker. The overlap counts
         // shared ancestry of any kind, so another hole's edge on the face both holes cut shares
@@ -10004,6 +10443,99 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
                 return true;
             };
+            // The far end of a tool that now runs on through the part (ops#1563,
+            // `notes\pocket-corner-at-its-place-1563.md`): a pocket exactly as deep as its plate
+            // makes its end corner itself (XTR;PRJ), 0.5 deeper the cut does (CUT;GEN, the tool's
+            // edge crossing the plate's face). The partner is the old element when it was made by
+            // the same feature from the same sketch corner or line, sits at the old place alone,
+            // and faces as the old one did. Source and place each tell what the other can't: a
+            // congruent neighbour moved onto the place has another source, another crossing of
+            // the same tool edge another place or other sides. Pieces of one line share the
+            // source, so any other edge of that source on the pick's curve is no evidence.
+            // Found by its place (tier 3), with a record of the original. The batch warns unless the
+            // tool's corner or line crosses nothing else (SolveOutcome::farEndAlone).
+            auto farEndAtPlace = [&](int position) {
+                const ElementFingerprint* saved = state.saved;
+                if (!saved || !saved->center || saved->sides.empty() || saved->twinCount > 1
+                    || !input.sameSource || input.check == Tier1Check::None
+                    || !state.expanded.empty() || !state.equivalent.empty()
+                    || !state.guessKind.empty() || !isWholeFarEnd(state.oldName)) {
+                    return false;
+                }
+                const auto sources = requiredSourcesOf(state.oldName);
+                // A corner is known by its sketch corner: a line crosses many others
+                // Nor by an element's number, which an edit deals out anew
+                if (sources.empty()
+                    || std::any_of(sources.begin(), sources.end(), [&](const auto& source) {
+                           return source.positional || (saved->type == 'V' && source.type != 'V');
+                       })) {
+                    return false;
+                }
+                const std::string maker = NameAncestry::makerTag(state.oldName);
+                const auto copies = copyContexts(state.oldName);
+                auto sameOrigin = [&](int e) {
+                    const auto& names = state.pool->elements[e].names;
+                    return std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                        return sameMakerTag(NameAncestry::makerTag(n), maker)
+                            && copyContexts(n) == copies && !lostASource({n}, sources);
+                    });
+                };
+                auto placed = [&](int e) {
+                    return atSamePlace(*saved,
+                                       fingerprintOf(state.pool->elements[e]),
+                                       input.diagonal,
+                                       input.tolerances,
+                                       input.continuationDistance);
+                };
+                if (!sameOrigin(position) || !placed(position)) {
+                    return false;
+                }
+                const ElementFingerprint own = fingerprintOf(state.pool->elements[position]);
+                if (own.sides.empty() || !sidesAgree(saved->sides, own.sides, input.tolerances.angle)) {
+                    return false;
+                }
+                // Whether the edge \a now may be a piece of the pick's own line or circle: also
+                // where that can't be measured
+                auto mayBePiece = [&](const ElementFingerprint& now) {
+                    if (!now.isValid() || !own.center || !now.center) {
+                        return true;
+                    }
+                    if (now.kind != own.kind) {
+                        return false;
+                    }
+                    if (own.kind != "Line" || !own.direction || own.direction->Length() <= 0.0) {
+                        return own.kind != "Circle"
+                            || piecesOnOneCurve(own,
+                                                {&own, &now},
+                                                input.diagonal,
+                                                input.tolerances,
+                                                input.continuationDistance);
+                    }
+                    Base::Vector3d axis = *own.direction;
+                    axis.Normalize();
+                    const Base::Vector3d offset = *now.center - *own.center;
+                    return (offset - axis * (offset * axis)).Length()
+                        <= input.continuationDistance * std::max(1.0, input.diagonal);
+                };
+                bool alone = true;
+                for (std::size_t e = 0; e < state.pool->elements.size(); ++e) {
+                    const int other = static_cast<int>(e);
+                    if (other == position) {
+                        continue;
+                    }
+                    if (mayBeAtSavedPlace(*saved, state.pool->elements[e].index) && placed(other)) {
+                        return false;
+                    }
+                    if (sameOrigin(other)) {
+                        alone = false;
+                        if (saved->type == 'E' && mayBePiece(fingerprintOf(state.pool->elements[e]))) {
+                            return false;
+                        }
+                    }
+                }
+                state.farEndAlone = alone;
+                return true;
+            };
             bool evidenced = k >= 0
                 && (state.geometric || sameSource || state.rejoined || closedTwinAtPlace(k)
                     || (state.indexed && state.fromIndex.count(k) > 0)
@@ -10020,6 +10552,14 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                                 || related(n));
                                     }
                                 )));
+            // Asked last, of an entry that breaks otherwise: it looks at the whole pool
+            if (status == MatchStatus::Resolved && !evidenced && !sibling && !derivedPartner
+                && farEndAtPlace(k)) {
+                evidenced = true;
+                state.geometryTier = 3;
+                state.geometryEvidence = "tier 3, at the same place: the tool's end, now where it "
+                                         "runs through, its source and sides kept";
+            }
             // A partner that tier 1 alone found must not contradict the saved geometry (ops#87:
             // a thread's B-spline edge resolved to a circle with which it shares sources). The
             // geometric tiers, the IDX source and pieces checked or need no check.
@@ -10120,6 +10660,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 state.outcome.tier = state.geometric ? 3 : state.geometryTier ? state.geometryTier : 1;
                 state.outcome.element = element.index;
                 state.outcome.name = firstName(element);
+                state.outcome.farEndAlone = state.farEndAlone;
                 if (!state.guessKind.empty()) {
                     // A guess rule's pick (ops#127): the pick first, then the alternatives in
                     // rank order (nearest centre first), with their distances.

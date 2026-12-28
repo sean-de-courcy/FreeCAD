@@ -1,0 +1,41 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestPieceOfASplitFace.testInnerRingGone, testOuterRingGone (pad)",
+   "here": "the reader of the ring that stays is on it, no warning; the reader of the ring that is gone is broken",
+   "integration": "both broken (no top agreement)"
+  },
+  {
+   "case": "TestPieceOfASplitFace.testInnerRingGone (boxes), testPlainSolid",
+   "here": "the reader of the ring that is gone is broken",
+   "integration": "on the other ring, without a warning; set back, both readers broken"
+  },
+  {
+   "case": "TestPieceOfASplitFace.testGrooveGone",
+   "here": "the rings joined: both readers on the whole face, no warning (the inner ring of boxes: warned), and back on their rings when the groove is back",
+   "integration": "pad: both broken; boxes: both on the whole face, no warning, and broken when the groove is back"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1568",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1568",
+  "objectTypes": [
+   "PartDesign::CoordinateSystem",
+   "PartDesign::Draft",
+   "PartDesign::Line",
+   "PartDesign::Plane",
+   "PartDesign::Point",
+   "PartDesign::Thickness",
+   "Sketcher::SketchObject"
+  ],
+  "release": "to be set by the train",
+  "text": "When an edit leaves one piece of a face that a cut had split, a reference to that piece stays on it; a reference to a piece that is gone breaks instead of moving to the other piece (ops#1568)."
+ },
+ "releaseNote": "When a cut splits a face and a later edit leaves only one of the pieces, sketches and features on that piece keep it, and those on the piece that is gone say so.",
+ "why": "ops#1568. The one piece left of a split face gets the undivided face's name, whichever piece it is. The solver now asks which piece it is: a piece's name lists its own bounding edges, and an edge that stays keeps its name. Nothing is renamed and no file data is added. Draft: the code is not built and the tests have not run on it; the counts behind the rule are measured on train 14."
+}

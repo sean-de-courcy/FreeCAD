@@ -74,3 +74,16 @@ int qp_eq(MatrixXd& H, VectorXd& g, MatrixXd& A, VectorXd& c, VectorXd& x, Matri
 
     return 0;
 }
+
+int qp_null_space(const MatrixXd& A, MatrixXd& Z)
+{
+    FullPivHouseholderQR<MatrixXd> qrAT(A.transpose());
+
+    if (qrAT.rank() != qrAT.cols() || qrAT.cols() > qrAT.rows()) {
+        return -1;
+    }
+
+    MatrixXd Q = qrAT.matrixQ();
+    Z = Q.rightCols(qrAT.rows() - qrAT.cols());
+    return 0;
+}

@@ -136,6 +136,11 @@ std::vector<ReferenceRow> referenceRows(const DocumentObject* obj)
         });
     };
     for (const auto& slot : slots) {
+        // Found by its source's name (ops#1545): no guess to accept or reject, though each solve of
+        // it leaves a report entry
+        if (slot.guess.kind == sourceGuessKind && !Data::hasMissingElement(slot.sub.c_str())) {
+            continue;
+        }
         auto entry = ReferenceReport::find(slot.prop, slot.localIndex);
         if (!entry && !Data::hasMissingElement(slot.sub.c_str())
             && (slot.guess.empty() || coveredGuess(slot) || slot.guess.kind == "equivalent")) {
@@ -215,6 +220,28 @@ std::vector<ReferenceRow> referenceRows(const DocumentObject* obj)
     return rows;
 }
 
+// Whether reference \a index, a piece held on the whole element since the pieces joined (`rejoin`),
+// shares that element with another reference of its list that was another piece (ops#1576)
+static bool sharesJoinedElement(const PropertyLinkBase* prop, const Reference& reference, int index)
+{
+    const auto* list = freecad_cast<const PropertyLinkSubList*>(prop);
+    const GuessRecord& guess = reference.guesses[index];
+    if (!list || guess.kind != "rejoin" || guess.origName.empty()) {
+        return false;
+    }
+    const auto& objs = list->getValues();
+    for (std::size_t i = 0; i < reference.guesses.size() && i < objs.size(); ++i) {
+        const GuessRecord& other = reference.guesses[i];
+        if (static_cast<int>(i) != index && objs[i] == objs[index]
+            && (other.kind == "rejoin" || other.kind == "equivalent")
+            && !other.origName.empty() && other.origName != guess.origName
+            && reference.shadows[i].newName == reference.shadows[index].newName) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void acceptReference(PropertyLinkBase* prop, int localIndex)
 {
     Reference reference = referenceOf(prop, localIndex);
@@ -235,6 +262,13 @@ void acceptReference(PropertyLinkBase* prop, int localIndex)
         // The element held is the reference now: a re-target record's original isn't put back
         // over it (N1 3.2; ops#818)
         resolution.clearRetarget = true;
+        if (sharesJoinedElement(prop, reference, i)) {
+            // Another reference of the list holds the same whole element, for another piece
+            // (ops#1576): the record stays, silent, since it alone tells the two apart
+            resolution.status = SolverResolution::Status::Guessed;
+            resolution.guess = reference.guesses[i];
+            resolution.guess.kind = "equivalent";
+        }
         list.push_back(std::move(resolution));
     }
     if (list.empty()) {

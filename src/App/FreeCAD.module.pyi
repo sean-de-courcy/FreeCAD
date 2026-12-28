@@ -494,7 +494,8 @@ def setCompatFlag(doc: Document, name: str, message: str, bound: bool = False, /
     allowed). `NoLegacyCopy`: it computes differently in this build and no copy of the file as it
     was could be made; the GUI asks before saving in place. `ResultsCurrent` (ops#1491): the
     check's cache vouches that every result the file holds is what this build computes, so a
-    refusal on them may be retried after recomputing them. A flag is never saved, holds only
+    refusal on them may be retried after recomputing them. `OlderResults` (ops#1556): the file was
+    opened as saved, and a Revert sets setOlderResults()'s note again. A flag is never saved, holds only
     while the document has the file it was set for, and a save to that file clears both.
     With `bound` the flag belongs to the place (a legacy folder's file): a restore that reads
     another version of that path keeps it; otherwise only an unchanged file's restore does.
@@ -505,6 +506,19 @@ def getCompatFlag(doc: Document, name: str, /) -> str:
     """The message of `doc`'s upgrade-check flag `name` (`LegacyCopy`, `NoLegacyCopy`,
     `ResultsCurrent`), or ""
     when it isn't set (ops#323 PR E2).
+    """
+    ...
+
+def setOlderResults(doc: Document, release: int, file: str = "", /) -> None:
+    """Notes that `doc` holds the results fork release `release` computed, not compared with this
+    build's (ops#1556); release 0 clears the note. `file`: "<SHA-256>:<size>" of that release's
+    file. Saved in the file (`ResultsRelease`, `ResultsFile`), beside `ForkRelease`.
+    """
+    ...
+
+def getOlderResults(doc: Document, /) -> tuple[int, str] | None:
+    """What setOlderResults() noted or the file told: (release, file), or None when `doc`'s results
+    are its saving build's own. `file` is "" when the note came with pasted objects.
     """
     ...
 

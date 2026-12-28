@@ -6754,6 +6754,78 @@ TEST(NameWithoutOrder, readsEveryDepth)
     EXPECT_FALSE(Data::isNameWithoutOrder(""));
 }
 
+TEST(NameWithoutOrder, aFaceIsToldApartByItsNamesWithoutOrder)
+{
+    using Names = std::vector<std::string>;
+    int asked = 0;
+    const auto digest = [&asked](const Names& names, const Names& others) {
+        const std::vector<Names> faces {names, others};
+        return Data::faceDigestWithoutOrder(
+            names,
+            [&]() -> const std::vector<Names>& {
+                ++asked;
+                return faces;
+            },
+            0
+        );
+    };
+    const std::string disc = section({}, {sketchEdge(1)}, 7, "MKR", 0, 'F', {"LOW"});
+    const std::string bar = section({}, {sketchEdge(2)}, 8, "XTR", 0, 'F', {"GEN"});
+    const std::string wall = section({}, {sketchEdge(3)}, 8, "XTR", 0, 'F', {"GEN"});
+    // Merged from both, with a name that says which piece of the rim bounds it
+    const auto marked = [&](int k) {
+        const auto twin = rimTwin(k, {"MOD", "ORD", "CLS"});
+        return disc + "|" + section({}, {}, 9, "FUS", 0, 'F', {"MOD"}, {twin});
+    };
+    const auto plain = digest({disc, bar}, {wall});
+    ASSERT_TRUE(plain);
+    EXPECT_EQ(*plain, ElementFingerprint::namesDigest({disc, bar}));
+    // No name with an order: the other faces' names aren't read
+    EXPECT_EQ(digest({disc, bar}, {bar}), plain);
+    EXPECT_EQ(asked, 0);
+    // Names with an order don't count, whichever twin they name, nor the sequence of the names
+    EXPECT_EQ(digest({marked(0), disc, bar}, {wall}), plain);
+    EXPECT_EQ(digest({bar, disc, marked(1)}, {wall}), plain);
+    // No longer merged: another face
+    EXPECT_NE(digest({disc}, {bar, wall}), plain);
+    // None without an order: a piece of a split face
+    EXPECT_FALSE(digest({marked(0)}, {wall}));
+    EXPECT_FALSE(digest({}, {wall}));
+    // Merged, and a name kept is on another face too, or goes on there: the face was split
+    const Names merged {marked(0), disc, bar};
+    const auto fused = [](const std::string& of, const std::vector<std::string>& marks) {
+        return of + "|" + section({}, {}, 9, "FUS", 0, 'F', {"MOD"}, marks);
+    };
+    EXPECT_FALSE(digest(merged, {bar}));
+    EXPECT_FALSE(digest(merged, {marked(1)}));
+    EXPECT_FALSE(digest(merged, {fused(bar, {})}));
+    // A sibling told apart by marks where the name kept has none, there or a step later
+    const Names unmarked {marked(0), fused(bar, {})};
+    const auto one = digest(unmarked, {wall});
+    ASSERT_TRUE(one);
+    EXPECT_FALSE(digest(unmarked, {fused(bar, {wall})}));
+    const auto later = "|" + section({}, {}, 10, "CUT", 0, 'F', {"MOD"});
+    EXPECT_FALSE(digest(unmarked, {fused(bar, {wall}) + later}));
+    // Pieces of a projected cap: numbered in the index, MOD only with marks
+    const auto cap = [](int index, const std::vector<std::string>& flags, const std::vector<std::string>& marks) {
+        return section({}, {sketchEdge(4)}, 8, "XTR", index, 'F', flags, marks);
+    };
+    EXPECT_TRUE(digest({marked(0), cap(0, {"PRJ"}, {})}, {wall}));
+    EXPECT_FALSE(digest({marked(0), cap(0, {"PRJ"}, {})}, {cap(1, {"PRJ"}, {})}));
+    EXPECT_FALSE(digest({marked(0), cap(0, {"PRJ"}, {})}, {cap(0, {"PRJ", "MOD"}, {bar})}));
+    // Marks of its own tell a piece apart; another source's piece is no sibling
+    EXPECT_TRUE(digest({marked(0), fused(bar, {wall})}, {fused(bar, {}), fused(bar, {disc})}));
+    EXPECT_EQ(digest(unmarked, {fused(wall, {disc})}), one);
+    // A copy's name goes on from the original's, which stays whole
+    for (const char* copy : {"CPY", "TRF", "MIR", "EXT"}) {
+        const auto other = bar + "|" + section({}, {}, 9, copy, 2, 'F', {"MOD"});
+        EXPECT_EQ(digest(merged, {other}), plain) << copy;
+    }
+    // A name that can't be read, on either side
+    EXPECT_FALSE(digest({disc, bar, "~a"}, {wall}));
+    EXPECT_FALSE(digest(merged, {wall, "~a"}));
+}
+
 TEST(Moved, closedEdgeTwinInPlaceKeepsItsName)
 {
     // The arc the name gives holds its old place unchanged: the reference stands.
@@ -15944,4 +16016,155 @@ TEST(RefCompat, tier1ScreenLeavesTheGuessedPieceAlone)
     EXPECT_EQ(outcome.status, SolveStatus::Guessed) << describe(outcome);
     EXPECT_EQ(outcome.element, "Edge3");
     EXPECT_EQ(outcome.guessKind, "piece");
+}
+
+namespace
+{
+
+// ops#1563: a plate's pocket (feature 9, sketch 5) exactly as deep as the plate, and deeper. Flush, the
+// tool makes its far corner and edge itself (XTR;PRJ); deeper, the cut does, where the tool's edge or
+// wall crosses the plate's lower face (CUT;GEN).
+struct FlushPocket
+{
+    const std::string corner = sketchVertex({"g1v1", "g4v2"});
+    const std::string nextCorner = sketchVertex({"g1v2", "g2v1"});
+    const std::string lower = lowFace({sketchEdge(1, 3), sketchEdge(2, 3), sketchEdge(3, 3)}, 3);
+
+    static std::string farEnd(const std::string& source, char type)
+    {
+        return section({}, {source}, 9, "XTR", 0, type, {"PRJ"});
+    }
+    std::string crossed(const std::string& source, char type, int maker = 9) const
+    {
+        const auto tool = generated({source}, maker, "XTR", type == 'V' ? 'E' : 'F');
+        return section({}, {lower, tool}, maker, "CUT", 0, type, {"GEN", "ORD"});
+    }
+    static ElementFingerprint point(double x, double z = 0.0, double down = -1.0)
+    {
+        auto fp = fingerprint('V', "Point", {}, Base::Vector3d(x, 10, z));
+        fp.sides = sidesOf({Base::Vector3d(0, 0, down), Base::Vector3d(0, 1, 0), Base::Vector3d(1, 0, 0)});
+        return fp;
+    }
+    static ElementFingerprint line(double from, double to)
+    {
+        auto fp = fingerprint('E', "Line", to - from, Base::Vector3d((from + to) / 2, 10, 0),
+                              Base::Vector3d(1, 0, 0));
+        fp.sides = sidesOf({Base::Vector3d(0, 0, -1), Base::Vector3d(0, 1, 0)});
+        return fp;
+    }
+    // One reference to \a old, saved as \a saved, on the elements \a now
+    static SolveOutcome solve(const std::string& old,
+                              const ElementFingerprint& saved,
+                              const std::vector<std::pair<std::string, ElementFingerprint>>& now)
+    {
+        SolveInput input;
+        input.diagonal = 57.0;
+        input.check = Data::Tier1Check::Intrinsic;
+        const std::string type = saved.type == 'V' ? "Vertex" : "Edge";
+        std::map<std::string, ElementFingerprint> fingerprints;
+        for (std::size_t k = 0; k < now.size(); ++k) {
+            const std::string index = type + std::to_string(k + 1);
+            input.pool[type].push_back(element(index, {now[k].first}));
+            fingerprints[index] = now[k].second;
+        }
+        input.entries = {missing(old, type)};
+        input.entries[0].fingerprint = saved;
+        measure(input, fingerprints, nullptr);
+        return Data::solveOwner(input)[0];
+    }
+};
+
+}  // namespace
+
+TEST(SolveOwner, farEndCrossedAtItsPlaceIsFound)
+{
+    const FlushPocket p;
+    //   the corner and the edge: found by place (tier 3), so that the batch keeps the original
+    auto outcome = FlushPocket::solve(FlushPocket::farEnd(p.corner, 'V'),
+                                      FlushPocket::point(10),
+                                      {{p.crossed(p.corner, 'V'), FlushPocket::point(10)}});
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Vertex1");
+    EXPECT_EQ(outcome.tier, 3);
+    EXPECT_TRUE(outcome.guessKind.empty());
+    EXPECT_TRUE(outcome.farEndAlone);
+    //   the tool's start corner has the sketch's own name: it takes nothing away
+    outcome = FlushPocket::solve(FlushPocket::farEnd(p.corner, 'V'),
+                                 FlushPocket::point(10),
+                                 {{p.crossed(p.corner, 'V'), FlushPocket::point(10)},
+                                  {p.corner, FlushPocket::point(10, 10, 1.0)}});
+    EXPECT_EQ(outcome.element, "Vertex1") << describe(outcome);
+    EXPECT_TRUE(outcome.farEndAlone);
+    //   another crossing of the same tool edge, with an upper plate: found, but not alone
+    const auto upper = section({}, {lowFace({sketchEdge(1, 4), sketchEdge(2, 4)}, 4),
+                                    generated({p.corner}, 9, "XTR", 'E')},
+                               9, "CUT", 1, 'V', {"GEN", "ORD"});
+    outcome = FlushPocket::solve(FlushPocket::farEnd(p.corner, 'V'),
+                                 FlushPocket::point(10),
+                                 {{p.crossed(p.corner, 'V'), FlushPocket::point(10)},
+                                  {upper, FlushPocket::point(10, 6)}});
+    EXPECT_EQ(outcome.element, "Vertex1") << describe(outcome);
+    EXPECT_FALSE(outcome.farEndAlone);
+    outcome = FlushPocket::solve(FlushPocket::farEnd(sketchEdge(1), 'E'),
+                                 FlushPocket::line(10, 20),
+                                 {{p.crossed(sketchEdge(1), 'E'), FlushPocket::line(10, 20)}});
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.tier, 3);
+}
+
+TEST(SolveOwner, farEndCrossedElsewhereOrOtherwiseBreaks)
+{
+    const FlushPocket p;
+    const auto old = FlushPocket::farEnd(p.corner, 'V');
+    const auto now = p.crossed(p.corner, 'V');
+    const auto saved = FlushPocket::point(10);
+    const auto breaks = [&](const ElementFingerprint& was,
+                            const std::vector<std::pair<std::string, ElementFingerprint>>& pool,
+                            const char* why) {
+        const auto outcome = FlushPocket::solve(old, was, pool);
+        EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+        EXPECT_NE(outcome.evidence.find(why), std::string::npos) << describe(outcome);
+    };
+    //   moved, though it is the right one
+    breaks(saved, {{now, FlushPocket::point(10.5)}}, "no top agreement");
+    //   no sides in the record, or none now
+    auto bare = saved;
+    bare.sides.clear();
+    breaks(bare, {{now, saved}}, "no top agreement");
+    breaks(saved, {{now, bare}}, "no top agreement");
+    //   another element at the place
+    breaks(saved, {{now, saved}, {sketchVertex({"g7v1"}, 21), saved}}, "no top agreement");
+    //   facing the other way, the plate's top come to the place: an earlier gate says so
+    breaks(saved, {{now, FlushPocket::point(10, 0, 1.0)}}, "its sides are not the old element's");
+    //   the next corner of the same line on the place: its lines were there when it was saved
+    auto marked = saved;
+    marked.marks = {{3, 4}, {5, 4}, {9, -1}};
+    breaks(marked, {{p.crossed(p.nextCorner, 'V'), saved}}, "was in the model before");
+}
+
+TEST(SolveOwner, farEndCrossedInPiecesBreaks)
+{
+    // Pieces of one line have one source: a neighbour moved onto the place is not told from the old one
+    const FlushPocket p;
+    const auto wall = sketchEdge(1);
+    const auto crossed = p.crossed(wall, 'E');
+    auto outcome = FlushPocket::solve(FlushPocket::farEnd(wall, 'E'),
+                                      FlushPocket::line(10, 14),
+                                      {{crossed, FlushPocket::line(10, 14)},
+                                       {piece(crossed, 9, "CUT", 1, 'E'), FlushPocket::line(16, 20)}});
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
+    EXPECT_EQ(outcome.evidence, "no top agreement");
+    //   the same source on another line (the other flange of a channel) is no piece
+    auto above = FlushPocket::line(10, 14);
+    above.center->z = 6;
+    outcome = FlushPocket::solve(FlushPocket::farEnd(wall, 'E'),
+                                 FlushPocket::line(10, 14),
+                                 {{crossed, FlushPocket::line(10, 14)}, {piece(crossed, 9, "CUT", 1, 'E'), above}});
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+    EXPECT_EQ(outcome.element, "Edge1");
+    //   nor is a piece saved as one: its name is no whole far end
+    outcome = FlushPocket::solve(piece(FlushPocket::farEnd(wall, 'E'), 9, "CUT", 0, 'E'),
+                                 FlushPocket::line(10, 14),
+                                 {{crossed, FlushPocket::line(10, 14)}});
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << describe(outcome);
 }

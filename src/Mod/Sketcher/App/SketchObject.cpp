@@ -790,7 +790,11 @@ App::DocumentObjectExecReturn* SketchObject::execute()
 {
     // FreeCAD-CH (ops#1551): before the used geometry is rebuilt, which can turn sides
     Base::StateLocker running(executing, true);
-    forgetFiguresIfEdited();
+    if (standing) {
+        FigureState now;
+        readDrawing(now);
+        forgetFiguresIfEdited(now);
+    }
     // The sketch's normal before the attachment places it again (FreeCAD-CH ops#640 rank 7)
     const Base::Vector3d normalBefore =
         Placement.getValue().getRotation().multVec(Base::Vector3d(0, 0, 1));
@@ -908,6 +912,10 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         if (marksKnown) {
             std::ranges::set_difference(
                 getTurnedConstraints(), markedBefore, std::back_inserter(justMarked));
+            // (ops#1574: a source turned over whose line keeps its direction looks like one shifted)
+            std::erase_if(justMarked, [this](int index) {
+                return Constraints.getValues()[static_cast<std::size_t>(index)]->turned.left;
+            });
         }
         if (!justMarked.empty()) {
             // (not motion itself: after an undo only the earlier places tell of a source turned over)
@@ -1265,11 +1273,36 @@ void SketchObject::buildShape()
         delete geo;
     }
 
+    // FreeCAD-CH (ops#1576): two links on the halves of an edge that has joined each give the whole
+    // edge: it goes into the profile once
+    std::map<std::string, std::string> joined;  // the reference of such geometry -> its element's
+    std::map<std::string, int> onElement;
+    for (std::size_t i = 0; i < externalGeoRef.size(); ++i) {
+        auto [it, added] = joined.emplace(externalGeoRef[i], elementKeyOf(static_cast<int>(i)));
+        if (added) {
+            ++onElement[it->second];
+        }
+    }
+    std::erase_if(joined, [&](const auto& link) { return onElement[link.second] < 2; });
+    std::vector<std::pair<std::string, const Part::Geometry*>> onceOnly;
+
     for (int i = 2; i < ExternalGeo.getSize(); ++i) {
         auto geo = ExternalGeo[i];
         auto egf = ExternalGeometryFacade::getFacade(geo);
         if (!egf->testFlag(ExternalGeometryExtension::Defining)) {
             continue;
+        }
+        const auto twin = joined.find(egf->getRef());
+        if (twin != joined.end()) {
+            if (std::any_of(onceOnly.begin(), onceOnly.end(), [&](const auto& used) {
+                    return used.first == twin->second
+                        && used.second->isSame(*geo,
+                                               Precision::Confusion(),
+                                               Precision::Angular());
+                })) {
+                continue;
+            }
+            onceOnly.emplace_back(twin->second, geo);
         }
 
         auto indexedName = Data::IndexedName::fromConst("ExternalEdge", i - 1);
@@ -2246,6 +2279,7 @@ void SketchObject::onExternalGeoChanged()
     auto itShadow = shadows.begin();
     // the types stay parallel to the links (ops#140)
     std::vector<long> types;
+    std::vector<int> oldEntries;
     int entry = -1;
     for (const auto& i : externalGeoRef) {
         ++entry;
@@ -2254,6 +2288,7 @@ void SketchObject::onExternalGeoChanged()
             ++itSub;
             ++itShadow;
             types.push_back(externalType(entry));
+            oldEntries.push_back(entry);
             continue;
         }
 
@@ -2277,7 +2312,7 @@ void SketchObject::onExternalGeoChanged()
     if (ExternalTypes.getValues() != types) {
         ExternalTypes.setValues(types);
     }
-    ExternalGeometry.setValues(std::move(objs), std::move(subs), std::move(shadows));
+    ExternalGeometry.setValues(std::move(objs), std::move(subs), std::move(shadows), oldEntries);
 }
 
 void SketchObject::onExternalGeometryChanged()
@@ -2466,11 +2501,8 @@ bool SketchObject::SolveInputs::isSame(const SolveInputs& other) const
     const auto sameValue = [](double a, double b) {
         return a == b || std::abs(a - b) <= 1e-9 * std::max({1e-3, std::abs(a), std::abs(b)});
     };
-    return std::equal(rules.begin(), rules.end(), other.rules.begin(), other.rules.end(),
-                      [&](const Rule& a, const Rule& b) {
-                          return a.what == b.what && a.text == b.text
-                              && sameValue(a.value, b.value);
-                      })
+    return what == other.what && texts == other.texts
+        && std::equal(values.begin(), values.end(), other.values.begin(), other.values.end(), sameValue)
         && std::equal(outside.begin(), outside.end(), other.outside.begin(), other.outside.end(),
                       [&](const auto& a, const auto& b) {
                           const auto& [kind, place] = a.second;
@@ -2489,20 +2521,24 @@ bool SketchObject::liesTheSame(const std::vector<Part::Geometry*>& a, const std:
                       });
 }
 
-SketchObject::SolveInputs SketchObject::solveInputs() const
+SketchObject::SolveInputs SketchObject::solveInputs(bool withSides) const
 {
     SolveInputs inputs;
+    inputs.what.reserve(12 * Constraints.getSize());
+    inputs.values.reserve(Constraints.getSize());
     for (const Constraint* c : Constraints.getValues()) {
         if (!c->isDriving || !c->isActive) {
             continue;  // no rule; one switched on or off changes the list
         }
-        SolveInputs::Rule rule;
-        rule.what = {static_cast<long>(c->Type), static_cast<long>(c->Orientation.toUnderlyingType()),
-                     static_cast<long>(c->AlignmentType), c->InternalAlignmentIndex};
+        const long side = withSides ? static_cast<long>(c->Orientation.toUnderlyingType()) : 0;
+        inputs.what.insert(inputs.what.end(),
+                           {static_cast<long>(c->Type), side, static_cast<long>(c->AlignmentType),
+                            static_cast<long>(c->InternalAlignmentIndex),
+                            static_cast<long>(c->getElementsSize())});
         for (std::size_t i = 0; i < c->getElementsSize(); ++i) {
             const int geoId = c->getGeoId(i);
-            rule.what.push_back(geoId);
-            rule.what.push_back(c->getPosIdAsInt(i));
+            inputs.what.push_back(geoId);
+            inputs.what.push_back(c->getPosIdAsInt(i));
             if (geoId == GeoEnum::GeoUndef || geoId > GeoEnum::RefExt) {
                 continue;
             }
@@ -2511,17 +2547,18 @@ SketchObject::SolveInputs SketchObject::solveInputs() const
                 const bool hasId = geo->hasExtension(SketchGeometryExtension::getClassTypeId())
                     && geo->hasExtension(ExternalGeometryExtension::getClassTypeId());
                 const long id = hasId ? ExternalGeometryFacade::getFacade(geo)->getId() : geoId;
-                rule.what.push_back(id);
-                inputs.outside.try_emplace(
-                    id, geo->getTypeId().getName(), placeAndSizeOf(geo));
+                inputs.what.push_back(id);
+                if (!inputs.outside.contains(id)) {
+                    inputs.outside.try_emplace(
+                        id, geo->getTypeId().getName(), placeAndSizeOf(geo));
+                }
             }
         }
         const bool hasValue = c->isDimensional() || c->Type == Tangent || c->Type == Perpendicular;
-        rule.value = hasValue ? c->getValue() : 0.0;
+        inputs.values.push_back(hasValue ? c->getValue() : 0.0);
         if (c->Type == Text) {
-            rule.text = c->MetaData;
+            inputs.texts.push_back(c->MetaData);
         }
-        inputs.rules.push_back(std::move(rule));
     }
     return inputs;
 }
@@ -2578,6 +2615,12 @@ bool saysTurnedOver(const std::string& a, const std::string& b)
     return one[2] != other[2] || (one[0] == other[1] && one[1] == other[0]);
 }
 
+/// Whether the same sides are marked as left behind by a source that turned over (ops#1574)
+bool sameLeftBehind(const std::vector<TurnedMark>& a, const std::vector<TurnedMark>& b)
+{
+    return std::ranges::equal(a, b, {}, &TurnedMark::left, &TurnedMark::left);
+}
+
 void addToHash(std::uint64_t& hash, double value)
 {
     const double plain = value + 0.0;  // -0 is 0
@@ -2585,6 +2628,23 @@ void addToHash(std::uint64_t& hash, double value)
     std::memcpy(&bits, &plain, sizeof(bits));
     hash = (hash ^ bits) * 1099511628211ULL;
     hash ^= hash >> 32;
+}
+
+void addToHash(std::uint64_t& hash, const Base::Vector3d& point)
+{
+    addToHash(hash, point.x);
+    addToHash(hash, point.y);
+    addToHash(hash, point.z);
+}
+
+/// GeometryFacade::getId() without the facade: every solve asks this of every curve
+long idOf(const Part::Geometry* geo)
+{
+    if (!geo->hasExtension(SketchGeometryExtension::getClassTypeId())) {
+        return GeometryFacade::getId(geo);
+    }
+    const auto extension = geo->getExtension(SketchGeometryExtension::getClassTypeId()).lock();
+    return static_cast<const SketchGeometryExtension*>(extension.get())->getId();
 }
 }  // namespace
 
@@ -2604,10 +2664,14 @@ bool SketchObject::FigureState::hasSameInputs(const FigureState& other) const
 SketchObject::FigureState SketchObject::figureStateNow() const
 {
     FigureState state;
-    state.inputs = solveInputs();
-    for (SolveInputs::Rule& rule : state.inputs.rules) {
-        rule.what[1] = 0;  // the side: it returns with the figure
-    }
+    readDrawing(state);
+    readInputs(state);
+    return state;
+}
+
+void SketchObject::readInputs(FigureState& state) const
+{
+    state.inputs = solveInputs(/*withSides*/ false);  // the sides return with the figure
     state.frame = pointsOf(Placement.getValue());
     std::set<std::string> usedLinks;
     for (const Part::Geometry* geo : ExternalGeo.getValues()) {
@@ -2627,6 +2691,14 @@ SketchObject::FigureState SketchObject::figureStateNow() const
             state.placedAt.emplace(externalGeoRef[i], pointsOf(source->Placement.getValue()));
         }
     }
+}
+
+void SketchObject::readDrawing(FigureState& state) const
+{
+    const std::size_t count = Constraints.getSize();
+    state.structure.reserve(12 * count + 2 * Geometry.getSize());
+    state.sides.reserve(count);
+    state.turned.reserve(count);
     for (const Constraint* c : Constraints.getValues()) {
         state.structure.insert(state.structure.end(),
                                {static_cast<long>(c->Type), static_cast<long>(c->isDriving),
@@ -2642,16 +2714,19 @@ SketchObject::FigureState SketchObject::figureStateNow() const
     }
     state.figure = 1469598103934665603ULL;
     for (const Part::Geometry* geo : getInternalGeometry()) {
-        state.structure.push_back(GeometryFacade::getId(geo));
+        state.structure.push_back(idOf(geo));
         state.structure.push_back(static_cast<long>(geo->getTypeId().getKey()));
+        if (geo->is<Part::GeomLineSegment>()) {  // most curves: the same points without a list
+            const auto* line = static_cast<const Part::GeomLineSegment*>(geo);
+            addToHash(state.figure, line->getStartPoint());
+            addToHash(state.figure, line->getEndPoint());
+            continue;
+        }
         for (const Base::Vector3d& point : placeAndSizeOf(geo)) {
-            addToHash(state.figure, point.x);
-            addToHash(state.figure, point.y);
-            addToHash(state.figure, point.z);
+            addToHash(state.figure, point);
         }
     }
     state.heldAsSaved = settledInputs.has_value();
-    return state;
 }
 
 bool SketchObject::liesAsIn(const RememberedFigure& figure) const
@@ -2720,12 +2795,11 @@ void SketchObject::noteSolvedFigure()
     noteFigure(lastSolveAccepted && (!lastSolvedAroundConflict || lastSolveHeld));
 }
 
-void SketchObject::forgetFiguresIfEdited()
+void SketchObject::forgetFiguresIfEdited(const FigureState& now)
 {
     if (!standing) {
         return;
     }
-    const FigureState now = figureStateNow();
     if (now.structure == standing->structure && now.sides == standing->sides
         && now.figure == standing->figure) {
         for (std::size_t i = 0; i < now.turned.size() && i < standing->turned.size(); ++i) {
@@ -2742,17 +2816,17 @@ void SketchObject::forgetFiguresIfEdited()
     standing.reset();
 }
 
-bool SketchObject::returnToFigure()
+bool SketchObject::returnToFigure(FigureState now)
 {
     if (!standing) {
         return false;
     }
-    const FigureState now = figureStateNow();
     if (now.structure != standing->structure || now.figure != standing->figure) {
         figures.clear();  // changed since execute() asked
         standing.reset();
         return false;
     }
+    readInputs(now);
     const auto ofInputs = [this](const FigureState& state) {
         return std::ranges::find_if(figures, [&](const RememberedFigure& one) {
             return one.state.hasSameInputs(state);
@@ -2794,6 +2868,11 @@ bool SketchObject::returnToFigure()
     }
     const auto found = ofInputs(now);
     if (found == figures.end()) {
+        return false;
+    }
+    // The source turned over since, or back, where the inputs don't tell: the figure's marks would take
+    // away a mark the user has not seen to, or bring one back (ops#1574)
+    if (!sameLeftBehind(found->state.turned, now.turned)) {
         return false;
     }
     if (solveFromFigure(*found)) {
@@ -2877,30 +2956,33 @@ bool SketchObject::solveFromFigure(const RememberedFigure& figure)
     return false;
 }
 
+bool SketchObject::isStandingFigure() const
+{
+    if (!standing) {
+        return false;
+    }
+    const FigureState now = figureStateNow();
+    return now.structure == standing->structure && now.sides == standing->sides
+        && now.figure == standing->figure && sameLeftBehind(now.turned, standing->turned)
+        && std::ranges::equal(now.turned, standing->turned, {}, &TurnedMark::isSet, &TurnedMark::isSet)
+        && standing->hasSameInputs(now);
+}
+
 void SketchObject::onUndoRedoFinished()
 {
     // upon undo/redo, PropertyConstraintList does not have updated valid geometry keys, which
     // results in empty constraint lists when using getValues
     //
+    // FreeCAD-CH (ops#1576): the links come back before their records, and the geometry in its own
+    // turn: which geometry is whose is known only now
+    updateGeometryRefs();
+
     // The sketch will also have invalid vertex indices, requiring a call to rebuildVertexIndex
     //
     // Historically this was "solved" by issuing a recompute, which is absolutely unnecessary and
     // prevents solve() from working before such a recompute in case it is redoing an operation with
     // invalid data.
     Constraints.checkConstraintIndices(getHighestCurveIndex(), -getExternalGeometryCount());
-    // FreeCAD-CH (ops#1455 1b): the frames recorded belong to the state undone; an undo can
-    // leave ExternalGeo bit-identical (a line on the turn-over's axis), so drop them. The
-    // trusted Ids stay: a link distrusted before the undo stays so after it; a frame seen stays
-    // evidence only while the sides it was seen with are all still there (the rebuild checks it)
-    externalFrameRecords.clear();
-    // FreeCAD-CH (ops#1570): the step that lost a link's trust is redone, and its state has none
-    std::erase_if(trustedByUndo, [this](const auto& entry) {
-        const bool redone = getDocument()->getAvailableRedos() < entry.second;
-        if (redone) {
-            trustedExternalIds.erase(entry.first);
-        }
-        return redone;
-    });
     // An undone mark never lowers the IDs given (ops#526 D2)
     geoLastId = std::max<long>(geoLastId, _GeoLastId.getValue());
     syncGeoLastId();
@@ -2947,7 +3029,25 @@ void SketchObject::onUndoRedoFinished()
     }
 
     acceptGeometry();
-    settledInputs = solveInputs();  // FreeCAD-CH (ops#1557): this state came back as it was
+    // FreeCAD-CH (ops#1455): a drag that moved nothing is given up: no source was read in that step
+    const bool stands = isStandingFigure();
+    const bool idle = stepMovedNothing && stands;
+    if (!idle) {
+        // FreeCAD-CH (ops#1455 1b): the frames recorded belong to the state undone; an undo can
+        // leave ExternalGeo bit-identical (a line on the turn-over's axis), so drop them. The
+        // trusted Ids stay: a link distrusted before the undo stays so after it; a frame seen stays
+        // evidence only while the sides it was seen with are all still there (the rebuild checks it)
+        externalFrameRecords.clear();
+        // FreeCAD-CH (ops#1570): the step that lost a link's trust is redone, and its state has none
+        std::erase_if(trustedByUndo, [this](const auto& entry) {
+            const bool redone = getDocument()->getAvailableRedos() < entry.second;
+            if (redone) {
+                trustedExternalIds.erase(entry.first);
+            }
+            return redone;
+        });
+        settledInputs = solveInputs();  // FreeCAD-CH (ops#1557): this state came back as it was
+    }
     synchroniseGeometryState();
     // FreeCAD-CH (ops#1523): the values last solved are of the step undone: this state's own count, as on
     // opening a file, or a width that comes back in conflict looks edited and turns a line
@@ -2957,17 +3057,25 @@ void SketchObject::onUndoRedoFinished()
         Base::StateLocker pausing(figuresPaused, true);
         solve();
     }
-    // FreeCAD-CH (ops#1551): back in a figure that is remembered, or in one without a past
+    // FreeCAD-CH (ops#1551): back in a figure that is remembered, or in one without a past. Or still in
+    // the one it stood in, the step undone having changed none of it: its past is the same (ops#1455)
+    const bool returnedBefore = stands && standing->returned;
     const FigureState now = figureStateNow();
     const bool known = std::ranges::any_of(figures, [&](const RememberedFigure& one) {
         return one.state.structure == now.structure && one.state.sides == now.sides
             && one.state.hasSameInputs(now) && liesAsIn(one);
     });
-    if (!known) {
+    if (!known && !stands) {
         figures.clear();
     }
-    figureReturned = known;
+    figureReturned = known || returnedBefore;
     noteSolvedFigure();
+    if (idle) {
+        return;
+    }
+    for (auto& [ref, seen] : externalFramesSeen) {
+        seen.undone = true;  // what is armed below is of this state
+    }
     // FreeCAD-CH (ops#1570): the frames this state was built from, or the next rebuild can't tell a
     // source that turns over from one that turns
     armExternalLineage(/*afterUndo*/ true);

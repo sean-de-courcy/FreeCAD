@@ -49,7 +49,11 @@ public:
     //@}
 
 protected:
-    TopoShape makeShape(const TopoShape& base, const TopoShape& revolve) const override;
+    TopoShape makeShape(
+        const TopoShape& base,
+        const TopoShape& revolve,
+        bool withoutTolerance = false
+    ) const override;
     bool suggestReversedAngle(double angle) const override;
 
 private:

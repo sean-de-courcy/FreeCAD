@@ -1414,6 +1414,13 @@ private:
                 return u.subs.empty();
             }
             return std::any_of(u.subs.begin(), u.subs.end(), [&](const SubEntry& s) {
+                // Two halves of an edge that has joined: one element, but not one projection
+                // (ops#1576)
+                const auto& guess = unit.subs.front().guess;
+                if (state.kind == Kind::External && guess.standsForPiece()
+                    && s.guess.standsForPiece() && s.guess.origName != guess.origName) {
+                    return false;
+                }
                 return s.sub == unit.subs.front().sub
                     || (!s.shadow.newName.empty()
                         && s.shadow.newName == unit.subs.front().shadow.newName);
@@ -1734,7 +1741,8 @@ private:
             ShadowSub shadow = u.subs.front().shadow;
             int replaced =
                 sketch->unparkExternalGeometry(u.obj, u.subs.front().sub, std::move(shadow), u.type,
-                                               u.ids, u.kinds, u.typeGuessed);
+                                               u.ids, u.kinds, u.typeGuessed,
+                                               {u.subs.front().guess, u.subs.front().record});
             if (replaced > 0) {
                 Base::Console().warning(
                     "%s: %d geometr%s projected from '%s' had been deleted while the projection "
