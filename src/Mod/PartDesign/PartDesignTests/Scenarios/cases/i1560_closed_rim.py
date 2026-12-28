@@ -10,7 +10,13 @@ import math
 import FreeCAD as App
 import Part
 
-from PartDesignTests.Scenarios.harness import BROKEN, OwnOrBroken, Scenario, edge
+from PartDesignTests.Scenarios.harness import (
+    BROKEN,
+    ExternalCoincides,
+    OwnOrBroken,
+    Scenario,
+    edge,
+)
 from PartDesignTests.Scenarios.cases.review390r2_groove import GroovedDisk
 
 V = App.Vector
@@ -46,6 +52,7 @@ class RimUnderABar(Scenario):
     start = {}
     end = {}
     THROUGH_BINDER = False  # each reference holds a binder that carries the one edge
+    IN_SKETCH = False  # each reference is a sketch's external geometry, not a datum point's
     TRADES = False  # the edit moves the seam past a piece, or reverses the order
     GONE = ()  # references whose piece the edit splits or joins
     # Pieces that may break at any edit: `in_p` and `in_m` share their two faces, `back` is the sole
@@ -139,6 +146,12 @@ class RimUnderABar(Scenario):
                 binder.Support = [(bar, (sub,))]
                 doc.recompute()
                 support, sub = binder, "Edge1"
+            if self.IN_SKETCH:
+                use = body.newObject("Sketcher::SketchObject", name)
+                use.Placement = App.Placement(V(0, 0, self.H * s), App.Rotation())
+                use.addExternal(support.Name, sub)
+                self.ref(name, use, "ExternalGeometry", expect, ExternalCoincides())
+                continue
             point = body.newObject("PartDesign::Point", name)
             point.AttachmentSupport = [(support, sub)]
             point.MapMode = "CenterOfMass"
@@ -187,6 +200,18 @@ class RimHalfBarBinderGrows5(RimUnderAHalfBar):
     REFS = ("long",)
     THROUGH_BINDER = True
     end = {"r": 21.0}
+
+
+class RimHalfBarSketchGrows5(RimUnderAHalfBar):
+    __doc__ = RimHalfBarGrows5.__doc__ + " A sketch projects the piece."
+    REFS = ("long",)
+    IN_SKETCH = True
+    end = {"r": 21.0}
+
+
+class RimHalfBarBinderSketchGrows5(RimHalfBarSketchGrows5):
+    __doc__ = RimHalfBarSketchGrows5.__doc__ + " It takes it from a binder with that piece alone."
+    THROUGH_BINDER = True
 
 
 # The seam passes pieces, or the order is reversed. The count is the same in each.
