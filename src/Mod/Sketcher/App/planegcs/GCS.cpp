@@ -1804,32 +1804,36 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
             return deriv / length;
         }
     };
-    // The distance of a point from such a line (P2LDistance, also a tangent circle; PointOnLine): the
-    // solver's own is signed by the way the line runs, so it would jump to the other side with it.
-    // Measured across the angle's direction instead, linear too.
+    // The distance of a point from such a line (P2LDistance, also a tangent circle; PointOnLine), or
+    // of a circle (C2LDistance): the solver's own is signed by the way the line runs, so it would jump
+    // to the other side with it. Measured across the angle's direction instead, linear too.
     struct Offset
     {
         Constraint* constr;
-        double ca, sa, side;
+        double ca, sa;
+        std::array<double*, 4> p {};  // x and y of the point or the centre, then of the line's start
+        double* distance = nullptr;   // if any
+        double* radius = nullptr;     // of a circle: its distance counts from its edge,
+        double outward = 1.0;         // outside of it, or -1 inside
+        double side = 1.0;            // of the line, as the angle's direction sees it
         double value() const
         {
-            const VEC_pD p = constr->params();
             return ca * (*p[1] - *p[3]) - sa * (*p[0] - *p[2]);
         }
         double error() const
         {
-            const VEC_pD p = constr->params();
-            return value() - (p.size() > 6 ? side * std::abs(*p[6]) : 0.0);
+            const double from = distance ? std::abs(*distance) : 0.0;
+            return value() - side * (radius ? *radius + outward * from : from);
         }
         double grad(const double* param) const
         {
-            const VEC_pD p = constr->params();
             double deriv = 0.0;
             deriv += param == p[0] ? -sa : 0.0;
             deriv += param == p[1] ? ca : 0.0;
             deriv += param == p[2] ? sa : 0.0;
             deriv += param == p[3] ? -ca : 0.0;
-            deriv += p.size() > 6 && param == p[6] ? (*p[6] < 0.0 ? side : -side) : 0.0;
+            deriv += param == distance ? (*distance < 0.0 ? side : -side) * outward : 0.0;
+            deriv += param == radius ? -side : 0.0;
             return deriv;
         }
     };
@@ -1884,9 +1888,21 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
     // Two lines that can turn together keep no direction: their angle is met by turning both, and must
     // not be taken for a line that passes through zero length. So the line's direction has to follow
     // (its gradient is a combination of theirs) from the constraints that hold as drawn, whatever is
-    // held here: a changed dimension fixes a direction only at the value it is changed to
-    const auto staysAsDrawn = [&](Constraint* angle, const Direction& line) {
+    // held here: a changed dimension fixes a direction only at the value it is changed to.
+    // Such angles that are connected ask the same constraints, factorized once for all of them
+    struct Holding
+    {
         std::map<double*, int> column;
+        Eigen::MatrixXd gradients;
+        Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> combined;
+        bool known = false;
+    };
+    std::vector<Holding> parts;
+    std::map<Constraint*, std::size_t> partOf;
+    const auto factorize = [&](Constraint* angle) {
+        const std::size_t index = parts.size();
+        Holding& part = parts.emplace_back();
+        std::map<double*, int>& column = part.column;
         std::vector<Constraint*> holding;
         std::set<Constraint*> seen {angle};
         std::vector<Constraint*> open {angle};
@@ -1894,12 +1910,10 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
             Constraint* constr = open.back();
             open.pop_back();
             holding.push_back(constr);
+            partOf.emplace(constr, index);
             for (double* param : constr->params()) {
                 if (!pIndex.count(param) || !column.emplace(param, int(column.size())).second) {
                     continue;
-                }
-                if (int(column.size()) > maxUnknowns) {
-                    return false;
                 }
                 for (Constraint* user : users[param]) {
                     if (std::abs(user->error()) < met && seen.insert(user).second) {
@@ -1908,17 +1922,32 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
                 }
             }
         }
-        if (column.empty()) {
-            return true;
+        if (column.empty() || int(column.size()) > maxUnknowns) {
+            return;
         }
-        Eigen::MatrixXd gradients = Eigen::MatrixXd::Zero(Eigen::Index(column.size()),
-                                                          Eigen::Index(holding.size()));
+        part.gradients = Eigen::MatrixXd::Zero(Eigen::Index(column.size()),
+                                               Eigen::Index(holding.size()));
         for (std::size_t i = 0; i < holding.size(); ++i) {
             for (double* param : holding[i]->params()) {
                 if (const auto it = column.find(param); it != column.end()) {
-                    gradients(it->second, Eigen::Index(i)) = holding[i]->grad(param);
+                    part.gradients(it->second, Eigen::Index(i)) = holding[i]->grad(param);
                 }
             }
+        }
+        if (part.gradients.allFinite()) {
+            part.combined.setThreshold(rankBar);
+            part.combined.compute(part.gradients);
+            part.known = true;
+        }
+    };
+    const auto staysAsDrawn = [&](Constraint* angle, const Direction& line) {
+        const Holding& part = parts[partOf.at(angle)];
+        const std::map<double*, int>& column = part.column;
+        if (column.empty()) {
+            return true;
+        }
+        if (!part.known) {
+            return false;
         }
         Eigen::VectorXd turning = Eigen::VectorXd::Zero(Eigen::Index(column.size()));
         for (double* param : line.p) {
@@ -1926,15 +1955,18 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
                 turning[it->second] = line.grad(param);
             }
         }
-        if (!gradients.allFinite() || !turning.allFinite()) {
+        if (!turning.allFinite()) {
             return false;
         }
-        Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> combined;
-        combined.setThreshold(rankBar);
-        combined.compute(gradients);
-        const Eigen::VectorXd rest = gradients * combined.solve(turning) - turning;
+        const Eigen::VectorXd rest = part.gradients * part.combined.solve(turning) - turning;
         return rest.allFinite() && rest.norm() <= 1e-6 * turning.norm();
     };
+    for (Constraint* constr : active) {  // in the order of clist: the same on every run
+        const auto it = directions.find(constr);
+        if (it != directions.end() && it->second.size() == 2 && !partOf.count(constr)) {
+            factorize(constr);
+        }
+    }
     std::erase_if(directions, [&](const auto& found) {
         return found.second.size() == 2 && !staysAsDrawn(found.first, found.second.front());
     });
@@ -1943,25 +1975,43 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
     }
 
     for (Constraint* constr : active) {
-        if (constr->getTypeId() != P2LDistance && constr->getTypeId() != PointOnLine) {
+        const bool ofCircle = constr->getTypeId() == C2LDistance;
+        if (!ofCircle && constr->getTypeId() != P2LDistance && constr->getTypeId() != PointOnLine) {
             continue;
         }
-        const VEC_pD p = constr->params();
+        // a point, the line's ends, the distance if any; or the distance, the centre, the radius, the
+        // line's ends
+        const VEC_pD all = constr->params();
+        const std::size_t first = ofCircle ? 4 : 2;
+        const std::array<double*, 4> ends {all[first], all[first + 1], all[first + 2], all[first + 3]};
         for (const auto& [angle, ofLines] : directions) {
             for (const Direction& direction : ofLines) {
                 const auto& line = direction.p;
-                const bool same = std::equal(line.begin(), line.end(), p.begin() + 2);
+                const bool same = line == ends;
                 // an angle measured from the line's end: the constraint still reads the line from
                 // its start, and so its side
-                const bool reversed = line[0] == p[4] && line[1] == p[5] && line[2] == p[2]
-                    && line[3] == p[3];
+                const bool reversed = line[0] == ends[2] && line[1] == ends[3] && line[2] == ends[0]
+                    && line[3] == ends[1];
                 if (offsets.count(constr) || !(same || reversed)) {
                     continue;
                 }
                 const double sense = same ? 1.0 : -1.0;
-                Offset offset {constr, sense * direction.ca, sense * direction.sa, 1.0};
+                Offset offset {constr, sense * direction.ca, sense * direction.sa};
+                offset.p = {all[ofCircle ? 1 : 0], all[ofCircle ? 2 : 1], ends[0], ends[1]};
                 // the side the constraint asks for
-                offset.side = offset.value() - constr->error() < 0.0 ? -1.0 : 1.0;
+                if (ofCircle) {
+                    offset.distance = all[0];
+                    offset.radius = all[3];
+                    // its error is the place asked for less the centre's, and grows with the radius on
+                    // the line's left
+                    offset.side = constr->grad(offset.radius) < 0.0 ? -1.0 : 1.0;
+                    const double centre = offset.side * (offset.value() + constr->error());
+                    offset.outward = centre < *offset.radius ? -1.0 : 1.0;
+                }
+                else {
+                    offset.distance = all.size() > 6 ? all[6] : nullptr;
+                    offset.side = offset.value() - constr->error() < 0.0 ? -1.0 : 1.0;
+                }
                 offsets.emplace(constr, offset);
             }
         }

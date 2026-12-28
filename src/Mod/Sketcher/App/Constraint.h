@@ -251,10 +251,7 @@ public:
     InternalAlignmentType AlignmentType {Undef};
     ConstraintOrientation Orientation {ConstraintOrientations::None};
     /// FreeCAD-CH (ops#1523): whether an Angle's direction is its value plus half a turn
-    bool isHalfTurn() const
-    {
-        return Type == Angle && isDriving && Orientation.testFlag(ConstraintOrientations::HalfTurn);
-    }
+    inline bool isHalfTurn() const;
 
     std::string Name;
     std::string MetaData;
@@ -315,3 +312,9 @@ protected:
 }  // namespace Sketcher
 
 ENABLE_BITMASK_OPERATORS(Sketcher::ConstraintOrientations);
+
+// after the operators: Clang instantiates testFlag(), which uses them, where it is called
+inline bool Sketcher::Constraint::isHalfTurn() const
+{
+    return Type == Angle && isDriving && Orientation.testFlag(ConstraintOrientations::HalfTurn);
+}
