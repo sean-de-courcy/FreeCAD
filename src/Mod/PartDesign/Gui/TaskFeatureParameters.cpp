@@ -414,7 +414,9 @@ void restartEdit(const App::DocumentObjectT& featureT, const std::function<void(
  *   event (restartEdit), so that the panels read the values again: they read them when they are
  *   built. Redo writes the undone values back.
  * - A new or deleted object, and a restart other than the history's own (a New part move),
- *   clear the history: their changes aren't values it can write back.
+ *   clear the history: their changes aren't values it can write back. Nor is the rest of the event
+ *   that made or deleted it (ops#1519: a link written on the new object, undone alone, left it
+ *   without its owner and the dialog's OK refused): nothing more is recorded until the event ends.
  * - The history is the document's (one dialog per document), kept across the history's own
  *   restart by the dialog's transaction id, and ends with the dialog's OK or Cancel.
  * The core reaches it through two actions among the dialog's children ("FreeCAD-CH dialog
@@ -447,6 +449,7 @@ public:
     bool open = false;  // the newest step takes more edits
     bool typingStep = false;  // ...as a text field of the dialog is typed in (typingWidget)
     bool turnOpen = false;  // an edit was recorded in the event being handled
+    bool turnLost = false;  // an object came or went in the event being handled
     unsigned lastKeys = 0;  // keyPresses() at the last edit
     QPointer<QWidget> typingWidget;
     bool restoring = false;
@@ -722,7 +725,7 @@ bool DialogHistory::watches() const
 void DialogHistory::record(const App::DocumentObject& obj, const App::Property& prop)
 {
     track(obj, prop);
-    if (!watches() || obj.isRecomputing() || !isDialogInput(prop)) {
+    if (turnLost || !watches() || obj.isRecomputing() || !isDialogInput(prop)) {
         return;
     }
     App::Document* doc = document();
@@ -1009,6 +1012,7 @@ void attachDialogHistory(Gui::TaskView::TaskDialog* dlg, App::DocumentObject* fe
     history->open = false;
     history->typingStep = false;
     history->turnOpen = false;
+    history->turnLost = false;
     history->lastKeys = keyPresses();
     history->dialog = dlg;
     history->undoAction = new QAction(dlg);
@@ -1046,6 +1050,14 @@ void attachDialogHistory(Gui::TaskView::TaskDialog* dlg, App::DocumentObject* fe
             found->pristine = false;
             if (doc->isStepLocked()) {
                 found->clear();
+                if (!found->turnLost && found->undoAction) {
+                    found->turnLost = true;
+                    QTimer::singleShot(0, found->undoAction, [name]() {
+                        if (DialogHistory* history = findHistory(name)) {
+                            history->turnLost = false;
+                        }
+                    });
+                }
             }
         }
     };
