@@ -829,6 +829,35 @@ class CompatCheckTest(unittest.TestCase):
             self.assertEqual(fh.read(), orig.read())
         self.assertEqual(App.getCompatFlag(again, "NoLegacyCopy"), "")
 
+    def testWarnedBeforeKeepsTheNamesUntilASave(self):
+        """Opened, closed without saving, opened again: the one line names what computes
+        differently, and the record in the document is there again, so that an edit and a save keep
+        it. It was only written at the first open (ops#1550)."""
+        # Arrange
+        path = self._saved()
+        doc = self._differ(path)
+        first = self._upgradeRecord(doc)
+        named = [doc.getObject(n).Label for n in CompatCheck.reports[doc.Name]["objects"]]
+        App.closeDocument(doc.Name)
+
+        # Act
+        again, log = self._open(path)
+        report = dict(CompatCheck.reports[again.Name])
+        again.getObject("Box").Length = 12
+        again.recompute()
+        again.save()
+        App.closeDocument(again.Name)
+        saved, _log = self._open(path)
+
+        # Assert
+        self.assertTrue(named)
+        self.assertEqual(report["verdict"], "differ, warned before")
+        self.assertEqual(len(report["lines"]), 1, log)
+        for label in named:
+            self.assertIn(label, report["lines"][0])
+        self.assertEqual(len(first), 1)
+        self.assertEqual(self._upgradeRecord(saved), first)
+
     def testReopenAsSaved(self):
         """Reopen as saved closes the document and opens its file again without the check: the
         stand-in change isn't made, the saved shapes are shown, the document is flagged
