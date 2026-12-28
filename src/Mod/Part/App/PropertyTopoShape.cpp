@@ -241,7 +241,6 @@ bool toDocumentForm(TopoShape& shape, bool interned, bool restored = false)
         return false;
     }
     std::vector<std::tuple<Data::IndexedName, Data::MappedName, Data::ElementIDRefs>> names;
-    std::vector<std::pair<Data::IndexedName, Data::MappedName>> aliases;
     for (const auto type : {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE}) {
         const auto& typeName = TopoShape::shapeName(type);
         const auto count = static_cast<int>(shape.countSubShapes(type));
@@ -251,9 +250,6 @@ bool toDocumentForm(TopoShape& shape, bool interned, bool restored = false)
             for (auto& [name, sids] : shape.getElementMappedNames(element)) {
                 names.emplace_back(element, name, sids);
             }
-            for (const Data::MappedName& alias : shape.getElementAliases(element)) {
-                aliases.emplace_back(element, alias);
-            }
         }
     }
     // A new map and cache: the old ones may be shared with the shape this one was set from
@@ -262,9 +258,6 @@ bool toDocumentForm(TopoShape& shape, bool interned, bool restored = false)
     shape.setInternNames(interned);  // before the names: the map stores them in its form
     for (const auto& [element, name, sids] : names) {
         shape.setElementName(element, name, shape.Tag, &sids);
-    }
-    for (const auto& [element, alias] : aliases) {
-        shape.addElementAlias(element, alias);
     }
     return true;
 }

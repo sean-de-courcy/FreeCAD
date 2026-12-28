@@ -1415,9 +1415,6 @@ static std::string elementFingerprint(App::DocumentObject* feature,
         App::SolverSiteTimer codeTimer(App::SolverSite::FpCodeSiblings);
         fingerprint.codeSiblings = elementCodeSiblings(geo, elementName.oldName.c_str());
     }
-    // The name of the source element it comes from, where its own names don't hold it (ops#1506):
-    // what the solver looks for when those names are gone
-    fingerprint.source = elementSourceName(geo, elementName.oldName.c_str());
     // A far piece of a Pad up to a face or a shape: the up-to faces under its point, for the
     // solver to tell whether the cap or edge made whole again lies on the same ones (ops#522)
     std::vector<Data::ElementFingerprint::UpToFace> upToFaces;
@@ -1670,10 +1667,6 @@ bool PropertyLinkBase::_updateElementFingerprints(App::DocumentObject* feature,
             // file would write the whole record from the model still to be recomputed
             if (old.ends.empty()) {
                 now.ends.clear();
-            }
-            // Likewise the second name (ops#1506)
-            if (old.source.empty()) {
-                now.source.clear();
             }
             compareTimer.reset();
             if (now == old && recordPending(closure)) {

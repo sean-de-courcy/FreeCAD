@@ -1763,55 +1763,6 @@ TEST_F(ElementMapTest, beforeSaveCollectsTheReferencesV2)
     EXPECT_EQ(internedCollector.entries(table).size(), 3U);
 }
 
-TEST_F(ElementMapTest, aliasesAreKeptBesideTheNamesV2)
-{
-    // Arrange
-    //   two faces, the second with an alias (ops#1506)
-    const auto face1 = Data::IndexedName("Face", 1);
-    const auto face2 = Data::IndexedName("Face", 2);
-    const Data::MappedName name1("g1;_;1;XTR;0;F;0;GEN;_");
-    const Data::MappedName name2("g2;_;1;CUT;0;F;0;LOW;_");
-    const Data::MappedName alias("g3;_;1;XTR;0;F;0;GEN;_");
-    auto plain = std::make_shared<Data::ElementMap>();
-    plain->setElementName(face1, name1, 1);
-    plain->setElementName(face2, name2, 1);
-    auto map = plain->copy();
-
-    // Act
-    map->addAlias(face2, alias);
-    map->addAlias(face2, alias);
-    std::ostringstream saved;
-    std::ostringstream savedPlain;
-    map->beforeSave(_hasher);
-    plain->beforeSave(_hasher);
-    map->save(saved);
-    plain->save(savedPlain);
-    std::istringstream in(saved.str());
-    auto restored = std::make_shared<Data::ElementMap>()->restore(_hasher, in);
-
-    // Assert
-    //   only the two functions for aliases give it, before and after a save, and in a copy
-    for (const auto& one : {map, restored, map->copy()}) {
-        ASSERT_EQ(one->findAliases(face2).size(), 1);
-        EXPECT_EQ(one->findAliases(face2).front(), alias);
-        EXPECT_TRUE(one->findAliases(face1).empty());
-        ASSERT_EQ(one->aliasedElements().size(), 1);
-        EXPECT_EQ(one->aliasedElements().front(), face2);
-        EXPECT_FALSE(one->find(alias));
-        EXPECT_EQ(one->find(face2), name2);
-        EXPECT_EQ(one->findAll(face2).size(), 1);
-        EXPECT_EQ(one->getAll().size(), 2);
-        EXPECT_EQ(one->size(), 2);
-    }
-    //   a map without aliases is written as before
-    EXPECT_EQ(savedPlain.str().find("AliasCount"), std::string::npos);
-    EXPECT_NE(saved.str().find("AliasCount 1"), std::string::npos);
-    //   an element erased by its index loses them with its names: a new name isn't the old source's
-    map->erase(face2);
-    EXPECT_TRUE(map->findAliases(face2).empty());
-    EXPECT_TRUE(map->aliasedElements().empty());
-}
-
 TEST_F(ElementMapTest, savedReferencesAreIndicesAndRestoreAsTheyWereV2)
 {
     // ops#6 T2: a document's save writes the references in its maps as indices into the file's
