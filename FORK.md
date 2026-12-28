@@ -806,6 +806,13 @@ names it.
 | `fix/i1531-turn-past-90` | fix | ops#1531, ops#1534 | - | `cand/train14` `b2be0acd67` | - | never (fork fix; a constraint keeps its side of a projected line that its own dimensions turn past 90 degrees, by the saved names of the line's ends) |
 | `cand/train14` | infra | ops#1303 | - | `cand/train13` `1323d193e8` | - | never (train 14: 796, 797, 798, 804, 855, 858, 859, and the parts without a PR of their own: ops#1455, ops#1523, ops#1530, ops#1543, ops#1546, ops#1547) |
 | `cand/train15` | infra | ops#1303 | - | `cand/train14` `2f6ca86f0e` (fork PR 860) | (fork PR 868) | never (train 15: 864, 866, 867, and the parts without a PR of their own: ops#1486, ops#1519, ops#1530, ops#1531, ops#1549, ops#1552, ops#1555, ops#1556, ops#1557, ops#1575; the quiet messages of ops#1455 and fork PR 865 taken out) |
+| `feat/i1455-i1570-train16` | feat | ops#1455, ops#1486, ops#1570 | - | `b0d2f0cc81` | - | never (fork feature; fewer sketch messages, a constraint whose line turned to a side that is to be checked stays marked until it is seen to, and a source that turns over after an undo takes the figure along) |
+| `fix/i1560-closed-rim-ends` | fix | ops#1560 | - | `b2be0acd67` | - | never (fork fix; a closed edge's piece that is its faces' only edge keeps its name) |
+| `fix/i1455-ends-pass` | fix | ops#1455 | - | `b2be0acd67` | - | never (fork fix; a line whose side only a distance fixes turns round when an edit takes its ends past each other) |
+| `fix/i1557-touching-place` | fix | ops#1557, ops#1561 | - | `3eaaac462f` | - | never (fork fix; ends held where two curves only touch are put on the touching point) |
+| `fix/i1551-value-back` | fix | ops#1551 | - | `b0d2f0cc81` | - | never (fork fix; a value typed back gives the sketch the figure it had) |
+| `fix/i1557-opened-file-undo-step` | fix | ops#1557, ops#1575 | - | `b58fc5b496` | - | never (fork fix; the first recompute of an opened file leaves no undo step, and the upgrade check compares volumes and refined types more exactly) |
+| `cand/train16` | infra | ops#1303 | - | `cand/train15` | - | never (train 16: the parts without a PR of their own: ops#1455, ops#1486, ops#1551, ops#1557, ops#1560, ops#1561, ops#1570, ops#1575) |
 
 ## Fork-only commits in carried topics
 
