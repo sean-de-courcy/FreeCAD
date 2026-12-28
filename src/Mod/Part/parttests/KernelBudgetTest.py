@@ -1014,6 +1014,42 @@ class KernelCheckTest(PairPartsChecks, InteriorHoleChecks, unittest.TestCase):
         broken = Part.Solid(Part.Shell(faces))
         self.assertEqual(self.verdicts(broken), (False, False))
 
+    def plateWithAnInternalEdge(self, n):
+        """squareHoledPlate(n)'s faces, its top face holding an internal edge near its outer
+        edge, as a cut's section edge is held before the refine"""
+        faces = list(self.squareHoledPlate(n).Faces)
+        top = [k for k, f in enumerate(faces) if len(f.Wires) > 1 and f.CenterOfMass.z > 4.9][0]
+        wire = Part.Wire([Part.LineSegment(V(1, 0.5, 5), V(2, 0.5, 5)).toShape()])
+        wire.Orientation = "Internal"
+        # made again on the same wires (its neighbours share their edges), with the edge added
+        face = Part.Face(faces[top].Surface, faces[top].Wires)
+        face.addWire(wire)
+        if faces[top].Orientation != face.Orientation:
+            face = face.reversed()
+        faces[top] = face
+        self.assertEqual(len(face.Wires), n * n + 2)
+        self.assertTrue(any(w.Orientation == "Internal" for w in face.Wires))
+        return faces
+
+    def testShellWithAnInternalEdgeInSeconds(self):
+        """ops#1564: an internal edge use, which OCCT's orientation check leaves out, is left out
+        by the fast check too, so a valid shell holding one isn't sent to OCCT's slow check"""
+        if os.environ.get("FREECAD_CH_FAST_ORIENTATION") or os.environ.get("FREECAD_CH_NARROW_CHECK"):
+            self.skipTest("a check's switch is set: it times or tests the default checks")
+        solid = Part.Solid(Part.Shell(self.plateWithAnInternalEdge(60)))
+        start = time.time()
+        self.assertTrue(Part.kernelCheck(solid))
+        self.assertLess(time.time() - start, 20.0)
+        small = Part.Solid(Part.Shell(self.plateWithAnInternalEdge(3)))
+        self.assertEqual(self.verdicts(small), (True, True))
+
+    def testShellWithAnInternalEdgeAndASideTurnedFails(self):
+        """The same with a hole's side face turned the wrong way: still failed"""
+        faces = self.plateWithAnInternalEdge(3)
+        side = [k for k, f in enumerate(faces) if len(f.Wires) == 1 and f.Area < 6][0]
+        faces[side] = faces[side].reversed()
+        self.assertEqual(self.verdicts(Part.Solid(Part.Shell(faces))), (False, False))
+
 
 def analyzer_valid(shape):
     try:
