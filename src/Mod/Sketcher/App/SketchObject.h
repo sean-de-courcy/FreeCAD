@@ -1463,20 +1463,19 @@ protected:
     /// constraints in force, and where the outside geometry they name lies
     struct SolveInputs
     {
-        struct Rule
-        {
-            std::vector<long> what;  // type, orientation, alignment, then each element, its position
-                                     // and the Id of outside geometry
-            double value;            // of a dimension, a Tangent or a Perpendicular, else 0
-            std::string text;        // of a Text: what it says and how
-        };
-        std::vector<Rule> rules;
+        /// One list for all constraints, not one each: every solve reads this. Of each: type, orientation,
+        /// alignment and its index, how many elements, then each element, its position and the Id of
+        /// outside geometry
+        std::vector<long> what;
+        std::vector<double> values;      ///< of a dimension, a Tangent or a Perpendicular, else 0
+        std::vector<std::string> texts;  ///< of each Text: what it says and how
         /// by Id: the kind, and the points and sizes that say where it lies
         std::map<long, std::pair<std::string, std::vector<Base::Vector3d>>> outside;
 
         bool isSame(const SolveInputs& other) const;
     };
-    SolveInputs solveInputs() const;
+    /// withSides: with the constraints' orientations, else 0 for each
+    SolveInputs solveInputs(bool withSides = true) const;
     /// FreeCAD-CH (ops#1551, notes/sketcher-value-typed-back-1551.md): a figure this sketch had, by what it
     /// was solved with. When those values and that used geometry return, so does the figure
     struct FigureState
@@ -1511,6 +1510,9 @@ protected:
         RememberedFigure& operator=(RememberedFigure&&) = default;
     };
     FigureState figureStateNow() const;
+    /// The two halves of figureStateNow(), each read only where it is asked for: every solve does
+    void readDrawing(FigureState& state) const;  ///< structure, sides, turned, figure, heldAsSaved
+    void readInputs(FigureState& state) const;   ///< inputs, frame, seenFrom, placedAt
     /// Whether each curve lies where \a figure has it, within 1e-7
     bool liesAsIn(const RememberedFigure& figure) const;
     /// Writes the places and sizes of \a figure into the curves as they are now (their Ids, construction
@@ -1520,10 +1522,12 @@ protected:
     /// Forgets the figures when something else than a solve moved a curve, turned a side, or added or
     /// removed a curve or a constraint since the last one. Before the used geometry is rebuilt. A turned
     /// mark that is gone since then was seen to by the user: it is taken from every figure
-    void forgetFiguresIfEdited();
+    /// \a now: readDrawing() of the sketch as it is
+    void forgetFiguresIfEdited(const FigureState& now);
     /// Keeps the figure the last solve left if the inputs have changed since, then puts back the one
     /// that belongs to them now. True: it is the sketch's solution, solved and written
-    bool returnToFigure();
+    /// \a now: readDrawing() of the sketch as it is
+    bool returnToFigure(FigureState now);
     bool solveFromFigure(const RememberedFigure& figure);
     std::vector<double> constraintValues() const;
     /// Writes \a values into the reference dimensions, as a solve does
