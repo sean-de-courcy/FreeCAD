@@ -181,6 +181,28 @@ class TestSketchDrag(unittest.TestCase):
                 self.assertGreater(ends[5][0].y + ends[5][1].y, y)
 
     # -- an arc -----------------------------------------------------------------------------------
+    def testArcsOtherEndStays(self):
+        """one end of a free arc: the other stays, centre and radius change (Onshape GA3-20)"""
+        for pos, other, target in ((END, START, (2, 14)), (START, END, (14, 2))):
+            with self.subTest(dragged=pos):
+                a = self.arc(0, 0, 10, 0, 90)
+                stays = self.sk.getPoint(a, other)
+                self.drag(a, pos, *target)
+                self.assertAt(a, pos, *target)
+                self.assertAt(a, other, stays.x, stays.y)
+
+    def testArcWithARadiusKeepsItsOtherEnd(self):
+        """as far as the radius reaches; further out the arc follows, as before"""
+        a = self.arc(0, 0, 10, 0, 90)
+        self.con("Radius", a, 10.0)
+        self.drag(a, END, 2, 12)
+        self.assertAt(a, START, 10, 0)
+        self.assertAt(a, END, 2, 12)
+        self.assertAlmostEqual(self.sk.Geometry[a].Radius, 10, 6)
+        self.drag(a, END, 10, 60)  # 60 from the other end, 20 is the most
+        self.assertAt(a, END, 10, 60, 1)  # the cursor pulls softly
+        self.assertAlmostEqual(self.sk.Geometry[a].Radius, 10, 6)
+
     # -- as Onshape already, and to stay so -------------------------------------------------------
     def testFreeSizedLineShifts(self):
         a = self.line(0, 0, 20, 0)

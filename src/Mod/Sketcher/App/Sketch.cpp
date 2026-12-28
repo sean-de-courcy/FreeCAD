@@ -6553,6 +6553,9 @@ void Sketch::chooseDragHolds(const std::vector<GeoElementId>& geoEltIds)
     if (Geoms[geoId].type == Line && (pos == PointPos::none || pos == PointPos::mid)) {
         chooseLineHolds(geoId);
     }
+    else if (Geoms[geoId].type == Arc && (pos == PointPos::start || pos == PointPos::end)) {
+        chooseArcEndHolds(geoId, pos);
+    }
     if (dragHolds.rule == DragHolds::Rule::None || dragHolds.rule == DragHolds::Rule::LineStays) {
         return;
     }
@@ -6675,7 +6678,40 @@ void Sketch::chooseLineHolds(int geoId)
     dragValues = {0.0, 0.0, direction.x(), direction.y(), length};
 }
 
-void Sketch::addDragHolds(int geoId, [[maybe_unused]] PointPos pos)
+void Sketch::chooseArcEndHolds(int geoId, PointPos pos)
+{
+    const GCS::Arc& arc = Arcs[Geoms[geoId].index];
+    const GCS::Point& dragged = pos == PointPos::start ? arc.start : arc.end;
+    const GCS::Point& other = pos == PointPos::start ? arc.end : arc.start;
+    const auto motion = GCSsys.freeMotion({dragged.x, dragged.y, other.x, other.y});
+    if (!motion) {
+        return;
+    }
+    // in how many directions the dragged end still moves
+    const auto freedom = [&motion](HeldMotions held) {
+        const Eigen::Index wider = motion->row(0).norm() >= motion->row(1).norm() ? 0 : 1;
+        const bool one = held.take(motion->row(wider));
+        const bool two = held.take(motion->row(1 - wider));
+        return static_cast<int>(one) + static_cast<int>(two);
+    };
+
+    HeldMotions held;
+    const int before = freedom(held);
+    // the coordinate that moves more first: along a slope the other one follows from it
+    const std::size_t first = motion->row(2).norm() >= motion->row(3).norm() ? 0 : 1;
+    std::array<bool, 2> needed {};
+    needed[first] = held.take(motion->row(2 + static_cast<Eigen::Index>(first)));
+    needed[1 - first] = held.take(motion->row(3 - static_cast<Eigen::Index>(first)));
+    if (before == 0 || freedom(held) != before) {
+        return;
+    }
+    dragHolds.rule = DragHolds::Rule::ArcEnd;
+    dragHolds.needed = needed;
+    dragHolds.freeEnd = before == 2;
+    dragValues = {*other.x, *other.y};
+}
+
+void Sketch::addDragHolds(int geoId, PointPos pos)
 {
     const auto [first, second] = dragHolds.needed;
     switch (dragHolds.rule) {
@@ -6695,6 +6731,20 @@ void Sketch::addDragHolds(int geoId, [[maybe_unused]] PointPos pos)
                     GCS::DragConstraint
                 );
             }
+            break;
+        }
+        case DragHolds::Rule::ArcEnd: {
+            GCS::Arc& arc = Arcs[Geoms[geoId].index];
+            GCS::Point& other = pos == PointPos::start ? arc.end : arc.start;
+            if (first) {
+                GCSsys.addConstraintEqual(other.x, &dragValues[0], GCS::DragConstraint);
+            }
+            if (second) {
+                GCSsys.addConstraintEqual(other.y, &dragValues[1], GCS::DragConstraint);
+            }
+            // the centre goes where the two ends put it
+            GCSsys.rescaleConstraint(arcCentreHold - 1, 0.0);
+            GCSsys.rescaleConstraint(arcCentreHold, 0.0);
             break;
         }
         default:
