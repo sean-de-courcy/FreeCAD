@@ -397,6 +397,7 @@ public:
     void selectItems(SelectionReason reason = SR_SELECT);
 
     void testStatus();
+    QVariant data(int column, int role) const override;
     void setData(int column, int role, const QVariant& value) override;
     void populateItem(DocumentObjectItem* item, bool refresh = false, bool delayUpdate = true);
     /// Puts the roll-back bar row where the item's view provider wants it (ops#127)
@@ -504,7 +505,7 @@ private:
     std::vector<App::DocumentObject*> PopulateObjects;
 
     // The marks inside each row, made anew by testStatus() (ops#1455); key null: the document
-    void collectMarks();
+    void collectMarks(const std::vector<std::pair<App::DocumentObject*, int>>& marked);
     template<typename Visit>
     void walkUp(App::DocumentObject* obj, Visit&& visit) const;
     std::unordered_map<const App::DocumentObject*, int> marksBelow;
