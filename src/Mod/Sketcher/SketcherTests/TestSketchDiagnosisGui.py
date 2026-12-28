@@ -261,6 +261,24 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
         self.sketch.addConstraint(Sketcher.Constraint("Horizontal", 1))
         self.assertEqual(self.said(self.doc.recompute, text), [1])
 
+    def testTheConflictsMessageListsItOnOneLine(self):
+        self.sketch.delConstraint(self.rectangle())
+        for line, length in ((0, 40.0), (2, 44.0)):
+            self.sketch.addConstraint(Sketcher.Constraint("Distance", line, length))
+        self.doc.recompute()
+        numbers = sorted(self.sketch.ConflictingConstraints)
+        self.assertGreater(len(numbers), 1)
+        self.assertIn("constraints: " + ", ".join(map(str, numbers)) + "\n",
+                      self.sketch.getStatusString() + "\n")
+
+    def testOneDegreeOfFreedomIsSingular(self):
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Coincident", line, 1, -1, 1))
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", line))
+        self.enter()
+        self.assertEqual(self.sketch.DoF, 1)
+        self.assertEqual(self.status_link(), "1 degree of freedom")
+
     def testADimensionThatRepeatsASlantedSketchIsNoConflictWhilePlaced(self):
         """A fully defined rectangle turned by 17.3 degrees, the Dimension tool on two opposite
         corners: the distance repeats the rest. Rounded to eight digits it missed the solution by

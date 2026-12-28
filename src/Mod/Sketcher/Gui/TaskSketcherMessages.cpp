@@ -118,7 +118,9 @@ TaskSketcherMessages::TaskSketcherMessages(ViewProviderSketch* sketchView)
         [this](const QString& state, const QString& msg, const QString& link, const QString& linkText) {
             if (Gui::ForkKeymap::isOnshape() && state == QStringLiteral("under_constrained")) {
                 const int dofs = this->sketchView->getSketchObject()->getLastDoF();
-                slotSetUp(state, QString(), link, tr("%n degrees of freedom", "", dofs));
+                slotSetUp(state, QString(), link,
+                          dofs == 1 ? tr("1 degree of freedom")
+                                    : tr("%n degrees of freedom", "", dofs));
             }
             else if (Gui::ForkKeymap::isOnshape() && state == QStringLiteral("fully_constrained")) {
                 slotSetUp(state, tr("Fully defined"), link, linkText);
