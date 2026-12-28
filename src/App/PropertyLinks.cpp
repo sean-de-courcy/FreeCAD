@@ -3917,6 +3917,10 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
             && !Data::hasMissingElement(storedIndex.c_str())) {
             entry.storedIndex = std::move(storedIndex);
         }
+        else if (entry.kind == App::SolverEntry::Kind::Missing) {
+            entry.lostNow = !indexOnly && !storedIndex.empty()
+                && !Data::hasMissingElement(storedIndex.c_str());
+        }
         entry.policy = prop->getElementPolicy();
         if (froms && i < froms->size()) {
             entry.from = (*froms)[i];

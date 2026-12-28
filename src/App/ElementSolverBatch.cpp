@@ -4740,8 +4740,8 @@ bool solveElementReferences(DocumentObject* feature,
                     keepHeld(resolution.guess, entry, outcome.element);
                     item.kind = resolution.guess.kind;
                 }
-                else if (outcome.farEndAlone && !reverse && entry.guess.empty()
-                         && !entry.storedIndex.empty() && !entry.turned && !entry.frame) {
+                else if (outcome.farEndAlone && !reverse && entry.guess.empty() && entry.lostNow
+                         && !entry.turned && !entry.frame) {
                     // A pocket's far corner or edge, the pocket now deeper than its plate
                     // (ops#1563): place and source agree, so there is nothing to look at. The
                     // record is silent and keeps the original, for the way back to the old depth;

@@ -71,6 +71,9 @@ struct AppExport SolverEntry
     /// Exact: the index the reference was stored at before pass 1's lookup (which writes the
     /// resolved element's): a naming migration's choice among elements at its place (ops#103).
     std::string storedIndex;
+    /// Missing: the reference held an element until pass 1's lookup, so it is lost by this very
+    /// edit; false for one stored missing, which the user was told of (ops#621, ops#1563).
+    bool lostNow = false;
     /// The bare mapped name the reference was expanded from (Task 2 PR 7); empty if none, and
     /// always in a property that keeps no `from` (only PropertyLinkSub does).
     std::string from;
