@@ -4047,6 +4047,12 @@ SbVec2s View3DInventorViewer::getPointOnViewport(const SbVec3f& pnt) const
     const SbVec2s& sp = vp.getViewportSizePixels();
     SbViewVolume vv = this->getSoRenderManager()->getCamera()->getViewVolume(fRatio);
 
+    // FreeCAD-CH (ops#1580): as the view is drawn and picked. In a view taller than wide Coin widens
+    // the volume (ADJUST_CAMERA), which getViewVolume(aspect) leaves out
+    if (fRatio < 1.0F) {
+        vv.scale(1.0F / fRatio);
+    }
+
     SbVec3f pt(pnt);
     vv.projectToScreen(pt, pt);
 

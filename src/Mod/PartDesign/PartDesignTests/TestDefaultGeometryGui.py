@@ -382,11 +382,6 @@ class TestOverlappingPlanesGui(unittest.TestCase):
     def at(self, *point):
         """The widget point over a point given in the planes' units."""
         x, y = self.view.getPointOnViewport(App.Vector(*point) * self.scale)
-        width, height = self.view.getSize()
-        if width < height:
-            # The viewer shows more in a tall window, which getPointOnViewport leaves out
-            x = width / 2 + (x - width / 2) * width / height
-            y = height / 2 + (y - height / 2) * width / height
         viewport = self.view.graphicsView().viewport()
         ratio = viewport.devicePixelRatioF()
         point = QtCore.QPoint(round(x / ratio), round(viewport.height() - y / ratio))

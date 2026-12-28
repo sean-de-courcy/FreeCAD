@@ -55,6 +55,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchEditSweep.py
     SketcherTests/TestSketchEndsPass.py
     SketcherTests/TestSketchLoosePoint.py
+    SketcherTests/TestSketchPointReadBack.py
     SketcherTests/TestSketchSplitOutline.py
     SketcherTests/TestSketchSideTurns.py
     SketcherTests/TestSketchExternalFrames.py
@@ -120,6 +121,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchReleaseGui.py
           SketcherTests/TestSketchNewcomerGui.py
           SketcherTests/TestSketchHeldAsSavedGui.py
+          SketcherTests/TestSketchTallViewGui.py
           SketcherTests/TestSketchDxfGui.py
     )
 endif(BUILD_GUI)
