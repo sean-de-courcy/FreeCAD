@@ -5982,8 +5982,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         auto extent = OldExtent::of(now, eps, input.tolerances);
         // The line or arc the member came from is back by its name, in its place and whole
         // (ops#1584): a member that another maker made longer is no piece of it and not within it.
-        // Not where a second edge could be meant: the element is an old place of a moved entry, or
-        // another edge lies within the member's place (what the member had beyond the element).
+        // Not where a second edge could be meant: the element is an old place of a moved entry,
+        // another edge lies within the member's place (what the member had beyond the element), or
+        // covers as much of it as the element does (the member had moved on along the line).
         auto cameBack = [&](const SolveInput::Entry& entry) {
             const ElementFingerprint& first = entry.fromFingerprint;
             if (!input.guess || input.targetFailed || !first.isValid() || first.type != 'E'
@@ -5995,13 +5996,16 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 return false;
             }
             const auto place = OldExtent::of(entry.fingerprint, eps, input.tolerances, &now);
-            return place && place->interval(now)
+            const auto range = place ? place->interval(now) : std::nullopt;
+            const double shared = range ? place->overlap(*range) : 0.0;
+            return shared > eps
                 && std::none_of(pool.elements.begin(), pool.elements.end(), [&](const auto& other) {
                        if (other.index == element.index) {
                            return false;
                        }
-                       const auto range = place->interval(fingerprintOf(other));
-                       return range && place->within(*range);
+                       const auto beside = place->interval(fingerprintOf(other));
+                       return beside
+                           && (place->within(*beside) || place->overlap(*beside) > shared - eps);
                    });
         };
         auto mergedBack = [&](const SolveInput::Entry& entry) {

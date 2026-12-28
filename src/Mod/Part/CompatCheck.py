@@ -871,16 +871,13 @@ RESULT_CHANGES = [
     {
         "release": 24,
         "issue": "ops#1584",
-        "types": (
-            "PartDesign::Fillet",
-            "PartDesign::Chamfer",
-            "Part::Fillet",
-            "Part::Chamfer",
-        ),
+        "types": ("PartDesign::Chamfer", "PartDesign::Fillet"),
         "records": ("PickComesBack",),
-        "text": "a fillet or chamfer keeps an edge that another feature made longer at an edit when "
-        "the value is set back, where the edge was lost (Missing edge reference). In a file saved "
-        "with such an edge lost, the feature has it again once it is recomputed (ops#1584)",
+        "text": "a fillet or chamfer has a straight or arc edge again that another feature made a little "
+        "longer at an edit, when the value is set back; the edge was lost (Missing edge "
+        "reference). It stays lost where another edge now lies in the longer edge's place. In a "
+        "file saved with such an edge lost, the feature has it again once it is recomputed "
+        "(ops#1584)",
     },
 ]
 

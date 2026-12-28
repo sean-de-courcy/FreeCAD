@@ -3722,6 +3722,34 @@ TEST(SolveOwner, collapseWhenTheElementItCameFromIsBack)
     outcomes = solve({{"Edge1", lineX(0, 5)}, {"Edge2", lineX(5, 6)}},
                      {grown(5.25, lineX(0, 5))});
     EXPECT_TRUE(outcomes[0].collapsed) << describe(outcomes[0]);
+    //   P longer still (0..6.5): that edge lies within its place, and could be meant
+    outcomes = solve({{"Edge1", lineX(0, 5)}, {"Edge2", lineX(5, 6)}},
+                     {grown(6.5, lineX(0, 5))});
+    EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    //   P had moved on along F's line, clear of F or over a small part of it, or off the line
+    auto slid = [&](const ElementFingerprint& place) {
+        auto entry = grown(5.25, lineX(0, 5));
+        entry.fingerprint = place;
+        return entry;
+    };
+    outcomes = solve({{"Edge1", lineX(0, 5)}}, {slid(lineX(8, 13.25))});
+    EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    outcomes = solve({{"Edge1", lineX(0, 5)}, {"Edge2", lineX(5, 14)}}, {slid(lineX(4, 9.25))});
+    EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    outcomes = solve({{"Edge1", lineX(0, 5)}}, {slid(lineX(0, 5.25, 3))});
+    EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    //   the rules may not guess, or the target failed
+    for (bool failed : {false, true}) {
+        SolveInput input;
+        input.diagonal = 24.5;
+        input.guess = failed;
+        input.targetFailed = failed;
+        input.pool["Edge"] = {element("Edge1", {f})};
+        measure(input, {{"Edge1", lineX(0, 5)}}, nullptr);
+        input.entries = {grown(5.25, lineX(0, 5))};
+        outcomes = Data::solveOwner(input);
+        EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    }
     //   F sits where another reference's moved edge was: as ambiguous as that one
     auto moved = exact("Edge2", "Edge");
     moved.exactName = q;
