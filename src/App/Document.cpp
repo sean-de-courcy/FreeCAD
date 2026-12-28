@@ -824,7 +824,16 @@ void App::noteRestoreTouch(const DocumentObject* obj, const char* reason)
     if (!obj || !obj->getDocument() || !obj->getNameInDocument()) {
         return;
     }
-    restoreTouches[obj->getDocument()].emplace(obj->getNameInDocument(), reason ? reason : "");
+    // FreeCAD-CH (ops#1528): the first reason stays, but one that says the recompute has nothing to
+    // compute from, or the check nothing to compare with, takes the place of any other
+    const auto weight = [](const std::string& why) {
+        return why == "its shape failed to restore" ? 2 : why == "a link's target is missing" ? 1 : 0;
+    };
+    const std::string now = reason ? reason : "";
+    auto [it, added] = restoreTouches[obj->getDocument()].emplace(obj->getNameInDocument(), now);
+    if (!added && weight(now) > weight(it->second)) {
+        it->second = now;
+    }
 }
 
 std::vector<std::pair<std::string, std::string>> App::restoreTouchesOf(const Document* doc)
@@ -4940,7 +4949,10 @@ bool Document::afterRestore(const std::vector<DocumentObject*>& objArray, bool c
                 std::string errMsg;
                 if (link && ((res = link->checkRestore(&errMsg)) != 0)) {
                     d->touchedObjs.insert(obj);
-                    App::noteRestoreTouch(obj, "a link's target changed or is missing");
+                    App::noteRestoreTouch(
+                        obj,
+                        res == 1 ? "a link's target changed" : "a link's target is missing"
+                    );
                     if (res == 1 || checkPartial) {
                         FC_WARN(obj->getFullName() << '.' << prop->getName() << ": " << errMsg);
                         setStatus(Document::LinkStampChanged, true);

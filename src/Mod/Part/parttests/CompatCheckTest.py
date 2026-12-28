@@ -464,8 +464,9 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual([t for t in explained2 if t.startswith("fork-2.4.1: ")], [], explained2)
 
     def testSavedTouchedIsNotCompared(self):
-        """An object saved touched, and what depends on it, are not compared: the tool moved
-        and saved touched gives no difference, and the log names them."""
+        """A tool made wider and saved without a recompute gives no difference. Its own shape follows
+        its radius at once, so it counts as compared; the cut's does not, and one line of the log
+        names it as left out (ops#1528)."""
         # Arrange
         doc = App.newDocument("CompatCheckTouched")
         box = doc.addObject("Part::Box", "Box")
@@ -485,7 +486,11 @@ class CompatCheckTest(unittest.TestCase):
 
         # Assert
         self.assertRegex(log, r"Checked 'CompatCheckTouched' .*: same")
-        self.assertIn("'CompatCheckTouched': 2 objects not compared", log)
+        self.assertRegex(
+            log,
+            r"'CompatCheckTouched': 1 objects not compared .*; 1 of them came out differently, "
+            r"by those inputs or by .*: Cut\n",
+        )
         self.assertEqual(
             sorted(CompatCheck.notComparedOf(doc)), ["Cut", "Tool"], "the tool and what uses it"
         )
@@ -2642,8 +2647,9 @@ class CompatCheckTest(unittest.TestCase):
         self._assertLeftOutKeepsTheFile(path, ["Cut", "Tool"])
 
     def testAnObjectSavedTouchedKeepsTheFileAtASave(self):
-        """An object saved touched and its dependants are not compared: the first save keeps the
-        file, also after an open the cache answers with "same" (ops#1527)."""
+        """A cut whose tool was changed and saved touched gets another result, so it is not compared:
+        the first save keeps the file, also after an open the cache answers with "same" (ops#1527).
+        The tool's own shape follows its radius at once, and counts as compared (ops#1528)."""
         # Arrange
         doc = App.newDocument("CompatCheckLeftTouched")
         box = doc.addObject("Part::Box", "Box")
@@ -2659,7 +2665,250 @@ class CompatCheckTest(unittest.TestCase):
         _setRelease(path, App.getForkRelease() - 1)
 
         # Act, Assert
-        self._assertLeftOutKeepsTheFile(path, ["Cut", "Tool"])
+        self._assertLeftOutKeepsTheFile(path, ["Cut"])
+
+    def _touch(self, path, *names):
+        """Marks objects of the file as saved touched."""
+
+        def touch(text):
+            for name in names:
+                text, count = re.subn(
+                    rf'(<Object type=[^>]*name="{name}" )', r'\1Touched="1" ', text
+                )
+                self.assertEqual(count, 1)
+            return text
+
+        _editDocumentXml(path, touch)
+
+    def testSavedTouchedWithTheSameResultIsCompared(self):
+        """An object saved touched whose recompute gives its saved result again counts as compared,
+        and so do its dependants: "same" with nothing left out, no copy at the save, and the next
+        open of the file takes the cache's word (ops#1528)."""
+        # Arrange
+        path = self._saved()
+        self._touch(path, "Tool")
+        again = shutil.copy(path, os.path.join(self.dir, "again.FCStd"))
+
+        # Act
+        doc, log = self._open(path)
+        report = CompatCheck.reports[doc.Name]
+        entry = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
+        doc.save()
+        self._open(again)
+        doc2, log2 = self._open(again)
+
+        # Assert
+        self.assertRegex(log, r"(?m): same$")
+        self.assertNotIn("not compared", log)
+        self.assertEqual((report["notCompared"], report["changedLeftOut"]), ({}, []))
+        self.assertEqual((entry["verdict"], entry["complete"], entry["left"]), ("same", True, False))
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        self.assertNotIn("Checked", log2)
+
+    def testLeftOutThatTellsNothingStaysLeftOut(self):
+        """Behind an object saved touched with the same result: a frozen one, which nothing ran. And
+        what has no shape to show a change: a spreadsheet and a Link that read a changed object. They
+        stay left out, unnamed, and the save keeps the file (ops#1528)."""
+
+        def frozen(doc):
+            return ["Cut"], ["Cut"]
+
+        def reading(doc):
+            doc.addObject("Spreadsheet::Sheet", "Sheet").set("A1", "=Cut.Shape.Volume")
+            doc.addObject("App::Link", "Link").LinkedObject = doc.Cut
+            doc.recompute()
+            doc.Tool.Radius = 2
+            return [], ["Cut", "Link", "Sheet"]
+
+        for build in (frozen, reading):
+            with self.subTest(build.__name__):
+                # Arrange
+                doc = App.newDocument("CompatCheckTells" + build.__name__)
+                box, tool = doc.addObject("Part::Box", "Box"), doc.addObject("Part::Cylinder", "Tool")
+                tool.Radius, tool.Height = 1, 20
+                cut = doc.addObject("Part::Cut", "Cut")
+                cut.Base, cut.Tool = box, tool
+                doc.recompute()
+                freeze, leftOut = build(doc)
+                path = os.path.join(self.dir, build.__name__, doc.Name + ".FCStd")
+                os.makedirs(os.path.dirname(path))
+                doc.saveAs(path)
+                App.closeDocument(doc.Name)
+                _setRelease(path, App.getForkRelease() - 1)
+                if freeze:
+                    self._touch(path, "Tool")
+                for name in freeze:
+                    self._freeze(path, name)
+
+                # Act
+                doc, log = self._open(path)
+
+                # Assert
+                report = CompatCheck.reports[doc.Name]
+                self.assertEqual(sorted(report["notCompared"]), leftOut, log)
+                self.assertEqual(report["changedLeftOut"], [] if freeze else ["Cut"])
+                self._assertSaveKeepsTheFile(doc, path)
+
+    def testLeftOutAndOutOfTimeIsNotNamed(self):
+        """A plate saved touched whose faces are divided otherwise, with no time to compare it: not
+        known to have changed, so it is left out without its name (ops#1528)."""
+        # Arrange
+        path = self._savedPlates()
+        self._touch(path, "PlateA")
+        self._change(PlateA="divided")
+
+        # Act
+        with mock.patch.object(CompatCheck, "SAME_BODY_SECONDS", 0.0):
+            doc, log = self._open(path)
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(list(report["notCompared"]), ["PlateA"], log)
+        self.assertEqual(report["changedLeftOut"], [])
+        self._assertSaveKeepsTheFile(doc, path)
+
+    def testAtMostEightChangedLeftOutObjectsAreNamed(self):
+        """Ten cuts whose tool was made wider and saved without a recompute: one line with eight
+        names and "2 more"."""
+        # Arrange
+        doc = App.newDocument("CompatCheckTen")
+        box, tool = doc.addObject("Part::Box", "Box"), doc.addObject("Part::Cylinder", "Tool")
+        tool.Radius, tool.Height = 1, 20
+        for i in range(10):
+            cut = doc.addObject("Part::Cut", f"Cut{i}")
+            cut.Base, cut.Tool = box, tool
+        doc.recompute()
+        tool.Radius = 2
+        path = os.path.join(self.dir, "CompatCheckTen.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+
+        # Act
+        _doc, log = self._open(path)
+
+        # Assert
+        self.assertRegex(log, r"10 of them came out differently, .*: Cut0, .*, Cut7 and 2 more\n")
+
+    def testLeftOutAndNotCarriedThroughStaysLeftOut(self):
+        """An object saved touched that the time limit or an Esc stopped, or that was left touched,
+        did not get its result from the recompute: its saved result still shown says nothing, so it
+        and its dependants stay left out, unnamed, and the save keeps the file (ops#1528)."""
+
+        def only(name, value):
+            inner = getattr(CompatCheck, name)
+
+            def patched(doc, already=(), *args):
+                found = inner(doc, already, *args)
+                if "Tool" not in already:
+                    found = value(found)
+                return found
+
+            return mock.patch.object(CompatCheck, name, patched)
+
+        cases = {
+            "timeLimited": lambda found: {**found, "Tool": CompatCheck.TIME_LIMIT_MARK},
+            "stillTouched": lambda found: {**found, "Tool": "by the test", "Cut": "", "Fillet": ""},
+            "stopped": lambda found: found + ["Tool"],
+        }
+        for name, value in cases.items():
+            with self.subTest(name):
+                # Arrange
+                path = self._saved("CompatCheckStop" + name, folder=os.path.join(self.dir, name))
+                self._touch(path, "Tool")
+
+                # Act
+                with only(name, value):
+                    doc, log = self._open(path)
+
+                # Assert
+                report = CompatCheck.reports[doc.Name]
+                self.assertEqual(sorted(report["notCompared"]), ["Cut", "Fillet", "Tool"], log)
+                self.assertEqual(report["changedLeftOut"], [])
+                self.assertNotIn("came out differently", log)
+                self._assertSaveKeepsTheFile(doc, path)
+
+    def testALinkedFileSavedAgain(self):
+        """A file with a binder onto a plate of another file, which was saved since. The plate
+        unchanged: the binder counts as compared, and no old file is kept. Made larger, or its holes
+        turned by 45 degrees, which keeps every value: one line names the binder and the save keeps
+        the file. The target gone: left out as before. None of them opens a window, at the next open
+        neither (ops#1528)."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        plate = _plate(_ring(4, 6, 0))
+        cases = {
+            "Unchanged": (plate, [], {}),
+            "Larger": (plate.scaled(1.1), ["Binder"], ["Binder"]),
+            "Turned": (_plate(_ring(4, 6, 45)), ["Binder"], ["Binder"]),
+            "Gone": (None, [], ["Binder"]),
+        }
+
+        def savedLater(text):
+            # the date a link compares counts whole seconds, and both saves are within one here
+            text, count = re.subn(
+                r'(<Property name="LastModifiedDate"[^>]*>\s*<String value=")[^"]*', r"\g<1>2099-01-01T00:00:00Z", text
+            )
+            self.assertEqual(count, 1)
+            return text
+
+        def closeAll():
+            for name in list(App.listDocuments()):
+                if name.startswith("CompatCheck"):
+                    App.closeDocument(name)
+
+        for name, (shape, changed, leftOut) in cases.items():
+            with self.subTest(name):
+                part = App.newDocument("CompatCheckPart" + name)
+                part.addObject("Part::Feature", "Plate").Shape = plate
+                folder = os.path.join(self.dir, name)
+                os.makedirs(folder)
+                partPath = os.path.join(folder, part.Name + ".FCStd")
+                part.saveAs(partPath)
+                doc = App.newDocument("CompatCheckUser" + name)
+                path = os.path.join(folder, doc.Name + ".FCStd")
+                doc.saveAs(path)
+                doc.addObject("Part::Box", "Own")
+                doc.addObject("PartDesign::SubShapeBinder", "Binder").Support = [(part.Plate, ("",))]
+                doc.recompute()
+                doc.save()
+                if shape is not None:
+                    part.Plate.Shape = shape
+                    part.recompute()
+                    part.save()
+                closeAll()
+                if shape is None:
+                    os.remove(partPath)
+                else:
+                    _editDocumentXml(partPath, savedLater)
+                _setRelease(path, App.getForkRelease() - 1)
+
+                # Act
+                doc, log = self._open(path)
+                report = dict(CompatCheck.reports[doc.Name])
+                closeAll()
+                doc, _log2 = self._open(path)
+                second = CompatCheck.reports.get(doc.Name, {}).get("verdict")
+
+                # Assert
+                self.assertEqual(sorted(report["notCompared"]), sorted(leftOut), log)
+                self.assertEqual(report["changedLeftOut"], changed)
+                self.assertEqual(report["verdict"], "same")
+                self.assertEqual("came out differently" in log, bool(changed))
+                self.assertNotIn(second, ("differ", "differ, warned before"))
+                closeAll()
+                CompatCheck._pending.clear()
+                os.remove(CompatCheck.cachePath())
+                doc, _ = self._open(path)
+                if leftOut:
+                    self._assertSaveKeepsTheFile(doc, path)
+                else:
+                    doc.save()
+                    self.assertFalse(os.path.exists(self._legacyFolder(path)))
+                closeAll()
 
     def testAnEntryFromBeforeTheFieldKeepsTheFileAtASave(self):
         """A cached "same" that does not vouch for every object and has no "left", as a build
@@ -2670,12 +2919,7 @@ class CompatCheckTest(unittest.TestCase):
                 # Arrange
                 path = self._saved("CompatCheckEntry", folder=os.path.join(self.dir, str(left)))
                 if left:
-                    _editDocumentXml(
-                        path,
-                        lambda text: re.sub(
-                            r'(<Object type=[^>]*name="Tool" )', r'\1Touched="1" ', text
-                        ),
-                    )
+                    self._freeze(path, "Tool")
                 with mock.patch.object(CompatCheck, "_build", lambda: ""):
                     doc, log = self._open(path)
                     App.closeDocument(doc.Name)
