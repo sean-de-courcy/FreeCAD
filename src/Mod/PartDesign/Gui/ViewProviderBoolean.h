@@ -72,6 +72,9 @@ public:
 
 protected:
     void updateData(const App::Property* prop) override;
+    /// Fills the tools display first when the switch is about to show it and it is stale
+    /// (FreeCAD-CH ops#1303 fix 2b)
+    void setModeSwitch() override;
 
     void attachPreview() override;
     void updatePreview() override;
@@ -101,6 +104,9 @@ private:
     const char* getConfiguredDisplayMode();
     void updateBasePreviewVisibility();
     void updateToolsDisplay();
+    /// Whether the tools display can be seen: Display is Tools, or the mode switch is (or is
+    /// about to be) on it (FreeCAD-CH ops#1303 fix 2b)
+    bool toolsDisplayWanted() const;
     void exposeViewProvider(
         ActiveBodyExposure& exposure,
         App::DocumentObject* object,
@@ -116,6 +122,9 @@ private:
     Gui::CoinPtr<SoToggleSwitch> pcBasePreviewToggle;
     fastsignals::scoped_connection _bodyActivationConn;
     std::optional<ActiveBodyExposure> _activeBodyExposure;
+    /// The tools display misses a change since its last fill: it is filled only when it can be
+    /// seen (FreeCAD-CH ops#1303 fix 2b; was meshed on every property change)
+    bool _toolsDisplayStale = true;
 };
 
 }  // namespace PartDesignGui

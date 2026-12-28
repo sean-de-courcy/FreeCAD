@@ -105,10 +105,23 @@ public:
     Module()
         : Py::ExtensionModule<Module>("PartGui")
     {
+        add_varargs_method(
+            "coinGeometryBuildCount",
+            &Module::coinGeometryBuildCount,
+            "coinGeometryBuildCount() -> int: the shape meshes built for the 3D view in this "
+            "session (FreeCAD-CH ops#1303, for tests)"
+        );
         initialize("This module is the PartGui module.");  // register with Python
     }
 
 private:
+    Py::Object coinGeometryBuildCount(const Py::Tuple& args)
+    {
+        if (!PyArg_ParseTuple(args.ptr(), "")) {
+            throw Py::Exception();
+        }
+        return Py::Long(ViewProviderPartExt::coinGeometryBuildCount());
+    }
 };
 
 PyObject* initModule()
