@@ -189,7 +189,8 @@ enum class Tells
 {
     Other = 0,
     Unsolved = 1,
-    Partial = 2
+    Partial = 2,
+    Failed = 3  // an error, never read from a warning
 };
 
 Tells whatItTells(const std::string& text)
@@ -209,6 +210,72 @@ Tells whatItTells(const std::string& text)
     }
     return Tells::Other;
 }
+
+// Whether @p text is the error of an object that failed only because its input @p input did
+bool followsFrom(const DocumentObject* input, const std::string& text)
+{
+    if (!input->isError()) {
+        return false;
+    }
+    const std::string label(input->Label.getValue());
+    return text == "'" + label + "' has an error"
+        || text.ends_with(" links to '" + label + "', which has an error");
+}
+
+// What got worse in a recompute, for the one message it gives (ops#1455, ops#1434)
+class Worse
+{
+public:
+    void add(const DocumentObject* obj, Tells tells, const std::string& text)
+    {
+        labels[static_cast<std::size_t>(tells)].emplace_back(obj->Label.getValue());
+        only = std::string(obj->Label.getValue()) + ": " + text;
+        ++count;
+    }
+    // To the user alone: the report view has each object's own line. By a preference: 1, one
+    // message for a recompute; 0, none (the tree's marks and the report view are the same)
+    void tell(const Document* doc) const
+    {
+        if (count == 0
+            || GetApplication()
+                    .GetParameterGroupByPath("User parameter:BaseApp/Preferences/NotificationArea")
+                    ->GetInt("FeatureProblems", 1)
+                == 0) {
+            return;
+        }
+        std::string text = only;
+        if (count > 1) {
+            text.clear();
+            const auto part = [&text](const char* what, const std::vector<std::string>& names) {
+                if (names.empty()) {
+                    return;
+                }
+                text += std::string(text.empty() ? "" : ". ") + what + ": ";
+                const std::size_t shown = std::min<std::size_t>(names.size(), 3);
+                for (std::size_t i = 0; i < shown; ++i) {
+                    text += (i ? ", " : "") + names[i];
+                }
+                if (names.size() > shown) {
+                    text += " and " + std::to_string(names.size() - shown) + " more";
+                }
+            };
+            part("Failed", labels[static_cast<std::size_t>(Tells::Failed)]);
+            part("Made only in part", labels[static_cast<std::size_t>(Tells::Partial)]);
+            part("Could not be solved", labels[static_cast<std::size_t>(Tells::Unsolved)]);
+        }
+        if (labels[static_cast<std::size_t>(Tells::Failed)].empty()) {
+            Base::Console().userWarning(doc->Label.getValue(), "%s\n", text.c_str());
+        }
+        else {
+            Base::Console().userError(doc->Label.getValue(), "%s\n", text.c_str());
+        }
+    }
+
+private:
+    std::array<std::vector<std::string>, 4> labels;
+    std::string only;
+    int count = 0;
+};
 
 // Sets or takes back that line on every object of the document. All of them, not the recomputed
 // ones: moving a Body recomputes none of the features that read into it. Without a placed
@@ -2544,6 +2611,7 @@ static void forgetWarningsAndErrors(DocumentP& d)
         ReferenceReport::forgetWarningState(entry.second);
     }
     d._ErrorPrinted.clear();
+    d._ProblemKnown.clear();
 }
 
 void Document::clearDocument() // NOLINT
@@ -3779,6 +3847,10 @@ std::vector<DocumentObject*> Document::readObjects(Base::XMLReader& reader)
                         // Printed when it was set: again only when its text changes (decision
                         // 100)
                         d->_ErrorPrinted[obj] = text;
+                        // Known, unless it follows from another's: its own fault is then new
+                        if (!std::string(text).ends_with("has an error")) {
+                            d->_ProblemKnown[obj] = static_cast<int>(Tells::Failed);
+                        }
                     }
                 }
                 if (reader.hasAttribute("Freeze")) {
@@ -3793,6 +3865,9 @@ std::vector<DocumentObject*> Document::readObjects(Base::XMLReader& reader)
                     // (ops#391); its level is derived in afterRestore()
                     d->_WarningLog[obj].reported = true;
                     ReferenceReport::notePrintedWarning(obj, text);
+                    if (!obj->isError()) {
+                        d->_ProblemKnown[obj] = static_cast<int>(whatItTells(text));
+                    }
                 }
             }
         }
@@ -6218,26 +6293,27 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                         reportedNow.insert(it);
                         const std::string own(text);
                         const auto inputs = it->getOutList();
-                        const bool followsFrom = std::ranges::any_of(inputs, [&](auto input) {
-                            if (!input->isError() || !reportedNow.contains(input)) {
-                                return false;
-                            }
-                            const std::string label(input->Label.getValue());
-                            return own == "'" + label + "' has an error"
-                                || own.ends_with(" links to '" + label + "', which has an error");
+                        const bool following = std::ranges::any_of(inputs, [&](auto input) {
+                            return reportedNow.contains(input) && followsFrom(input, own);
                         });
-                        if (followsFrom) {
+                        if (following) {
                             FC_LOG(it->getFullName() << ": " << own);
                             continue;
                         }
-                        Base::Console().error("%s: %s\n", it->Label.getValue(), text);
+                        // The report view; the user gets one message for the recompute, below
+                        Base::Console().developerError(
+                            std::string(),
+                            "%s: %s\n",
+                            it->Label.getValue(),
+                            text
+                        );
                     }
                 }
             }
         }
     }
-    // The warnings set in this recompute (ops#127): to the Report view and the notification area
-    // (Console().warning(); userWarning() doesn't reach the Report view), once when a warning
+    // The warnings set in this recompute (ops#127): to the Report view (developerWarning(); the
+    // notification area gets one message for the recompute, below), once when a warning
     // appears and again only when its text changes, not at every recompute of its owner
     // (ops#391). The tree's marker stays until it is accepted or fixed. A same-place warning
     // whose marker the tree hides goes to the log.
@@ -6275,7 +6351,7 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         if (ReferenceReport::isSamePlaceWarning(it) && !samePlaceShown()) {
             FC_LOG(it->getFullName() << ": " << text);
         }
-        else if (whatItTells(text) == Tells::Other) {
+        else {
             // The report view only: the tree marks it, a closed row above it too
             Base::Console().developerWarning(
                 std::string(),
@@ -6284,10 +6360,45 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                 text.c_str()
             );
         }
-        else {
-            Base::Console().warning("%s: %s\n", it->Label.getValue(), text.c_str());
+    }
+
+    // One message for the whole recompute, of what got worse in it (ops#1455, ops#1434): an
+    // object that now failed, is made only in part or left constraints out, and didn't after the
+    // last recompute that went through it. An old problem whose text changed is not worse; an
+    // object that failed only because its input did is not named.
+    Worse worse;
+    const bool silent = testStatus(Status::IgnoreErrorOnRecompute);
+    for (auto it : topoSortedObjects) {
+        if (!it->isAttachedToDocument()) {
+            continue;
+        }
+        auto now = Tells::Other;
+        std::string text;
+        if (it->isError()) {
+            const char* why = getErrorDescription(it);
+            text = why ? why : "failed";
+            const auto inputs = it->getOutList();
+            if (!std::ranges::any_of(inputs, [&](auto input) { return followsFrom(input, text); })) {
+                now = Tells::Failed;
+            }
+        }
+        else if (const char* warning = getWarningDescription(it)) {
+            text = withoutPlacedApart(warning);
+            now = whatItTells(text);
+        }
+        auto& known = d->_ProblemKnown[it];
+        if (static_cast<int>(now) > known) {
+            if (silent) {
+                continue;  // a command's trial: said by the first recompute after it
+            }
+            worse.add(it, now, text);
+        }
+        known = static_cast<int>(now);
+        if (known == 0) {
+            d->_ProblemKnown.erase(it);
         }
     }
+    worse.tell(this);
 
     for (auto doc : GetApplication().getDocuments()) {
         decltype(doc->d->pendingRemove) objects;
@@ -7222,6 +7333,7 @@ void Document::_removeObject(DocumentObject* pcObject, RemoveObjectOptions optio
     // Another object may take its address (ops#391)
     ReferenceReport::forgetWarningState(pcObject);
     d->_ErrorPrinted.erase(pcObject);
+    d->_ProblemKnown.erase(pcObject);
 
     // Erase last to avoid invalidating pcObject->pcNameInDocument
     // when it is still needed in Transaction::addObjectNew
