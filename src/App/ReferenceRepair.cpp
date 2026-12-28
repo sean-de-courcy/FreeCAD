@@ -136,6 +136,11 @@ std::vector<ReferenceRow> referenceRows(const DocumentObject* obj)
         });
     };
     for (const auto& slot : slots) {
+        // Found by its source's name (ops#1545): no guess to accept or reject, though each solve of
+        // it leaves a report entry
+        if (slot.guess.kind == sourceGuessKind && !Data::hasMissingElement(slot.sub.c_str())) {
+            continue;
+        }
         auto entry = ReferenceReport::find(slot.prop, slot.localIndex);
         if (!entry && !Data::hasMissingElement(slot.sub.c_str())
             && (slot.guess.empty() || coveredGuess(slot) || slot.guess.kind == "equivalent")) {

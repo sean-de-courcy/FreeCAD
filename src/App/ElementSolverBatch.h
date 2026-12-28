@@ -88,6 +88,16 @@ struct AppExport SolverEntry
     /// of `guess.held`; -1: the original's probe. It snaps back if its element agrees with that
     /// level's fingerprint, and the original's probe wins over it.
     int heldLevel = -1;
+    /// Set for a reference found by its source's name (ops#1545, kind sourceGuessKind): the entry is
+    /// its original, with no guess record, and this is what the reference holds now. Every solve
+    /// writes such a reference a result, the original's missing form if it finds none.
+    struct HeldBySource
+    {
+        GuessRecord guess;
+        std::string sub;
+        PropertyLinkBase::ShadowSub shadow;
+    };
+    std::optional<HeldBySource> heldBySource;
     /// The fingerprint a probe's element must agree with.
     const std::string& probeFingerprint() const
     {
@@ -196,9 +206,15 @@ struct AppExport SolverResolution
     std::string from;
     /// Resolved by a collapse: the reference's `from` is cleared.
     bool clearFrom = false;
+    /// Guessed: written also where another reference of the list holds the element: two pieces of a
+    /// split face, joined (ops#1568), each with its record, so that both come back.
+    bool keepSecond = false;
     /// Broken: the reference's fingerprint is cleared too (a pick the user rejected: its
     /// fingerprint is the rejected element's, ops#127).
     bool clearFingerprint = false;
+    /// The fingerprint the reference takes, if set (ops#1545: its original's). A refresh after the
+    /// write renews it where the reference resolves.
+    std::optional<std::string> fingerprint;
     /// Guessed: the record. Resolved and Broken always clear a reference's record (ops#127).
     GuessRecord guess;
     /// Resolved by a repair (the user picked the element): the reorder's re-target record ends
@@ -499,6 +515,17 @@ AppExport bool elementTwinCentroid(
  */
 AppExport int elementCodeSiblings(const GeoFeature* geo, const char* element);
 
+/** The second name of \a element of \a geo's shape (Data::ElementMap::addAlias(), ops#1506), plain, as
+ * the record keeps it (ElementFingerprint's source): the name of the source element it is the one
+ * image of. Empty for a vertex, without one, for a name that is only an index (`Face6;...`, a source
+ * shape without names, ops#1545), when it is one of several pieces (MAPPER_FLAG_ORPHAN_PIECE) and
+ * when another element holds the name, or has it as its second name too. Of several, the least.
+ */
+AppExport std::string elementSourceName(const GeoFeature* geo, const char* element);
+
+/// Whether the second name \a alias says its element is one of several pieces of its source.
+AppExport bool isPieceAlias(const std::string& alias);
+
 /** The faces of \a geo's shape at each end of the edge \a element (`Edge7`), from its
  * outline's start (`pointsAlong()`) to its end: per end, the faces holding that vertex and not the edge (index names, ops#1472). False for
  * another element type, an edge without two distinct ends, or when it can't be told. Part sets it;
@@ -604,5 +631,13 @@ AppExport void reportReferenceMigration();
  * reopen. False for any other record, and when anything can't be measured.
  */
 AppExport bool reboundInPlace(DocumentObject* obj, const std::string& sub, const GuessRecord& guess);
+
+/** Whether the flat face a guess holds is also the one face with its original's source's name
+ * (ops#1545), on the original's plane and not away from where it was: the guess is right, and needs no
+ * warning. \a guess is a `tier2`, `tier3` or `geometric` record with the original's fingerprint. From
+ * the saved record and the current shape alone, as reboundInPlace(): the record stays a guess, a later
+ * solve reads it as before, and the warning is back once the names no longer agree.
+ */
+AppExport bool confirmedBySource(DocumentObject* obj, const std::string& sub, const GuessRecord& guess);
 
 }  // namespace App

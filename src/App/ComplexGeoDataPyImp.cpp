@@ -356,6 +356,21 @@ PyObject* ComplexGeoDataPy::getElementIndexedName(PyObject* args) const
     return Py::new_reference_to(Py::TupleN(name, list));
 }
 
+PyObject* ComplexGeoDataPy::getElementAliases(PyObject* args) const
+{
+    char* input;
+    if (!PyArg_ParseTuple(args, "s", &input)) {
+        return nullptr;
+    }
+    const ComplexGeoData* data = getComplexGeoDataPtr();
+    Py::List list;
+    for (const MappedName& alias :
+         data->getElementAliases(IndexedName(input, data->getElementTypes()))) {
+        list.append(Py::String(alias.toString()));
+    }
+    return Py::new_reference_to(list);
+}
+
 PyObject* ComplexGeoDataPy::getElementMappedName(PyObject* args) const
 {
     char* input;
