@@ -4733,6 +4733,22 @@ bool solveElementReferences(DocumentObject* feature,
                     keepHeld(resolution.guess, entry, outcome.element);
                     item.kind = resolution.guess.kind;
                 }
+                else if (outcome.farEndAlone && !reverse && entry.guess.empty()
+                         && !entry.storedIndex.empty() && !entry.turned && !entry.frame) {
+                    // A pocket's far corner or edge, the pocket now deeper than its plate
+                    // (ops#1563): place and source agree, so there is nothing to look at. The
+                    // record is silent and keeps the original, for the way back to the old depth;
+                    // the next solve starts from the element held, so it follows later moves. Not a
+                    // reference with a record or one stored missing: the user was told of those,
+                    // and they don't heal without a word (ops#621).
+                    resolution.status = SolverResolution::Status::Guessed;
+                    resolution.guess = guessRecordFor(entry, "equivalent");
+                    resolutions[entry.prop].push_back(resolution);
+                    FC_LOG(referenceName(entry.prop)
+                           << "[" << entry.index << "]: " << oldName << " -> " << outcome.element
+                           << " (" << outcome.evidence << ", the only one of its source)");
+                    continue;
+                }
                 else if (outcome.tier >= 2) {
                     // Resolved by geometry: warned, with a record and the other candidates
                     // (ops#127).
