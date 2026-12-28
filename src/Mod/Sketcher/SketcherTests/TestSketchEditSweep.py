@@ -464,8 +464,9 @@ class TestSketchEditSweep(_EditSweepCase):
     # Tangent's side read again from the arc's old place, and the solve reported -3 or -4. Since
     # revision 3 a source moved by its Placement decides the side from the move, and the arc placed
     # at the solution solves exactly (testProbeAExternalWideTurnsSidesKept). What still fails is
-    # the solve from the arc's old place: 135 (coincident) gives -4, 180 (pointon) -3, and 90
-    # (pointon) solves 1.6e-5 off, the drift of the diagnosis at a held tangency (1a, T1).
+    # the solve from the arc's old place: 135 (coincident) is solved around with a warning, since a
+    # figure that turns by a right angle or more could lie either way (turnsATiedPoint). Point on: the
+    # dependent equations solved together (TestSketchWidestPoint) reach the solution for every turn.
     def _wideTurns(self, variant):
         sk = self._probeAExternal(variant)
         return self._run(
@@ -510,7 +511,6 @@ class TestSketchEditSweep(_EditSweepCase):
     def testProbeAExternalWideTurnsCoincident(self):
         self.assertEqual(self._wideTurns("coincident"), [])
 
-    @unittest.expectedFailure
     def testProbeAExternalWideTurnsPointOn(self):
         self.assertEqual(self._wideTurns("pointon"), [])
 

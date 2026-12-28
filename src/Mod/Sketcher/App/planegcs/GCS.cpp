@@ -6260,7 +6260,7 @@ void System::identifyConflictingRedundantConstraints(
 )
 {
     Eigen::MatrixXd triangle;  // for contradictsToFirstOrder() (ops#1455)
-    if (trialOnlyToFirstOrder) {
+    if (trialOnlyToFirstOrder || dependentTogether) {
         triangle = R.topLeftCorner(rank, rank);
     }
     eliminateNonZerosOverPivotInUpperTriangularMatrix(R, rank);
@@ -6425,6 +6425,8 @@ void System::identifyConflictingRedundantConstraints(
     // (diagnoseByBlocks(), with the block's parameters in `pdiagnoselist`); the trial returns the
     // skipped constraints that hold at its solution (none if it fails)
     const std::vector<Constraint*>& candidates = blockConstraints ? *blockConstraints : clist;
+    // (ops#1455) together: held means to the bar SketchObject asks of a repeat, 1e-7
+    const double heldBar = dependentTogether ? 1e-14 : convergenceRedundant;
     auto trial = [&](const std::set<Constraint*>& skipped, bool& solved) {
         std::vector<Constraint*> clistTmp;
         clistTmp.reserve(candidates.size());
@@ -6457,9 +6459,9 @@ void System::identifyConflictingRedundantConstraints(
         solved = (res == Success);
         if (solved) {
             subSysTmp->applySolution();
-            std::ranges::copy_if(skipped, std::inserter(held, held.begin()), [this](const auto& constr) {
+            std::ranges::copy_if(skipped, std::inserter(held, held.begin()), [heldBar](const auto& constr) {
                 double err = constr->error();
-                return (err * err < this->convergenceRedundant);
+                return (err * err < heldBar);
             });
             resetToReference();
         }
@@ -6493,11 +6495,11 @@ void System::identifyConflictingRedundantConstraints(
         start.push_back(*param);
     }
 
-    // FreeCAD-CH (ops#1455): on a rung of the ladder, no trial for dependent groups that
-    // contradict each other: it would run to its cap, each iteration a factorisation of the whole
+    // FreeCAD-CH (ops#1455): on a rung of the ladder, and in the retry that solves the dependent
+    // groups together, no trial for groups that contradict each other: it would run to its cap, each iteration a factorisation of the whole
     // system. The diagnosis goes on as after a trial that failed
     bool refused = false;
-    if (trialOnlyToFirstOrder) {
+    if (trialOnlyToFirstOrder || dependentTogether) {
         std::vector<Constraint*> equations;
         equations.reserve(constrNum);
         for (int j = 0; j < constrNum; j++) {
@@ -6509,7 +6511,32 @@ void System::identifyConflictingRedundantConstraints(
 
     bool solved = false;
     std::set<Constraint*> held;
-    if (!refused) {
+    if (dependentTogether) {
+        // FreeCAD-CH (ops#1455): only in SketchObject::solve's last retry before a conflict
+        // An equation that holds once the rest is solved is a repeat, and stays out as always; the
+        // others go back in
+        if (!refused) {
+            const std::set<Constraint*> repeats = trial(skipped, solved);
+            for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
+                *pdiagnoselist[k] = start[k];
+            }
+            bool together = solved && repeats == skipped;
+            if (!together) {
+                together = trial(repeats, solved) == repeats && solved;
+                for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
+                    *pdiagnoselist[k] = start[k];
+                }
+                resetToReference();
+            }
+            if (together) {
+                redundant.insert(repeats.begin(), repeats.end());
+                constrNum -= int(conflictGroups.size());
+                conflictGroups.clear();
+            }
+        }
+        solved = false;  // the groups are settled here or not at all
+    }
+    else if (!refused) {
         held = trial(skipped, solved);
     }
 
@@ -6540,7 +6567,7 @@ void System::identifyConflictingRedundantConstraints(
                 && constr->isInternalAlignment() != Constraint::Alignment::InternalAlignment;
         });
     }
-    if (!refused && tagSkipFailed && eligibleOpen && !redundancyByEquation) {
+    if (!refused && tagSkipFailed && eligibleOpen && !redundancyByEquation && !dependentTogether) {
         for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
             *pdiagnoselist[k] = start[k];
         }

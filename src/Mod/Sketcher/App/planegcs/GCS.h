@@ -150,6 +150,8 @@ private:
     // FreeCAD-CH (ops#1455, B2): diagnose with the one-equation contest as the first trial; set by
     // SketchObject::solve only for its retry after a solution misses the 1e-7 bar, never reset by clear()
     bool redundancyByEquation = false;
+    // FreeCAD-CH (ops#1455): a dependent group is solved with all its equations but true repeats
+    bool dependentTogether = false;
 
     // FreeCAD-CH (ops#1455): a diagnosis makes no trial solve when the dependent groups contradict
     // each other to first order (contradictsToFirstOrder()). Only while Sketch::solveHolding() diagnoses a rung
@@ -762,6 +764,16 @@ public:
         return !(hasDiagnosis && partiallyRedundantTags.empty());
     }
 
+    // FreeCAD-CH (ops#1455): the diagnosis asks whether everything solves together, instead of leaving
+    // one equation out of each dependent group and checking it afterwards. A line that ends where a
+    // circle is widest is dependent only as drawn: when the circle moves along the line, the equation
+    // left out misses by a second-order amount (d^2/2r), though the whole has a solution. The groups
+    // are then no conflict, and only the equations that hold without being asked for stay out, as
+    // repeats.
+    void setDependentTogether(bool together)
+    {
+        dependentTogether = together;
+    }
     void setRedundancyByEquation(bool byEquation)
     {
         redundancyByEquation = byEquation;

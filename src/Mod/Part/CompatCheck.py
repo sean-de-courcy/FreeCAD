@@ -618,6 +618,14 @@ RESULT_CHANGES = [
         "edge moves past it in one edit, as it did in small steps; it could land on the mirrored "
         "side with no message (fork PR 846)",
     },
+    {
+        "release": 21,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a sketch whose lines end where an arc or circle is widest follows that circle when it "
+        "moves along the lines, or grows past them, where the sketch was called a conflict and "
+        "solved around with a warning (ops#1455, train 12)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
