@@ -2,14 +2,17 @@
 """ops#1563: a pocket exactly as deep as its plate, then deeper: its far corners and edges stay.
 
 At the plate's own depth the tool makes the far corner; deeper, the cut does, so the corner gets
-another name although nothing moved. A sketch on it lost it ("no top agreement"). It is found by its
-place now, with the pale mark, and setting the depth back gives the exact reference again. An element
-that only looks alike stays loud: one turned or moved onto the place, a piece of the same line, a
+another name although nothing moved. A sketch on it lost it ("no top agreement"). It stays now, without
+a word, follows later moves, and setting the depth back gives the exact reference again. Where the tool
+crosses more than one plate, or the reference was lost before, it has the pale mark of an element found
+by its place. An element that only looks alike stays loud: one turned or moved onto the place, a piece of the same line, a
 corner that faces the other way, or the right one when it moved.
 
 Designed geometry only.
 """
 
+import os
+import tempfile
 import unittest
 
 import FreeCAD as App
@@ -81,6 +84,7 @@ class TestFlushPocketCorner(unittest.TestCase):
                 reader.addExternal(self.last.Name, element)
         self.doc.recompute()
         self.assertTrue(corners and edges)
+        self.names = {name: reader.Name for name, reader in self.readers.items()}
         self.was = {name: self.points(reader) for name, reader in self.readers.items()}
         for reader in self.readers.values():
             self.assertEqual(reader.getStatusString(), "Valid")
@@ -104,7 +108,7 @@ class TestFlushPocketCorner(unittest.TestCase):
             r["index"]: r["status"] for r in report if r["property"] == "ExternalGeometry"
         }
 
-    def assertKept(self):
+    def assertMarked(self):
         """Every element found where it was, with the pale mark only."""
         for name, reader in self.readers.items():
             text = reader.getStatusString()
@@ -114,26 +118,28 @@ class TestFlushPocketCorner(unittest.TestCase):
             for now, was in zip(self.points(reader), self.was[name], strict=True):
                 self.assertLess((now - was).Length, 1e-6, name)
 
-    def assertExact(self):
+    def assertQuiet(self, moved=V()):
+        """Every element where it was, or moved along, and not a word about it."""
         for name, reader in self.readers.items():
             self.assertEqual(reader.getStatusString(), "Valid", name)
+            self.assertEqual(self.states(name), {}, name)
             for now, was in zip(self.points(reader), self.was[name], strict=True):
-                self.assertLess((now - was).Length, 1e-6, name)
+                self.assertLess((now - was - moved).Length, 1e-6, name)
 
     def assertAllBroken(self, name):
         states = self.states(name)
         self.assertEqual(len(states), len(self.was[name]), states)
         self.assertEqual(set(states.values()), {"broken"}, states)
 
-    def forthAndBack(self, *rects):
+    def forthAndBack(self, *rects, marked=False):
         self.read(rects)
         self.deeper()
         self.doc.recompute()
-        self.assertKept()
+        self.assertMarked() if marked else self.assertQuiet()
         for pocket in self.pockets:
             pocket.Length = 10
         self.doc.recompute()
-        self.assertExact()
+        self.assertQuiet()
 
     # kept -----------------------------------------------------------------------------------------
     def check(self, *rects):
@@ -177,7 +183,32 @@ class TestFlushPocketCorner(unittest.TestCase):
         self.read([ONE])
         self.last.Type = "ThroughAll"
         self.doc.recompute()
-        self.assertKept()
+        self.assertQuiet()
+
+    def testLaterEditsAreFollowed(self):
+        """What was kept quietly is held like any other reference: it moves along, also after a reopen."""
+        self.plate(ONE)
+        self.read([ONE])
+        self.deeper()
+        self.doc.recompute()
+        self.place(self.sketches[0], 0.5)
+        self.doc.recompute()
+        self.assertQuiet(V(0.5, 0, 0))
+        with tempfile.TemporaryDirectory() as folder:
+            self.doc.saveAs(os.path.join(folder, "flush.FCStd"))
+            path = self.doc.FileName
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)
+            self.last = self.doc.getObject(self.last.Name)
+            self.readers = {n: self.doc.getObject(r) for n, r in self.names.items()}
+            profile = self.doc.getObject("Profile0")
+            self.place(profile, 1)
+            self.doc.recompute()
+            self.assertQuiet(V(1, 0, 0))
+            self.place(profile, 0)
+            self.last.Length = 10
+            self.doc.recompute()
+            self.assertQuiet()
 
     def testTwoFlanges(self):
         """Through both flanges of a channel: the tool's edge crosses four faces, one at the place."""
@@ -189,7 +220,7 @@ class TestFlushPocketCorner(unittest.TestCase):
             )
         M.pad(self.body, M.sketch(self.doc, "Web", M.rectangle(0, 0, 4, 40), self.body), 10)
         self.cut(ONE)
-        self.forthAndBack(ONE)
+        self.forthAndBack(ONE, marked=True)
 
     def testFilletOnTheFarEdges(self):
         """A fillet on the pocket's four far edges is the same solid at either depth."""
@@ -205,7 +236,11 @@ class TestFlushPocketCorner(unittest.TestCase):
         self.deeper()
         self.doc.recompute()
         self.assertTrue(fillet.isValid(), fillet.getStatusString())
-        self.assertNotIn("Missing", fillet.getStatusString())
+        self.assertEqual(fillet.getStatusString(), "Valid")
+        self.assertAlmostEqual(fillet.Shape.Volume, volume, 6)
+        self.place(self.sketches[0], 0.5)
+        self.doc.recompute()
+        self.assertEqual(fillet.getStatusString(), "Valid")
         self.assertAlmostEqual(fillet.Shape.Volume, volume, 6)
 
     # loud -----------------------------------------------------------------------------------------
@@ -244,7 +279,7 @@ class TestFlushPocketCorner(unittest.TestCase):
         self.assertAllBroken("Edges")
         self.place(self.sketches[0], 0)
         self.doc.recompute()
-        self.assertKept()
+        self.assertMarked()
 
     def testThePlatesTopAtTheOldPlace(self):
         """The same tool edge, at the same point, but the corner faces up instead of down."""

@@ -15816,7 +15816,7 @@ struct FlushPocket
 TEST(SolveOwner, farEndCrossedAtItsPlaceIsFound)
 {
     const FlushPocket p;
-    //   the corner and the edge: found by place (tier 3), so that the batch warns and keeps the original
+    //   the corner and the edge: found by place (tier 3), so that the batch keeps the original
     auto outcome = FlushPocket::solve(FlushPocket::farEnd(p.corner, 'V'),
                                       FlushPocket::point(10),
                                       {{p.crossed(p.corner, 'V'), FlushPocket::point(10)}});
@@ -15824,6 +15824,24 @@ TEST(SolveOwner, farEndCrossedAtItsPlaceIsFound)
     EXPECT_EQ(outcome.element, "Vertex1");
     EXPECT_EQ(outcome.tier, 3);
     EXPECT_TRUE(outcome.guessKind.empty());
+    EXPECT_TRUE(outcome.farEndAlone);
+    //   the tool's start corner has the sketch's own name: it takes nothing away
+    outcome = FlushPocket::solve(FlushPocket::farEnd(p.corner, 'V'),
+                                 FlushPocket::point(10),
+                                 {{p.crossed(p.corner, 'V'), FlushPocket::point(10)},
+                                  {p.corner, FlushPocket::point(10, 10, 1.0)}});
+    EXPECT_EQ(outcome.element, "Vertex1") << describe(outcome);
+    EXPECT_TRUE(outcome.farEndAlone);
+    //   another crossing of the same tool edge, with an upper plate: found, but not alone
+    const auto upper = section({}, {lowFace({sketchEdge(1, 4), sketchEdge(2, 4)}, 4),
+                                    generated({p.corner}, 9, "XTR", 'E')},
+                               9, "CUT", 1, 'V', {"GEN", "ORD"});
+    outcome = FlushPocket::solve(FlushPocket::farEnd(p.corner, 'V'),
+                                 FlushPocket::point(10),
+                                 {{p.crossed(p.corner, 'V'), FlushPocket::point(10)},
+                                  {upper, FlushPocket::point(10, 6)}});
+    EXPECT_EQ(outcome.element, "Vertex1") << describe(outcome);
+    EXPECT_FALSE(outcome.farEndAlone);
     outcome = FlushPocket::solve(FlushPocket::farEnd(sketchEdge(1), 'E'),
                                  FlushPocket::line(10, 20),
                                  {{p.crossed(sketchEdge(1), 'E'), FlushPocket::line(10, 20)}});

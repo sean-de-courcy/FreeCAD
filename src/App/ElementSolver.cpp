@@ -6802,6 +6802,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         // candidate, and what it found.
         std::vector<int> listed;
         int geometryTier = 0;
+        bool farEndAlone = false;  // SolveOutcome::farEndAlone
         bool geometric = false;
         std::string geometryEvidence;
         // Equivalent: the pieces that resolve as one, their representative being the only
@@ -10317,7 +10318,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             // congruent neighbour moved onto the place has another source, another crossing of
             // the same tool edge another place or other sides. Pieces of one line share the
             // source, so any other edge of that source on the pick's curve is no evidence.
-            // Found by its place, so warned (tier 3), and the original's record is kept.
+            // Found by its place (tier 3), with a record of the original. The batch warns unless the
+            // tool's corner or line crosses nothing else (SolveOutcome::farEndAlone).
             auto farEndAtPlace = [&](int position) {
                 const ElementFingerprint* saved = state.saved;
                 if (!saved || !saved->center || saved->sides.empty() || saved->twinCount > 1
@@ -10381,6 +10383,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     return (offset - axis * (offset * axis)).Length()
                         <= input.continuationDistance * std::max(1.0, input.diagonal);
                 };
+                bool alone = true;
                 for (std::size_t e = 0; e < state.pool->elements.size(); ++e) {
                     const int other = static_cast<int>(e);
                     if (other == position) {
@@ -10389,11 +10392,14 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     if (mayBeAtSavedPlace(*saved, state.pool->elements[e].index) && placed(other)) {
                         return false;
                     }
-                    if (saved->type == 'E' && sameOrigin(other)
-                        && mayBePiece(fingerprintOf(state.pool->elements[e]))) {
-                        return false;
+                    if (sameOrigin(other)) {
+                        alone = false;
+                        if (saved->type == 'E' && mayBePiece(fingerprintOf(state.pool->elements[e]))) {
+                            return false;
+                        }
                     }
                 }
+                state.farEndAlone = alone;
                 return true;
             };
             bool evidenced = k >= 0
@@ -10520,6 +10526,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 state.outcome.tier = state.geometric ? 3 : state.geometryTier ? state.geometryTier : 1;
                 state.outcome.element = element.index;
                 state.outcome.name = firstName(element);
+                state.outcome.farEndAlone = state.farEndAlone;
                 if (!state.guessKind.empty()) {
                     // A guess rule's pick (ops#127): the pick first, then the alternatives in
                     // rank order (nearest centre first), with their distances.
