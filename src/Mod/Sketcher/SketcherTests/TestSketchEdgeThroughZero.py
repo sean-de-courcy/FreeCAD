@@ -204,6 +204,12 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
 
     # Both upper corners cut, mirrored: both lines pass zero in the same edit.
     def testTwoLinesAtOnce(self):
+        for between in (False, True):  # the Angles from the bottom side: two of them in one connected part
+            with self.subTest(between=between):
+                self._twoLinesAtOnce((0,) if between else ())
+            self.sk.deleteAllGeometry()
+
+    def _twoLinesAtOnce(self, side):
         w, h = 88.0, 26.0
         right, top = (self.Q - 44 * self.CO) / self.SI, (self.Q - h * self.SI) / self.CO
         points = [(-44, 0), (44, 0), (44, right), (top, h), (-top, h), (-44, right)]
@@ -216,8 +222,8 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
             w=C("Distance", 0, 1, 0, 2, w),
             q=C("Distance", -1, 1, 2, self.Q),
             p=C("Distance", -1, 1, 4, self.Q),
-            a=C("Angle", 2, math.radians(145)),
-            b=C("Angle", 4, math.radians(-145)),
+            a=C("Angle", *side, 2, math.radians(145)),
+            b=C("Angle", *side, 4, math.radians(-145)),
         )
         self._healthy()
         self._set("w", 68.0)
@@ -375,6 +381,29 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
                         self.assertAlmostEqual(p.x * self.CO + p.y * self.SI, q, delta=TOL)
                         self.assertAlmostEqual(p.x, q * self.CO, delta=TOL)
                 self.sk.deleteAllGeometry()
+
+    # an arc, beside a line whose Angle is measured from the bottom side; then the line's own distance edited
+    def testArcAtADistance(self):
+        for offset, distance in ((-7.0, 4.0), (2.0, 1.0)):
+            with self.subTest(offset=offset):
+                self._corner()
+                self.sk.delConstraint(self._index("ang"))
+                self._named(ang=C("Angle", 0, 2, math.radians(145)))
+                q = self.Q + offset
+                circle = Part.Circle(V(q * self.CO, q * self.SI, 0), V(0, 0, 1), 3)
+                self.sk.addGeometry(Part.ArcOfCircle(circle, 0.5, 2.5))
+                self._named(r=C("Radius", 5, 3.0), d=C("Distance", 5, 2, distance))
+                self._healthy()
+                for w in (34.0, 44.0, 34.0):
+                    self._set("w", w)
+                    self.assertEqual(self._half(), self._edge(w) < 0)
+                    p = self.sk.Geometry[5].Center
+                    self.assertAlmostEqual(p.x * self.CO + p.y * self.SI, q, delta=TOL)
+                self._set("q", 90.0)
+                self.assertEqual(self._half(), self._edge(34.0, 90.0, self._height()) < 0)
+                p = self.sk.Geometry[5].Center
+                self.assertAlmostEqual(p.x * self.CO + p.y * self.SI, 90.0 + offset, delta=TOL)
+            self.sk.deleteAllGeometry()
 
     # the distance decides the radius
     def testCircleOfFreeRadiusAtADistance(self):
