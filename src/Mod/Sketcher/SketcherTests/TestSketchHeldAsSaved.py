@@ -454,6 +454,84 @@ class TestSketchHeldAsSaved(unittest.TestCase):
         self.isApplied(up=0, wider=R)
         self.assertAlmostEqual(self.doc.Solid.Shape.Volume, VOLUME, 6)
 
+    def testAMarkedLineKeepsItsNote(self):
+        """The same slot, and beside it a line held along a used edge that turned a right angle: the line
+        turned with it to a side nobody chose, and has a mark that says so (ops#1486). The mark is of a
+        constraint that holds, so the slot that stays as saved must not silence it: both are told at every
+        recompute, also after another save. Accepting it is no edit of the slot, and a later edit is
+        applied. With that line in the sketch the release before leaves out only the two ties of the arc's
+        centre: the slot it saves has the new width and is not moved up (read on fork-2.4.1)."""
+        note = "turned a right angle to be parallel to ExternalEdge4. It could have turned either way"
+        self.draw()
+        sk = self.doc.Slot
+        source = self.doc.addObject("Part::Feature", "Turning")
+        source.Shape = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toShape()
+        source.Placement.Base = V(80, 0, 0)
+        self.doc.recompute()
+        sk.addExternal("Turning", "Edge1")
+        line = sk.addGeometry(Part.LineSegment(V(90, 0, 0), V(80, 0, 0)), True)
+        far = 2 if abs(sk.ExternalGeo[5].EndPoint.x - 90) < 1e-6 else 1
+        pair = sk.ConstraintCount + 1
+        sk.addConstraint(
+            [
+                C("Coincident", line, 1, -6, far),
+                C("Parallel", line, -6),
+                C("Distance", line, 10.0),
+            ]
+        )
+        self.doc.recompute()
+        self.assertNotIn("Warning", sk.State)
+        source.Placement = App.Placement(V(80, 0, 0), App.Rotation(V(0, 0, 1), 90))
+        self.doc.recompute()
+        self.assertIn(note, sk.getStatusString())
+        self.assertEqual(sk.getTurnedConstraints(), [pair])
+        drawn = sk.Geometry
+        start, end = drawn[line].StartPoint, drawn[line].EndPoint
+        self.assertLess((start - V(80, 10, 0)).Length, 1e-6)
+        self.assertLess(abs(end.x - 80), 1e-6)
+        self.move(UP, WIDER)
+        self.doc.recompute()
+        ends = [
+            (V(-WIDER, 0, 0), V(-WIDER, TOP, 0)),
+            (V(WIDER, 0, 0), V(WIDER, TOP, 0)),
+            (V(-WIDER, 0, 0), V(WIDER, 0, 0)),
+            (V(-WIDER, TOP, 0), V(2 * R - WIDER, TOP, 0)),
+            (V(WIDER, 0, 0), V(-WIDER, 0, 0)),
+            (start, end),
+        ]
+        for geo, (a, b) in zip(drawn, ends):
+            if hasattr(geo, "Radius"):
+                geo.Radius = WIDER
+            else:
+                geo.StartPoint, geo.EndPoint = a, b
+        sk.Geometry = drawn
+
+        def staysAsSaved():
+            sk = self.doc.Slot
+            self.assertIn("Warning", sk.State)
+            self.assertIn(KEPT, sk.getStatusString())
+            self.assertEqual(len(sk.Geometry), len(ends))
+            for geo, (a, b) in zip(sk.Geometry, ends):
+                self.assertLess((geo.StartPoint - a).Length, 1e-9)
+                self.assertLess((geo.EndPoint - b).Length, 1e-9)
+
+        for _ in range(2):
+            self.reopen()
+            for _ in range(2):
+                self.recompute()
+                staysAsSaved()
+                self.assertEqual(self.doc.Slot.getStatusString().count(note), 1)
+                self.assertEqual(self.doc.Slot.getTurnedConstraints(), [pair])
+        self.doc.Slot.acceptTurnedConstraints([pair])
+        for _ in range(2):
+            self.recompute()
+            staysAsSaved()
+            self.assertNotIn(note, self.doc.Slot.getStatusString())
+            self.assertEqual(self.doc.Slot.getTurnedConstraints(), [])
+        self.set(2 * WIDER)
+        self.doc.recompute()
+        self.isApplied(across=2 * WIDER)
+
     def testALineOnATurnedEdge(self):
         """A line held along a used edge that then turned a right angle, its end at 5 from another used
         point that moved: no solution has both. The release before left both out, so the line was saved as
