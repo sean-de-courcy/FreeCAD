@@ -2437,7 +2437,8 @@ constexpr const char* mirrorOpCode = "MIR";
 /* The marks of \a name, a piece of the split face \a whole (ops#1568): the edges listed by the
  * sections its splits added; with \a maker, the tag of the split face's maker, and \a copies, the
  * copy sections both names end in (a Link's, a pattern instance's, a mirror's). Empty if it is no
- * such piece, or a far cap's (PRJ).
+ * such piece, or a far cap's (PRJ). For a piece of a split edge (ops#1576) the marks are what bounds
+ * it at its ends: the split edge's own corner, and a face at each end.
  */
 std::optional<std::vector<std::string>> splitFaceMarks(
     std::string_view name,
@@ -2460,10 +2461,16 @@ std::optional<std::vector<std::string>> splitFaceMarks(
     }
     const std::size_t own = sections.size() - common;
     const std::size_t wholeOwn = wholeSections.size() - common;
-    if (wholeOwn == 0 || own <= wholeOwn
-        || decodeSection(wholeSections[wholeOwn - 1]).elementType != 'F') {
+    if (wholeOwn == 0 || own <= wholeOwn) {
         return std::nullopt;
     }
+    const char wholeType = decodeSection(wholeSections[wholeOwn - 1]).elementType;
+    if (wholeType != 'F' && wholeType != 'E') {
+        return std::nullopt;
+    }
+    auto isMark = [wholeType](char type) {
+        return wholeType == 'F' ? type == 'E' : type == 'V' || type == 'F';
+    };
     auto head = [common](std::string_view text, const std::vector<std::string_view>& parts) {
         return common == 0
             ? text
@@ -2481,7 +2488,7 @@ std::optional<std::vector<std::string>> splitFaceMarks(
         for (const auto& mark : split.connectedElements) {
             const auto parts = NameAncestry::splitSections(mark);
             if (mark != EMPTY_VALUE && !parts.empty()
-                && decodeSection(parts.back()).elementType == 'E'
+                && isMark(decodeSection(parts.back()).elementType)
                 && std::find(marks.begin(), marks.end(), mark) == marks.end()) {
                 marks.push_back(mark);
             }
@@ -4061,6 +4068,12 @@ std::optional<LastPieceMarks> lastPieceMarks(
         return sections.empty() ? std::string()
                                 : unsignedTag(decodeSection(sections.front()).iterationTag);
     };
+    // A split edge's own mark is its corner, not a wall by the same sketch: a cut can be made from
+    // that sketch too (ops#1576)
+    auto isOwnKind = [](std::string_view name) {
+        const auto sections = NameAncestry::splitSections(name);
+        return !sections.empty() && decodeSection(sections.back()).elementType != 'F';
+    };
     // An edge's name without the copies the two faces' names end in
     auto withoutCopies = [&](std::string_view name) {
         const auto sections = NameAncestry::splitSections(name);
@@ -4114,7 +4127,7 @@ std::optional<LastPieceMarks> lastPieceMarks(
     std::set<std::string> makers;
     for (const auto& mark : *marks) {
         const std::string by = makerOf(mark);
-        const bool base = !maker.empty() && by == maker;
+        const bool base = !maker.empty() && by == maker && isOwnKind(mark);
         const bool held = carried.count(mark) > 0;
         makers.insert(by);
         const bool inPart = !held
