@@ -1,0 +1,17 @@
+{
+"entries": {
+"RimMergedAndSplitSeamTurned180|left|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "BROKEN", "expected": "broken", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimMergedAndSplitSlotMoved|left|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "OWN-OR-BROKEN", "expected": "correct", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimMergedAndSplit|left|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "OWN-OR-BROKEN", "expected": "correct", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimMergedHalfBarBinderGrows5|long|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimMergedHalfBarFlippedGrows5|long|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimMergedHalfBarGrows1|long|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimMergedHalfBarGrows5|long|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimMergedHalfBarNoLongerFlush|long|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "OWN-OR-BROKEN", "expected": "broken-", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimMergedHalfBarSeamTurned180|long|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "BROKEN", "expected": "broken", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimMergedHalfBarSketchGrows5|long|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimMergedHalfBarTurned180|long|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "ops#1560 design", "issue": "ops#1560", "tier": "F"},
+"RimPadFlushRodPassesCovered|held|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "OWN-OR-BROKEN", "expected": "broken", "found_by": "ops#1560 skeptic, second step", "issue": "ops#1560", "tier": "F"},
+"RimPadFlushRodPasses|held|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "OWN-OR-BROKEN", "expected": "broken", "found_by": "ops#1560 skeptic, second step", "issue": "ops#1560", "tier": "F"}
+}
+}
