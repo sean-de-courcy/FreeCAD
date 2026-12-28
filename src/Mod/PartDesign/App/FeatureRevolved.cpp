@@ -1947,11 +1947,20 @@ double largestTolerance(const TopoDS_Shape& shape)
 // outside it after a cut or common; a sample inside the base inside the result after a fuse and
 // on its boundary after a cut or common. No sample may be inside one of the result's solids and
 // in or on another (overlapping solids). Samples on the base's boundary say nothing.
+// With `decided` every tool face is sampled, a pole or not, and it counts the samples that said
+// something (ops#1565).
+struct DecidedSamples
+{
+    int inside = 0;   // in the base
+    int outside = 0;  // out of it
+};
+
 bool toolAgreesAtPoles(
     const TopoDS_Shape& base,
     const TopoDS_Shape& tool,
     const TopoDS_Shape& result,
-    bool fuse
+    bool fuse,
+    DecidedSamples* decided = nullptr
 )
 {
     const double tolerance = std::max(
@@ -1959,9 +1968,12 @@ bool toolAgreesAtPoles(
     );
     std::unique_ptr<SolidStates> baseStates;
     std::vector<std::unique_ptr<BRepClass3d_SolidClassifier>> resultSolids;
+    if (decided) {
+        baseStates = std::make_unique<SolidStates>(base);
+    }
     for (TopExp_Explorer faces(tool, TopAbs_FACE); faces.More(); faces.Next()) {
         const TopoDS_Face& face = TopoDS::Face(faces.Current());
-        bool poleOnBase = false;
+        bool poleOnBase = decided != nullptr;
         for (TopExp_Explorer edges(face, TopAbs_EDGE); edges.More() && !poleOnBase; edges.Next()) {
             const TopoDS_Edge& edge = TopoDS::Edge(edges.Current());
             if (!BRep_Tool::Degenerated(edge)) {
@@ -2007,6 +2019,9 @@ bool toolAgreesAtPoles(
                 const TopAbs_State inBase = (*baseStates)(point, tolerance);
                 if (inBase == TopAbs_ON) {
                     continue;
+                }
+                if (decided) {
+                    (inBase == TopAbs_IN ? decided->inside : decided->outside) += 1;
                 }
                 int in = 0;
                 int on = 0;
@@ -3870,6 +3885,72 @@ App::DocumentObjectExecReturn* Revolved::tryExecuteRevolved(Part::RevolMode revo
     return App::DocumentObject::StdReturn;
 }
 
+TopoShape Revolved::fuseWithoutTolerance(
+    const TopoShape& base,
+    const TopoShape& tool,
+    bool checkVolume
+) const
+{
+    Part::KernelBudget::stopIfPastDeadline("The revolution's boolean without a tolerance");
+    try {
+        const TopoShape result = makeShape(base, tool, true);
+        if (result.isNull() || result.countSubShapes(TopAbs_SOLID) != 1
+            || !BRepCheck_Analyzer(result.getShape()).IsValid()) {
+            return {};
+        }
+        // Every face of the tool, not only those with a pole on the base: a fuse can miss where the
+        // two meet with the volume of a right one (ops#739). Samples on both sides of the base's
+        // boundary, or nothing was shown
+        Part::KernelBudget::stopIfPastDeadline("The check of the revolution's boolean");
+        DecidedSamples decided;
+        if (!toolAgreesAtPoles(base.getShape(), tool.getShape(), result.getShape(), true, &decided)
+            || decided.inside == 0 || decided.outside == 0) {
+            return {};
+        }
+        // The samples see the tool's faces only; the volume, material lost from the base elsewhere.
+        // The volume bounds alone pass a fuse that added nothing or the whole tool
+        // Not OCCT's own common: that one may raise the tolerances of the base, which is the previous
+        // feature's shape (notes/occt-input-tolerances.md)
+        const TopoShape common = makeTopoShape(false).makeElementBoolean(
+            Part::OpCodes::Common,
+            {base, tool},
+            nullptr,
+            0.0,
+            Part::ElementMapPolicy::Drop,
+            booleanInputCheck()
+        );
+        if (common.isNull()) {
+            return {};
+        }
+        auto volume = [](const TopoDS_Shape& shape) {
+            return Part::MassProperties::volume(shape, true);
+        };
+        const double toolVolume = volume(tool.getShape());
+        const double expected = volume(base.getShape()) + toolVolume - volume(common.getShape());
+        // the two documents hold it to 2.3e-4 of the tool's volume, the designed models to 1.2e-4
+        if (std::abs(volume(result.getShape()) - expected) > 1e-3 * std::abs(toolVolume)) {
+            return {};
+        }
+        if (checkVolume
+            && !combinedWithinTolerance(result.getShape(), base.getShape(), tool.getShape())) {
+            return {};
+        }
+        return result;
+    }
+    catch (const Standard_Failure&) {
+        if (Part::KernelBudget::pastDeadline() || Part::KernelBudget::stopped()) {
+            throw;
+        }
+    }
+    catch (const Base::Exception&) {
+        if (Base::Sequencer().wasCanceled() || Part::KernelBudget::pastDeadline()
+            || Part::KernelBudget::stopped()) {
+            throw;
+        }
+    }
+    return {};
+}
+
 void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool checkVolume)
 {
     if (revolved.isNull()) {
@@ -3900,7 +3981,40 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool 
 
     if (!base.isNull()) {
         const TopoShape tool = result;
-        result = makeShape(base, result);
+        // A fuse may be tried once more with no fuzzy tolerance (ops#1565)
+        const bool mayRetry = getAddSubType() == FeatureAddSub::Type::Additive
+            && getBooleanOperation() != BooleanOperation::Common && !splineConeLines
+            && !skipPointCheck;
+        auto logSecond = [this](const char* what) {
+            Base::Console().log(
+                "%s: the fuse with the automatic tolerance %s; built with none (ops#1565)\n",
+                getFullLabel().c_str(),
+                what
+            );
+        };
+        // Called where the first fuse threw: the second try's result, or the same exception again
+        auto secondOrThrow = [&]() {
+            // Esc and the memory ceiling stop the feature, though their flags may be cleared by now
+            if (!mayRetry || Base::Sequencer().wasCanceled() || Part::KernelBudget::pastDeadline()
+                || Part::KernelBudget::stopped()) {
+                throw;
+            }
+            const TopoShape second = fuseWithoutTolerance(base, tool, checkVolume);
+            if (second.isNull()) {
+                throw;
+            }
+            logSecond("failed");
+            return second;
+        };
+        try {
+            result = makeShape(base, tool);
+        }
+        catch (const Standard_Failure&) {
+            result = secondOrThrow();  // "BRep_API: command not done"
+        }
+        catch (const Base::CADKernelError&) {
+            result = secondOrThrow();  // "BOPAlgo_AlertBuilderFailed"
+        }
         // An Intersect that shares no volume with its base leaves the base as it was, healthy,
         // with Onshape's info (hands-on R7, ops#640 H3, as an Extrude's); no raw result is kept
         if (getBooleanOperation() == BooleanOperation::Common
@@ -3951,10 +4065,24 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool 
                     checkedVolume(result.getShape(), constructedTool)
                 )
                 && !withinBounds(precise(base), precise(tool), precise(result))) {
-                throw Base::RuntimeError(QT_TRANSLATE_NOOP(
-                    "Exception",
-                    "Could not combine the revolution with the base: the result's volume is wrong"
-                ));
+                // The automatic fuzzy tolerance grows with the part: where it reaches the size of
+                // the tool's own tolerances, a thread's end cap on a large ring fused to nothing,
+                // and the same two shapes fuse right with none (ops#1565). Only where the first try
+                // is refused, so no revolution that builds today changes; not in
+                // executeRevolved()'s reruns, which compare their volume with the first try's
+                TopoShape second;
+                if (mayRetry) {
+                    second = fuseWithoutTolerance(base, tool, checkVolume);
+                }
+                if (second.isNull()
+                    || !withinBounds(precise(base), precise(tool), precise(second))) {
+                    throw Base::RuntimeError(QT_TRANSLATE_NOOP(
+                        "Exception",
+                        "Could not combine the revolution with the base: the result's volume is wrong"
+                    ));
+                }
+                logSecond("has a wrong volume");
+                result = second;
             }
             // OCCT missed where the tool's cone meets the base, inside the volume bounds
             // (ops#1048): refused here; the feature retries once with revolution surfaces

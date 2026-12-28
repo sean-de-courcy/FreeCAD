@@ -171,7 +171,16 @@ private:
     /// updates Axis from ReferenceAxis
     void updateAxis();
 
-    virtual TopoShape makeShape(const TopoShape& base, const TopoShape& revolve) const = 0;
+    /// The revolution's boolean with the base. `withoutTolerance`: a Revolution's second try with no
+    /// fuzzy tolerance instead of the automatic one (ops#1565); a Groove has its own property's
+    virtual TopoShape makeShape(
+        const TopoShape& base,
+        const TopoShape& revolve,
+        bool withoutTolerance = false
+    ) const = 0;
+    /// FreeCAD-CH ops#1565: the fuse the volume check refused, once more with no fuzzy tolerance;
+    /// null unless it passes checks stricter than the first try's
+    TopoShape fuseWithoutTolerance(const TopoShape& base, const TopoShape& tool, bool checkVolume) const;
     virtual bool suggestReversedAngle(double angle) const = 0;
 
     /**

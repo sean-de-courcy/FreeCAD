@@ -4,20 +4,33 @@
 
 #include <cmath>
 #include <numbers>
+#include <string>
+#include <vector>
 
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
 #include <Precision.hxx>
+#include <TopExp.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS.hxx>
+#include <TopoDS_Vertex.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BRepCheck_Analyzer.hxx>
+#include <BRep_Tool.hxx>
 
 #include "src/App/InitApplication.h"
 
 #include <App/Application.h>
 #include <App/Document.h>
 #include <Base/BoundBox.h>
+#include <Mod/Part/App/FuzzyHelper.h>
 #include <Mod/Part/App/Geometry.h>
 #include <Mod/PartDesign/App/Body.h>
+#include <Mod/PartDesign/App/DatumLine.h>
 #include <Mod/PartDesign/App/FeatureGroove.h>
+#include <Mod/PartDesign/App/FeatureHelix.h>
 #include <Mod/PartDesign/App/FeaturePad.h>
+#include <Mod/PartDesign/App/FeaturePocket.h>
 #include <Mod/PartDesign/App/FeatureRevolution.h>
 #include <Mod/Sketcher/App/SketchObject.h>
 
@@ -86,6 +99,135 @@ protected:
     App::Document* getDocument() const
     {
         return _doc;
+    }
+
+    using Polygon = std::vector<Base::Vector3d>;
+
+    /// A sketch of closed polygons on an origin plane
+    Sketcher::SketchObject* addPolygonSketch(
+        const char* plane,
+        const std::vector<Polygon>& polygons
+    )
+    {
+        auto sketch = _doc->addObject<Sketcher::SketchObject>("Polygons");
+        _body->addObject(sketch);
+        sketch->AttachmentSupport.setValue(_doc->getObject(plane), "");
+        sketch->MapMode.setValue("FlatFace");
+        for (const auto& polygon : polygons) {
+            for (std::size_t i = 0; i < polygon.size(); ++i) {
+                Part::GeomLineSegment line;
+                line.setPoints(polygon[i], polygon[(i + 1) % polygon.size()]);
+                sketch->addGeometry(&line, false);
+            }
+        }
+        return sketch;
+    }
+
+    /// A thread wound down the bore (radius \a bore) of a ring \a height high, cut off at the ring's
+    /// two ends; its lower end face, cut in half there, revolved 240 degrees, symmetric, about the
+    /// line through its two corners on the wall: half of the turn ends in the wall (ops#1565)
+    PartDesign::Revolution* addThreadEnd(double bore, double height)
+    {
+        constexpr double wall = 5.0;
+        constexpr double depth = 0.8;
+        constexpr double width = 1.6;
+        constexpr double tip = 0.2;
+        auto ring = addCircleSketch(0.0, bore + wall);
+        Part::GeomCircle inner;
+        inner.setRadius(bore);
+        ring->addGeometry(&inner, false);
+        auto pad = _doc->addObject<PartDesign::Pad>("Ring");
+        _body->addObject(pad);
+        pad->Profile.setValue(ring, {""});
+        pad->Length.setValue(height);
+
+        auto profile = addPolygonSketch(
+            "XZ_Plane",
+            {Polygon {
+                Base::Vector3d(bore, height - width / 2, 0.0),
+                Base::Vector3d(bore, height + width / 2, 0.0),
+                Base::Vector3d(bore - depth, height + tip, 0.0),
+                Base::Vector3d(bore - depth, height - tip, 0.0)
+            }}
+        );
+        auto thread = _doc->addObject<PartDesign::AdditiveHelix>("Thread");
+        _body->addObject(thread);
+        thread->Profile.setValue(profile, {""});
+        thread->ReferenceAxis.setValue(_doc->getObject("Z_Axis"), {""});
+        thread->Mode.setValue("pitch-height-angle");
+        thread->Pitch.setValue(height / 1.75);
+        thread->Height.setValue(height);
+        thread->Reversed.setValue(true);
+
+        const double x = bore + wall + 3.0;
+        auto slabs = addPolygonSketch(
+            "XZ_Plane",
+            {Polygon {
+                 Base::Vector3d(-x, height, 0.0),
+                 Base::Vector3d(x, height, 0.0),
+                 Base::Vector3d(x, height + 2.0, 0.0),
+                 Base::Vector3d(-x, height + 2.0, 0.0)
+             },
+             Polygon {
+                 Base::Vector3d(-x, -2.0, 0.0),
+                 Base::Vector3d(x, -2.0, 0.0),
+                 Base::Vector3d(x, 0.0, 0.0),
+                 Base::Vector3d(-x, 0.0, 0.0)
+             }}
+        );
+        auto cut = _doc->addObject<PartDesign::Pocket>("Ends");
+        _body->addObject(cut);
+        cut->Profile.setValue(slabs, {""});
+        cut->Type.setValue("ThroughAll");
+        cut->SideType.setValue("Symmetric");
+        _doc->recompute();
+        EXPECT_FALSE(cut->isError()) << cut->getStatusString();
+
+        // the thread's lower end face: plane, upright, in the lower half
+        TopTools_IndexedMapOfShape faces;
+        TopTools_IndexedMapOfShape vertices;
+        TopExp::MapShapes(cut->Shape.getValue(), TopAbs_FACE, faces);
+        TopExp::MapShapes(cut->Shape.getValue(), TopAbs_VERTEX, vertices);
+        std::string end;
+        std::vector<std::string> corners;
+        for (int i = 1; i <= faces.Extent(); ++i) {
+            const BRepAdaptor_Surface surface(TopoDS::Face(faces(i)));
+            GProp_GProps properties;
+            BRepGProp::SurfaceProperties(faces(i), properties);
+            if (surface.GetType() != GeomAbs_Plane
+                || std::abs(surface.Plane().Axis().Direction().Z()) > 1e-6
+                || properties.CentreOfMass().Z() > height / 2) {
+                continue;
+            }
+            end = "Face" + std::to_string(i);
+            corners.clear();
+            TopTools_IndexedMapOfShape own;
+            TopExp::MapShapes(faces(i), TopAbs_VERTEX, own);
+            for (int j = 1; j <= own.Extent(); ++j) {
+                const gp_Pnt point = BRep_Tool::Pnt(TopoDS::Vertex(own(j)));
+                if (std::abs(std::hypot(point.X(), point.Y()) - bore) < 1e-3) {
+                    corners.push_back("Vertex" + std::to_string(vertices.FindIndex(own(j))));
+                }
+            }
+        }
+        EXPECT_EQ(corners.size(), 2U);
+        if (corners.size() != 2) {
+            return nullptr;
+        }
+        auto axis = _doc->addObject<PartDesign::Line>("Corners");
+        _body->addObject(axis);
+        axis->AttachmentSupport.setValues(
+            std::vector<App::DocumentObject*> {cut, cut},
+            std::vector<std::string> {corners[0], corners[1]}
+        );
+        axis->MapMode.setValue("TwoPointLine");
+        auto revolution = _doc->addObject<PartDesign::Revolution>("End");
+        _body->addObject(revolution);
+        revolution->Profile.setValue(cut, {end});
+        revolution->ReferenceAxis.setValue(axis, {""});
+        revolution->SideType.setValue("Symmetric");
+        revolution->Angle.setValue(240.0);
+        return revolution;
     }
 
     Sketcher::SketchObject* getProfile() const
@@ -304,6 +446,42 @@ TEST_F(RevolutionTest, SecondSideUpToFaceWithoutTargetIsAnError)
     getDocument()->recompute();
 
     EXPECT_TRUE(revolution->isError());
+}
+
+// The fuse's automatic tolerance grows with the part. Where it reaches the size of the thread's own
+// tolerances the end cap fused to nothing, "the result's volume is wrong", though the same two
+// shapes fuse right with no tolerance (ops#1565; first seen on a ring of radius 36). Here the
+// tolerance is raised on a small ring, for the last feature only: the base stays as built. At 0.14
+// the fuse's volume is wrong, at 0.25 OCCT's builder fails
+TEST_F(RevolutionTest, ThreadEndFusesWithoutTheAutomaticTolerance)
+{
+    // Arrange
+    auto revolution = addThreadEnd(20.0, 3.0);
+    ASSERT_NE(revolution, nullptr);
+    getDocument()->recompute();
+    ASSERT_FALSE(revolution->isError()) << revolution->getStatusString();
+    const double wanted = volumeOf(revolution->Shape.getValue());
+    const double base = volumeOf(
+        static_cast<Part::Feature*>(revolution->BaseFeature.getValue())->Shape.getValue()
+    );
+    ASSERT_GT(wanted - base, 1e-2);
+
+    const double diagonal = revolution->Shape.getShape().getBoundBox().CalcDiagonalLength();
+
+    for (const double tolerance : {0.14, 0.25}) {
+        SCOPED_TRACE(tolerance);
+
+        // Act: the tolerance is 1e-7 x the factor x the diagonal of the shapes' box (setAutoFuzzy())
+        revolution->touch();
+        Part::FuzzyHelper::withBooleanFuzzy(tolerance / (Precision::Confusion() * diagonal), [&]() {
+            getDocument()->recompute();
+        });
+
+        // Assert
+        ASSERT_FALSE(revolution->isError()) << revolution->getStatusString();
+        EXPECT_NEAR(volumeOf(revolution->Shape.getValue()), wanted, 5e-2 * (wanted - base));
+        EXPECT_TRUE(BRepCheck_Analyzer(revolution->Shape.getValue()).IsValid());
+    }
 }
 
 // NOLINTEND(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers)
