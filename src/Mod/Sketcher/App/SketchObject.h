@@ -1437,6 +1437,12 @@ protected:
     /// FreeCAD-CH (ops#1486): after the last solve of execute(): marks the constraints in turnedNow, takes
     /// the mark off where the lines are back or run as the edge does, and returns the warning's lines
     std::string settleTurnedMarks();
+    /// FreeCAD-CH (ops#1455): the lines of the warning, or of a failed sketch's error, for the marked
+    /// Distances and Tangents: one per external line
+    std::string turnedSideNotes() const;
+    /// FreeCAD-CH (ops#1455): whether a marked Distance or Tangent has its external line running as before
+    /// the turn, and its side
+    bool isSideBack(const Constraint& constr) const;
     /// FreeCAD-CH (ops#1486): takes the mark off the constraints of a line the user edits
     void forgetTurned(const std::vector<GeoElementId>& edited);
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
@@ -1544,10 +1550,13 @@ private:
     /// when @p turnedOver, then the re-read when it references @p reversedGeoIds. A signed
     /// constraint left to today's rule that wrote a side, or that touches a decided link, takes
     /// the trust from the links it references (lineage).
+    /// @p unsureLines: the external lines that came back reversed and off their old carrier, with their
+    /// directions before: a side read again against one may be wrong, and marks its constraint (turned)
     void orientConstraintsAfterRebuild(const std::set<int>& reversedGeoIds,
                                        const std::map<std::string, bool>& decided,
                                        const std::set<int>& decidedReversed,
-                                       bool turnedOver);
+                                       bool turnedOver,
+                                       const std::map<int, Base::Vector3d>& unsureLines);
     /// Inverts the side of every signed constraint touching an external (execute()'s turn-over)
     static bool invertSignedSide(Constraint* constr);
 

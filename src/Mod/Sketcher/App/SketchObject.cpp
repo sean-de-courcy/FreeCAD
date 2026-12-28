@@ -847,17 +847,10 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         }
     }
     auto withExternalError = [this, &externalError](std::string msg) {
-        // FreeCAD-CH (ops#1455): a line that turned (rebuildExternalGeometry() warns of it) may be
-        // why the solve fails, and a sketch in error shows its error only
-        if (const char* warning = isWarning() && getDocument()
-                ? getDocument()->getWarningDescription(this)
-                : nullptr) {
-            std::istringstream lines(warning);
-            for (std::string line; std::getline(lines, line);) {
-                if (line.find(" turned past 90 degrees or was re-made ") != std::string::npos) {
-                    msg += (msg.ends_with('\n') ? "" : "\n") + line + "\n";
-                }
-            }
+        // FreeCAD-CH (ops#1455): an external line that turned may be why the solve fails, and a sketch
+        // in error shows its error only
+        if (const std::string notes = turnedSideNotes(); !notes.empty()) {
+            msg += (msg.ends_with('\n') ? "" : "\n") + notes;
         }
         return externalError.empty() ? msg : externalError + "\n" + msg;
     };

@@ -7072,6 +7072,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
 
     std::set<int> reversedGeoIds;
     std::set<std::string> unsure;
+    std::map<int, Base::Vector3d> unsureLines;  // with their directions before
     for (std::size_t index = 0; index < geoms.size(); ++index) {
         auto* line = freecad_cast<const Part::GeomLineSegment*>(geoms[index]);
         if (!line) {
@@ -7095,6 +7096,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 };
                 if (across(line->getStartPoint()) || across(line->getEndPoint())) {
                     unsure.insert(ref);
+                    unsureLines.emplace(-static_cast<int>(index) - 1, previous->second);
                 }
             }
         }
@@ -7133,21 +7135,12 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     rebuildVertexIndex();
 
     for (const auto& ref : unsure) {
-        // A mark on the sketch until its next recompute; the document's recompute puts it in the
-        // report view (ops#1455)
-        const std::string text = "The external line from " + ref
-            + " turned past 90 degrees or was re-made reversed inside its source; the sides of the "
-              "constraints on it were read again from the sketch's place";
-        FC_LOG(getFullName() << ": " << text);
-        if (auto* doc = getDocument()) {
-            const char* previous = doc->getWarningDescription(this);
-            const std::string before = previous ? previous : "";
-            if (before.find(text) == std::string::npos) {
-                doc->setWarning(this, before.empty() ? text : before + "\n" + text);
-            }
-        }
+        // the constraints whose sides are read again against it get a mark, which words the warning
+        // (ops#1455, turnedSideNotes)
+        FC_LOG(getFullName() << ": the external line from " << ref
+                             << " turned past 90 degrees or was re-made reversed inside its source");
     }
-    orientConstraintsAfterRebuild(reversedGeoIds, decided, decidedReversed, turnedOver);
+    orientConstraintsAfterRebuild(reversedGeoIds, decided, decidedReversed, turnedOver, unsureLines);
     if (oriented) {
         *oriented = true;
     }

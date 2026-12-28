@@ -101,8 +101,8 @@ class TestSketchExternalFrames(unittest.TestCase):
     def testAnUndecidedTurnIsMarked(self):
         """A source drawn again, reversed and off its old line: the sides are read again by the
         earlier rule, which may be wrong, so the sketch has a warning (ops#1455: it had only a
-        line in the report view). Drawn again the same way round: none. The next recompute that
-        turns nothing takes the warning back."""
+        line in the report view). Drawn again the same way round: none. The mark stays through
+        recomputes, a save and a reopen until it is accepted."""
         f, sk, i = self._model(V(0, 0, 0), V(10, 0, 0))
         f.Shape = Part.LineSegment(V(0, 2, 0), V(10, 2, 0)).toShape()
         self.doc.recompute()
@@ -111,10 +111,49 @@ class TestSketchExternalFrames(unittest.TestCase):
         self.doc.recompute()
         self.assertIn("Warning", sk.State)
         self.assertNotIn("Invalid", sk.State)
-        self.assertIn("turned past 90 degrees", sk.getStatusString())
-        sk.touch()
+        told = "ExternalEdge1 turned past 90 degrees"
+        self.assertEqual(sk.getStatusString().count(told), 1)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "turned.FCStd")
+            name = sk.Name
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)  # tearDown closes it
+        sk = self.doc.getObject(name)
+        for _ in range(2):
+            sk.touch()
+            self.doc.recompute()
+            self.assertIn("Warning", sk.State)
+            self.assertEqual(sk.getStatusString().count(told), 1)
+        marked = sk.getTurnedConstraints()
+        self.assertEqual([sk.Constraints[i].Type for i in marked], ["Distance"])
+        sk.acceptTurnedConstraints(marked)
+        for _ in range(2):
+            self.doc.recompute()
+            self.assertNotIn("Warning", sk.State)
+            sk.touch()
+
+    def testATurnUndoneIsNotMarked(self):
+        """The same turn, and the source drawn again as it was: the circle is on its old side of the
+        line, so the mark is gone; where it is not, the mark stays. A line that nothing is read against
+        has no mark"""
+        f, sk, i = self._model(V(0, 0, 0), V(10, 0, 0))
+        bare = self.doc.addObject("Sketcher::SketchObject", "Bare")
         self.doc.recompute()
-        self.assertNotIn("Warning", sk.State)
+        bare.addExternal(f.Name, "Edge1")
+        self.doc.recompute()
+        f.Shape = Part.LineSegment(V(10, 5, 0), V(0, 5, 0)).toShape()
+        self.doc.recompute()
+        self.assertIn("Warning", sk.State)
+        self.assertNotIn("Warning", bare.State)
+        f.Shape = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toShape()
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        if sk.Geometry[i].Center.y > 0:
+            self.assertNotIn("Warning", sk.State)
+            self.assertEqual(sk.getTurnedConstraints(), [])
+        else:
+            self.assertIn("Warning", sk.State)
 
     def testAFailedSketchTellsOfTheTurn(self):
         """The same turn in a sketch that then fails: a sketch in error shows its error only, so

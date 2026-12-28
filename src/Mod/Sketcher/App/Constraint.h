@@ -126,11 +126,13 @@ using ConstraintOrientation = Base::Flags<ConstraintOrientations>;
 struct TurnedMark
 {
     bool isSet {false};
-    /// How the lines ran before the turn: the directions of the constraint's First and Second
+    /// How the lines ran before the turn: the directions of the constraint's First and Second; of a
+    /// Distance or a Tangent (ops#1455) that of the external line its side is read against, and its side
     struct Before
     {
         Base::Vector3d first;
         Base::Vector3d second;
+        ConstraintOrientation side {ConstraintOrientations::None};
     };
     /// Not saved: known only while the file is open
     std::optional<Before> from;
