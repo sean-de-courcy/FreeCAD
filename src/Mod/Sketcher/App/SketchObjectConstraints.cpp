@@ -2330,9 +2330,9 @@ static std::optional<int> solveTrimPointsLast(const SketchObject& sketch,
     return std::nullopt;
 }
 
-// FreeCAD-CH (ops#1523): whether a dimension has another value than the one remembered. A file holds 16
-// digits, which may read back as the double next to the one saved, and an expression writes the exact
-// value again: no edit. The bound is the one of nearlyEqual() in App/PropertyExpressionEngine.cpp.
+// FreeCAD-CH (ops#1523): whether a dimension has another value than the one remembered. The same figure
+// written another way (20.502 for 20.1 * 1.02, typed or by an expression) is a double next to it: no
+// edit. The bound is the one of nearlyEqual() in App/PropertyExpressionEngine.cpp.
 static bool isAnotherValue(double remembered, double now)
 {
     return std::abs(remembered - now)
@@ -3056,6 +3056,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             lastSolvedDatums.clear();
             if (!lastSolvedAroundConflict && lastSolverStatus == 0) {
                 lastSolvedDatums = datumsOf(Constraints.getValues());
+                savedDatums.clear();  // ops#1523: the file's values say nothing about this figure
             }
 
             // FreeCAD-CH (ops#656): a solve that takes an arc's sweep through 0 (an Angle on the

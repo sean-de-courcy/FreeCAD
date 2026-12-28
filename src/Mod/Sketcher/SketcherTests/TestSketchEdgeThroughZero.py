@@ -667,11 +667,10 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
             self._edge(34.0)
             self.assertTrue(self._half())
 
-    # Saved in conflict, with a width that the 16 digits of a file don't give back exactly: the expression writes
-    # the exact one again after reopening, which is no edit. Only a real one turns the line.
+    # Saved in conflict and reopened: solving it again is no edit, nor is the same width written another way, which
+    # differs in the last digit. Only a real edit turns the line.
     def testConflictReopenedIsNoEdit(self):
         value = 20.1 * 1.02
-        self.assertNotEqual(float("{:.16g}".format(value)), value)
         self._corner()
         self._named(h=C("Distance", 4, 26.0))
         self.sk.delConstraint(self._index("w"))
@@ -690,11 +689,69 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
                 self.assertEqual(self.sk.Constraints[self._index("w")].Value, value)
                 self.assertFalse(self._half())
                 self._sameFigure(drawn)
+            # the figure shown, typed for the product: another last digit, the same dimension
+            self.assertNotEqual(20.502, value)
+            self._reopen(folder)
+            self.sk.setExpression("Constraints.w", "20.502 mm")
+            self.Doc.recompute()
+            self.assertEqual(self.sk.Constraints[self._index("w")].Value, 20.502)
+            self.assertFalse(self._half())
+            self._sameFigure(drawn)
             self._reopen(folder)
             self.sk.setExpression("Constraints.w", "20.2 mm * 1.02")
             self.Doc.recompute()
             self._edge(20.2 * 1.02)
             self.assertTrue(self._half())
+
+    # Once a sketch has solved, the file's values say nothing about it: a width added in conflict after an accepted
+    # edit is no edit of the width in the file, however often the sketch is solved.
+    def testConflictAfterAnEditOfAnOpenedFile(self):
+        self._corner()
+        self._named(h=C("Distance", 4, 26.0))
+        self.sk.delConstraint(self._index("w"))
+        self._named(w=C("Distance", 0, 1, 0, 2, 44.0))  # the last one, as the one added below
+        self.Doc.recompute()
+        self._healthy()
+        with tempfile.TemporaryDirectory() as folder:
+            self._reopen(folder)
+            self._set("w", 40.0)
+            self._edge(40.0)
+            self.sk.delConstraint(self._index("w"))
+            self.Doc.recompute()
+            self._healthy()
+            self._named(w=C("Distance", 0, 1, 0, 2, 20.5))
+            drawn = None
+            for _ in range(3):
+                self.sk.touch()
+                self.Doc.recompute()
+                self.assertFalse(self._half())
+                self.assertGreater(abs(self.sk.Geometry[0].length() - 20.5), 1.0)
+                drawn = drawn or self._figure()
+                self._sameFigure(drawn)
+
+    # An undo gives a width in conflict back as it was: the undone width is no value to compare it with.
+    def testUndoBackIntoAConflict(self):
+        self._corner()
+        self._named(h=C("Distance", 4, 26.0))
+        self.sk.delConstraint(self._index("w"))
+        self._named(w=C("Distance", 0, 1, 0, 2, 20.5))
+        self.Doc.recompute()
+        drawn = self._figure()
+        self.assertGreater(abs(self.sk.Geometry[0].length() - 20.5), 1.0)
+        self.Doc.openTransaction("width")
+        self._set("w", 40.0)
+        self.Doc.commitTransaction()
+        self._edge(40.0)
+        for _ in range(2):
+            self.Doc.undo()
+            for _ in range(2):
+                self.assertFalse(self._half())
+                self._sameFigure(drawn)
+                self.sk.touch()
+                self.Doc.recompute()
+            self.Doc.redo()
+            self._edge(40.0)
+            self.assertFalse(self._half())
 
     # A constraint added to the drawing is no changed dimension: solved as before.
     def testAddedConstraint(self):

@@ -2375,6 +2375,10 @@ void SketchObject::onUndoRedoFinished()
 
     acceptGeometry();
     synchroniseGeometryState();
+    // FreeCAD-CH (ops#1523): the values last solved are of the step undone: this state's own count, as on
+    // opening a file, or a width that comes back in conflict looks edited and turns a line
+    lastSolvedDatums.clear();
+    noteSavedDatums();
     solve();
 }
 
