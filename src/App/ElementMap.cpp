@@ -18,6 +18,8 @@
 #include <cctype>
 #include <charconv>
 #include <cstdlib>
+#include <cstring>
+#include <set>
 #include <string_view>
 
 #include "App/Application.h"
@@ -198,6 +200,14 @@ void ElementMap::beforeSave(const ::App::StringHasherRef& hasherRef) const
         }
     };
 
+    if (collector) {
+        for (const auto& [element, aliases] : this->aliasNames) {
+            for (const MappedName& alias : aliases) {
+                collect(alias);
+            }
+        }
+    }
+
     for (auto& indexedName : this->indexedNames) {
         for (const MappedNameRef& mappedName : indexedName.second.names) {
             for (const MappedNameRef* ref = &mappedName; ref; ref = ref->next.get()) {
@@ -371,6 +381,133 @@ void ElementMap::save(std::ostream& stream) const
     for (auto& elementMap : childMaps) {
         elementMap->save(stream, ++index, childMapSet, postfixMap);
     }
+    saveAliases(stream, childMaps);
+}
+
+void ElementMap::saveAliases(std::ostream& stream, const std::vector<const ElementMap*>& maps)
+{
+    std::size_t count = 0;
+    for (const ElementMap* map : maps) {
+        for (const auto& [element, aliases] : map->aliasNames) {
+            count += aliases.size();
+        }
+    }
+    if (count == 0) {
+        return;
+    }
+    // After the maps, where a build without aliases has stopped reading: it drops them only
+    const NameRefCollector* fileForm = NameRefCollector::fileForm();
+    std::string buffer;
+    stream << "\nAliasCount " << count << '\n';
+    for (std::size_t i = 0; i < maps.size(); ++i) {
+        for (const auto& [element, aliases] : maps[i]->aliasNames) {
+            for (const MappedName& alias : aliases) {
+                const std::string text = alias.toString();
+                stream << i << ' ' << element.toString() << ' ';
+                writeMapText(stream, fileForm, text.data(), static_cast<qsizetype>(text.size()), '\0', buffer);
+                stream << '\n';
+            }
+        }
+    }
+}
+
+void ElementMap::restoreAliases(std::istream& stream, const std::vector<ElementMap*>& maps)
+{
+    // Nothing is read past the maps but white space, unless the aliases follow
+    if (!stream.good()) {
+        return;
+    }
+    stream >> std::ws;
+    if (!stream.good() || stream.peek() != 'A') {
+        return;
+    }
+    std::string tmp;
+    std::size_t count = 0;
+    if (!(stream >> tmp >> count) || tmp != "AliasCount") {
+        FC_THROWM(Base::RuntimeError, "Invalid element map aliases");  // NOLINT
+    }
+    NameRemap* remap = NameRemap::active();
+    for (std::size_t i = 0; i < count; ++i) {
+        std::size_t map = 0;
+        std::string element;
+        if (!(stream >> map >> element >> tmp) || map >= maps.size()) {
+            FC_THROWM(Base::RuntimeError, "Invalid element map alias");  // NOLINT
+        }
+        if (remap) {
+            remap->fromFileForm(tmp);
+            if (tmp.find(NameTable::Marker) != std::string::npos) {
+                remapName(*remap, tmp);
+            }
+        }
+        const IndexedName index(element.c_str());
+        if (!index) {
+            FC_THROWM(Base::RuntimeError, "Invalid element map alias");  // NOLINT
+        }
+        maps[map]->aliasNames[index].emplace_back(tmp);
+    }
+}
+
+void ElementMap::addAlias(const IndexedName& element, const MappedName& alias)
+{
+    if (!element || !alias) {
+        return;
+    }
+    const MappedName form = toMapForm(alias, interned);
+    auto& aliases = aliasNames[element];
+    if (std::find(aliases.begin(), aliases.end(), form) == aliases.end()) {
+        aliases.push_back(form);
+    }
+}
+
+std::vector<MappedName> ElementMap::findAliases(const IndexedName& element) const
+{
+    std::vector<MappedName> res;
+    if (!element) {
+        return res;
+    }
+    if (auto it = aliasNames.find(element); it != aliasNames.end()) {
+        res = it->second;
+    }
+    auto type = indexedNames.find(element.getType());
+    if (type == indexedNames.end()) {
+        return res;
+    }
+    auto it = type->second.children.upper_bound(element.getIndex());
+    if (it != type->second.children.end() && it->second.elementMap
+        && it->second.indexedName.getIndex() + it->second.offset <= element.getIndex()) {
+        const auto& child = it->second;
+        for (MappedName& alias : child.elementMap->findAliases(
+                 IndexedName(element.getType(), element.getIndex() - child.offset))) {
+            alias += child.postfix;
+            res.push_back(alias);
+        }
+    }
+    return res;
+}
+
+std::vector<IndexedName> ElementMap::aliasedElements() const
+{
+    std::set<IndexedName> found;
+    for (const auto& [element, aliases] : aliasNames) {
+        found.insert(element);
+    }
+    for (const auto& [type, elements] : indexedNames) {
+        for (const auto& [end, child] : elements.children) {
+            if (!child.elementMap) {
+                continue;
+            }
+            for (const IndexedName& element : child.elementMap->aliasedElements()) {
+                const int first = child.indexedName.getIndex();
+                if (std::strcmp(element.getType(), type) == 0 && element.getIndex() >= first
+                    && element.getIndex() < first + child.count) {
+                    found.insert(
+                        IndexedName::fromConst(element.getType(), element.getIndex() + child.offset)
+                    );
+                }
+            }
+        }
+    }
+    return {found.begin(), found.end()};
 }
 
 ElementMapPtr ElementMap::restore(::App::StringHasherRef hasherRef, std::istream& stream)
@@ -407,7 +544,14 @@ ElementMapPtr ElementMap::restore(::App::StringHasherRef hasherRef, std::istream
             std::make_shared<ElementMap>()->restore(hasherRef, stream, childMaps, postfixes));
     }
 
-    return restore(hasherRef, stream, childMaps, postfixes);
+    ElementMapPtr restored = restore(hasherRef, stream, childMaps, postfixes);
+    std::vector<ElementMap*> maps;
+    for (const ElementMapPtr& map : childMaps) {
+        maps.push_back(map.get());
+    }
+    maps.push_back(restored.get());
+    restoreAliases(stream, maps);
+    return restored;
 }
 
 ElementMapPtr ElementMap::restore(::App::StringHasherRef hasherRef,
@@ -1153,6 +1297,8 @@ void ElementMap::erase(const IndexedName& idx)
         this->mappedNames.erase(nameRef->name);
     }
     ref.clear();
+    // Its second names came with the erased ones (ops#1506)
+    aliasNames.erase(idx);
     forgetTakenCounts();
 }
 
@@ -2116,6 +2262,7 @@ ElementMapPtr ElementMap::copy() const
     res->interned = interned;
     res->hasher = hasher;
     res->mappedNames = mappedNames;
+    res->aliasNames = aliasNames;
     res->childElementSize = childElementSize;
     std::map<const MappedChildElements*, MappedChildElements*> copiedChildren;
     for (const auto& [type, elements] : indexedNames) {
@@ -2147,6 +2294,15 @@ ElementMapPtr ElementMap::copy() const
 void ElementMap::retagElementMap(long newTag) {
     if (historyAlgorithm != App::HistoryAlgorithm::V2 || newTag == 0) {
         return;
+    }
+
+    for (auto& [element, aliases] : aliasNames) {
+        for (MappedName& alias : aliases) {
+            if (MappedName retagged = interned ? retagInterned(alias, newTag)
+                                               : retagFull(alias, newTag)) {
+                alias = retagged;
+            }
+        }
     }
 
     for (auto& indexedNameEntry : indexedNames) {

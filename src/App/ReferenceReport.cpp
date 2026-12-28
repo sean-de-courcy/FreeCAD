@@ -467,6 +467,11 @@ std::string guessedText(const ReferenceReport::Slot& slot,
         // ops#1497: a lone crossing that moved, held by its name, its sides kept
         ss << capitalized(typeName) << " reference kept by its name after a move: " << elements;
     }
+    else if (guess.kind == sourceGuessKind) {
+        // ops#1545: no guess, the one face with the source face's name
+        ss << capitalized(typeName) << " reference found by its source's name: " << elements
+           << forOriginal;
+    }
     else if (guess.kind == "continued") {
         ss << capitalized(typeName) << " reference continued: " << elements << forOriginal;
     }
@@ -767,7 +772,9 @@ bool ReferenceReport::describe(const DocumentObject* obj, Outcome& outcome)
         }
         // An attachment kept on a piece of a split face (kind `equivalent`, SW20) is a result, as
         // Onshape's sketch on the split top is: its record only keeps the way back
-        if (slot.guess.empty() || slot.guess.kind == "equivalent") {
+        // Likewise one found by its source's name (ops#1545)
+        if (slot.guess.empty() || slot.guess.kind == "equivalent"
+            || slot.guess.kind == sourceGuessKind) {
             continue;
         }
         if (foundInPlace(obj, slot)) {

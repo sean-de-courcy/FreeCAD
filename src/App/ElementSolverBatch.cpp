@@ -1222,6 +1222,291 @@ std::vector<Data::SolveInput::Element> poolOf(GeoFeature* geo,
     return pool;
 }
 
+std::string resolutionName(const std::vector<std::string>& names);
+void resolutionFor(const SolverEntry& entry,
+                   const std::string& index,
+                   const std::string& name,
+                   SolverResolution& resolution);
+void brokenFor(const SolverEntry& entry, SolverResolution& resolution);
+
+// An element of the target with its second names (Data::ElementMap::addAlias(), ops#1506), plain
+struct AliasedElement
+{
+    std::string index;
+    /// The names of sources it is the one image of, and those with a piece's section
+    std::vector<std::string> whole;
+    std::vector<std::string> pieces;
+};
+
+// The target's elements of one type with a second name, none for a sketch's `Internal*` types. A name
+// an element holds is no other's second name.
+std::vector<AliasedElement> aliasesOf(GeoFeature* geo, const std::string& type)
+{
+    std::vector<AliasedElement> result;
+    const PropertyComplexGeoData* prop = geo->getPropertyOfGeometry();
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    if (!data || type.rfind(InternalPrefix, 0) == 0) {
+        return result;
+    }
+    for (const Data::IndexedName& element : data->getAliasedElements()) {
+        if (type != element.getType()) {
+            continue;
+        }
+        AliasedElement item;
+        item.index = element.toString();
+        for (const Data::MappedName& alias : data->getElementAliases(element)) {
+            if (data->getIndexedName(alias)) {
+                continue;
+            }
+            std::string plain = plainName(alias.toString());
+            (isPieceAlias(plain) ? item.pieces : item.whole).push_back(std::move(plain));
+        }
+        if (!item.whole.empty() || !item.pieces.empty()) {
+            result.push_back(std::move(item));
+        }
+    }
+    return result;
+}
+
+// Whether \a name starts from an element without a name (`Face6;...`): it says where the element
+// stood in its shape's list, not which one it is
+bool isIndexOnlyName(const std::string& name)
+{
+    const std::string first = name.substr(0, name.find_first_of(";|"));
+    const Data::IndexedName indexed(first.c_str());
+    return indexed && indexed.getIndex() > 0;
+}
+
+/** The one element of \a pool with the name of the source of \a original: that name itself, as another
+ * element's second name (OCCT's history went), or else \a recorded, its record's second name
+ * (ElementFingerprint::source), as a name (the history is back) or a second name. None without exactly
+ * one, for a name that is only an index, and for one told from its twins by an order.
+ */
+std::optional<std::string> faceBySource(const std::string& original,
+                                        const std::string& recorded,
+                                        const std::vector<Data::SolveInput::Element>& pool,
+                                        const std::vector<AliasedElement>& aliases)
+{
+    const auto holds = [](const std::vector<std::string>& names, const std::string& name) {
+        return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    for (const std::string* source : {&original, &recorded}) {
+        if (source->empty() || isIndexOnlyName(*source)
+            || Data::isOrderedName(Data::ownSectionsOf(*source))) {
+            continue;
+        }
+        std::set<std::string> found;
+        if (*source != original) {
+            for (const auto& element : pool) {
+                if (holds(element.names, *source)) {
+                    found.insert(element.index);
+                }
+            }
+        }
+        for (const AliasedElement& element : aliases) {
+            if (holds(element.whole, *source)) {
+                found.insert(element.index);
+            }
+        }
+        if (found.size() == 1) {
+            return *found.begin();
+        }
+        if (!found.empty()) {
+            return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+/// A point inside the face of \a print, and whether its outline bounds it closely: the saved inside point
+/// (a ring, an L), else the centre of a face that fills its outline. None where neither is known.
+std::pair<std::optional<Base::Vector3d>, bool> pointInside(const Data::ElementFingerprint& print)
+{
+    const auto& outline = print.outline;
+    if (print.inside) {
+        return {print.inside, false};
+    }
+    if (!print.center || !print.size || outline.size() < 3) {
+        return {std::nullopt, false};
+    }
+    Base::Vector3d sum;
+    for (std::size_t i = 1; i + 1 < outline.size(); ++i) {
+        sum += (outline[i] - outline.front()) % (outline[i + 1] - outline.front());
+    }
+    // (as insideFingerprint() has it: a face below that has an inside point)
+    const bool filled = *print.size >= 0.98 * sum.Length() / 2.0;
+    return {filled ? print.center : std::nullopt, filled};
+}
+
+/// Whether \a point, on its plane, is within the convex outline \a outline
+bool withinOutline(const std::vector<Base::Vector3d>& outline, const Base::Vector3d& point)
+{
+    Base::Vector3d normal;
+    for (std::size_t i = 1; i + 1 < outline.size(); ++i) {
+        normal += (outline[i] - outline.front()) % (outline[i + 1] - outline.front());
+    }
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+        const auto& from = outline[i];
+        const auto& to = outline[(i + 1) % outline.size()];
+        if (((to - from) % (point - from)) * normal < 0.0) {
+            return false;
+        }
+    }
+    return outline.size() >= 3;
+}
+
+/** Whether the flat face \a index of \a geo, \a now, lies on the plane of \a saved and shares a part of
+ * it: it holds a point of the saved face, or has a point within a saved face that filled its outline.
+ * Boxes that overlap prove nothing: two rings of one split face have that too, and the source's
+ * name can be the whole face's.
+ */
+bool onSavedFace(const GeoFeature* geo,
+                 const std::string& index,
+                 const Data::ElementFingerprint& saved,
+                 const Data::ElementFingerprint& now,
+                 double diagonal,
+                 const Data::GeometryTolerances& tolerances,
+                 double distance)
+{
+    if (!elementHoldsPointFunction
+        || !Data::planeAgrees(saved, now, diagonal, tolerances, distance)
+        || Data::faceExtentRelation(saved, now, diagonal, distance) == Data::ExtentRelation::Outside) {
+        return false;
+    }
+    const auto [point, filled] = pointInside(saved);
+    if (point
+        && elementHoldsPointFunction(geo, index.c_str(), *point, distance * std::max(1.0, diagonal))) {
+        return true;
+    }
+    const auto here = pointInside(now).first;
+    return filled && here && withinOutline(saved.outline, *here);
+}
+
+/** The lookup by the source's name (ops#1545, `notes/second-name-back-1545.md`), after \a outcomes, the
+ * solver's of \a input: a flat face's reference it broke is looked for by the name of the source face
+ * its own came from (faceBySource()).
+ *
+ * - Only an entry \a eligible accepts. Whatever the solver resolves or guesses stands.
+ * - Exactly one face may have the name, and \a fits must accept it for the entry.
+ * - Not one that another reference of the same property holds or gets here.
+ *
+ * Returns the entries whose outcome it replaced. The names written are the faces' own; the caller
+ * keeps the original in the reference's record.
+ */
+std::set<std::size_t> solveBySource(
+    const Data::SolveInput& input,
+    const std::vector<const SolverEntry*>& entries,
+    std::vector<Data::SolveOutcome>& outcomes,
+    const std::function<const std::vector<AliasedElement>&(const std::string&)>& aliases,
+    const std::function<bool(const SolverEntry&)>& eligible,
+    const std::function<bool(const SolverEntry&, const std::string&)>& fits
+)
+{
+    const auto holds = [](const std::vector<std::string>& names, const std::string& name) {
+        return std::find(names.begin(), names.end(), name) != names.end();
+    };
+    std::map<std::size_t, std::string> hits;  // by entry: its face
+    for (std::size_t i = 0; i < outcomes.size() && i < input.entries.size(); ++i) {
+        const auto& entry = input.entries[i];
+        const auto pool = input.pool.find(entry.type);
+        if (outcomes[i].status != Data::SolveStatus::Broken || pool == input.pool.end()
+            || !eligible(*entries[i])) {
+            continue;
+        }
+        const auto face =
+            faceBySource(entry.oldName, entry.fingerprint.source, pool->second, aliases(entry.type));
+        if (face && fits(*entries[i], *face)) {
+            hits.emplace(i, *face);
+        }
+    }
+    const auto takes = [&](std::size_t k, const std::string& face) {
+        if (const auto hit = hits.find(k); hit != hits.end()) {
+            return hit->second == face;
+        }
+        const auto& outcome = outcomes[k];
+        if (outcome.status == Data::SolveStatus::Broken) {
+            return false;
+        }
+        return (outcome.element.empty() ? input.entries[k].exactElement : outcome.element) == face
+            || holds(outcome.elements, face);
+    };
+    std::set<std::size_t> taken;
+    for (const auto& [i, face] : hits) {
+        for (std::size_t k = 0; k < outcomes.size(); ++k) {
+            if (k != i && entries[k]->prop == entries[i]->prop
+                && entries[k]->obj == entries[i]->obj && entries[k]->prefix == entries[i]->prefix
+                && takes(k, face)) {
+                taken.insert(i);
+                break;
+            }
+        }
+    }
+    std::set<std::size_t> replaced;
+    for (const auto& [i, face] : hits) {
+        const auto& pool = input.pool.at(input.entries[i].type);
+        const auto element = std::find_if(pool.begin(), pool.end(), [&face](const auto& e) {
+            return e.index == face;
+        });
+        // The face's own name, never the second one it was found by
+        const std::string name = element == pool.end() ? std::string() : resolutionName(element->names);
+        if (taken.count(i) || name.empty()) {
+            continue;
+        }
+        Data::SolveOutcome outcome;
+        outcome.status = Data::SolveStatus::Resolved;
+        outcome.element = face;
+        outcome.name = name;
+        outcome.tier = 1;
+        outcome.evidence = "by its source face's name";
+        outcomes[i] = std::move(outcome);
+        replaced.insert(i);
+    }
+    return replaced;
+}
+
+/** What every reference found by its source's name before (SolverEntry::heldBySource) gets, once
+ * \a entries, its owner's, are solved: the \a resolutions the solve wrote for the original stand; without
+ * one it holds the original again if that is exact, and is missing by the original's name if not. The
+ * original's fingerprint comes back with either. Nothing is written for one that stays as it is.
+ */
+void settleHeldBySource(
+    const std::vector<const SolverEntry*>& entries,
+    std::map<const PropertyLinkBase*, std::vector<SolverResolution>>& resolutions
+)
+{
+    for (const auto* entry : entries) {
+        if (!entry->heldBySource) {
+            continue;
+        }
+        auto& list = resolutions[entry->prop];
+        auto it = std::find_if(list.begin(), list.end(), [entry](const SolverResolution& resolution) {
+            return resolution.index == entry->index
+                && resolution.status != SolverResolution::Status::None;
+        });
+        if (it == list.end()) {
+            SolverResolution resolution;
+            if (entry->kind == SolverEntry::Kind::Exact) {
+                resolutionFor(*entry, entry->oldIndex, entry->exactName, resolution);
+            }
+            else {
+                SolverEntry original = *entry;
+                original.exactName = entry->oldName;
+                brokenFor(original, resolution);
+            }
+            list.push_back(std::move(resolution));
+            it = std::prev(list.end());
+        }
+        const auto& held = *entry->heldBySource;
+        if (it->status != SolverResolution::Status::Guessed || it->guess.kind != sourceGuessKind) {
+            it->fingerprint = entry->oldFingerprint;
+        }
+        else if (it->sub == held.sub && it->shadow.newName == held.shadow.newName
+                 && it->shadow.oldName == held.shadow.oldName && it->guess == held.guess) {
+            list.erase(it);
+        }
+    }
+}
+
 ParameterGrp::handle solverParameters()
 {
     return App::GetApplication().GetParameterGroupByPath(
@@ -1418,7 +1703,8 @@ void keepHeld(GuessRecord& record, const SolverEntry& entry, const std::string& 
         return;
     }
     const std::string& kind = entry.guess.kind;
-    if (kind == "expanded" || kind == "continued" || kind == "index" || kind == "rejected") {
+    if (kind == "expanded" || kind == "continued" || kind == "index" || kind == "rejected"
+        || kind == sourceGuessKind) {
         return;
     }
     const std::string& name = entry.oldName.empty() ? entry.exactName : entry.oldName;
@@ -1928,7 +2214,9 @@ bool rebuildSubList(const std::vector<SolverResolution>& resolutions,
                     // the resolution carries (ops#127)
                     add(resolution->sub,
                         resolution->shadow,
-                        resolution->clearFingerprint ? std::string() : fingerprints[i],
+                        resolution->clearFingerprint ? std::string()
+                            : resolution->fingerprint ? *resolution->fingerprint
+                                                      : fingerprints[i],
                         froms[i],
                         resolution->guess);
                     break;
@@ -2226,6 +2514,14 @@ bool solveElementReferences(DocumentObject* feature,
         if (it == pools.end()) {
             SolverSiteTimer poolTimer(SolverSite::Pool);
             it = pools.emplace(type, poolOf(geo, type, mapForms)).first;
+        }
+        return it->second;
+    };
+    std::map<std::string, std::vector<AliasedElement>> aliasPools;  // by type (ops#1506)
+    auto aliases = [&](const std::string& type) -> const std::vector<AliasedElement>& {
+        auto it = aliasPools.find(type);
+        if (it == aliasPools.end()) {
+            it = aliasPools.emplace(type, aliasesOf(geo, type)).first;
         }
         return it->second;
     };
@@ -4052,6 +4348,48 @@ bool solveElementReferences(DocumentObject* feature,
 
         std::optional<SolverSiteTimer> ownerTimer(std::in_place, SolverSite::SolveOwner);
         auto outcomes = Data::solveOwner(input);
+        // Flat faces only, and only as a new break: no guess record, no piece of an expansion, on a
+        // target that built, stayed where it was and is no pass-through (ops#1545)
+        const auto bySource = solveBySource(
+            input,
+            entries,
+            outcomes,
+            aliases,
+            [&](const SolverEntry& entry) {
+                if (reverse || feature->isError() || entry.kind != SolverEntry::Kind::Missing
+                    || entry.oldName.empty() || entry.guessed || !entry.guess.empty() || !entry.from.empty() || entry.turned
+                    || entry.frame || entry.rigid || indexType(entry.oldIndex) != "Face"
+                    || passThroughOf(entry) != PassThrough::None) {
+                    return false;
+                }
+                const auto& saved = entry.oldRecord();
+                return saved.isValid() && saved.kind == "Plane" && saved.center;
+            },
+            [&](const SolverEntry& entry, const std::string& face) {
+                // Settled before this solve (a snap-back, a merge): no entry of it any more
+                const auto& settled = resolutions[entry.prop];
+                const std::string held = entry.prefix + face;
+                if (std::any_of(settled.begin(), settled.end(), [&](const SolverResolution& other) {
+                        return other.index != entry.index
+                            && other.status != SolverResolution::Status::None
+                            && (other.shadow.oldName == held
+                                || std::any_of(other.pieces.begin(),
+                                               other.pieces.end(),
+                                               [&held](const auto& piece) {
+                                                   return piece.second.oldName == held;
+                                               }));
+                    })) {
+                    return false;
+                }
+                return onSavedFace(geo,
+                                   face,
+                                   entry.oldRecord(),
+                                   fingerprintOf(face),
+                                   diagonal,
+                                   tolerances,
+                                   continuationDistance);
+            }
+        );
         ownerTimer.reset();
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& entry = *entries[i];
@@ -4235,6 +4573,21 @@ bool solveElementReferences(DocumentObject* feature,
                 SolverResolution resolution;
                 resolutionFor(entry, outcome.element, mapForm(outcome.name), resolution);
                 resolution.clearFrom = outcome.collapsed;
+                if (bySource.count(i)) {
+                    // Found by its source's name (ops#1545): the original stays in a silent record,
+                    // and the next solve starts from it
+                    resolution.status = SolverResolution::Status::Guessed;
+                    resolution.guess = guessRecordFor(entry, sourceGuessKind);
+                    resolutions[entry.prop].push_back(resolution);
+                    FC_LOG(referenceName(entry.prop)
+                           << "[" << entry.index << "]: " << oldName << " -> " << outcome.element
+                           << " (" << outcome.evidence << ")");
+                    item.status = ReferenceReport::Status::Resolved;
+                    item.tier = outcome.tier;
+                    item.newIndex = outcome.element;
+                    report(entry, std::move(item));
+                    continue;
+                }
                 if (outcome.keptByName && entry.guess.kind == "moved"
                     && entry.guess.origName == entry.exactName && !entry.turned && !entry.frame) {
                     // A lone crossing kept by its name and moved back where it was saved (ops#1497):
@@ -4419,6 +4772,10 @@ bool solveElementReferences(DocumentObject* feature,
             report(entry, std::move(item));
         }
         checkEdgeMade();
+    }
+
+    for (const auto& owner : owners) {
+        settleHeldBySource(owner.second, resolutions);
     }
 
     // Write back, once per property visited, and rebuild its report for this target.
@@ -5033,6 +5390,58 @@ std::set<std::uint64_t> faceNameDigests(const GeoFeature* geo)
         }
     }
     return digests;
+}
+
+bool isPieceAlias(const std::string& alias)
+{
+    if (alias.find(Data::MAPPER_FLAG_ORPHAN_PIECE) == std::string::npos) {
+        return false;
+    }
+    const Data::DecodedMappedName& sections = Data::MappedName(alias).getDecodedMappedName();
+    return std::any_of(sections.begin(), sections.end(), [](const Data::DecodedMappedSection& section) {
+        return section.hasMapperFlag(Data::MAPPER_FLAG_ORPHAN_PIECE);
+    });
+}
+
+std::string elementSourceName(const GeoFeature* geo, const char* element)
+{
+    const PropertyComplexGeoData* prop = geo ? geo->getPropertyOfGeometry() : nullptr;
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    if (!data || !element || !element[0]) {
+        return {};
+    }
+    const Data::IndexedName indexed(element);
+    if (!indexed || std::strcmp(indexed.getType(), "Vertex") == 0) {
+        return {};
+    }
+    const std::vector<Data::MappedName> second = data->getElementAliases(indexed);
+    if (second.empty()) {
+        return {};
+    }
+    // Two elements with one second name (two copies of a shape in a compound): it says neither
+    std::vector<Data::MappedName> others;
+    for (const Data::IndexedName& other : data->getAliasedElements()) {
+        if (other != indexed) {
+            const auto names = data->getElementAliases(other);
+            others.insert(others.end(), names.begin(), names.end());
+        }
+    }
+    std::string least;
+    for (const Data::MappedName& alias : second) {
+        const std::string name = alias.toString();
+        if (data->getIndexedName(alias)
+            || std::find(others.begin(), others.end(), alias) != others.end()
+            || !Data::NameTable::instance().plainWithin(name, Data::ElementFingerprint::MaxSource)) {
+            continue;
+        }
+        const std::string plain = plainName(name);
+        if ((!least.empty() && plain >= least) || plain.size() > Data::ElementFingerprint::MaxSource
+            || isPieceAlias(plain) || isIndexOnlyName(plain)) {
+            continue;
+        }
+        least = plain;
+    }
+    return least;
 }
 
 int elementCodeSiblings(const GeoFeature* geo, const char* element)

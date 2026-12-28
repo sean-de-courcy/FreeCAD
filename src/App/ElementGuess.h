@@ -12,6 +12,10 @@
 namespace App
 {
 
+/// The kind of a record that is no guess (ops#1545): the reference broke, and holds the one element
+/// with its source's name. The record keeps the original; every solve starts from that. No warning.
+inline constexpr const char* sourceGuessKind = "source";
+
 /** The saved record of a reference the solver resolved provisionally (ops#127, ops#107; design
  * note N2 section 3): a guess, a resolution by geometry (tiers 2-3), a continuation or split
  * expanded, or a naming migration's index carry. Its owner computes with a warning while it is

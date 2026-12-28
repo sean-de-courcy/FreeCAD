@@ -1398,6 +1398,50 @@ TEST(ElementFingerprint, cornerRoundTrips)
     EXPECT_NE(vertex.toString().substr(0, 3), "12|");
 }
 
+TEST(ElementFingerprint, sourceNameRoundTrips)
+{
+    // Arrange
+    //   a face's record with a second name of two sections (ops#1506), which hold the field
+    //   delimiter, and one with the escape character
+    ElementFingerprint face;
+    face.type = 'F';
+    face.kind = "Plane";
+    face.size = 100.0;
+    face.center = Base::Vector3d(5, 5, 10);
+    face.direction = Base::Vector3d(0, 0, 1);
+    const std::string before = face.toString();
+    face.source = "g1;_;1;XTR;0;F;0;GEN;_|_;_;2;CUT;0;F;0;MOD;50%";
+
+    // Act
+    const std::string text = face.toString();
+    const auto parsed = ElementFingerprint::fromString(text);
+
+    // Assert
+    EXPECT_NE(before.substr(0, 3), "11|");
+    EXPECT_EQ(text.substr(0, 3), "11|");
+    ASSERT_TRUE(parsed.isValid());
+    EXPECT_EQ(parsed, face);
+    EXPECT_TRUE(ElementFingerprint::fromString(before).source.empty());
+    //   an edge with ends, code siblings and a source, and with a source alone
+    auto edge = face;
+    edge.type = 'E';
+    edge.kind = "Line";
+    EXPECT_EQ(ElementFingerprint::fromString(edge.toString()), edge);
+    edge.ends = {{1}, {2}};
+    edge.codeSiblings = 1;
+    EXPECT_EQ(ElementFingerprint::fromString(edge.toString()), edge);
+    //   malformed: no fingerprint
+    EXPECT_FALSE(ElementFingerprint::fromString(text + "%2").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(text + "|").isValid());
+    const auto last = text.rfind("|s");
+    ASSERT_NE(last, std::string::npos);
+    EXPECT_FALSE(ElementFingerprint::fromString(text.substr(0, last) + "|s").isValid());
+    EXPECT_FALSE(ElementFingerprint::fromString(text.substr(0, last) + "|x1").isValid());
+    //   a longer name isn't written
+    face.source = std::string(ElementFingerprint::MaxSource + 1, 'a');
+    EXPECT_EQ(face.toString(), before);
+}
+
 TEST(ElementFingerprint, foldDigest)
 {
     // Decision 231: the saved form of an input folded into a digest. The same text gives the same
