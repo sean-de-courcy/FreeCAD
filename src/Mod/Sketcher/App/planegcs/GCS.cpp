@@ -1771,7 +1771,8 @@ std::map<int, double> System::calculateConstraintErrorsByTag() const
     return errors;
 }
 
-std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held)
+std::optional<System::TurnedLines>
+System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided)
 {
     constexpr double met = 1e-5;         // the solver's bar for a constraint that holds
     constexpr double shortest = 1e-3;    // a line shorter than this has no direction to keep
@@ -1899,20 +1900,23 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
     };
     std::vector<Holding> parts;
     std::map<Constraint*, std::size_t> partOf;
-    const auto factorize = [&](Constraint* angle) {
+    // from `open` on to all that holds and is connected, or of those constraints alone
+    const auto factorize = [&](std::vector<Constraint*> open, bool connected = true) {
         const std::size_t index = parts.size();
         Holding& part = parts.emplace_back();
         std::map<double*, int>& column = part.column;
         std::vector<Constraint*> holding;
-        std::set<Constraint*> seen {angle};
-        std::vector<Constraint*> open {angle};
+        std::set<Constraint*> seen(open.begin(), open.end());
         while (!open.empty()) {
             Constraint* constr = open.back();
             open.pop_back();
             holding.push_back(constr);
-            partOf.emplace(constr, index);
+            if (connected) {
+                partOf.emplace(constr, index);
+            }
             for (double* param : constr->params()) {
-                if (!pIndex.count(param) || !column.emplace(param, int(column.size())).second) {
+                if (!pIndex.count(param) || !column.emplace(param, int(column.size())).second
+                    || !connected) {
                     continue;
                 }
                 for (Constraint* user : users[param]) {
@@ -1940,14 +1944,18 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
             part.known = true;
         }
     };
-    const auto staysAsDrawn = [&](Constraint* angle, const Direction& line) {
-        const Holding& part = parts[partOf.at(angle)];
+    const auto staysAsDrawn = [&](const Holding& part, const Direction& line) {
         const std::map<double*, int>& column = part.column;
         if (column.empty()) {
             return true;
         }
         if (!part.known) {
             return false;
+        }
+        if (std::ranges::any_of(line.p, [&](double* param) {
+                return pIndex.count(param) && !column.count(param);
+            })) {
+            return false;  // an end that nothing holds is free to turn the line
         }
         Eigen::VectorXd turning = Eigen::VectorXd::Zero(Eigen::Index(column.size()));
         for (double* param : line.p) {
@@ -1964,14 +1972,88 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
     for (Constraint* constr : active) {  // in the order of clist: the same on every run
         const auto it = directions.find(constr);
         if (it != directions.end() && it->second.size() == 2 && !partOf.count(constr)) {
-            factorize(constr);
+            factorize({constr});
         }
     }
     std::erase_if(directions, [&](const auto& found) {
-        return found.second.size() == 2 && !staysAsDrawn(found.first, found.second.front());
+        return found.second.size() == 2
+            && !staysAsDrawn(parts[partOf.at(found.first)], found.second.front());
     });
-    if (directions.empty()) {
+    // Lines without such an angle whose side a distance reads (ops#1455). Their direction too has to
+    // follow from the constraints that hold as drawn. No row says it below: those constraints do, and
+    // a second one, off by what the drawing misses them by, could never be met with them
+    std::vector<Direction> sidedLines;
+    if (sided) {
+        std::set<std::array<double*, 4>> asked;
+        for (const auto& [angle, ofLines] : directions) {
+            for (const Direction& line : ofLines) {
+                asked.insert(line.p);
+                asked.insert({line.p[2], line.p[3], line.p[0], line.p[1]});
+            }
+        }
+        for (Constraint* constr : active) {
+            const bool ofCircle = constr->getTypeId() == C2LDistance;
+            if (!ofCircle && constr->getTypeId() != P2LDistance) {
+                continue;
+            }
+            const VEC_pD all = constr->params();
+            const std::size_t first = ofCircle ? 4 : 2;
+            const std::array<double*, 4> p {all[first], all[first + 1], all[first + 2], all[first + 3]};
+            const double dx = *p[2] - *p[0];
+            const double dy = *p[3] - *p[1];
+            const double length = std::hypot(dx, dy);
+            if (!(length >= shortest) || !asked.insert(p).second
+                || std::ranges::none_of(p, [&](double* param) { return pIndex.count(param) > 0; })) {
+                continue;
+            }
+            // what holds around the line's ends. A constraint that is missed says nothing: a changed
+            // distance would vouch for its own line
+            std::vector<Constraint*> holding;
+            for (double* param : p) {
+                if (const auto it = users.find(param); it != users.end()) {
+                    std::ranges::copy_if(it->second, std::back_inserter(holding), [&](Constraint* user) {
+                        return std::abs(user->error()) < met && !std::ranges::count(holding, user);
+                    });
+                }
+            }
+            if (holding.empty()) {
+                continue;
+            }
+            const Direction line {p, dx / length, dy / length, length};
+            // its own constraints are mostly enough (Horizontal), and a small matrix
+            factorize(holding, /*connected*/ false);
+            const bool byItsOwn = staysAsDrawn(parts.back(), line);
+            parts.pop_back();
+            if (byItsOwn) {
+                sidedLines.push_back(line);
+                continue;
+            }
+            const auto known = partOf.find(holding.front());
+            const bool shared = known != partOf.end()
+                && std::ranges::all_of(holding, [&](Constraint* user) {
+                       const auto it = partOf.find(user);
+                       return it != partOf.end() && it->second == known->second;
+                   });
+            const std::size_t part = shared ? known->second : parts.size();
+            if (!shared) {
+                factorize(holding);
+            }
+            if (staysAsDrawn(parts[part], line)) {
+                sidedLines.push_back(line);
+            }
+        }
+    }
+    if (directions.empty() && sidedLines.empty()) {
         return TurnedLines {};
+    }
+    std::vector<const Direction*> kept;  // every line whose direction is known
+    for (const auto& [angle, ofLines] : directions) {
+        for (const Direction& line : ofLines) {
+            kept.push_back(&line);
+        }
+    }
+    for (const Direction& line : sidedLines) {
+        kept.push_back(&line);
     }
 
     for (Constraint* constr : active) {
@@ -1984,36 +2066,34 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
         const VEC_pD all = constr->params();
         const std::size_t first = ofCircle ? 4 : 2;
         const std::array<double*, 4> ends {all[first], all[first + 1], all[first + 2], all[first + 3]};
-        for (const auto& [angle, ofLines] : directions) {
-            for (const Direction& direction : ofLines) {
-                const auto& line = direction.p;
-                const bool same = line == ends;
-                // an angle measured from the line's end: the constraint still reads the line from
-                // its start, and so its side
-                const bool reversed = line[0] == ends[2] && line[1] == ends[3] && line[2] == ends[0]
-                    && line[3] == ends[1];
-                if (offsets.count(constr) || !(same || reversed)) {
-                    continue;
-                }
-                const double sense = same ? 1.0 : -1.0;
-                Offset offset {constr, sense * direction.ca, sense * direction.sa};
-                offset.p = {all[ofCircle ? 1 : 0], all[ofCircle ? 2 : 1], ends[0], ends[1]};
-                // the side the constraint asks for
-                if (ofCircle) {
-                    offset.distance = all[0];
-                    offset.radius = all[3];
-                    // its error is the place asked for less the centre's, and grows with the radius on
-                    // the line's left
-                    offset.side = constr->grad(offset.radius) < 0.0 ? -1.0 : 1.0;
-                    const double centre = offset.side * (offset.value() + constr->error());
-                    offset.outward = centre < *offset.radius ? -1.0 : 1.0;
-                }
-                else {
-                    offset.distance = all.size() > 6 ? all[6] : nullptr;
-                    offset.side = offset.value() - constr->error() < 0.0 ? -1.0 : 1.0;
-                }
-                offsets.emplace(constr, offset);
+        for (const Direction* direction : kept) {
+            const auto& line = direction->p;
+            const bool same = line == ends;
+            // an angle measured from the line's end: the constraint still reads the line from
+            // its start, and so its side
+            const bool reversed = line[0] == ends[2] && line[1] == ends[3] && line[2] == ends[0]
+                && line[3] == ends[1];
+            if (offsets.count(constr) || !(same || reversed)) {
+                continue;
             }
+            const double sense = same ? 1.0 : -1.0;
+            Offset offset {constr, sense * direction->ca, sense * direction->sa};
+            offset.p = {all[ofCircle ? 1 : 0], all[ofCircle ? 2 : 1], ends[0], ends[1]};
+            // the side the constraint asks for
+            if (ofCircle) {
+                offset.distance = all[0];
+                offset.radius = all[3];
+                // its error is the place asked for less the centre's, and grows with the radius on
+                // the line's left
+                offset.side = constr->grad(offset.radius) < 0.0 ? -1.0 : 1.0;
+                const double centre = offset.side * (offset.value() + constr->error());
+                offset.outward = centre < *offset.radius ? -1.0 : 1.0;
+            }
+            else {
+                offset.distance = all.size() > 6 ? all[6] : nullptr;
+                offset.side = offset.value() - constr->error() < 0.0 ? -1.0 : 1.0;
+            }
+            offsets.emplace(constr, offset);
         }
     }
 
@@ -2023,7 +2103,7 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
     std::vector<double*> unknowns;
     std::vector<Constraint*> open;
     for (Constraint* constr : active) {  // in the order of clist: the same on every run
-        if (directions.count(constr)) {
+        if (directions.count(constr) || (sided && offsets.count(constr))) {
             reached.insert(constr);
             open.push_back(constr);
         }
@@ -2142,6 +2222,11 @@ std::optional<System::TurnedLines> System::linesTurnedByLeastMotion(int maxUnkno
         for (const Row& row : rows) {
             if (row.direction && row.direction->along() < 0.0) {
                 lines.emplace_back(row.direction->p[0], row.direction->p[2]);
+            }
+        }
+        for (const Direction& line : sidedLines) {
+            if (line.along() < 0.0) {
+                lines.emplace_back(line.p[0], line.p[2]);
             }
         }
         return lines;
