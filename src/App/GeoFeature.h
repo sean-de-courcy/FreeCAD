@@ -165,6 +165,27 @@ public:
     }
 
     /**
+     * @brief The object whose vertex this feature carries alone, without the edges that meet at it
+     * (ops#1455).
+     *
+     * The reference solver tells the vertex where an edge goes through a face from the edge's other
+     * crossing by the edges at it. A binder of the one vertex has none, so the solver reads them
+     * where the vertex comes from.
+     *
+     * @param[in] element An indexed element name of this feature's geometry, e.g. `Vertex1`.
+     * @param[out] carried The element's index name in the object returned.
+     *
+     * @return Null if the feature has the element's surroundings itself, if the object can't be
+     * told, or if this feature's shape isn't made from that object's present one.
+     */
+    virtual const GeoFeature* carriedElement(const char* element, std::string& carried) const
+    {
+        (void)element;
+        (void)carried;
+        return nullptr;
+    }
+
+    /**
      * @brief Whether this feature's Placement is its chain's frame rather than a move of its own
      * (ops#557).
      *

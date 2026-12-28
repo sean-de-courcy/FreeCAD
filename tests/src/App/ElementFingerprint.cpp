@@ -1340,6 +1340,64 @@ TEST(ElementFingerprint, endsRoundTrip)
     EXPECT_EQ(ElementFingerprint::nameDigest("a"), 0xaf63dc4c8601ec8cULL);
 }
 
+TEST(ElementFingerprint, cornerRoundTrips)
+{
+    // Arrange
+    //   a crossing's record with its corner (ops#1455)
+    ElementFingerprint vertex;
+    vertex.type = 'V';
+    vertex.kind = "Point";
+    vertex.center = Base::Vector3d(8, -6, 5);
+    vertex.twinCount = 1;
+    const std::string before = vertex.toString();
+    vertex.corner = ElementFingerprint::Corner {{1, 2, 0xffffffffffffffffULL}, true};
+
+    // Act
+    const std::string text = vertex.toString();
+    const auto parsed = ElementFingerprint::fromString(text);
+
+    // Assert
+    EXPECT_NE(before.substr(0, 3), "12|");
+    EXPECT_EQ(text.substr(0, 3), "12|");
+    EXPECT_EQ(
+        text.substr(text.rfind('|')),
+        "|k0000000000000001,0000000000000002,ffffffffffffffff,+"
+    );
+    ASSERT_TRUE(parsed.isValid());
+    EXPECT_EQ(parsed, vertex);
+    EXPECT_FALSE(ElementFingerprint::fromString(before).corner);
+    vertex.corner->rightHanded = false;
+    EXPECT_EQ(ElementFingerprint::fromString(vertex.toString()), vertex);
+    EXPECT_NE(ElementFingerprint::fromString(text), vertex);
+    vertex.codeSiblings = 2;
+    EXPECT_EQ(ElementFingerprint::fromString(vertex.toString()), vertex);
+    //   a motion of the target leaves it as it is
+    EXPECT_EQ(
+        vertex.transformed(Base::Placement(Base::Vector3d(1, 2, 3), Base::Rotation(Base::Vector3d(1, 1, 0), 1.0)), 1e-6)
+            .corner,
+        vertex.corner
+    );
+    //   malformed: no fingerprint
+    const std::string fields = text.substr(0, text.rfind('|') + 1);
+    for (const char* corner : {
+             "",
+             "_",
+             "k",
+             "k0000000000000001,0000000000000002,0000000000000003",
+             "k0000000000000001,0000000000000002,0000000000000003,1",
+             "k0000000000000001,0000000000000001,0000000000000003,+",
+             "k0000000000000002,0000000000000001,0000000000000003,+",
+             "k0000000000000001,0000000000000002,000000000000000G,+",
+             "k0000000000000001,0000000000000002,+",
+             "e0000000000000001,0000000000000002,0000000000000003,+"}) {
+        EXPECT_FALSE(ElementFingerprint::fromString(fields + corner).isValid()) << corner;
+    }
+    //   only a vertex has one
+    vertex.type = 'E';
+    vertex.kind = "Line";
+    EXPECT_NE(vertex.toString().substr(0, 3), "12|");
+}
+
 TEST(ElementFingerprint, foldDigest)
 {
     // Decision 231: the saved form of an input folded into a digest. The same text gives the same

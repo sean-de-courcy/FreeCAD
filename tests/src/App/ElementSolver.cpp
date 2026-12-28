@@ -6512,6 +6512,132 @@ TEST(Moved, loneCrossingMovedWithItsSidesKeptResolves)
               "kept: the name holds it");
 }
 
+namespace
+{
+
+// ops#1497: a lone crossing of the pad's front line with a side face of the pocket, \a face its
+// name, moved 1.134 mm; three faces and three edges at it now, 2 mm the shortest unless given.
+std::string crossingOf(const std::string& edge, const std::string& face)
+{
+    return Data::MappedName::makeEncodedSection(
+        std::vector<std::string> {},
+        std::vector<std::string> {edge, face},
+        "9",
+        "CUT",
+        "out",
+        'V',
+        "0",
+        {"GEN", "ORD"},
+        std::vector<std::string> {}
+    );
+}
+
+std::string sideFace(const std::string& edge)
+{
+    return section({}, {edge}, 8, "XTR", 0, 'F', {"GEN"});
+}
+
+SolveInput planarCrossing(
+    const std::string& name,
+    const std::string& faceKind = "Plane",
+    const std::string& edgeKind = "Line",
+    std::optional<double> shortest = 2.0
+)
+{
+    auto input = crossingsNow({{name, Base::Vector3d(12, 0, 5)}}, 1, crossingSides(), {crossingSides()});
+    input.entries.front().exactName = name;
+    const auto vertexOf = input.fingerprintOf;
+    input.fingerprintOf = [=](const std::string& index) {
+        ElementFingerprint fp;
+        if (index == "Vertex1") {
+            return vertexOf(index);
+        }
+        fp.type = index.front();
+        fp.kind = index == "Face3" ? faceKind : index == "Edge3" ? edgeKind : fp.type == 'F' ? "Plane" : "Line";
+        fp.size = index == "Edge2" ? shortest : std::optional<double>(20.0);
+        return fp;
+    };
+    input.facesOf = [](const std::string&) {
+        return std::vector<std::string> {"Face1", "Face2", "Face3"};
+    };
+    input.edgesOf = [](const std::string&) {
+        return std::vector<std::string> {"Edge1", "Edge2", "Edge3"};
+    };
+    return input;
+}
+
+bool isOnlyCrossing(const SolveInput& input)
+{
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_TRUE(outcome.keptByName);
+    return outcome.onlyCrossing;
+}
+
+}  // namespace
+
+TEST(Moved, straightEdgeThroughAPlaneIsTheOnlyCrossing)
+{
+    const std::string name = crossingOf(sketchEdge(1), sideFace(sketchEdge(2, 7)));
+    EXPECT_TRUE(isOnlyCrossing(planarCrossing(name)));
+    // a curved face or edge at the vertex, or one that can't be measured
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(name, "Torus")));
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(name, "")));
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(name, "Plane", "Circle")));
+    // the move not shorter than an edge there, or an edge without a length
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(name, "Plane", "Line", 1.1)));
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(name, "Plane", "Line", std::nullopt)));
+    // the topology or the target not to be told
+    auto input = planarCrossing(name);
+    input.edgesOf = nullptr;
+    EXPECT_FALSE(isOnlyCrossing(input));
+    input = planarCrossing(name);
+    input.facesOf = nullptr;
+    EXPECT_FALSE(isOnlyCrossing(input));
+    input = planarCrossing(name);
+    input.targetFailed = true;
+    EXPECT_FALSE(isOnlyCrossing(input));
+}
+
+TEST(Moved, crossingOfSourcesKeyedByOrderIsNotTheOnlyOne)
+{
+    // The pierced face made from one of two twin edges: an edit can trade the twins with the
+    // crossing's name as it was, at any depth of the name
+    const std::string twin = Data::MappedName::makeEncodedSection(
+        std::vector<std::string> {}, std::vector<std::string> {sketchEdge(2, 7)}, "6", "CUT", "0", 'E',
+        "1of2", {"GEN", "ORD"}, std::vector<std::string> {});
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(twin, sideFace(sketchEdge(2, 7))))));
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), sideFace(twin)))));
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), sideFace(sideFace(twin))))));
+    // a face named by its place in a shape without names, or by its rank among projected pieces
+    const auto face = [](const char* index, std::vector<std::string> flags) {
+        return Data::MappedName::makeEncodedSection(
+            std::vector<std::string> {}, std::vector<std::string> {sketchEdge(2, 7)}, "6", "CUT", index,
+            'F', "0", flags, std::vector<std::string> {});
+    };
+    EXPECT_TRUE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("0", {"MOD"})))));
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("0", {"IDX", "SRC"})))));
+    EXPECT_TRUE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("0", {"PRJ"})))));
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("1", {"PRJ"})))));
+    // a pattern's copy, its number the next step's after a MultiTransform's first step is deleted; a
+    // second side's; a mirrored one; the edge a copy's too
+    const auto copy = [](const std::string& of, const char* op, const char* index, char type) {
+        return of + Data::MappedName::makeEncodedSection(
+            std::vector<std::string> {}, std::vector<std::string> {}, "8", op, index, type, "0", {"MOD"},
+            std::vector<std::string> {});
+    };
+    for (const auto& [op, index] : std::vector<std::pair<const char*, const char*>> {
+             {"TRF", "2"}, {"TRF", "1:2"}, {"CPY", "2"}, {"EXT", "0"}, {"MIR", "1"}}) {
+        EXPECT_FALSE(isOnlyCrossing(planarCrossing(
+            crossingOf(sketchEdge(1), copy(sideFace(sketchEdge(2, 7)), op, index, 'F'))))) << op;
+        EXPECT_FALSE(isOnlyCrossing(planarCrossing(
+            crossingOf(copy(sketchEdge(1), op, index, 'E'), sideFace(sketchEdge(2, 7)))))) << op;
+    }
+    // a source not named: the name says the edge alone, or two edges
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), ""))));
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), sketchEdge(2, 7)))));
+}
+
 TEST(Moved, loneCrossingMovedWithOtherSidesBreaks)
 {
     // The edge's piece leaves the other way: the other crossing of an edge drawn the other way
@@ -6539,6 +6665,65 @@ TEST(Moved, loneCrossingMovedSidesOnOneRecordBreaks)
         EXPECT_NE(outcome.evidence.find("1 saved, 1 now"), std::string::npos) << outcome.evidence;
         EXPECT_EQ(outcome.evidence.find("its sides differ"), std::string::npos) << outcome.evidence;
     }
+}
+
+namespace
+{
+
+// ops#1455: a lone crossing whose edges turned, or that has none (a binder's), with a corner
+SolveInput cornerCrossing(std::optional<ElementFingerprint::Corner> saved,
+                          std::optional<ElementFingerprint::Corner> now,
+                          bool withSides = true,
+                          int count = 1)
+{
+    auto input = crossingsNow(
+        {{crossing("out"), Base::Vector3d(12, 0, 5)}},
+        count,
+        withSides ? crossingSides() : std::vector<ElementFingerprint::Side> {},
+        {withSides ? crossingSides(true) : std::vector<ElementFingerprint::Side> {}}
+    );
+    input.entries.front().fingerprint.corner = saved;
+    input.cornerOf = [now](const std::string& index) {
+        return index == "Vertex1" ? now : std::nullopt;
+    };
+    return input;
+}
+
+const ElementFingerprint::Corner rightCorner {{1, 2, 3}, true};
+const ElementFingerprint::Corner leftCorner {{1, 2, 3}, false};
+const ElementFingerprint::Corner otherCorner {{1, 2, 4}, true};
+
+}  // namespace
+
+TEST(Moved, loneCrossingMovedWithItsCornerKeptResolves)
+{
+    for (bool withSides : {true, false}) {
+        const auto outcome = Data::solveOwner(cornerCrossing(rightCorner, rightCorner, withSides))[0];
+        EXPECT_EQ(describe(outcome),
+                  "resolved Vertex1 4 [] moved 1.134 mm; a lone crossing, 1 saved, 1 now, its corner "
+                  "kept: the name holds it");
+        EXPECT_TRUE(outcome.keptByName);
+        EXPECT_FALSE(outcome.onlyCrossing);
+    }
+}
+
+TEST(Moved, loneCrossingWithAnotherCornerBreaks)
+{
+    // the mirror image, another edge, no corner on one record or on both, a twin gone
+    for (bool withSides : {true, false}) {
+        for (const auto& input : {
+                 cornerCrossing(rightCorner, leftCorner, withSides),
+                 cornerCrossing(rightCorner, otherCorner, withSides),
+                 cornerCrossing(rightCorner, std::nullopt, withSides),
+                 cornerCrossing(std::nullopt, rightCorner, withSides),
+                 cornerCrossing(std::nullopt, std::nullopt, withSides),
+                 cornerCrossing(rightCorner, rightCorner, withSides, 2)}) {
+            EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken) << withSides;
+        }
+    }
+    auto input = cornerCrossing(rightCorner, rightCorner);
+    input.cornerOf = nullptr;
+    EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken);
 }
 
 TEST(Moved, loneCrossingWithASideMoreBreaks)

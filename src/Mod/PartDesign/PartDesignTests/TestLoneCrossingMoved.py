@@ -7,6 +7,16 @@ at its old place, it broke ("a twin, 1 saved, 1 now", the literal stop of PR 390
 resolves to the vertex its name gives, with a warning, when the vertex's sides (the directions of
 its edges away from it) are the saved ones; with other sides it still breaks.
 
+ops#1455: on a round wall every move turns the edges at the crossing. The record also names the
+three edges and says which way round they stand, so a crossing that slid along the wall is kept,
+warned, and the edge's other crossing, the mirror image, still breaks. A binder that carries the
+vertex alone hands its support's corner on.
+
+Quiet where geometry allows one crossing: a straight edge meets a plane once, so when every face
+at the vertex is a plane and every edge a line, and the move is shorter than each of those edges,
+the reference follows its vertex without a record or a warning, as in Onshape. A longer move, a
+curved face or edge, or a reference that already holds a record stays warned.
+
 Designed geometry only. V2: a plate 20 x 20 x 10 (Pad0) and Pad1, the rectangle x 15..25, y
 Y0..25 (Y0 = 15) from z = 5 to 15: its low edge (y = Y0, z = 5) leaves the plate through the face
 x = 20 at A = (20, Y0, 5) (`out`), and the plate's top edge (x = 20, z = 10) enters Pad1 through
@@ -14,7 +24,9 @@ its face y = Y0 at B = (20, Y0, 10) (`in`). A sketch S2 on XY takes a crossing a
 geometry, with a point on it.
 """
 
+import math
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -29,6 +41,8 @@ V = App.Vector
 C = Sketcher.Constraint
 # The kind of the record a moved lone crossing kept by its name leaves (ops#1497)
 KEPT = "moved"
+# Y0 for a move of A by 7, longer than its shortest edge (5): kept with a warning
+LONG = 8
 
 
 def rect(sk, x0, y0, x1, y1):
@@ -86,7 +100,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
 
     # -- the models --------------------------------------------------------------------------
 
-    def build(self, base="plate", r=(15, 15, 25, 25), z1=5, l1=10, refine=True, pattern=None):
+    def build(self, base="plate", r=(15, 15, 25, 25), z1=5, l1=10, refine=True, pattern=None, chamfer=None):
         doc = self.doc
         body = doc.addObject("PartDesign::Body", "Body")
         xy = body.Origin.OriginFeatures[3]
@@ -106,6 +120,16 @@ class TestLoneCrossingMoved(unittest.TestCase):
             pad0 = body.newObject("PartDesign::Pad", "Pad0")
             pad0.Profile = s0
             pad0.Length = 10
+        if chamfer:
+            doc.recompute()
+            [edge] = [
+                "Edge%d" % (i + 1)
+                for i, e in enumerate(pad0.Shape.Edges)
+                if all(abs(v.X - 20) < 1e-7 and abs(v.Z - 10) < 1e-7 for v in e.Vertexes)
+            ]
+            cut = body.newObject("PartDesign::Chamfer", "Chamfer")
+            cut.Base = (pad0, [edge])
+            cut.Size = chamfer
         s1 = body.newObject("Sketcher::SketchObject", "S1")
         s1.AttachmentSupport = (xy, [""])
         s1.MapMode = "FlatFace"
@@ -231,23 +255,74 @@ class TestLoneCrossingMoved(unittest.TestCase):
     # -- the tests ---------------------------------------------------------------------------
 
     def testOutCrossingSlides(self):
-        """P1: A, Y0 15 -> 16: the crossing slides along the plate's face, its name kept."""
+        """P1: A, Y0 15 -> 16: the crossing slides along the plate's face, its name kept: one
+        straight edge through one plane, so quiet."""
         self.build()
         self.external(V(20, 15, 5))
         self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.assertClean(20, 16)
+
+    def testCrossingOfAChamfersPlane(self):
+        """The pierced face made by a chamfer, its name a level deeper: Pad1's low edge (z = 8) leaves
+        the plate through the slanted plane of a 4 x 4 chamfer at (18, Y0, 8). Y0 15 -> 16: quiet;
+        15 -> 8: warned."""
+        self.build(z1=8, chamfer=4)
+        self.external(V(18, 15, 8))
+        self.edit((9, 16))
+        self.assertClean(18, 16)
+        self.assertEqual(self.vertexAt(V(18, 16, 8))[1], self.mapped)
+        self.edit((9, 15))
+        self.assertClean(18, 15)
+        self.edit((9, LONG))
+        self.assertWarned(18, LONG)
+
+    def testNotchedCornerFollowsALineOfTheOldCorner(self):
+        """Bar A's corner (4, 15) cut by a notch 2 x 3: two corners have the old one's sides, (6, 15) and
+        (4, 18). Neither keeps the old corner's name: the reference breaks, never on the notch's inner
+        corner (6, 18) or on bar B."""
+        bar, n = self.bars()
+        vertex, mapped = self.vertexAt(V(4, 15, 10))
+        bar.delConstraint(3)  # line 3's end on line 0's start; the datums x0, y0, x1, y1 are 7 to 10 now
+        self.setDatum(7, 6, sketch=bar)
+        bar.addConstraint([C("DistanceX", -1, 1, 3, 2, 4), C("DistanceY", -1, 1, 3, 2, 18)])
+        k = bar.GeometryCount
+        bar.addGeometry(Part.LineSegment(V(4, 18, 0), V(6, 18, 0)))
+        bar.addGeometry(Part.LineSegment(V(6, 18, 0), V(6, 15, 0)))
+        for ends in ((3, 2, k, 1), (k, 2, k + 1, 1), (k + 1, 2, 0, 1)):
+            bar.addConstraint(C("Coincident", *ends))
+        self.doc.recompute()
+        self.assertTrue(self.tip.isValid())
+        heirs = [p for p in (V(6, 15, 10), V(4, 18, 10)) if self.vertexAt(p)[1] == mapped]
+        self.assertEqual(heirs, [])
+        self.assertTrue(self.link(n).startswith("?"), self.link(n))
+
+    def testLongMoveIsWarned(self):
+        """P1, Y0 15 -> 8: 7 away, further than the vertex's shortest edge (5): warned."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
+
+    def testPlaneMoves(self):
+        """The plate's width 20 -> 21 (S0's x1): the plane moves along the edge, quiet."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.setDatum(10, 21, sketch=self.doc.getObject("S0"))
+        self.doc.recompute()
+        self.assertClean(21, 15)
 
     def testInCrossingSlides(self):
         """P2: B (`in`), Y0 15 -> 15.35."""
         self.build()
         self.external(V(20, 15, 10), role="in")
         self.edit((9, 15.35))
-        self.assertWarned(20, 15.35)
+        self.assertClean(20, 15.35)
 
     def testPatternCrossingSlides(self):
         """P3: the second occurrence's crossing (20, 3, 5) of a LinearPattern, moved 1. The first
         occurrence's crossing has the same sides (a pattern's twins, as ops#1455 section 10's
-        ambiguous corpus cases): the name gives the element, the sides only veto it."""
+        ambiguous corpus cases): the name gives the element, the sides only veto it. Warned: a
+        copy's number can pass to another copy (testMultiTransformStepDeleted)."""
         tip = self.build(pattern=2)
         self.assertTrue(sidesAgree(sidesAt(tip.Shape, V(20, 3, 5)), sidesAt(tip.Shape, V(20, 15, 5))))
         self.external(V(20, 3, 5))
@@ -272,7 +347,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.build(refine=False)
         self.external(V(20, 15, 5))
         self.edit((9, 17))
-        self.assertWarned(20, 17)
+        self.assertClean(20, 17)
 
     def testBarThroughPlate(self):
         """P5 (ops#1455 N1, 053's vertex): a bar 10 x 10 x 30 through a plate 40 x 40 x 10; the
@@ -317,12 +392,12 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.setDatum(10, 23, sketch=bar)
         self.setDatum(8, 13, sketch=bar)
         doc.recompute()
-        self.assertWarned(13, 15, sketch=n)
+        self.assertClean(13, 15, sketch=n)
         self.assertEqual(n.DoF, 0)
         self.assertTrue(n.isValid())
 
     def testMirroredThroughADiscBreaks(self):
-        """P6: the 1 -> 1 case the stop still guards. A disc of radius 10; Pad1 x 0..15, y -6..-2
+        """P6: the 1 -> 1 case the stop still guards, and the corner with it. A disc of radius 10; Pad1 x 0..15, y -6..-2
         at z = 5: its low edge leaves the cylinder at (8, -6, 5), `out`, lone. x1 15 -> -15: the
         same edge leaves at (-8, -6, 5) under the same name, 16 mm away. Its sides differ, so it
         breaks. Printed on integration 750f2eab58 (ops#1497): the record's sides `0.6,0.8,0/0,0,1/
@@ -336,25 +411,40 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertBroken("1 saved, 1 now", "its sides differ")
 
     def testSetBackIsExactAgain(self):
-        """P7: P1, then Y0 back to 15: no record, no warning."""
+        """P7: a warned move, then Y0 back to 15: no record, no warning. The same after a quiet
+        move."""
         self.build()
         self.external(V(20, 15, 5))
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
+        self.edit((9, 15))
+        self.assertClean(20, 15)
         self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.assertClean(20, 16)
         self.edit((9, 15))
         self.assertClean(20, 15)
 
     def testSecondRecomputeAndSecondEdit(self):
-        """P8: P1, a recompute with nothing changed, then Y0 16 -> 17: still warned."""
+        """P8: a warned move, a recompute with nothing changed, then a move of 1: still warned,
+        since a small move does not answer for the one the user was warned of."""
         self.build()
         self.external(V(20, 15, 5))
-        self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
         self.s2.touch()
         self.doc.recompute()
-        self.assertWarned(20, 16, fresh=False)
-        self.edit((9, 17))
-        self.assertWarned(20, 17, fresh=False)
+        self.assertWarned(20, LONG, fresh=False)
+        self.edit((9, LONG + 1))
+        self.assertWarned(20, LONG + 1, fresh=False)
+
+    def testManySmallMoves(self):
+        """Six moves of 1, each quiet, on the one vertex its name gives."""
+        self.build()
+        self.external(V(20, 15, 5))
+        for y in range(14, 8, -1):
+            self.edit((9, y))
+            self.assertClean(20, y)
+            self.assertEqual(self.vertexAt(V(20, y, 5))[1], self.mapped)
 
     def testUndoWithTheRecomputeInside(self):
         """P9: the edit and its recompute in one transaction: undo gives the original back clean;
@@ -362,42 +452,73 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.build()
         self.external(V(20, 15, 5))
         self.doc.openTransaction("edit")
-        self.edit((9, 16))
+        self.edit((9, LONG))
         self.doc.commitTransaction()
-        self.assertWarned(20, 16)
+        self.assertWarned(20, LONG)
         self.doc.undo()
         self.doc.recompute()
         self.assertClean(20, 15)
         self.doc.redo()
         self.doc.recompute()
-        self.assertWarned(20, 16, fresh=False)
+        self.assertWarned(20, LONG, fresh=False)
 
     def testUndoWithTheRecomputeOutside(self):
         """P9: the edit in a transaction, the recompute after it: undo then recompute is P7."""
         self.build()
         self.external(V(20, 15, 5))
         self.doc.openTransaction("edit")
-        self.setDatum(9, 16)
+        self.setDatum(9, LONG)
         self.doc.commitTransaction()
         self.doc.recompute()
-        self.assertWarned(20, 16)
+        self.assertWarned(20, LONG)
         self.doc.undo()
         self.doc.recompute()
         self.assertClean(20, 15)
 
-    def testSaveWarnedAndReopen(self):
-        """P10: P1 saved and reopened: the same point, still warned."""
+    def testUndoAQuietMove(self):
+        """P9 on a quiet move: undo and redo are both clean."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.doc.openTransaction("edit")
+        self.edit((9, 16))
+        self.doc.commitTransaction()
+        self.assertClean(20, 16)
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertClean(20, 15)
+        self.doc.redo()
+        self.doc.recompute()
+        self.assertClean(20, 16)
+
+    def testSaveQuietAndReopen(self):
+        """P10 on a quiet move: clean after the reopen, and the next small move is quiet too."""
         self.build()
         self.external(V(20, 15, 5))
         self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.assertClean(20, 16)
+        path = os.path.join(self.folder, "Quiet.FCStd")
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        self.doc = App.openDocument(path)
+        self.s1, self.s2 = self.doc.getObject("S1"), self.doc.getObject("S2")
+        self.doc.recompute()
+        self.assertClean(20, 16)
+        self.edit((9, 17))
+        self.assertClean(20, 17)
+
+    def testSaveWarnedAndReopen(self):
+        """P10: a warned move saved and reopened: the same point, still warned."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
         path = os.path.join(self.folder, "Warned.FCStd")
         self.doc.saveAs(path)
         App.closeDocument(self.doc.Name)
         self.doc = App.openDocument(path)
         self.s2 = self.doc.getObject("S2")
         self.doc.recompute()
-        self.assertWarned(20, 16, fresh=False)
+        self.assertWarned(20, LONG, fresh=False)
 
     def testDrawnTheOtherWayInPlace(self):
         """P11: S1's x datums swapped (the edge drawn the other way, in place): `out` becomes `in`
@@ -408,37 +529,318 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertWarned(20, 15, fresh=False, kind="tier3")
         self.assertTrue(self.vertexAt(V(20, 15, 5))[1].rstrip(";_").endswith(";in;V;0;GEN,ORD"))
 
-    def testSlideAlongACylinderStillBreaks(self):
-        """P12: the disc of P6, Pad1 y -6..-2 -> -7..-3: the crossing slides along the cylinder to
-        (7.141, -7, 5) and the section arc turns: other sides, so it breaks (the cost that stays)."""
+    # -- the corner on a round wall (ops#1455): the disc of P6, radius 10, and Pad1 x 0..15, y -6..-2,
+    # whose low edge leaves the wall at (8, -6, 5)
+
+    def bar(self):
         self.build(base="disc", r=(0, -6, 15, -2))
         self.external(V(8, -6, 5))
+
+    def assertCorner(self, x, y, sketch=None):
+        """Kept with today's warning, by the corner."""
+        self.assertWarned(x, y, sketch=sketch)
+        [entry] = App.getReferenceReport(sketch or self.s2)
+        self.assertIn("its corner kept", entry["evidence"])
+
+    def testSlideAlongACylinder(self):
+        """P12: Pad1 y -6..-2 -> -7..-3: the crossing slides along the cylinder to (7.141, -7, 5) and
+        the section arc turns: other sides, the same corner."""
+        self.bar()
         self.edit((9, -7), (11, -3))
-        self.assertBroken("1 saved, 1 now", "its sides differ")
+        self.assertCorner(math.sqrt(51), -7)
+
+    def testFarSlidesAlongACylinder(self):
+        """The low edge to y = -5, then in one step to y = -9.5, where it runs 18 degrees off the
+        wall, and back to -6: exact again, no record."""
+        self.bar()
+        self.edit((9, -5))
+        self.assertCorner(math.sqrt(75), -5)
+        self.edit((9, -9.5))
+        self.assertCorner(math.sqrt(9.75), -9.5)
+        self.edit((9, -6))
+        self.assertClean(8, -6)
+
+    def testDiscGrows(self):
+        """The disc's radius 10 -> 10.5: the wall itself changes."""
+        self.bar()
+        self.setDatum(1, 10.5, sketch=self.doc.getObject("S0"))
+        self.doc.recompute()
+        self.assertCorner(math.sqrt(10.5**2 - 36), -6)
+
+    def testBarTurnedHalfRound(self):
+        """Pad1's rectangle turned by 180 degrees about the disc's axis, x 0..-15 and y 6..2: the
+        same crossing, at (-8, 6), not the mirror image of testMirroredThroughADiscBreaks."""
+        self.bar()
+        self.edit((10, -15), (9, 6), (11, 2))
+        self.assertCorner(-8, 6)
+
+    def testOtherCrossingStillBreaks(self):
+        """The edge's other crossing under the same name, with the wall or the line moved in the same
+        edit; and the bar's two sides exchanged, so that the edge is the upper one."""
+        alone = ("1 saved, 1 now", "its sides differ")
+        for edits, radius, words in (
+            (((10, -15),), 10.5, alone),
+            (((10, -15), (9, -9)), 10, alone),
+            (((9, -2), (11, -6)), 10, ("sits where it was",)),
+        ):
+            with self.subTest(edits=edits, radius=radius):
+                self.tearDown()
+                self.setUp()
+                self.bar()
+                for k, value in edits:
+                    self.setDatum(k, value)
+                self.setDatum(1, radius, sketch=self.doc.getObject("S0"))
+                self.doc.recompute()
+                self.assertBroken(*words)
+
+    def testLineTouchesTheWallAndLeavesIt(self):
+        """The low edge to y = -10, where it touches the wall: no crossing, the reference breaks."""
+        self.bar()
+        self.edit((9, -10))
+        self.assertTrue(self.link().startswith("?"), self.link())
+
+    def testCornerUndoAndReopen(self):
+        """The kept corner: undone it is clean, redone warned; saved and opened again still warned at
+        the same point, and the next move is judged from there."""
+        self.bar()
+        self.doc.openTransaction("slide")
+        self.edit((9, -5))
+        self.doc.commitTransaction()
+        self.assertCorner(math.sqrt(75), -5)
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertClean(8, -6)
+        self.doc.redo()
+        self.doc.recompute()
+        self.assertWarned(math.sqrt(75), -5, fresh=False)
+        self.reopen("Corner")
+        self.assertWarned(math.sqrt(75), -5, fresh=False)
+        self.edit((9, -4))
+        self.assertCorner(math.sqrt(84), -4)
+
+    # -- files saved without a corner
+
+    def reopen(self, name, change=None):
+        """Saves the document, changes its Document.xml, and opens it."""
+        path = os.path.join(self.folder, name + ".FCStd")
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        if change:
+            with zipfile.ZipFile(path) as archive:
+                parts = [(i, archive.read(i)) for i in archive.infolist()]
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+                for info, data in parts:
+                    if info.filename == "Document.xml":
+                        data = change(data.decode("utf-8")).encode("utf-8")
+                    archive.writestr(info, data)
+        self.doc = App.openDocument(path)
+        self.s1, self.s2 = self.doc.getObject("S1"), self.doc.getObject("S2")
+        self.body, self.tip = self.doc.getObject("Body"), self.doc.getObject("Pad1")
+
+    @staticmethod
+    def withoutCorners(xml):
+        """The records as the build before the corner wrote them: version 8 to 11."""
+        def older(match):
+            fields = match.group(1).split("|")[:-1]
+            version = 11
+            while version > 8 and fields[-1] == "_":
+                fields.pop()
+                version -= 1
+            return 'fp="%d|%s"' % (version, "|".join(fields[1:]))
+
+        text, count = re.subn(r'fp="(12\|[^"]*)"', older, xml)
+        assert count, "no record with a corner"
+        return text
+
+    def testOlderFilesFirstEdit(self):
+        """A file whose records have no corner: opening it writes them, without marking the document
+        changed, so its first edit is judged by them."""
+        self.bar()
+        self.assertTrue(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
+        self.reopen("Older", self.withoutCorners)
+        self.assertEqual(self.doc.getObject("S2").State, ["Up-to-date"])
+        self.assertTrue(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
+        self.edit((9, -5))
+        self.assertCorner(math.sqrt(75), -5)
+
+    def testOlderFileSavedBeforeItsRecompute(self):
+        """The same file saved with the edit made and not recomputed: its record can't be taken from
+        the model the edit left behind, so the reference breaks as it did, never on another vertex;
+        with the corner in the file it is kept."""
+        for change in (self.withoutCorners, None):
+            with self.subTest(older=bool(change)):
+                self.tearDown()
+                self.setUp()
+                self.bar()
+                self.setDatum(9, -5)
+                self.reopen("Pending", change)
+                self.doc.recompute()
+                if change is None:
+                    self.assertWarned(math.sqrt(75), -5)
+                elif self.link().startswith("?"):
+                    self.assertBroken("1 saved, 1 now")
+                else:
+                    self.assertWarned(math.sqrt(75), -5)
+
+    # -- through a binder of the vertex alone
+
+    def carried(self, body=None, relative=True, chain=1):
+        """S2 on a SubShapeBinder of the vertex that external() would take, in `body`."""
+        vertex, self.mapped = self.vertexAt(self.at)
+        body = body or self.body
+        target, name = self.tip, vertex
+        for _ in range(chain):
+            binder = body.newObject("PartDesign::SubShapeBinder", "Binder")
+            binder.Relative = relative
+            binder.Support = [(target, (name,))]
+            self.doc.recompute()
+            target, name = binder, "Vertex1"
+        self.assertEqual((len(binder.Shape.Vertexes), len(binder.Shape.Edges)), (1, 0))
+        s2 = body.newObject("Sketcher::SketchObject", "S2")
+        s2.AttachmentSupport = (body.Origin.OriginFeatures[3], [""])
+        s2.MapMode = "FlatFace"
+        s2.addExternal(binder.Name, "Vertex1")
+        s2.addGeometry(Part.Point(V(1, 1, 0)))
+        s2.addConstraint(C("Coincident", 0, 1, -3, 1))
+        self.doc.recompute()
+        self.s2, self.binder = s2, binder
+        return s2
+
+    def carriedBar(self, r=(0, -6, 15, -2), **more):
+        self.build(base="disc", r=r)
+        self.at = V(8, -6, 5)
+        self.carried(**more)
+
+    def testCarriedPlainCrossing(self):
+        """The plate's crossing A through a binder, in the same body and in another: Y0 15 -> 16.
+        And back: exact, no warning."""
+        for other in (False, True):
+            with self.subTest(other=other):
+                self.tearDown()
+                self.setUp()
+                self.build()
+                self.at = V(20, 15, 5)
+                self.carried(self.doc.addObject("PartDesign::Body", "Body2") if other else None)
+                self.assertClean(20, 15)
+                self.edit((9, 16))
+                self.assertCorner(20, 16)
+                self.edit((9, 15))
+                self.assertClean(20, 15)
+
+    def testCarriedAlongACylinder(self):
+        """The disc's crossing through a binder, a binder of a binder, and one with Relative off."""
+        for more in ({}, {"chain": 2}, {"relative": False}):
+            with self.subTest(**more):
+                self.tearDown()
+                self.setUp()
+                self.carriedBar(**more)
+                self.assertClean(8, -6)
+                self.edit((9, -5))
+                self.assertCorner(math.sqrt(75), -5)
+
+    def testCarriedPairSlides(self):
+        """Pad1 through the whole disc: the edge has two crossings, the binder carries one."""
+        self.carriedBar(r=(-15, -6, 15, -2))
+        self.edit((9, -5))
+        self.assertCorner(math.sqrt(75), -5)
+
+    def testCarriedIntoATurnedBody(self):
+        """The binder in a second body, moved and turned by 90 degrees about z: the point there."""
+        for relative in (True, False):
+            with self.subTest(relative=relative):
+                self.tearDown()
+                self.setUp()
+                self.build(base="disc", r=(0, -6, 15, -2))
+                self.at = V(8, -6, 5)
+                other = self.doc.addObject("PartDesign::Body", "Body2")
+                other.Placement = App.Placement(V(30, 40, 0), App.Rotation(V(0, 0, 1), 90))
+                self.carried(other, relative=relative)
+                was = other.Placement.inverse().multVec(V(8, -6, 0))
+                self.assertClean(was.x, was.y)
+                self.edit((9, -5))
+                now = other.Placement.inverse().multVec(V(math.sqrt(75), -5, 0))
+                self.assertCorner(now.x, now.y)
+
+    def testCarriedOtherCrossingStillBreaks(self):
+        """testMirroredThroughADiscBreaks through a binder: no reference to (-8, -6) without a word."""
+        self.carriedBar()
+        self.edit((10, -15))
+        lost = [s for _, subs in self.binder.Support for s in subs if s.startswith("?")]
+        self.assertTrue(lost or self.link().startswith("?"), (self.binder.Support, self.link()))
+
+    def testCarriedPairDrawnTheOtherWay(self):
+        """ops#1510's edit through a binder: the rectangle drawn the other way and moved, so that each
+        role sits on the other crossing. The binder follows there quietly (ops#1510's own defect); the
+        sketch on it still breaks."""
+        self.carriedBar(r=(-15, -6, 15, -2))
+        self.edit((8, 20), (10, -15), (8, 15), (9, -5))
+        self.assertBroken("1 saved, 1 now")
+
+    def testSupportRecomputedAlone(self):
+        """The support made again by itself, the binder not: the record keeps the corner it was saved
+        with, and the recompute that follows keeps the reference."""
+        self.carriedBar()
+        self.setDatum(9, -5)
+        self.s1.recompute()
+        self.tip.recompute()
+        self.assertAt(8, -6)
+        self.assertTrue(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
+        self.doc.recompute()
+        self.assertCorner(math.sqrt(75), -5)
+
+    def testFrozenBinderStaysClean(self):
+        """A frozen binder holds the old vertex: nothing moved, nothing to say."""
+        self.carriedBar()
+        self.binder.BindMode = "Frozen"
+        self.edit((9, -5))
+        self.assertClean(8, -6)
+
+    def testCarriedSavedAndOpened(self):
+        """A binder's file without corners in its records: its first edit after opening."""
+        self.carriedBar()
+        self.assertTrue(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
+        self.reopen("OlderCarried", self.withoutCorners)
+        self.edit((9, -5))
+        self.assertCorner(math.sqrt(75), -5)
 
     def testCrossingGoneAfterAWarnedMove(self):
         """P13: P1, then Pad1's x1 25 -> 19 (Pad1 inside the plate's x: no edge through the face
-        x = 20, the name gone), then back to 25: broken while gone, warned at (20, 16) when back."""
+        x = 20, the name gone), then back to 25: broken while gone, and clean at (20, 16) when back,
+        where it was last held."""
         self.build()
         self.external(V(20, 15, 5))
         self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.assertClean(20, 16)
         self.edit((10, 19))
         self.assertTrue(self.link().startswith("?"), self.link())
         self.edit((10, 25))
-        self.assertWarned(20, 16, fresh=False)
+        self.assertClean(20, 16)
 
-    def testAcceptedWarningIsQuiet(self):
-        """P14: P1, then the warning accepted: no entry; a further move of 1 warns again."""
+    def testCrossingBackElsewhereIsWarned(self):
+        """P13, but the crossing comes back 1 away from where it was lost: a reference that was
+        broken is not healed without a word."""
         self.build()
         self.external(V(20, 15, 5))
-        self.edit((9, 16))
-        self.assertWarned(20, 16)
+        self.edit((10, 19))
+        self.assertTrue(self.link().startswith("?"), self.link())
+        self.edit((9, 16), (10, 25))
+        self.assertAt(20, 16)
+        self.assertIn("Warning", self.s2.State)
+
+    def testAcceptedWarningIsQuiet(self):
+        """P14: a warned move, then the warning accepted: no entry; a further move of 1 is quiet,
+        a long one warns again."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
         App.acceptReference(self.s2, "ExternalGeometry", 0)
         self.assertEqual(App.getReferenceReport(self.s2), [])
         self.assertNotIn("guess", self.savedLink())
-        self.edit((9, 17))
-        self.assertWarned(20, 17)
+        self.edit((9, LONG + 1))
+        self.assertClean(20, LONG + 1)
+        self.edit((9, 16))
+        self.assertWarned(20, 16)
 
     def testSameFaceLeftAgainFurtherOn(self):
         """P15, the accepted residual: a torus about Z (R 20, r 5); Pad1 x 0..4, y -20..-10 at
@@ -465,7 +867,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         [entry] = App.getReferenceReport(self.s2)
         self.assertTrue(entry["original"]["name"].rstrip(";_").endswith(";out;V;0;GEN,ORD"), entry)
 
-    def bars(self):
+    def bars(self, a=(4, 14), b=(24, 34)):
         """Two bars 10 x 10 x 30 through a plate 40 x 40 x 10, A at x 4..14, B at x 24..34, y 15..25;
         N on A's crossing (4, 15, 10)."""
         doc = self.doc
@@ -481,9 +883,9 @@ class TestLoneCrossingMoved(unittest.TestCase):
         bar = body.newObject("Sketcher::SketchObject", "Bar")
         bar.AttachmentSupport = (xy, [""])
         bar.MapMode = "FlatFace"
-        rect(bar, 4, 15, 14, 25)
+        rect(bar, a[0], 15, a[1], 25)
         g = bar.GeometryCount
-        p = [V(24, 15, 0), V(34, 15, 0), V(34, 25, 0), V(24, 25, 0)]
+        p = [V(b[0], 15, 0), V(b[1], 15, 0), V(b[1], 25, 0), V(b[0], 25, 0)]
         for i in range(4):
             bar.addGeometry(Part.LineSegment(p[i], p[(i + 1) % 4]))
         bar.addConstraint([C("Coincident", g + i, 2, g + (i + 1) % 4, 1) for i in range(4)])
@@ -508,13 +910,225 @@ class TestLoneCrossingMoved(unittest.TestCase):
         """ops#1455 section 11, `twin`, the known residual: bar A deleted and bar B's lines given A's
         geometry ids. B's corner (24, 15, 10) now holds A's crossing's name, 20 mm away, with the
         same sides: the name and the sides cannot tell it from the gone one. Bound with a warning
-        (tier 4), never quiet."""
+        (tier 4), never quiet: the move is longer than the bar's own edges (10)."""
         bar, n = self.bars()
         ids = [bar.getGeometryId(i) for i in range(4)]
         bar.delGeometries([0, 1, 2, 3])
         bar.setGeometryIds([(i, ids[i]) for i in range(4)])
         self.doc.recompute()
         self.assertWarned(24, 15, sketch=n)
+
+    def giveIds(self, bar):
+        """Bar A deleted, and bar B's lines given its geometry ids, as only a script can."""
+        ids = [bar.getGeometryId(i) for i in range(4)]
+        bar.delGeometries([0, 1, 2, 3])
+        bar.setGeometryIds([(i, ids[i]) for i in range(4)])
+        self.doc.recompute()
+
+    def testGoneTwinsIdsGivenToTheNextBar(self):
+        """The same with the bars 0.5 apart: 10.5 away, still longer than the bar is wide."""
+        bar, n = self.bars(b=(14.5, 24.5))
+        self.giveIds(bar)
+        self.assertWarned(14.5, 15, sketch=n)
+
+    def testNarrowBarsIdsGivenToAWideOne(self):
+        """The known residual of the quiet rule: a bar 1 wide deleted and one 10 wide, 2 away, given its
+        ids. The result is the narrow bar moved by 2 and widened, which is quiet: nothing in it
+        tells the two apart. Only a script gives ids away."""
+        bar, n = self.bars(a=(4, 5), b=(6, 16))
+        self.giveIds(bar)
+        self.assertClean(6, 15, sketch=n)
+
+    def testMoveAsLongAsTheShortestEdge(self):
+        """Y0 15 -> 10: 5, the shortest edge's length, is not shorter: warned."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, 10))
+        self.assertWarned(20, 10)
+
+    def testPatternCountChangedInAFixedLength(self):
+        """Occurrences 2 -> 3 and the length 12 -> 23 in one edit: the second occurrence's crossing goes
+        from (20, 3, 5) to (20, 3.5, 5), the old place empty. The reference follows the occurrence."""
+        tip = self.build(pattern=2)
+        self.external(V(20, 3, 5))
+        tip.Occurrences, tip.Length = 3, 23
+        self.doc.recompute()
+        self.assertWarned(20, 3.5)
+        self.assertEqual(self.vertexAt(V(20, 3.5, 5))[1], self.mapped)
+
+    def testMultiTransformStepDeleted(self):
+        """A chevron (tip at x = 0, arms at 45 degrees) through a plate 10 high that ends at x = 13,
+        copied by a MultiTransform's steps A (X, 2 at 2) and B (X, 2 at 12). S2 is on the tip of A's
+        copy, (2, 0, 10), the only copy with its tip on the plate. A is deleted: B's copy, its tip
+        at 12, takes A's number and with it the crossing's name. The move, 10, is shorter than the
+        edges there (20 and 28.3): the wrong copy, never without a warning."""
+        doc = self.doc
+        body = doc.addObject("PartDesign::Body", "Body")
+        pads = []
+        chevron = [(0, 0), (-20, 20), (-23, 20), (-3, 0), (-23, -20), (-20, -20)]
+        for name, points, length in (
+            ("Plate", [(-40, -30), (13, -30), (13, 30), (-40, 30)], 10),
+            ("Chevron", chevron, 30),
+        ):
+            sketch = body.newObject("Sketcher::SketchObject", name)
+            sketch.AttachmentSupport = (body.Origin.OriginFeatures[3], [""])
+            sketch.MapMode = "FlatFace"
+            for p, q in zip(points, points[1:] + points[:1]):
+                sketch.addGeometry(Part.LineSegment(V(*p, 0), V(*q, 0)))
+            pad = body.newObject("PartDesign::Pad", "Pad" + name)
+            pad.Profile = sketch
+            pad.Length = length
+            pads.append(pad)
+        doc.recompute()
+        multi = body.newObject("PartDesign::MultiTransform", "Multi")
+        steps = []
+        for name, length in (("StepA", 2), ("StepB", 12)):
+            step = doc.addObject("PartDesign::LinearPattern", name)
+            step.Direction = (body.Origin.OriginFeatures[0], [""])
+            step.Length, step.Occurrences = length, 2
+            body.addObject(step)
+            steps.append(step)
+        multi.Originals = [pads[1]]
+        multi.Transformations = steps
+        body.Tip = multi
+        doc.recompute()
+        self.assertTrue(multi.isValid(), multi.getStatusString())
+        self.body, self.tip = body, multi
+        self.external(V(2, 0, 10))
+        multi.Transformations = steps[1:]
+        doc.removeObject("StepA")
+        doc.recompute()
+        self.assertEqual(self.vertexAt(V(12, 0, 10))[1], self.mapped)
+        self.assertWarned(12, 0)
+
+    def testDraftPointArrayFirstPointDeleted(self):
+        """The same chevron and plate as Part features, copied by a Draft point array without links at
+        x = 2 and x = 100: the first copy carries no mark in its name. One sketch edit deletes the
+        first point and moves the other to 12: the second copy takes the first one's names. The
+        wrong copy, never without a warning."""
+        import Draft
+
+        doc = self.doc
+        chevron = [(0, 0), (-20, 20), (-23, 20), (-3, 0), (-23, -20), (-20, -20)]
+        solids = []
+        for name, points, length in (
+            ("Plate", [(-40, -30), (13, -30), (13, 30), (-40, 30)], 10),
+            ("Chevron", chevron, 30),
+        ):
+            sketch = doc.addObject("Sketcher::SketchObject", name)
+            for p, q in zip(points, points[1:] + points[:1]):
+                sketch.addGeometry(Part.LineSegment(V(*p, 0), V(*q, 0)))
+            solid = doc.addObject("Part::Extrusion", "Solid" + name)
+            solid.Base, solid.DirMode, solid.Dir = sketch, "Custom", V(0, 0, 1)
+            solid.LengthFwd, solid.Solid = length, True
+            solids.append(solid)
+        points = doc.addObject("Sketcher::SketchObject", "Points")
+        for x in (2, 100):
+            points.addGeometry(Part.Point(V(x, 0, 0)))
+        doc.recompute()
+        array = Draft.make_point_array(solids[1], points, use_link=False)
+        doc.recompute()
+        fuse = doc.addObject("Part::Fuse", "Fusion")
+        fuse.Base, fuse.Tool = solids[0], array
+        doc.recompute()
+        self.assertTrue(fuse.isValid(), fuse.getStatusString())
+        self.tip = fuse
+        name, mapped = self.vertexAt(V(2, 0, 10))
+        reader = doc.addObject("Sketcher::SketchObject", "Reader")
+        reader.addExternal(fuse.Name, name)
+        reader.addGeometry(Part.Point(V(1, -1, 0)))
+        reader.addConstraint(C("Coincident", 0, 1, -3, 1))
+        doc.recompute()
+        self.s2 = reader
+        self.assertClean(2, 0)
+        points.delGeometry(0)
+        points.Geometry = [Part.Point(V(12, 0, 0))]
+        doc.recompute()
+        self.assertEqual(self.vertexAt(V(12, 0, 10))[1], mapped)
+        self.assertWarned(12, 0, fresh=False)  # reported as the saved guess
+
+    def testUnmarkedSecondInstance(self):
+        """A chevron Body (tip at x = 2), a second instance of it 10 further on that a feature makes
+        without a mark in the names, and a plate with a hole round the second tip, in a MultiFuse. S2
+        is on the only tip crossing, (2, 0, 10). The hole moves to the first tip: that crossing goes,
+        the second's comes and has its name. The wrong instance, never without a warning."""
+
+        def clone(doc, bar):
+            body = doc.addObject("PartDesign::Body", "CloneBody")
+            base = doc.addObject("PartDesign::FeatureBase", "Clone")
+            body.Group = [base]
+            body.Tip = base
+            base.BaseFeature = bar
+            return body
+
+        def binder(doc, bar):
+            obj = doc.addObject("PartDesign::SubShapeBinder", "Binder")
+            obj.Support = [(bar, "")]
+            return obj
+
+        def group(doc, bar):
+            obj = doc.addObject("App::LinkGroup", "Group")
+            obj.setLink([bar])
+            return obj
+
+        def fuse(doc, bar):
+            box = doc.addObject("Part::Box", "Box")
+            box.Placement.Base = V(100, 0, 0)
+            obj = doc.addObject("Part::Fuse", "Moved")
+            obj.Base, obj.Tool = bar, box
+            return obj
+
+        chevron = [(2, 0), (-18, 20), (-21, 20), (-1, 0), (-21, -20), (-18, -20)]
+        plate = [(-40, -30), (40, -30), (40, 30), (-40, 30)]
+        for second in (clone, binder, group, fuse):
+            with self.subTest(second.__name__):
+                doc = App.newDocument("Second" + second.__name__)
+                try:
+                    solids = []
+                    for name, points, length in (("Plate", plate, 10), ("Bar", chevron, 30)):
+                        body = doc.addObject("PartDesign::Body", "Body" + name)
+                        sketch = body.newObject("Sketcher::SketchObject", name)
+                        for p, q in zip(points, points[1:] + points[:1]):
+                            sketch.addGeometry(Part.LineSegment(V(*p, 0), V(*q, 0)))
+                        if name == "Plate":
+                            sketch.addGeometry(Part.Circle(V(12, 0, 0), V(0, 0, 1), 1.5))
+                        pad = body.newObject("PartDesign::Pad", "Pad" + name)
+                        pad.Profile = sketch
+                        pad.Length = length
+                        solids.append(body)
+                    doc.recompute()
+                    other = second(doc, solids[1])
+                    doc.recompute()
+                    other.Placement = App.Placement(V(10, 0, 0), App.Rotation())
+                    multi = doc.addObject("Part::MultiFuse", "Fusion")
+                    multi.Shapes = solids + [other]
+                    doc.recompute()
+                    self.assertTrue(multi.isValid(), multi.getStatusString())
+                    self.tip = multi
+                    vertex, mapped = self.vertexAt(V(2, 0, 10))
+                    reader = doc.addObject("Sketcher::SketchObject", "Reader")
+                    reader.addExternal(multi.Name, vertex)
+                    reader.addGeometry(Part.Point(V(1, -1, 0)))
+                    reader.addConstraint(C("Coincident", 0, 1, -3, 1))
+                    doc.recompute()
+                    self.assertClean(2, 0, sketch=reader)
+                    doc.Plate.moveGeometry(4, 3, V(2, 0, 0), False)
+                    doc.recompute()
+                    self.assertEqual(self.vertexAt(V(12, 0, 10))[1], mapped)
+                    self.assertWarned(12, 0, fresh=False, sketch=reader)
+                finally:
+                    App.closeDocument(doc.Name)
+
+    def testCrossingGoneAfterALongMove(self):
+        """P13 after a warned move: gone, then back: still warned."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
+        self.edit((10, 19))
+        self.assertTrue(self.link().startswith("?"), self.link())
+        self.edit((10, 25))
+        self.assertWarned(20, LONG, fresh=False)
 
     def testGoneTwinBreaksOrIsGuessed(self):
         """ops#1455 section 11, `twindel`: bar A deleted, B keeps its own ids: the name is gone, so

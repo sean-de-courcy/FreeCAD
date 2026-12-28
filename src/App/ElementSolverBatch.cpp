@@ -66,6 +66,7 @@ ElementUpToPathFunction elementUpToPathFunction = nullptr;
 MakerReplacementsFunction makerReplacementsFunction = nullptr;
 MakerWitnessFunction makerWitnessFunction = nullptr;
 ElementEndFacesFunction elementEndFacesFunction = nullptr;
+ElementEdgesAtFunction elementEdgesAtFunction = nullptr;
 
 struct MigrationCounts
 {
@@ -586,6 +587,57 @@ bool editedSinceOpen(const DocumentObject* feature)
     });
 }
 
+/** Whether one name can only mean one place in \a feature's shape: it and everything it is built
+ * from are steps of PartDesign Bodies that take their solid from one step before and name what they
+ * add as their own, or make no solid (ops#1497). Any other feature may put a second instance of a
+ * solid beside the first without a mark in the names: a Draft array without links, a Clone, a
+ * binder, a link group, any Part feature moved by its Placement. When the first instance's crossing
+ * goes and the second's comes, it takes the name, and no name shows it. So the types are listed, by
+ * their exact names (App can't name them), and a type not listed is one that may.
+ */
+static bool namesOneInstance(const DocumentObject* feature)
+{
+    static const std::set<std::string_view> known {
+        // New geometry on the step before
+        "PartDesign::Pad", "PartDesign::Pocket", "PartDesign::Revolution", "PartDesign::Groove",
+        "PartDesign::AdditiveLoft", "PartDesign::SubtractiveLoft", "PartDesign::AdditivePipe",
+        "PartDesign::SubtractivePipe", "PartDesign::AdditiveHelix", "PartDesign::SubtractiveHelix",
+        "PartDesign::Hole", "PartDesign::AdditiveBox", "PartDesign::SubtractiveBox",
+        "PartDesign::AdditiveCylinder", "PartDesign::SubtractiveCylinder",
+        "PartDesign::AdditiveWedge", "PartDesign::SubtractiveWedge", "PartDesign::AdditivePrism",
+        "PartDesign::SubtractivePrism",
+        // The step before, changed
+        "PartDesign::Fillet", "PartDesign::Chamfer", "PartDesign::Draft", "PartDesign::Thickness",
+        // Copies marked as such, which crossesSourcesWithoutOrder() refuses
+        "PartDesign::LinearPattern", "PartDesign::PolarPattern", "PartDesign::Mirrored",
+        "PartDesign::MultiTransform",
+        // Another feature's tool put on the step before, at the place it has there
+        "PartDesign::FeatureApply",
+        "PartDesign::Body",
+        // No solid
+        "Sketcher::SketchObject", "PartDesign::Plane", "PartDesign::Line", "PartDesign::Point",
+        "PartDesign::CoordinateSystem", "Part::DatumPlane", "Part::DatumLine", "Part::DatumPoint",
+        "Part::LocalCoordinateSystem", "App::Origin", "App::Plane", "App::Line", "App::Point",
+        "App::LocalCoordinateSystem", "App::VarSet", "PartDesign::StudioConfig", "Spreadsheet::Sheet"};
+    const auto isKnown = [](const DocumentObject* obj) {
+        if (!obj || known.count(obj->getTypeId().getName()) == 0) {
+            return false;
+        }
+        // A studio's part mirror: its copy has no mark (FeatureApply::toolOf())
+        const auto owner = dynamic_cast<const PropertyLink*>(obj->getPropertyByName("StudioOwner"));
+        return !owner || !owner->getValue()
+            || !owner->getValue()->getTypeId().isDerivedFrom(
+                Base::Type::fromName("PartDesign::Transformed"));
+    };
+    try {
+        const auto chain = feature->getOutListRecursive();
+        return isKnown(feature) && std::all_of(chain.begin(), chain.end(), isKnown);
+    }
+    catch (const Base::Exception&) {
+        return false;
+    }
+}
+
 void setElementHintsFunction(ElementHintsFunction function)
 {
     elementHintsFunction = function;
@@ -594,6 +646,11 @@ void setElementHintsFunction(ElementHintsFunction function)
 void setElementEndFacesFunction(ElementEndFacesFunction function)
 {
     elementEndFacesFunction = function;
+}
+
+void setElementEdgesAtFunction(ElementEdgesAtFunction function)
+{
+    elementEdgesAtFunction = function;
 }
 
 void setElementHoldsPointFunction(ElementHoldsPointFunction function)
@@ -3521,6 +3578,15 @@ bool solveElementReferences(DocumentObject* feature,
             }
             return faces;
         };
+        input.edgesOf = [geo](const std::string& index) {
+            std::vector<std::string> edges;
+            for (const auto& higher : geo->getHigherElements(index.c_str(), true)) {
+                if (std::strcmp(higher.getType(), "Edge") == 0) {
+                    edges.push_back(higher.toString());
+                }
+            }
+            return edges;
+        };
         input.neighboursOf = neighboursOf;
         // A twin edge's end faces and the target's face names (ops#1472), for a source twin at its
         // place; each edge's ends and the names' digests are read once, on first use (review
@@ -3533,6 +3599,9 @@ bool solveElementReferences(DocumentObject* feature,
                 found = measured->emplace(index, measureEndFaces(geo, index.c_str(), true)).first;
             }
             return found->second;
+        };
+        input.cornerOf = [geo](const std::string& index) {
+            return elementCorner(geo, index.c_str());
         };
         input.holdsFaceDigest = [geo, digests = std::make_shared<std::optional<std::set<std::uint64_t>>>()](
                                     std::uint64_t digest) {
@@ -3939,6 +4008,19 @@ bool solveElementReferences(DocumentObject* feature,
                                << outcome.element << " (the original as saved, its record dropped)");
                         continue;
                     }
+                }
+                if (outcome.keptByName && outcome.onlyCrossing && entry.guess.empty()
+                    && !entry.storedIndex.empty() && !entry.turned && !entry.frame
+                    && namesOneInstance(feature)) {
+                    // The only crossing geometry allows (ops#1497): held plainly, as a lone element
+                    // that moved is. Not a reference with a record, whose warning is about an earlier
+                    // pick, nor one stored missing (no stored index): it doesn't heal without a word.
+                    // Nor one where another instance may take the name (namesOneInstance())
+                    resolutions[entry.prop].push_back(resolution);
+                    FC_LOG(referenceName(entry.prop)
+                           << "[" << entry.index << "]: " << oldName << " -> " << outcome.element
+                           << " (" << outcome.evidence << "; a straight edge through a plane)");
+                    continue;
                 }
                 if (outcome.keptByName) {
                     // A moved lone crossing kept by its name (ops#1497): warned, with a record of
@@ -4616,6 +4698,73 @@ measureEndFaces(const GeoFeature* geo, const char* element, bool keepBare)
 std::vector<std::vector<std::uint64_t>> elementEndFaces(const GeoFeature* geo, const char* element)
 {
     return measureEndFaces(geo, element, false);
+}
+
+std::optional<Data::ElementFingerprint::Corner> elementCorner(const GeoFeature* geo, const char* element)
+{
+    std::string vertex = element ? element : "";
+    if (!geo || vertex.rfind("Vertex", 0) != 0 || !elementEdgesAtFunction) {
+        return std::nullopt;
+    }
+    // The object that has the vertex's edges, through the objects that only carry it: a binder of a
+    // binder too, and no longer than any chain drawn by hand
+    constexpr int maxCarriers = 32;
+    for (int depth = 0;; ++depth) {
+        const PropertyComplexGeoData* prop = geo->getPropertyOfGeometry();
+        const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+        if (!data || depth > maxCarriers) {
+            return std::nullopt;
+        }
+        const auto names = data->getElementMappedNames(Data::IndexedName(vertex.c_str()));
+        if (std::none_of(names.begin(), names.end(), [](const auto& mapped) {
+                return Data::isCrossingName(plainName(mapped.first.toString()));
+            })) {
+            return std::nullopt;
+        }
+        std::string carried;
+        const GeoFeature* from = geo->carriedElement(vertex.c_str(), carried);
+        if (!from) {
+            break;
+        }
+        geo = from;
+        vertex = carried;
+    }
+    std::vector<std::pair<std::string, Base::Vector3d>> edges;
+    if (!elementEdgesAtFunction(geo, vertex.c_str(), edges) || edges.size() != 3) {
+        return std::nullopt;
+    }
+    const Data::ComplexGeoData* data = geo->getPropertyOfGeometry()->getComplexData();
+    std::vector<std::pair<std::uint64_t, Base::Vector3d>> named;
+    for (const auto& [edge, direction] : edges) {
+        std::optional<std::uint64_t> least;
+        for (const auto& mapped : data->getElementMappedNames(Data::IndexedName(edge.c_str()))) {
+            const auto digest
+                = Data::ElementFingerprint::nameDigest(plainName(mapped.first.toString()));
+            least = least ? std::min(*least, digest) : digest;
+        }
+        if (!least) {
+            return std::nullopt;
+        }
+        named.emplace_back(*least, direction);
+    }
+    std::sort(named.begin(), named.end(), [](const auto& a, const auto& b) {
+        return a.first < b.first;
+    });
+    // Two alike: a closed edge's two ends, or two edges with one name
+    if (named[0].first == named[1].first || named[1].first == named[2].first) {
+        return std::nullopt;
+    }
+    // Flat within the solver's angle tolerance: a smooth seam's two halves, an edge that touches
+    // the face. The sign says nothing there
+    constexpr double flat = 1e-6;
+    const double turn = (named[0].second % named[1].second) * named[2].second;
+    if (!(std::abs(turn) > flat)) {
+        return std::nullopt;
+    }
+    Data::ElementFingerprint::Corner corner;
+    corner.edges = {named[0].first, named[1].first, named[2].first};
+    corner.rightHanded = turn > 0.0;
+    return corner;
 }
 
 std::set<std::uint64_t> faceNameDigests(const GeoFeature* geo)

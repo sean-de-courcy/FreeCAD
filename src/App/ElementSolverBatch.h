@@ -507,6 +507,24 @@ AppExport void setElementEndFacesFunction(ElementEndFacesFunction function);
  */
 AppExport std::vector<std::vector<std::uint64_t>> elementEndFaces(const GeoFeature* geo, const char* element);
 
+/** The edges of \a geo's shape that end at the vertex \a element (`Vertex7`): each one's index name
+ * and its unit direction away from the vertex, a closed edge's both (ops#1455). False for another
+ * element type or when it can't be told. Part sets it; without it no vertex has a corner.
+ */
+using ElementEdgesAtFunction = bool (*)(const GeoFeature* geo,
+                                        const char* element,
+                                        std::vector<std::pair<std::string, Base::Vector3d>>& edges);
+AppExport void setElementEdgesAtFunction(ElementEdgesAtFunction function);
+
+/** The corner of the vertex \a element of \a geo as the record keeps it (ElementFingerprint's
+ * corner, ops#1455, `notes/lone-crossing-corner-1455.md` R1): only of a vertex named by the side its
+ * edge goes to (Data::isCrossingName()), where three edges meet, each with a name of its own and once,
+ * whose directions don't lie in one plane. A vertex \a geo carries from another object, without
+ * its edges, has that object's corner (GeoFeature::carriedElement(), R3).
+ */
+AppExport std::optional<Data::ElementFingerprint::Corner> elementCorner(const GeoFeature* geo,
+                                                                       const char* element);
+
 /// The digests of every face name of \a geo's shape, plain (ops#1472): the end faces that survive.
 AppExport std::set<std::uint64_t> faceNameDigests(const GeoFeature* geo);
 

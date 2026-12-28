@@ -1,0 +1,109 @@
+{
+ "approved": "c909, 2026-12-28 (build; the merge waits for Onshape rows V1 to V4)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestLoneCrossingMoved.testSlideAlongACylinder",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testFarSlidesAlongACylinder",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testDiscGrows",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testBarTurnedHalfRound",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testCornerUndoAndReopen",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testCarriedPlainCrossing",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testCarriedAlongACylinder",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testCarriedPairSlides",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testCarriedIntoATurnedBody",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testSupportRecomputedAlone",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testOlderFilesFirstEdit",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testCarriedSavedAndOpened",
+   "here": "resolved, warned (tier 4, record `moved`), its corner kept",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testMirroredThroughADiscBreaks",
+   "here": "unchanged",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testOtherCrossingStillBreaks",
+   "here": "unchanged",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testLineTouchesTheWallAndLeavesIt",
+   "here": "unchanged",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testCarriedOtherCrossingStillBreaks",
+   "here": "unchanged",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testCarriedPairDrawnTheOtherWay",
+   "here": "unchanged",
+   "integration": "broken (a twin, 1 saved, 1 now)"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1455",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1455",
+  "objectTypes": [
+   "PartDesign::CoordinateSystem",
+   "PartDesign::Line",
+   "PartDesign::Plane",
+   "PartDesign::Point",
+   "Sketcher::SketchObject"
+  ],
+  "release": "the release after the feat/i1455-lone-corner PR merges",
+  "text": "A reference to the vertex where an edge goes through a round face, or to a binder of such a vertex alone, follows that vertex when it moved, with a warning, where it broke and its sketch kept the old place; the edge's other crossing under the same name still breaks it (ops#1455)."
+ },
+ "releaseNote": "A sketch's reference to the vertex where an edge passes through a round face, or to a binder of such a vertex, now follows it when an edit moves it (warned), instead of breaking.",
+ "why": "ops#1455, the ten rows of \"lost\" vertices that were never gone: the record of a vertex named by the side its edge goes to also keeps its three edges by name and which way round they stand (record version 12, ElementFingerprint::Corner). PR 805's block in Data::solveOwner keeps the hit when the sides agree or the corner is the same one; a SubShapeBinder of one vertex hands on its support's corner (GeoFeature::carriedElement()). Note: lone-crossing-corner-1455.md in the ops repo."
+}

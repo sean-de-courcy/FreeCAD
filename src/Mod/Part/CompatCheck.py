@@ -439,6 +439,31 @@ RESULT_CHANGES = [
         "saved with it broken resolves it when opened (fork PR 805)",
     },
     {
+        "release": 21,
+        "issue": "ops#1497",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LoneCrossingQuiet",),
+        "text": "in a PartDesign Body, a sketch's reference to the vertex where a straight edge goes "
+        "through a flat face follows that vertex without a warning when it moved by less than the "
+        "edges at it are long: only one such vertex can exist (ops#1497)",
+    },
+    {
+        "release": 21,
+        "issue": "ops#1455",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("LoneCrossingCorner",),
+        "text": "a reference to the vertex where an edge goes through a round face, or to a binder of "
+        "such a vertex alone, follows that vertex when it moved, with a warning, where it broke and "
+        "its sketch kept the old place; the edge's other crossing under the same name still breaks "
+        "it (ops#1455)",
+    },
+    {
         "release": 19,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
