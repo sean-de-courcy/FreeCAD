@@ -790,6 +790,7 @@ names it.
 | `fix/i1509-carried-start` | fix | ops#1509 | - | `cand/train12` `61ec279c1d` | (fork PR 819) | never (fork fix; a sketch whose references all turn by 60 degrees or more turns with them, except one with a figure at a distance straight from a reference's point) |
 | `fix/i1471-held-arc-half-turn` | fix | ops#1471 | - | `cand/train12` `647601635e` | - | never (fork fix; an arc held at a point may grow past a half turn) |
 | `cand/train13` | infra | ops#1303 | - | `cand/train12` `647601635e` (fork PR 857) | - | never (train 13: 819, and the parts without a PR of their own: ops#1471; the steps of ops#1512 and ops#1506 taken out) |
+| `fix/i1303-contract-misreads-2` | fix | ops#1303, ops#1471 | - | `cand/train11` `553238fb2b` | (fork PR 859) | never (fork fix; the dress-up contract's misread classes fixed and its verdict measured against the copy a result was built on, refusing no round train 11 keeps; replaces fork PRs 756 and 800) |
 
 ## Fork-only commits in carried topics
 
