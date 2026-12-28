@@ -1237,9 +1237,10 @@ bool TransactionObject::changesInputs(const TransactionalObject* pcObj, InputChe
         // setStatusValue keeps a property's own). Without this the names' version, which the first
         // recompute after a file's opening writes, made that recompute an undo step (ops#1557).
         // Only Transient: a static Output with ReadOnly can be the user's own input (a
-        // spreadsheet's column widths)
+        // spreadsheet's column widths), and so can a property that a script or an addon added
         if (isResult(pcObj, *data.property)
-            || data.propertyOrig->testStatus(Property::PropTransient)) {
+            || (data.propertyOrig->testStatus(Property::PropTransient)
+                && !data.propertyOrig->testStatus(Property::PropDynamic))) {
             continue;
         }
         if (check == InputCheck::Recorded) {
