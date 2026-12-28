@@ -817,8 +817,9 @@ names it.
 | `fix/i1455-loose-point` | fix | ops#1455 | - | `9248622b87` | - | never (fork fix; a point where Split cut a line slides along it when an edit takes a corner past it) |
 | `fix/i1586-split-outline` | fix | ops#1586 | - | `fix/i1455-loose-point` `3d1dca9354` | - | never (fork fix; an arc in pieces doesn't lie over itself, and a line's end keeps its crossing of a circle, after an edit) |
 | `fix/i1584-pick-merge-back` | fix | ops#1584 | - | `cand/train16` `04df6a67a3` | - | never (fork fix; a pick on an edge that another feature made longer comes back with its edge) |
+| `fix/i1590-side-turns` | fix | ops#1590 | - | `fix/i1586-split-outline` `5117bca34d` | - | never (fork fix; a level or upright side with a fixed length no longer turns round in an edit) |
 | `fix/i1540-orphan-edge` | fix | ops#1540 | - | `cand/train17` `3930821fbb` | - | never (fork fix; an edge keeps its reference when a cut renames one of its two faces; its one commit picked) |
-| `cand/train18` | infra | ops#1303 | - | `cand/train17` `e9f0ad34ad` | - | never (train 18: the parts without a PR of their own: ops#1455, ops#1540, ops#1583, ops#1584, ops#1586) |
+| `cand/train18` | infra | ops#1303 | - | `cand/train17` `e9f0ad34ad` | - | never (train 18: the parts without a PR of their own: ops#1455, ops#1540, ops#1583, ops#1584, ops#1586, ops#1590) |
 
 ## Fork-only commits in carried topics
 
