@@ -3202,9 +3202,15 @@ bool solveElementReferences(DocumentObject* feature,
             };
             // The original is a piece of a split face, held on the one face left of it since, and
             // its name is back (ops#1568): it lists the piece's own edges, one of them the split
-            // face's maker's or edges of two makers, so it is that piece at any size
+            // face's maker's or edges of two makers, so it is that piece at any size. The same for
+            // a half of a cut edge, held on the whole edge since (cutPieceRejoin(), ops#1576): its
+            // name lists the edge's own corner, or faces of two makers at its ends. A piece known
+            // by one cutting profile's walls alone is not: a profile turned over has them on its
+            // other side
             auto splitAgain = [&](const SolverEntry& probe) {
-                if (!onLastPiece(probe)) {
+                const bool halfOfEdge = probe.guess.kind == "rejoin"
+                    && !probe.guess.origName.empty() && indexType(probe.oldIndex) == "Edge";
+                if (!halfOfEdge && !onLastPiece(probe)) {
                     return false;
                 }
                 const auto holder = std::find_if(entries.begin(), entries.end(), [&](const auto* e) {
