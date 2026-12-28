@@ -1487,10 +1487,11 @@ protected:
     /// FreeCAD-CH (ops#1523): when a changed dimension takes the ends of a line with an Angle past each
     /// other, solves with that line turned round. True: the solver holds that solution, the lines are
     /// in its getTurnedLines() and writeTurnedLines() is due with the geometry. False: no such line,
-    /// or refused, with the solver set up as before
+    /// or refused, with the solver set up as before. \a from: the drawing, which the solver is set up
+    /// at, or the figure next to it that it is set up at instead
     /// \a sided (ops#1455): lines without an Angle too, where a distance is measured from them. Only
     /// for an edit that did not solve: it is another figure than a plain solve finds
-    bool solveTurningLines(bool sided = false);
+    bool solveTurningLines(const std::vector<Part::Geometry*>& from, bool sided = false);
     /// FreeCAD-CH (ops#1523): writes what the turned lines mean for their constraints
     void writeTurnedLines();
     /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was
@@ -1500,6 +1501,17 @@ protected:
     /// then external geometry, for the caller to write; the solver is set up at it)
     /// \a newcomer as for solveLadder()
     bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept, int newcomer);
+    /// FreeCAD-CH (ops#1557, ops#1561): puts the ends that this solve moved and that lie where two
+    /// curves only touch on the touching point, which the solver finds to some 1e-5 only. \a kept as
+    /// for closeTwinCorners(), which comes first: the solution if not empty. True: `kept` is the figure
+    /// with the ends placed, and the solver holds it. False: nothing to place (`kept` as it was), or
+    /// refused (`kept`: the solution, with the solver set up at it). \a byEquation: the solution was
+    /// found by the retry that leaves out one equation of a repeat, not the whole constraint
+    bool placeTouchingEnds(std::vector<std::unique_ptr<Part::Geometry>>& kept, bool byEquation);
+    /// FreeCAD-CH (ops#1557): takes the degrees of freedom, the repeats and the free ends from beside the
+    /// place of the ends that lie on their touching point, in the solution. \a kept as above: the
+    /// solution, if there are such ends. The solver is set up at the solution
+    void diagnoseBesideTouchingEnds(std::vector<std::unique_ptr<Part::Geometry>>& kept);
 
     // retrieves whether a geometry blocked state corresponds to this constraint
     // returns true of the constraint is of Block type, false otherwise

@@ -825,6 +825,17 @@ RESULT_CHANGES = [
         "line round also where only a distance to the line fixes its side; the dimension was left out "
         "with a warning and the figure stayed as it was (ops#1455)",
     },
+    {
+        "release": 24,
+        "release": 24,
+        "issue": "ops#1557",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TouchingEnds",),
+        "text": "an end held where a circle or arc only touches a line or another arc lies on the touching "
+        "point after an edit, where it came out up to about 0.0005 mm beside it: a profile whose "
+        "ends meet there without being joined stays closed, and a fillet as wide as the face "
+        "beside it builds (ops#1557, ops#1561)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

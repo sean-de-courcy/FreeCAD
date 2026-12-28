@@ -47,6 +47,8 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchMovedReference.py
     SketcherTests/TestSketchRepeats.py
     SketcherTests/TestSketchTwinCorner.py
+    SketcherTests/TestSketchTouchingCorner.py
+    SketcherTests/TestSketchTouchingEnd.py
     SketcherTests/TestSketchEditSweep.py
     SketcherTests/TestSketchEndsPass.py
     SketcherTests/TestSketchExternalFrames.py
