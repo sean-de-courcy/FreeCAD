@@ -6609,6 +6609,16 @@ TEST(Moved, crossingOfSourcesKeyedByOrderIsNotTheOnlyOne)
     EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(twin, sideFace(sketchEdge(2, 7))))));
     EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), sideFace(twin)))));
     EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), sideFace(sideFace(twin))))));
+    // a face named by its place in a shape without names, or by its rank among projected pieces
+    const auto face = [](const char* index, std::vector<std::string> flags) {
+        return Data::MappedName::makeEncodedSection(
+            std::vector<std::string> {}, std::vector<std::string> {sketchEdge(2, 7)}, "6", "CUT", index,
+            'F', "0", flags, std::vector<std::string> {});
+    };
+    EXPECT_TRUE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("0", {"MOD"})))));
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("0", {"IDX", "SRC"})))));
+    EXPECT_TRUE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("0", {"PRJ"})))));
+    EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("1", {"PRJ"})))));
     // a source not named: the name says the edge alone, or two edges
     EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), ""))));
     EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), sketchEdge(2, 7)))));

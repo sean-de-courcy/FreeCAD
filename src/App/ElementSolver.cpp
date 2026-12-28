@@ -2741,8 +2741,9 @@ bool isOrderKeyed(std::string_view name)
  * (ops#1497): its one section links a named edge and a named face, and no name in it, linked or
  * connected, at any depth, is keyed by its order: a source that is one of two twins, or is made
  * from one, passes to the other when an edit trades them, with the crossing's name as it was.
- * False for anything that can't be read: a reference to the name table, a section without a type,
- * a source without a tag or an ID. \a name is plain.
+ * The same goes for a source named by its place in a shape without names (IDX) or by its rank among
+ * the projected pieces (PRJ with an Index). False for anything that can't be read: a reference to
+ * the name table, a section without a type, a source without a tag or an ID. \a name is plain.
  */
 bool crossesSourcesWithoutOrder(std::string_view name)
 {
@@ -2757,7 +2758,10 @@ bool crossesSourcesWithoutOrder(std::string_view name)
             const auto plainOrNone = [&](const std::string& below) {
                 return !given(below) || isPlain(below);
             };
-            return isType(section.elementType) && !isOrderKeyedSection(section, true)
+            const bool ranked = section.hasMapperFlag(MAPPER_FLAG_PROJECTION) && given(section.index)
+                && section.index != "0";
+            return isType(section.elementType) && !isOrderKeyedSection(section, true) && !ranked
+                && !section.hasMapperFlag(MAPPER_FLAG_INDEX)
                 && std::all_of(section.linkedNames.begin(), section.linkedNames.end(), plainOrNone)
                 && std::all_of(section.connectedElements.begin(), section.connectedElements.end(), plainOrNone);
         });
