@@ -1612,8 +1612,10 @@ private:
     /// still matches (the link's Ids, lines, other geometry and sides) becomes a pending record
     /// and frame seen, and its link is trusted; the first rebuild that reads the sources
     /// decides with it when the sources' digests are the saved ones. Any other entry, an entry
-    /// of another version, a paste or a sketch saved in error arms nothing
-    void armExternalLineage();
+    /// of another version, a paste or a sketch saved in error arms nothing.
+    /// @p afterUndo (ops#1570): the same after an undo, a redo or an abort (onUndoRedoFinished()), where
+    /// the records are of the step undone: also for a link still trusted, and no property is written
+    void armExternalLineage(bool afterUndo = false);
     /// The records and frames seen restored from ExternalLineage, and their links' trust, gone
     /// (a rebuild while the document is restoring)
     bool dropPendingLineage();
@@ -1621,10 +1623,13 @@ private:
     /// recorded sides a frame may decide. A link's Ids go in when addExternal creates it in this
     /// session, and one leaves when a rebuild that does not decide its link writes a side on a
     /// constraint touching it (the turn-over inversion, a re-read) or changes the link's
-    /// geometry. None comes back: Ids are never given twice, and undo, redo and an abort keep
-    /// this set. Links present at open never get in, since a saved side may be a wrong fallback
+    /// geometry. Ids are never given twice, and undo, redo and an abort keep this set; one comes
+    /// back only with an entry of ExternalLineage that holds after them (ops#1570). Links present at open never get in, since a saved side may be a wrong fallback
     /// of an earlier session. A link is trusted when all its Ids are here. Transient.
     std::set<long> trustedExternalIds;
+    /// FreeCAD-CH (ops#1570): the Ids whose trust came back with an undo, and how many steps could be
+    /// redone then. With fewer left the step that lost the trust is redone, and it goes again. Transient.
+    std::map<long, int> trustedByUndo;
     /// Per link, the sub-shape and frame the last rebuild read, whatever the fingerprint, and
     /// the sides it left: the evidence that a link the next rebuild does not decide did not
     /// turn over (a turn-over about the line itself leaves the line as it was). Transient.

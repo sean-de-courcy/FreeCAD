@@ -102,6 +102,7 @@ from SketcherTests.TestSketchEditSweep import (  # FreeCAD-CH, ops#1455 B1, 4b
 )
 from SketcherTests.TestSketchEditSweep import TestSketchCarriedStart  # FreeCAD-CH, ops#1509
 from SketcherTests.TestSketchExternalFrames import TestSketchExternalFrames  # FreeCAD-CH, ops#1455 1b r3
+from SketcherTests.TestSketchFramesAfterUndo import TestSketchFramesAfterUndo  # FreeCAD-CH, ops#1570
 from SketcherTests.TestSketchSolveRepeatable import TestSketchSolveRepeatable  # FreeCAD-CH, ops#940
 from SketcherTests.TestSketchPattern import (  # FreeCAD-CH, Onshape's sketch patterns
     TestSketchCircularPattern,

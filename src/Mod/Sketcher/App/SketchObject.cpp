@@ -802,6 +802,9 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     // setup and diagnose the sketch
     const GeometryCopies referencesBefore = copiesOf(ExternalGeo.getValues());
     const auto sourcesBefore = externalFramesSeen;
+    if (getDocument()->getAvailableRedos() == 0) {
+        trustedByUndo.clear();  // a new step since: the one that lost the trust can't come back
+    }
     std::string externalError;
     try {
         rebuildExternalGeometry(std::nullopt, false, turnedOver, &oriented);
@@ -2469,6 +2472,14 @@ void SketchObject::onUndoRedoFinished()
     // trusted Ids stay: a link distrusted before the undo stays so after it; a frame seen stays
     // evidence only while the sides it was seen with are all still there (the rebuild checks it)
     externalFrameRecords.clear();
+    // FreeCAD-CH (ops#1570): the step that lost a link's trust is redone, and its state has none
+    std::erase_if(trustedByUndo, [this](const auto& entry) {
+        const bool redone = getDocument()->getAvailableRedos() < entry.second;
+        if (redone) {
+            trustedExternalIds.erase(entry.first);
+        }
+        return redone;
+    });
     // An undone mark never lowers the IDs given (ops#526 D2)
     geoLastId = std::max<long>(geoLastId, _GeoLastId.getValue());
     syncGeoLastId();
@@ -2522,6 +2533,9 @@ void SketchObject::onUndoRedoFinished()
     lastSolvedDatums.clear();
     noteSavedDatums();
     solve();
+    // FreeCAD-CH (ops#1570): the frames this state was built from, or the next rebuild can't tell a
+    // source that turns over from one that turns
+    armExternalLineage(/*afterUndo*/ true);
 }
 
 void SketchObject::synchroniseGeometryState()

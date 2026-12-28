@@ -5583,7 +5583,7 @@ bool SketchObject::dropPendingLineage()
     return dropped;
 }
 
-void SketchObject::armExternalLineage()
+void SketchObject::armExternalLineage(bool afterUndo)
 {
     const std::vector<std::string> entries = ExternalLineage.getValues();
     if (entries.empty()) {
@@ -5592,9 +5592,12 @@ void SketchObject::armExternalLineage()
     std::vector<std::string> kept;
     try {
         App::Document* doc = getDocument();
-        // a paste or a merge (Importing), a sketch saved in error, or another version: nothing
-        bool usable = doc && doc->testStatus(App::Document::Restoring)
-            && !doc->testStatus(App::Document::Importing) && !isError()
+        // a paste or a merge (Importing), a sketch saved in error, or another version: nothing.
+        // After an undo the error shown is of the step undone, and constraints withheld would read
+        // as a link without sides
+        bool usable = doc && !doc->testStatus(App::Document::Importing)
+            && (afterUndo ? !Constraints.isWithheld()
+                          : doc->testStatus(App::Document::Restoring) && !isError())
             && entries.front() == lineageVersion;
         // an entry that does not parse whole discards them all (a truncated or a hand-edited
         // property)
@@ -5609,23 +5612,24 @@ void SketchObject::armExternalLineage()
         if (!usable) {
             parsed.clear();
         }
-        const auto& geos = ExternalGeo.getValues();
+        std::map<std::string, std::vector<Part::Geometry*>> geosOf;
+        for (const auto& geo : ExternalGeo.getValues()) {
+            geosOf[ExternalGeometryFacade::getFacade(geo)->getRef()].push_back(geo);
+        }
         const auto& constraints = Constraints.getValues();
         for (auto& [entry, text] : parsed) {
             // the link as restored: the same ref and Ids, its lines within 1e-9 (the file keeps
             // 16 digits), its other geometry and its sides (index, key and side) unchanged
-            const std::vector<long> ids = idsOf(entry.ref);
-            if (ids.empty() || ids != entry.ids || trusted(entry.ref)) {
+            const auto& geos = geosOf[entry.ref];
+            const std::vector<long> ids = idsOf(entry.ref, geos);
+            if (ids.empty() || ids != entry.ids || (!afterUndo && trusted(entry.ref, geos))) {
                 continue;
             }
             std::map<long, std::pair<Base::Vector3d, Base::Vector3d>> lines;
             bool holds = true;
             for (const auto& geo : geos) {
-                if (!holds || ExternalGeometryFacade::getFacade(geo)->getRef() != entry.ref) {
-                    continue;
-                }
                 auto* line = freecad_cast<const Part::GeomLineSegment*>(geo);
-                if (!line) {
+                if (!holds || !line) {
                     continue;
                 }
                 auto saved = entry.lines.find(GeometryFacade::getId(geo));
@@ -5655,15 +5659,29 @@ void SketchObject::armExternalLineage()
             record.sides = sides;
             record.digests = SourceDigests {entry.sub, entry.whole};
             record.fromFile = true;
-            externalFrameRecords[entry.ref] = std::move(record);
             ExternalFrameSeen seen;
+            // the shapes this session read for the same source save the next rebuild its digests
+            if (const auto was = externalFramesSeen.find(entry.ref);
+                afterUndo && was != externalFramesSeen.end()
+                && was->second.digests == record.digests) {
+                record.sub = seen.sub = was->second.sub;
+                record.whole = seen.whole = was->second.whole;
+            }
+            externalFrameRecords[entry.ref] = std::move(record);
             seen.frame = entry.frame;
             seen.sides = signedSideTagsOf(entry.ref);
             seen.digests = SourceDigests {entry.sub, entry.whole};
             seen.fromFile = true;
             externalFramesSeen[entry.ref] = std::move(seen);
-            trustedExternalIds.insert(ids.begin(), ids.end());
+            for (long id : ids) {
+                if (trustedExternalIds.insert(id).second && afterUndo) {
+                    trustedByUndo[id] = doc->getAvailableRedos();
+                }
+            }
             kept.push_back(*text);
+        }
+        if (afterUndo) {
+            return;  // no property is written: that would open a step and clear Redo
         }
         // only what was armed stays, so a save before any rebuild keeps no entry that failed
         if (!kept.empty()) {
@@ -5675,6 +5693,9 @@ void SketchObject::armExternalLineage()
     }
     catch (...) {
         dropPendingLineage();
+        if (afterUndo) {
+            return;
+        }
         try {
             ExternalLineage.setValues(std::vector<std::string> {});
         }

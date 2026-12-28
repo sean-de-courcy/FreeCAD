@@ -49,6 +49,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchTwinCorner.py
     SketcherTests/TestSketchEditSweep.py
     SketcherTests/TestSketchExternalFrames.py
+    SketcherTests/TestSketchFramesAfterUndo.py
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchTrimDimensions.py
     SketcherTests/TestSketchCircleCollapse.py
