@@ -284,6 +284,42 @@ class TestSketchQuietCutsGui(QuietTestCase):
         self.assertEqual(self.trim(), [])
         self.assertNotIn("Distance", [c.Type for c in self.sketch.Constraints])
 
+    def test_a_level_or_upright_line_s_own_length_goes_without_a_word(self):
+        """As the Dimension tool stores it: DistanceX or DistanceY between the line's ends
+        (ops#1581)."""
+        self.sketch.addGeometry([line(40, 0, 40, 20), line(35, 12, 45, 12)], False)
+        self.sketch.addConstraint(
+            [
+                Sketcher.Constraint("DistanceX", 0, 1, 0, 2, 20.0),
+                Sketcher.Constraint("DistanceY", 3, 1, 3, 2, 20.0),
+            ]
+        )
+        self.start_edit()
+        self.assertEqual(self.trim(), [])
+        self.assertNotIn("DistanceX", [c.Type for c in self.sketch.Constraints])
+        upright = next(
+            i for i, g in enumerate(self.sketch.Geometry) if abs(g.StartPoint.x - g.EndPoint.x) < 1e-9 and g.StartPoint.x > 39
+        )
+        self.assertEqual(self.new_bubbles(lambda: self.sketch.trim(upright, V(40, 16, 0))), [])
+        self.assertNotIn("DistanceY", [c.Type for c in self.sketch.Constraints])
+
+    def test_a_named_level_length_is_told(self):
+        self.sketch.addConstraint(Sketcher.Constraint("DistanceX", 0, 1, 0, 2, 20.0))
+        self.sketch.renameConstraint(0, "Width")
+        self.start_edit()
+        new = self.trim()
+        self.assertEqual(len(new), 1, new)
+        self.assertIn("Trim removed 1 constraint.", new[0])
+
+    def test_a_slanted_line_s_width_is_told(self):
+        """Not its length: DistanceX between the ends of a line that isn't level."""
+        self.sketch.addGeometry([line(40, 0, 60, 10), line(52, -5, 52, 15)], False)
+        self.sketch.addConstraint(Sketcher.Constraint("DistanceX", 3, 1, 3, 2, 20.0))
+        self.start_edit()
+        new = self.new_bubbles(lambda: self.sketch.trim(3, V(56, 8, 0)))
+        self.assertNotIn("DistanceX", [c.Type for c in self.sketch.Constraints])
+        self.assertEqual(len(new), 1, new)
+
     def test_a_named_length_is_told(self):
         self.sketch.addConstraint(Sketcher.Constraint("Distance", 0, 20.0))
         self.sketch.renameConstraint(0, "Width")

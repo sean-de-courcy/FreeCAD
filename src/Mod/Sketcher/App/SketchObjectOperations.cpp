@@ -1477,7 +1477,8 @@ static std::string constraintNames(const SketchObject* obj, const std::vector<in
 }
 
 // FreeCAD-CH (ops#1455): whether Onshape's Trim deletes this constraint of the cut curve too, without a
-// word: a line's own length, and the tie of an end to the origin (oracle rows T3, T4; the constants
+// word: a line's own length (the Dimension tool stores a level line's as DistanceX and an upright
+// one's as DistanceY, ops#1581), and the tie of an end to the origin (oracle rows T3, T4; the constants
 // keepEdgeDimensionOfCutEdge and keepTieToOrigin make ours do the same). Oracle row 6 may add to them.
 // Not a length with a name or an expression: something else may use it, so its loss is told.
 static bool trimDropsItAsOnshape(const SketchObject* obj, int cutGeoId, int constrId)
@@ -1487,7 +1488,17 @@ static bool trimDropsItAsOnshape(const SketchObject* obj, int cutGeoId, int cons
     if (!cut || !cut->is<Part::GeomLineSegment>()) {
         return false;
     }
-    if (c->Type == Sketcher::Distance) {
+    const auto isItsLength = [&]() {
+        if (c->Type == Sketcher::Distance) {
+            return true;
+        }
+        const auto* line = static_cast<const Part::GeomLineSegment*>(cut);
+        const Base::Vector3d along = line->getEndPoint() - line->getStartPoint();
+        // of a slanted line they are no length of it: their loss is told
+        return (c->Type == Sketcher::DistanceX && std::abs(along.y) < Precision::Confusion())
+            || (c->Type == Sketcher::DistanceY && std::abs(along.x) < Precision::Confusion());
+    };
+    if (isItsLength()) {
         if (!c->Name.empty() || obj->constraintHasExpression(constrId)) {
             return false;
         }
