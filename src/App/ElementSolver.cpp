@@ -5997,7 +5997,22 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             }
             const auto place = OldExtent::of(entry.fingerprint, eps, input.tolerances, &now);
             const auto range = place ? place->interval(now) : std::nullopt;
-            const double shared = range ? place->overlap(*range) : 0.0;
+            // The length an edge shares with the member's place; an arc can reach into it from
+            // both of its ends
+            auto share = [&](const std::pair<double, double>& along) {
+                if (!place->circle || place->cyclic) {
+                    return place->overlap(along);
+                }
+                const double full = 2.0 * Pi * place->radius;
+                double sum = 0.0;
+                for (double shift : {-full, 0.0, full}) {
+                    const std::pair<double, double> turned {along.first + shift,
+                                                            along.second + shift};
+                    sum += std::max(0.0, place->overlap(turned));
+                }
+                return sum;
+            };
+            const double shared = range ? share(*range) : 0.0;
             return shared > eps
                 && std::none_of(pool.elements.begin(), pool.elements.end(), [&](const auto& other) {
                        if (other.index == element.index) {
@@ -6005,7 +6020,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                        }
                        const auto beside = place->interval(fingerprintOf(other));
                        return beside
-                           && (place->within(*beside) || place->overlap(*beside) > shared - eps);
+                           && (place->within(*beside) || share(*beside) > shared - eps);
                    });
         };
         auto mergedBack = [&](const SolveInput::Entry& entry) {

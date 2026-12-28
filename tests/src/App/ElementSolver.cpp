@@ -3776,14 +3776,21 @@ TEST(SolveOwner, collapseToTheElementItCameFromOnlyForALineOrAnArc)
     auto collapsed = [](const std::string& type,
                         const ElementFingerprint& first,
                         const ElementFingerprint& grown,
-                        const ElementFingerprint& now) {
+                        const ElementFingerprint& now,
+                        const ElementFingerprint& beside = ElementFingerprint()) {
         const char kind = type == "Face" ? 'F' : 'E';
         const auto f = generated({sketchEdge(1)}, 7, "Extrude", kind);
         SolveInput input;
         input.diagonal = 24.5;
         input.guess = true;
         input.pool[type] = {element(type + "1", {f})};
-        measure(input, {{type + "1", now}}, nullptr);
+        std::map<std::string, ElementFingerprint> measured {{type + "1", now}};
+        if (beside.isValid()) {
+            const auto other = generated({sketchEdge(5)}, 7, "Extrude", kind);
+            input.pool[type].push_back(element(type + "2", {other}));
+            measured[type + "2"] = beside;
+        }
+        measure(input, measured, nullptr);
         auto entry = missing(generated({sketchEdge(9)}, 8, "CUT", kind), type.c_str());
         entry.fingerprint = grown;
         entry.fromFingerprint = first;
@@ -3791,21 +3798,32 @@ TEST(SolveOwner, collapseToTheElementItCameFromOnlyForALineOrAnArc)
         return Data::solveOwner(input)[0].collapsed;
     };
     const Base::Vector3d centre(10, 5, 10);
-    auto arc = [&](double to) {
-        const double half = to / 2;
+    auto arc = [&](double from, double to) {  // radians
+        const double half = (to - from) / 2;
+        const double middle = (from + to) / 2;
         auto fp = fingerprint('E',
                               "Circle",
-                              5 * to,
+                              5 * (to - from),
                               centre
-                                  + Base::Vector3d(std::cos(half), std::sin(half), 0)
+                                  + Base::Vector3d(std::cos(middle), std::sin(middle), 0)
                                       * (5 * std::sin(half) / half),
                               Base::Vector3d(0, 0, 1),
                               {5});
         fp.location = centre;
         return fp;
     };
-    EXPECT_TRUE(collapsed("Edge", arc(1.0), arc(1.1), arc(1.0)));
-    EXPECT_FALSE(collapsed("Edge", arc(1.0), arc(1.1), arc(0.8)));
+    EXPECT_TRUE(collapsed("Edge", arc(0, 1), arc(0, 1.1), arc(0, 1)));
+    EXPECT_FALSE(collapsed("Edge", arc(0, 1), arc(0, 1.1), arc(0, 0.8)));
+    //   beside it an arc that only goes on; the rest of the longer arc; the longer arc moved on,
+    //   clear of the first one, or onto another
+    EXPECT_TRUE(collapsed("Edge", arc(0, 1), arc(0, 1.1), arc(0, 1), arc(1, 2)));
+    EXPECT_FALSE(collapsed("Edge", arc(0, 1), arc(0, 1.1), arc(0, 1), arc(1, 1.1)));
+    EXPECT_FALSE(collapsed("Edge", arc(0, 1), arc(2, 3.1), arc(0, 1)));
+    EXPECT_FALSE(collapsed("Edge", arc(0, 1), arc(0.8, 1.9), arc(0, 1), arc(1, 2)));
+    //   an arc that reaches into the longer one's place from both of its ends: 1.5 and 1.5
+    //   against 2, more than the first arc although neither end is
+    EXPECT_FALSE(collapsed("Edge", arc(1.6, 3.6), arc(0, 5.2), arc(1.6, 3.6), arc(3.7, 7.78)));
+    EXPECT_TRUE(collapsed("Edge", arc(1.6, 3.6), arc(0, 5.2), arc(1.6, 3.6), arc(4.7, 6.78)));
 
     auto circle = fingerprint('E', "Circle", 10 * 3.14159265358979323846, centre,
                               Base::Vector3d(0, 0, 1), {5});
@@ -3814,6 +3832,9 @@ TEST(SolveOwner, collapseToTheElementItCameFromOnlyForALineOrAnArc)
     wider.radii = {5.25};
     wider.size = 10.5 * 3.14159265358979323846;
     EXPECT_FALSE(collapsed("Edge", circle, wider, circle));
+    //   the longer edge was the whole circle: any other arc of it could be meant
+    EXPECT_TRUE(collapsed("Edge", arc(0, 1), circle, arc(0, 1)));
+    EXPECT_FALSE(collapsed("Edge", arc(0, 1), circle, arc(0, 1), arc(2, 2.5)));
 
     auto plane = [](double to) {
         auto fp = fingerprint('F', "Plane", to * 10, Base::Vector3d(to / 2, 0, 5),
