@@ -22,6 +22,7 @@ import FreeCADGui as Gui
 import Sketcher
 from PySide import QtCore, QtWidgets
 
+from PartDesignTests import TestFeaturesViewGui
 from PartDesignTests.Scenarios import models
 from PartDesignTests.Scenarios.harness import Z, edge
 from PartDesignTests.TestExpressionFieldsGui import pump
@@ -210,6 +211,46 @@ class TestMarksInsideGui(unittest.TestCase):
         self.doc.ShowHidden = True
         pump()
         self.assertEqual(self.inside(), "")
+
+    def testTheFeaturesListCountsAndShowsAWarning(self):
+        """The shell's Features list: a closed folder over the warned fillet reads as a warning,
+        an open one doesn't; the "!" button is there, names the count and, pressed, shows only
+        that row."""
+        if TestFeaturesViewGui.features() is None:
+            self.skipTest("no shell")
+        Gui.activateWorkbench("PartDesignWorkbench")
+        self.assertTrue(TestFeaturesViewGui.showLists(self.doc))
+        view = TestFeaturesViewGui.features()
+        waitFor = TestFeaturesViewGui.waitFor
+        status = TestFeaturesViewGui.STATUS
+        body = models.body(self.doc)
+        pad, fillet = self.guessed(body)
+
+        def row(label):
+            return TestFeaturesViewGui.rowItem(label, view.list)
+
+        self.assertTrue(waitFor(lambda: row("Fillet") and row("Fillet").data(status) == "warning"))
+        self.assertTrue(waitFor(lambda: not view.warnings.isHidden()))
+        self.assertIn("1 feature", view.warnings.toolTip())
+        self.addCleanup(view.warnings.setChecked, False)
+        try:
+            for closed in (True, False):
+                view._save_folders(
+                    [{"name": "Kept", "members": ["Pad", "Fillet"], "closed": closed}]
+                )
+                self.assertTrue(waitFor(lambda: row("Kept (2)")))
+                self.assertEqual(row("Kept (2)").data(status) or "", "warning" if closed else "")
+        finally:
+            view._save_folders([])  # kept in the preferences, by document
+        view.warnings.click()
+        pump()
+        shown = [
+            view.list.item(i).text()
+            for i in range(view.list.count())
+            if not view.list.item(i).isHidden()
+            and not TestFeaturesViewGui.isBar(view.list.item(i))
+        ]
+        self.assertEqual(shown, ["Fillet"])
 
     def testAClosedDocumentShowsWhatItHolds(self):
         body = models.body(self.doc)
