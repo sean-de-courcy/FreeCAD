@@ -106,6 +106,33 @@ class TestSketchSplitOutline(unittest.TestCase):
         length = math.radians(180 - 2 * a) * radius + 2 * x
         self.assertAlmostEqual(sk.Shape.Length, length, 4)
 
+    def _arm(self, split=True, cutter=False):
+        """a level line from a circle at the origin to one at 45, cut at 23; r1 is the second radius"""
+        geometry = [_circle(0, 0, 10), _circle(45, 0, 6), _line(10, 0, 39, 0)]
+        constraints = [C("Coincident", 0, 3, -1, 1), C("PointOnObject", 1, 3, -1)]
+        constraints += [C("PointOnObject", 2, 1, 0), C("PointOnObject", 2, 2, 1)]
+        constraints += [C("Horizontal", 2), C("PointOnObject", 2, 1, -1)]
+        constraints += [C("Radius", 0, 10.0)]
+        dims = {"D": ("DistanceX", -1, 1, 1, 3, 45.0), "r1": ("Radius", 1, 6.0)}
+        sk = self._sketch(geometry, constraints, dims, [(23, 0)] if split else [])
+        if cutter:
+            foot = len(sk.Geometry)
+            sk.addGeometry(_line(33, 0, 33, 20))
+            sk.addConstraint([C("Vertical", foot), C("PointOnObject", foot, 1, foot - 1)])
+            sk.addConstraint([C("DistanceX", -1, 1, foot, 1, 33.0), C("DistanceY", foot, 1, foot, 2, 20.0)])
+            self.doc.recompute()
+            self.assertEqual(sk.solve(), 0)
+        return sk
+
+    def _armIs(self, sk, start, end, pieces=(2, 3)):
+        at = V(start, 0, 0)
+        for geo in pieces:
+            line = sk.Geometry[geo]
+            self.assertLess((line.StartPoint - at).Length, TOL)
+            self.assertGreater(line.EndPoint.x - line.StartPoint.x, 0.01 * (end - start))
+            at = line.EndPoint
+        self.assertLess((at - V(end, 0, 0)).Length, TOL)
+
     # ---- arcs
     def testAnArcsEndPassesItsSplitPoint(self):
         for height in (9.0, 9.4, 9.9):
@@ -354,3 +381,90 @@ class TestSketchSplitOutline(unittest.TestCase):
             self.doc.recompute()
             self._solved(sk)
             self._capIs(sk, (0, 2), 9.0)
+
+    # ---- a split line that ends on a circle
+    def testTheArmKeepsItsSideOfTheCircle(self):
+        for radius in (20.0, 25.0, 30.0, 34.0):
+            with self.subTest(radius=radius):
+                sk = self._arm()
+                self._set(sk, "r1", radius)
+                self._solved(sk)
+                self._armIs(sk, 10, 45 - radius)
+
+    def testTheArmWithALineOnIt(self):
+        for radius in (25.0, 30.0, 34.0):
+            with self.subTest(radius=radius):
+                sk = self._arm(cutter=True)
+                self._set(sk, "r1", radius)
+                self._solved(sk)
+                self._armIs(sk, 10, 45 - radius)
+
+    def testTheArmsCircleComesNearer(self):
+        for distance in (33.0, 24.0, 18.0):
+            with self.subTest(distance=distance):
+                sk = self._arm()
+                self._set(sk, "D", distance)
+                self._solved(sk)
+                self._armIs(sk, 10, distance - 6)
+
+    def testTheArmInOnePiece(self):
+        """the same fault without a split"""
+        for name, value in (("D", 33.2), ("D", 24.0), ("D", 18.0), ("r1", 25.0), ("r1", 34.0)):
+            with self.subTest(name=name, value=value):
+                sk = self._arm(split=False)
+                self._set(sk, name, value)
+                self._solved(sk)
+                end = value - 6 if name == "D" else 45 - value
+                self._armIs(sk, 10, end, (2,))
+
+    def testTheArmEndsOnAnArc(self):
+        """the same with an arc for the second circle, long enough to have both crossings"""
+        for name, value in (("D", 24.0), ("D", 18.0), ("r1", 25.0), ("r1", 34.0)):
+            with self.subTest(name=name, value=value):
+                sk = self._sketch(
+                    [_circle(0, 0, 10), _arc(45, 0, 6, -30, 210), _line(10, 0, 39, 0)],
+                    [C("Coincident", 0, 3, -1, 1), C("PointOnObject", 1, 3, -1), C("Radius", 0, 10.0)]
+                    + [C("PointOnObject", 2, 1, 0), C("PointOnObject", 2, 2, 1), C("Horizontal", 2)]
+                    + [C("PointOnObject", 2, 1, -1)],
+                    {"D": ("DistanceX", -1, 1, 1, 3, 45.0), "r1": ("Radius", 1, 6.0)},
+                )
+                self._set(sk, name, value)
+                self._solved(sk)
+                self._armIs(sk, 10, value - 6 if name == "D" else 45 - value, (2,))
+
+    def testARodThatPassesTheTangentPlace(self):
+        """right before this change: a rod of a given length swings past the place where it is tangent"""
+        for length in (3.0, 4.0, 6.0, 9.0, 12.0, 15.5):
+            with self.subTest(length=length):
+                doc = App.newDocument("Rod")
+                try:
+                    sk = doc.addObject("Sketcher::SketchObject", "Sketch")
+                    sk.addGeometry([_circle(0, 0, 10), _line(11.2, 0, 7.5, 3.5)])
+                    sk.addConstraint([C("Coincident", 0, 3, -1, 1), C("Radius", 0, 10.0)])
+                    sk.addConstraint([C("PointOnObject", 1, 1, -1), C("DistanceX", -1, 1, 1, 1, 11.2)])
+                    sk.addConstraint(C("PointOnObject", 1, 2, 0))
+                    sk.renameConstraint(sk.addConstraint(C("Distance", 1, 5.1)), "L")
+                    self.assertEqual(sk.solve(), 0)
+                    sk.setDatum("L", length)
+                    doc.recompute()
+                    self._solved(sk)
+                    end = sk.Geometry[1].EndPoint
+                    x = (11.2**2 + 100 - length**2) / 22.4
+                    self.assertLess((end - V(x, math.sqrt(100 - x * x), 0)).Length, TOL)
+                finally:
+                    App.closeDocument(doc.Name)
+
+    def testAnArmDrawnToTheFarSideStaysThere(self):
+        """right before this change"""
+        sk = self._sketch(
+            [_circle(0, 0, 10), _circle(45, 0, 6), _line(10, 0, 51, 0)],
+            [C("Coincident", 0, 3, -1, 1), C("PointOnObject", 1, 3, -1), C("PointOnObject", 2, 1, 0)]
+            + [C("PointOnObject", 2, 2, 1), C("Horizontal", 2), C("PointOnObject", 2, 1, -1)]
+            + [C("Radius", 0, 10.0)],
+            {"D": ("DistanceX", -1, 1, 1, 3, 45.0), "r1": ("Radius", 1, 6.0)},
+            [(23, 0)],
+        )
+        for radius in (20.0, 3.0):
+            self._set(sk, "r1", radius)
+            self._solved(sk)
+            self._armIs(sk, 10, 45 + radius)
