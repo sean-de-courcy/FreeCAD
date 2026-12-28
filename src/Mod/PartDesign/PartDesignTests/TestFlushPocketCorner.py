@@ -210,6 +210,36 @@ class TestFlushPocketCorner(unittest.TestCase):
             self.doc.recompute()
             self.assertQuiet()
 
+    def testBackInTwoSteps(self):
+        """Deeper, moved, the move taken back (typed or undone), then the old depth: exact again."""
+        for undone in (False, True):
+            with self.subTest(undone=undone):
+                self.tearDown()
+                self.setUp()
+                self.plate(ONE)
+                self.read([ONE])
+                before = {name: reader.ExternalGeometry for name, reader in self.readers.items()}
+                self.doc.UndoMode = 1
+                self.deeper()
+                self.doc.recompute()
+                self.assertQuiet()
+                self.doc.openTransaction("move")
+                self.place(self.sketches[0], 0.5)
+                self.doc.recompute()
+                self.doc.commitTransaction()
+                self.assertQuiet(V(0.5, 0, 0))
+                if undone:
+                    self.doc.undo()
+                else:
+                    self.place(self.sketches[0], 0)
+                self.doc.recompute()
+                self.assertQuiet()
+                self.last.Length = 10
+                self.doc.recompute()
+                self.assertQuiet()
+                now = {name: reader.ExternalGeometry for name, reader in self.readers.items()}
+                self.assertEqual(now, before)
+
     def testTwoFlanges(self):
         """Through both flanges of a channel: the tool's edge crosses four faces, one at the place."""
         for n, z in enumerate((0, 6)):
