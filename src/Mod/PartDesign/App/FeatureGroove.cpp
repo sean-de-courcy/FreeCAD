@@ -83,7 +83,7 @@ App::DocumentObjectExecReturn* Groove::execute()
     return executeRevolved(Part::RevolMode::CutFromBase);
 }
 
-TopoShape Groove::makeShape(const TopoShape& base, const TopoShape& revolve) const
+TopoShape Groove::makeShape(const TopoShape& base, const TopoShape& revolve, bool /*withoutTolerance*/) const
 {
     TopoShape result = makeTopoShape(false);
     return result.makeElementBoolean(
