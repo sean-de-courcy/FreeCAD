@@ -36,6 +36,7 @@
 #include "Document.h"
 #include "DocumentObject.h"
 #include "ElementFingerprint.h"
+#include "ElementMapOrder.h"
 #include "ElementNamingUtils.h"
 #include "ElementSolver.h"
 #include "ElementSolverEdits.h"
@@ -2339,6 +2340,10 @@ bool solveElementReferences(DocumentObject* feature,
             --solving;
         }
     } solvingGuard;
+    // The target's map is read once per element type and once per name match, each read sorting
+    // all its names: listed once until the write-back below, before which nothing changes it
+    // (ops#1564)
+    std::optional<Data::ElementMapListScope> listScope(std::in_place);
     SolverSiteTimer solveTimer(SolverSite::Solve);
 
     // Pass 1: the exact lookup, per property.
@@ -5171,6 +5176,8 @@ bool solveElementReferences(DocumentObject* feature,
     }
 
     // Write back, once per property visited, and rebuild its report for this target.
+    // Setting a property runs what listens to it: no list is kept past here
+    listScope.reset();
     SolverSiteTimer writeTimer(SolverSite::WriteBack);
     bool changed = false;
     for (const auto& [prop, touched] : batch.properties) {
