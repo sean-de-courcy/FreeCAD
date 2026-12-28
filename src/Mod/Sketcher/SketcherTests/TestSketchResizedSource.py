@@ -17,6 +17,12 @@ C = Sketcher.Constraint
 OVER = App.Placement(V(), App.Rotation(V(1, 0, 0), 180))
 BACK = App.Placement()
 AROUND = App.Placement(V(), App.Rotation(V(0, 0, 1), 180))
+PLANES = {
+    "XY": App.Placement(),
+    "XZ": App.Placement(V(), App.Rotation(V(1, 0, 0), 90)),
+    "YZ": App.Placement(V(), App.Rotation(V(1, 1, 1), 120)),
+    "slanted": App.Placement(V(3, -4, 5), App.Rotation(V(2, -1, 3), 50)),
+}
 # each source with each of its sizes made 20, and where the circle belongs then
 SIZES = [
     (kind, name, 25 if name == "Width" else 17)
@@ -57,10 +63,11 @@ class TestSketchResizedSource(unittest.TestCase):
     def _holdTo(self, source):
         """the circle, at 5 from the source's edge"""
         sk = self.doc.Sketch
+        inside = sk.Placement.inverse()
         edge = next(
             i + 1
             for i, e in enumerate(source.Shape.Edges)
-            if all(abs(v.Y - 12) < 1e-9 and abs(v.Z) < 1e-9 for v in e.Vertexes)
+            if all(abs(p.y - 12) < 1e-9 and abs(p.z) < 1e-9 for p in (inside * v.Point for v in e.Vertexes))
         )
         sk.addExternal(source.Name, f"Edge{edge}")
         sk.addGeometry(Part.Circle(V(15, 17, 0), V(0, 0, 1), 2))
@@ -286,57 +293,58 @@ class TestSketchResizedSource(unittest.TestCase):
         self._isAt(17, marked=1)
         self._looks(0, 12, 0, 10)
 
+    def _extruded(self, plane, whole=False):
+        """the rectangle on this plane, extruded along its normal by a direction of the solid's own; the
+        circle's sketch lies on the same plane"""
+        self._new("sketch")
+        self.doc.Sketch.deleteAllGeometry()
+        self.doc.Sketch.delExternal(0)
+        self.doc.Src.Placement = self.doc.Sketch.Placement = plane
+        solid = self.doc.addObject("Part::Extrusion", "Solid")
+        solid.Base = self.doc.Src
+        solid.DirMode = "Custom"
+        solid.Dir = plane.Rotation.multVec(V(0, 0, 1))
+        solid.LengthFwd = 10
+        solid.Solid = True
+        used = solid
+        if whole:
+            used = self.doc.addObject("Part::Compound", "Whole")
+            used.Links = [solid]
+        self.doc.recompute()
+        self._holdTo(used)
+        return solid
+
     def testASolidExtrudedTheSameWayFromATurnedSketchIsNotMarked(self):
         """Only its sketch turns over; the solid still rises, so its sides are the line's, with nothing to
         check. Turned over by its own placement and extruded the other way, it is marked"""
-        for whole in (False, True):
-            with self.subTest(compound=whole):
-                self._new("sketch")
-                self.doc.Sketch.deleteAllGeometry()
-                self.doc.Sketch.delExternal(0)
-                solid = self.doc.addObject("Part::Extrusion", "Solid")
-                solid.Base = self.doc.Src
-                solid.DirMode = "Custom"
-                solid.Dir = V(0, 0, 1)
-                solid.LengthFwd = 10
-                solid.Solid = True
-                used = solid
-                if whole:
-                    used = self.doc.addObject("Part::Compound", "Whole")
-                    used.Links = [solid]
-                self.doc.recompute()
-                self._holdTo(used)
-                for placement, length, y in ((OVER, 10, -7), (BACK, 10, 17), (OVER, 8, -7), (BACK, 6, 17)):
-                    self.doc.Src.Placement = placement
-                    solid.LengthFwd = length
-                    self._isAt(y)
-                solid.Dir = V(0, 0, -1)
-                solid.Placement = OVER
-                self._isAt(-7, marked=1)
+        for name, plane in PLANES.items():
+            for whole in (False, True):
+                with self.subTest(plane=name, compound=whole):
+                    solid = self._extruded(plane, whole)
+                    for turn, length, y in ((OVER, 10, -7), (BACK, 10, 17), (OVER, 8, -7), (BACK, 6, 17)):
+                        self.doc.Src.Placement = plane * turn
+                        solid.LengthFwd = length
+                        self._isAt(y)
+                    solid.Dir = -solid.Dir
+                    solid.Placement = plane * OVER * plane.inverse()
+                    self._isAt(-7, marked=1)
 
     def testASolidThatTurnedWithItsSketchIsMarked(self):
         """Extruded along the sketch's normal the solid turns over with it, though its faces are placed as
         before; the turns before it left the older rule to tell"""
-        self._new("sketch")
-        self.doc.Sketch.deleteAllGeometry()
-        self.doc.Sketch.delExternal(0)
-        solid = self.doc.addObject("Part::Extrusion", "Solid")
-        solid.Base = self.doc.Src
-        solid.DirMode = "Custom"
-        solid.Dir = V(0, 0, 1)
-        solid.LengthFwd = 10
-        solid.Solid = True
-        self.doc.recompute()
-        self._holdTo(solid)
-        for placement, y in ((OVER, -7), (BACK, 17)):
-            self.doc.Src.Placement = placement
-            self._isAt(y)
-        solid.DirMode = "Normal"
-        self._isAt(17)
-        self.doc.Src.Placement = OVER
-        self.doc.recompute()
-        self.assertLess(solid.Shape.BoundBox.ZMin, -9.9)
-        self._isAt(-7, marked=1)
+        for name, plane in PLANES.items():
+            with self.subTest(plane=name):
+                solid = self._extruded(plane)
+                for turn, y in ((OVER, -7), (BACK, 17)):
+                    self.doc.Src.Placement = plane * turn
+                    self._isAt(y)
+                solid.DirMode = "Normal"
+                self._isAt(17)
+                self.doc.Src.Placement = plane * OVER
+                self.doc.recompute()
+                inside = plane.inverse()
+                self.assertLess(min((inside * v.Point).z for v in solid.Shape.Vertexes), -9.9)
+                self._isAt(-7, marked=1)
 
     def testAValueTypedBackKeepsTheMark(self):
         """ops#1551: a mirrored box, the mirror's plane changed and the Body turned over in one step so that

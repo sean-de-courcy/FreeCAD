@@ -5557,8 +5557,12 @@ constexpr const char* sketchHasNoFaces = "sketch";
 constexpr double looksTheSame = 0.9063077870366499;  // cos 25 degrees: an edit of a taper, no turn
 
 // Whether the faces at an edge look as they did, once @p move has carried them along: each before has
-// one of its own now. For a sketch, which has none, its frame says it all
-bool facesFollow(const std::string& before, const std::string& now, const Base::Rotation& move)
+// one of its own now. For a sketch, which has none, its frame says it all. @p mirrored: then mirrored
+// along this direction, as a solid that was extruded the same way from a sketch that turned over
+bool facesFollow(const std::string& before,
+                 const std::string& now,
+                 const Base::Rotation& move,
+                 const std::optional<Base::Vector3d>& mirrored = std::nullopt)
 {
     if (before.empty() || now.empty()) {
         return false;
@@ -5591,7 +5595,11 @@ bool facesFollow(const std::string& before, const std::string& now, const Base::
     do {
         bool all = true;
         for (std::size_t i = 0; all && i < olds.size(); ++i) {
-            all = move.multVec(olds[i]) * news[order[i]] >= looksTheSame;
+            Base::Vector3d look = move.multVec(olds[i]);
+            if (mirrored) {
+                look = look - *mirrored * (2.0 * (look * *mirrored));
+            }
+            all = look * news[order[i]] >= looksTheSame;
         }
         if (all) {
             return true;
@@ -7553,34 +7561,50 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     std::set<int> leftBehind;
     if (!turnedOver) {
         const auto& now = ExternalGeo.getValues();
-        // whether every face at the edge is placed the other way up than the edge, for the sketch
-        const auto isOverInItsFaces = [](const TopoDS_Shape& edge,
-                                         const TopoDS_Shape& whole,
-                                         const Base::Placement& frame) {
+        // where the faces at the edge are placed, for the sketch: their locations moved as the edge's is
+        const auto facePlacesAt = [](const TopoDS_Shape& edge,
+                                     const TopoDS_Shape& whole,
+                                     const Base::Placement& frame) {
+            std::vector<Base::Placement> places;
             if (edge.IsNull() || whole.IsNull() || edge.ShapeType() != TopAbs_EDGE) {
-                return false;
+                return places;
             }
             const auto placeOf = [](const TopoDS_Shape& shape) {
                 return Base::Placement(Part::TopoShape::convert(shape.Location().Transformation()));
             };
             const Base::Placement within = frame * placeOf(edge).inverse();
-            bool any = false;
             for (TopExp_Explorer faces(whole, TopAbs_FACE); faces.More(); faces.Next()) {
                 for (TopExp_Explorer edges(faces.Current(), TopAbs_EDGE); edges.More(); edges.Next()) {
-                    if (!edges.Current().IsSame(edge)) {
-                        continue;
+                    if (edges.Current().IsSame(edge)) {
+                        places.push_back(within * placeOf(faces.Current()));
+                        break;
                     }
-                    Base::Vector3d up(0, 0, 1);
-                    const Base::Placement apart = within * placeOf(faces.Current()) * frame.inverse();
-                    apart.getRotation().multVec(up, up);
-                    if (up.z >= 0.0) {
-                        return false;
-                    }
-                    any = true;
-                    break;
                 }
             }
-            return any;
+            return places;
+        };
+        // whether an edge that turned over did so without its faces. Before a shape was seen, after a
+        // reopen: whether they are placed otherwise than the edge, so need not move with it
+        const auto turnedWithoutFaces = [&](const ExternalFrameSeen& seen,
+                                            const FrameRead& read,
+                                            const Base::Placement& frame) {
+            const auto now = facePlacesAt(read.sub, read.whole, frame);
+            if (now.empty()) {
+                return false;
+            }
+            if (seen.sub.IsNull()) {
+                return std::ranges::none_of(now, [&](const Base::Placement& place) {
+                    return place.getRotation().isSame(frame.getRotation(), 1e-9);
+                });
+            }
+            const auto before = facePlacesAt(seen.sub, seen.whole, seen.frame);
+            return !before.empty() && std::ranges::all_of(now, [&](const Base::Placement& place) {
+                return std::ranges::all_of(before, [&](const Base::Placement& was) {
+                    Base::Vector3d up(0, 0, 1);
+                    (place * was.inverse()).getRotation().multVec(up, up);
+                    return up.z > 0.5;
+                });
+            });
         };
         const Base::Placement toSketch = Placement.getValue().inverse();
         for (const auto& [ref, frame] : framesNow) {
@@ -7598,10 +7622,11 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 || rolledAboutItself(read.whole, toSketch * read.frame, move)) {
                 continue;
             }
-            const bool withoutFaces = isOverInItsFaces(read.sub, read.whole, frame)
-                != isOverInItsFaces(seen->second.sub, seen->second.whole, seen->second.frame);
+            const bool withoutFaces = turnedWithoutFaces(seen->second, read, frame);
             // extruded along the sketch's normal the solid did turn over, though its faces are placed as
-            // they were: they look the other way
+            // they were. It stayed only if they look as extruded the same way from the turned sketch
+            Base::Vector3d along(0, 0, 1);
+            frame.getRotation().multVec(along, along);
             const auto solidStayed = [&](const Part::Geometry* geo) {
                 const auto before = previousGeometry.find(GeometryFacade::getId(geo));
                 if (!withoutFaces || before == previousGeometry.end()) {
@@ -7609,10 +7634,10 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 }
                 const std::string looked =
                     ExternalGeometryFacade::getFacade(before->second.get())->getSourceFaces();
-                return !looked.empty()
-                    && !facesFollow(looked,
-                                    ExternalGeometryFacade::getFacade(geo)->getSourceFaces(),
-                                    move.getRotation());
+                return facesFollow(looked,
+                                   ExternalGeometryFacade::getFacade(geo)->getSourceFaces(),
+                                   move.getRotation(),
+                                   along);
             };
             for (std::size_t index = 0; index < now.size(); ++index) {
                 const int geoId = -static_cast<int>(index) - 1;
