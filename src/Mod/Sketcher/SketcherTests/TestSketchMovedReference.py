@@ -665,8 +665,9 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
                     self.doc.recompute()
                     self.assertAt(g, *place)
 
-    def redrawn(self, solid):
-        """the line (0,0)-(60,0) in a sketch, or the edge of a solid on it, each corner dimensioned"""
+    def redrawn(self, solid, compound=False):
+        """the line (0,0)-(60,0) in a sketch, or the edge of a solid on it, each corner dimensioned.
+        compound: the solid is used through a Part::Compound"""
         self.corners = [(0, 0), (60, 0), (60, -30), (0, -30)][: 4 if solid else 2]
         n = len(self.corners)
         self.source = self.doc.addObject("Sketcher::SketchObject", "Drawn")
@@ -694,15 +695,19 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
         pad.Dir = V(0, 0, 1)
         pad.LengthFwd = 10
         pad.Solid = True
+        used = pad
+        if compound:
+            used = self.doc.addObject("Part::Compound", "Compound")
+            used.Links = [pad]
         self.doc.recompute()
         there = [
             i
-            for i, edge in enumerate(pad.Shape.Edges, 1)
+            for i, edge in enumerate(used.Shape.Edges, 1)
             if all(abs(v.Y) < 1e-6 and abs(v.Z) < 1e-6 for v in edge.Vertexes)
         ]
         self.assertEqual(len(there), 1)
         self.solid = pad.Name
-        self.use(pad, f"Edge{there[0]}")
+        self.use(used, f"Edge{there[0]}")
 
     def turn(self, degrees, longer=0):
         for (x, y), datums in zip(self.corners, self.datums):
@@ -892,9 +897,14 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
         """the circle 5 above the used edge from the corner (0,0), the plate below it: the edge runs the
         other way after the turn, so the circle is below it. Read: row xl2-8, the plate's sketch turned.
         The solid turned by its own Placement: as in the releases, not read (ExternalSideFromFrame)"""
-        for moved, y, edited in (("sketch", -5, False), ("solid", 5, False), ("solid", 5, True)):
-            with self.subTest(moved=moved, edited=edited):
-                self.redrawn(True)
+        for moved, y, edited, compound in (
+            ("sketch", -5, False, False),
+            ("solid", 5, False, False),
+            ("solid", 5, True, False),
+            ("solid", 5, True, True),
+        ):
+            with self.subTest(moved=moved, edited=edited, compound=compound):
+                self.redrawn(True, compound)
                 g = self.besideTheLine()
                 if edited:  # from then on the link is not decided by its source's frame
                     self.turn(0, longer=1)

@@ -5371,8 +5371,8 @@ std::string vertexNameHash(const Part::TopoShape& source, const TopoDS_Shape& ve
 }
 
 // FreeCAD-CH (ops#1531): the vertices @p line runs between, start first, and which way up the sketch
-// sees the source: the source's axis nearest the sketch's normal and its sign, its own Placement
-// included (ExternalGeometryExtension::getEndNames). While that stays, the line turned; else
+// sees the source: the source's axis nearest the sketch's normal and its sign, the sub-shape's own
+// location included (ExternalGeometryExtension::getEndNames). While that stays, the line turned; else
 // its ends were exchanged or the sketch turned over. @p sub is the link's sub-shape, @p sourceEdge
 // the edge's mapped name when that is a face, @p toSketch takes the source's coordinates to the
 // sketch's. Empty unless both ends are named, and differently
@@ -5427,7 +5427,9 @@ std::string endNamesOf(const Part::TopoShape& source,
     if (startName.empty() || endName.empty() || startName == endName) {
         return {};
     }
-    const Base::Rotation seen = toSketch.getRotation() * source.getPlacement().getRotation();
+    // the sub-shape's whole location: a compound's child turned over by its own Placement counts too
+    const Base::Rotation seen = toSketch.getRotation()
+        * Base::Placement(Part::TopoShape::convert(sub.Location().Transformation())).getRotation();
     int axis = 0;
     double up = 0.0;
     for (int i = 0; i < 3; ++i) {
@@ -7204,7 +7206,8 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             ? freecad_cast<const Part::GeomLineSegment*>(old->second.get())
             : nullptr;
         // ends that changed places exactly: redrawn from the other end (a sketch gives the new line the
-        // old one's name) as likely as turned about the middle, so the side is read as before
+        // old one's name) as likely as turned about the middle, so the side is read as before. A line
+        // redrawn so and also moved before this recompute is not seen: it counts as turned
         const auto exchanged = [&]() {
             const double close = 1e-6 * std::max(1.0, (line->getEndPoint() - line->getStartPoint()).Length());
             return (line->getStartPoint() - oldLine->getEndPoint()).Length() <= close

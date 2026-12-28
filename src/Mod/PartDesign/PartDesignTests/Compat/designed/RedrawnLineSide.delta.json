@@ -35,7 +35,7 @@
   },
   {
    "case": "TestSketchReferenceAsOnshape.testUsedLineDrawnTheOtherWay",
-   "here": "as before",
+   "here": "as before where the ends changed places exactly. Not tested: redrawn from the other end and also moved in the same recompute, the line counts as turned and the figure goes to the other side",
    "integration": "the side is read again: (40, 5)"
   },
   {
