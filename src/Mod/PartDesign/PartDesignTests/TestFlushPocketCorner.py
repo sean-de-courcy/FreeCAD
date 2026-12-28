@@ -196,10 +196,10 @@ class TestFlushPocketCorner(unittest.TestCase):
         self.assertQuiet(V(0.5, 0, 0))
         with tempfile.TemporaryDirectory() as folder:
             self.doc.saveAs(os.path.join(folder, "flush.FCStd"))
-            path = self.doc.FileName
+            path, last = self.doc.FileName, self.last.Name
             App.closeDocument(self.doc.Name)
             self.doc = App.openDocument(path)
-            self.last = self.doc.getObject(self.last.Name)
+            self.last = self.doc.getObject(last)
             self.readers = {n: self.doc.getObject(r) for n, r in self.names.items()}
             profile = self.doc.getObject("Profile0")
             self.place(profile, 1)
