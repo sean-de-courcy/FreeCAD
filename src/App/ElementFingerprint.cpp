@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iomanip>
+#include <limits>
 #include <locale>
 #include <sstream>
 
@@ -1052,6 +1053,64 @@ std::vector<Base::Vector3d> ElementFingerprint::thinOutline(const std::vector<Ba
         kept.push_back(points[i]);
     }
     return kept;
+}
+
+namespace
+{
+// The normal of a convex outline, as long as twice its area
+Base::Vector3d outlineNormal(const std::vector<Base::Vector3d>& outline)
+{
+    Base::Vector3d sum;
+    for (std::size_t i = 1; i + 1 < outline.size(); ++i) {
+        sum += (outline[i] - outline.front()) % (outline[i + 1] - outline.front());
+    }
+    return sum;
+}
+}  // namespace
+
+double ElementFingerprint::hiddenArea() const
+{
+    if (!size || outline.size() < 3) {
+        return std::numeric_limits<double>::infinity();
+    }
+    // An edge gives 17 points at least: the 16 chords of a circle hold 0.9745 of it, those of a long
+    // ellipse, evenly spaced, 0.956
+    constexpr double leastShare = 0.94;
+    return std::max(0.0, outlineNormal(outline).Length() / 2.0 / leastShare - *size);
+}
+
+std::optional<Base::Vector3d> ElementFingerprint::pointSharedWith(const ElementFingerprint& other) const
+{
+    if (inside) {
+        return inside;
+    }
+    // (a face that fills less has an inside point, unless none was found)
+    if (!center || !size || outline.size() < 3
+        || *size < 0.98 * outlineNormal(outline).Length() / 2.0
+        || !other.size || *other.size <= hiddenArea()) {
+        return std::nullopt;
+    }
+    return center;
+}
+
+bool ElementFingerprint::coversPartOf(const ElementFingerprint& other, double slack) const
+{
+    if (!other.size || other.outline.size() < 3 || *other.size <= hiddenArea()) {
+        return false;
+    }
+    Base::Vector3d normal = outlineNormal(outline);
+    normal.Normalize();
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+        const auto& from = outline[i];
+        const Base::Vector3d side = outline[(i + 1) % outline.size()] - from;
+        const double least = -slack * side.Length();
+        if (std::any_of(other.outline.begin(), other.outline.end(), [&](const auto& point) {
+                return (side % (point - from)) * normal < least;
+            })) {
+            return false;
+        }
+    }
+    return true;
 }
 
 ElementFingerprint ElementFingerprint::transformed(const Base::Placement& motion, double angle) const

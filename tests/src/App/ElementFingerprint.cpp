@@ -4,7 +4,9 @@
 
 #include <App/ElementFingerprint.h>
 
+#include <algorithm>
 #include <clocale>
+#include <cmath>
 #include <locale>
 #include <numbers>
 #include <string>
@@ -51,6 +53,66 @@ TEST(ElementFingerprint, text)
     EXPECT_EQ(torus.toString(), "1|F|Torus|0.333333333333|0,0,0|0,0,1|10,2");
 
     EXPECT_EQ(ElementFingerprint().toString(), "");
+}
+
+TEST(ElementFingerprint, sharedPartOfFlatFaces)
+{
+    // ops#1545, ops#1568: a 40 x 30 face, whole or with a 4 x 4 hole at its centre, and what lies in it
+    const auto square = [](double halfX, double halfY, double area) {
+        ElementFingerprint face;
+        face.type = 'F';
+        face.kind = "Plane";
+        face.size = area;
+        face.center = Base::Vector3d(80, 15, 5);
+        face.direction = Base::Vector3d(0, 0, 1);
+        face.outline = {Base::Vector3d(80 - halfX, 15 - halfY, 5), Base::Vector3d(80 + halfX, 15 - halfY, 5),
+                        Base::Vector3d(80 + halfX, 15 + halfY, 5), Base::Vector3d(80 - halfX, 15 + halfY, 5)};
+        return face;
+    };
+    const auto whole = square(20, 15, 1200);
+    const auto holed = square(20, 15, 1184);  // over 98 % of its outline: no inside point
+    const auto plug = square(1, 1, 4);
+    const auto large = square(8, 6, 192);
+
+    //   the plug may fill the hole: no proof, from either side
+    EXPECT_GT(holed.hiddenArea(), 16.0);
+    EXPECT_FALSE(holed.pointSharedWith(plug));
+    EXPECT_FALSE(holed.coversPartOf(plug, 1e-6));
+    EXPECT_FALSE(plug.coversPartOf(holed, 1e-6));
+    //   too large for any hole
+    EXPECT_TRUE(holed.pointSharedWith(large));
+    EXPECT_TRUE(whole.coversPartOf(large, 1e-6));
+    EXPECT_FALSE(large.coversPartOf(whole, 1e-6));
+    //   a true inside point needs no such test
+    auto ring = square(20, 15, 720);
+    ring.inside = Base::Vector3d(64, 15, 5);
+    EXPECT_EQ(ring.pointSharedWith(plug), ring.inside);
+    EXPECT_FALSE(ring.coversPartOf(large, 1e-6));
+    //   beside it, whichever way the outline runs
+    auto beside = large;
+    for (auto& point : beside.outline) {
+        point.x += 15;
+    }
+    EXPECT_FALSE(whole.coversPartOf(beside, 1e-6));
+    auto turned = whole;
+    std::reverse(turned.outline.begin(), turned.outline.end());
+    EXPECT_TRUE(turned.coversPartOf(large, 1e-6));
+    EXPECT_FALSE(turned.coversPartOf(beside, 1e-6));
+    //   a round side: an ellipse of 60 x 20 by 16 points evenly along it, with a hole of 56 at its
+    //   centre. The points alone would show a third of the hole
+    auto round = square(60, 20, 3770 - 56);
+    round.outline.clear();
+    for (double at : {0.0, 0.614, 0.9848, 1.2891, 1.5708, 1.8525, 2.1568, 2.5276}) {
+        round.outline.emplace_back(80 + 60 * std::cos(at), 15 + 20 * std::sin(at), 5);
+    }
+    for (std::size_t i = 0; i < 8; ++i) {
+        const auto& point = round.outline[i];
+        round.outline.emplace_back(160 - point.x, 30 - point.y, 5);
+    }
+    EXPECT_GT(round.hiddenArea(), 56.0);
+    //   nothing known
+    EXPECT_FALSE(ElementFingerprint().pointSharedWith(large));
+    EXPECT_FALSE(ElementFingerprint().coversPartOf(large, 1e-6));
 }
 
 TEST(ElementFingerprint, roundTrip)
