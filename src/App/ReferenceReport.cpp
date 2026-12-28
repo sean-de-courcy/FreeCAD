@@ -779,8 +779,17 @@ bool ReferenceReport::describe(const DocumentObject* obj, Outcome& outcome)
             || slot.guess.kind == sourceGuessKind) {
             continue;
         }
-        if (foundInPlace(obj, slot)) {
+        // Judged first, so that the judgement is kept for a later move
+        const bool placed = foundInPlace(obj, slot);
+        if (placed) {
             inPlace.insert({slot.prop, slot.localIndex});
+        }
+        // A guess its source's name confirms is no guess to check (ops#1545). The reference field
+        // still shows it
+        if (confirmedBySource(slot.obj, slot.sub, slot.guess)) {
+            continue;
+        }
+        if (placed) {
             auto [it, first] = samePlace.try_emplace(slot.property);
             auto& same = it->second;
             const std::string type = typeOf(elementOfSub(slot.sub));
