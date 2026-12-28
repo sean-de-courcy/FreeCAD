@@ -797,7 +797,9 @@ names it.
 | `feat/i1455-lone-corner` | feat | ops#1455 | - | `fix/i1497-quiet-lone-crossing` `4ca2bbb30c` (fork PR 858) | - | never (fork feature; a crossing that slides along a round wall is kept by its three named edges) |
 | `fix/i1303-gltf-missing-mesh` | fix | ops#1303 | - | `cand/train11` `553238fb2b` | (fork PR 855) | never (fork fix; the glTF export meshes what has no display mesh) |
 | `fix/i1303-body-tip-mesh` | fix | ops#1303 | - | `cand/train12` `647601635e` | - | never (fork fix; a Body and its Tip share one display mesh where they are the same) |
-| `cand/train14` | infra | ops#1303 | - | `cand/train13` `1323d193e8` | - | never (train 14: 855, 858, 859, and the parts without a PR of their own: ops#1303, ops#1455, ops#1523, ops#1530, ops#1543) |
+| `fix/i1546-edge-made-face` | fix | ops#1546 | - | `cand/train13` `1323d193e8` | - | never (fork fix; a face named by its edges keeps its name through two edits in a row) |
+| `fix/i1547-long-arc-edge-on` | fix | ops#1547 | - | `cand/train14` `77e4dd9858` | - | never (fork fix; the used line of an arc over half a turn, seen edge-on, spans the arc) |
+| `cand/train14` | infra | ops#1303 | - | `cand/train13` `1323d193e8` | - | never (train 14: 855, 858, 859, and the parts without a PR of their own: ops#1303, ops#1455, ops#1523, ops#1530, ops#1543, ops#1546, ops#1547) |
 
 ## Fork-only commits in carried topics
 
