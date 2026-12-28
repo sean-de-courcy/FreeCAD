@@ -101,6 +101,15 @@ struct GuessRecord
         return !origName.empty() && (kind == "rejoin" || kind == "equivalent");
     }
 
+    /// Whether the original's name says which piece the reference stands for (ops#1588): as
+    /// standsForPiece(), or a guess on one piece (`piece`). Two references hold one piece so when
+    /// several had joined and another cut parts the joined element again: with other originals they
+    /// are not the same reference either. The solver's way back asks standsForPiece() alone.
+    bool namesPiece() const
+    {
+        return standsForPiece() || (kind == "piece" && !origName.empty());
+    }
+
     /// The role of the alternative that marks the original's own name as rejected (ops#1503): the
     /// element rejected held it (the original moved, kept by its name), so the name alone never
     /// takes that element again, only where the original was as saved. Not an element to offer.
