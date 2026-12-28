@@ -86,7 +86,6 @@
 #include <gp_Pln.hxx>
 
 #include <boost/algorithm/string/predicate.hpp>
-#include <boost/regex.hpp>
 
 #include <HLRAlgo_Projector.hxx>
 #include <HLRBRep_Algo.hxx>
@@ -5909,32 +5908,6 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         undecidedTypeKeys.clear();
     }
     bool typesRepaired = false;  // a full rebuild decided an undecided link's type
-    // A projection that failed. Where the sketch says so itself (its warning or error names the
-    // reference), the line goes to the log (ops#1455)
-    const auto reportFailedProjection = [this](const std::string& ref, const std::string& sub, int link, const char* why) {
-        const auto* doc = getDocument();
-        // as the texts name it: `Edge3`, not the mapped name the key holds
-        std::string element = sub.substr(sub.find_last_of(".;?") + 1);
-        const auto names = [&element](const char* text, const std::string& before, const std::string& after) {
-            return text && !element.empty()
-                && boost::regex_search(text, boost::regex(before + element + "\\b" + after));
-        };
-        // the warning's reference is this link's, not the same element of another object
-        const std::string slot = "[^;\n]*\\(ExternalGeometry\\[" + std::to_string(link) + "\\]";
-        if (!std::ranges::all_of(element, [](unsigned char c) { return std::isalnum(c); })) {
-            element.clear();
-        }
-        if (doc
-            && ((isError() && names(doc->getErrorDescription(this), "\\b", ""))
-                || names(doc->getWarningDescription(this), "Missing \\w+ reference: ", slot))) {
-            FC_LOG("Failed to project external geometry in " << getFullName() << ": " << ref
-                                                             << std::endl << why);
-        }
-        else {
-            FC_ERR("Failed to project external geometry in " << getFullName() << ": " << ref
-                                                             << std::endl << why);
-        }
-    };
     // links whose sub-element is set again below, because their element is back (ops#72)
     std::set<std::size_t> relinked;
 
@@ -6631,16 +6604,20 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         try {
             build();
         } catch (Base::Exception &e) {
-            reportFailedProjection(key, SubElement, i, e.what());
+            FC_ERR("Failed to project external geometry in "
+                   << getFullName() << ": " << key << std::endl << e.what());
             continue;
         } catch (Standard_Failure &e) {
-            reportFailedProjection(key, SubElement, i, e.GetMessageString());
+            FC_ERR("Failed to project external geometry in "
+                   << getFullName() << ": " << key << std::endl << e.GetMessageString());
             continue;
         } catch (std::exception &e) {
-            reportFailedProjection(key, SubElement, i, e.what());
+            FC_ERR("Failed to project external geometry in "
+                   << getFullName() << ": " << key << std::endl << e.what());
             continue;
         } catch (...) {
-            reportFailedProjection(key, SubElement, i, "Unknown exception");
+            FC_ERR("Failed to project external geometry in "
+                   << getFullName() << ": " << key << std::endl << "Unknown exception");
             continue;
         }
         if (geos.empty()) {
@@ -7273,7 +7250,7 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                     return std::abs(from.x * unit.y - from.y * unit.x) > 1e-7;
                 };
                 if (across(line->getStartPoint()) || across(line->getEndPoint())) {
-                    unsure.insert("ExternalEdge" + std::to_string(index - 1));  // as shown
+                    unsure.insert(ref);
                 }
             }
         }
@@ -7312,19 +7289,11 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     rebuildVertexIndex();
 
     for (const auto& ref : unsure) {
-        // A mark on the sketch until its next recompute; the document's recompute puts it in the
-        // report view (ops#1455)
-        const std::string text = "The external line " + ref
-            + " turned past 90 degrees or was re-made reversed inside its source; the sides of the "
-              "constraints on it were read again from the sketch's place";
-        FC_LOG(getFullName() << ": " << text);
-        if (auto* doc = getDocument()) {
-            const char* previous = doc->getWarningDescription(this);
-            const std::string before = previous ? previous : "";
-            if (before.find(text) == std::string::npos) {
-                doc->setWarning(this, before.empty() ? text : before + "\n" + text);
-            }
-        }
+        Base::Console().warning("%s: the external line from %s turned past 90 degrees or was re-made "
+                                "reversed inside its source; the sides of the constraints on it "
+                                "were read again from the sketch's place (ops#1455)\n",
+                                getFullLabel().c_str(),
+                                ref.c_str());
     }
     orientConstraintsAfterRebuild(reversedGeoIds, decided, decidedReversed, turnedOver);
     if (oriented) {

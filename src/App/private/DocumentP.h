@@ -142,10 +142,6 @@ struct DocumentP
     // when the object isn't in error after a recompute. (A warning's printed text is kept beside
     // its level, ReferenceReport::notePrintedWarning(), which accepting a reference reaches.)
     std::map<const App::DocumentObject*, std::string> _ErrorPrinted;
-    // Per object: how bad its state was after the last recompute that went through it (App's
-    // Tells, Document.cpp; none: nothing told). The one message of a recompute names what got
-    // worse (ops#1455, ops#1434)
-    std::map<const App::DocumentObject*, int> _ProblemKnown;
     ExportInfo exportInfo;
 
     StringHasherRef Hasher {new StringHasher};

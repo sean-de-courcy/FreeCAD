@@ -61,8 +61,6 @@ from PartDesignTests.TestShownAfterEditGui import TestShownAfterEditGui, TestNew
 from PartDesignTests.TestShownAfterEditGui import TestShownAfterDeleteGui  # FreeCAD-CH, ops#1457
 from PartDesignTests.TestTaskStatusGui import TestTaskStatusGui
 from PartDesignTests.TestProblemNavigationGui import TestProblemNavigationGui
-from PartDesignTests.TestMarksInsideGui import TestMarksInsideGui  # FreeCAD-CH, ops#1455
-from PartDesignTests.TestProblemMessagesGui import TestProblemMessagesGui  # FreeCAD-CH, ops#1455
 from PartDesignTests.TestCrossBodyGui import TestCrossBodyGui
 from PartDesignTests.TestCrossBodyGui import TestResultBoxGui  # FreeCAD-CH, ops#630
 from PartDesignTests.TestCrossBodyGui import TestSiblingsGui  # FreeCAD-CH, ops#630

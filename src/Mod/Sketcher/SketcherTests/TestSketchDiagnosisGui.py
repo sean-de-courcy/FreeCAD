@@ -9,7 +9,6 @@ as its current row, and the view is fitted to the conflict's geometry when it is
 list marks the conflicting rows and the ones the solver left out. The FreeCAD keymap keeps
 FreeCAD's marks. Designed sketches only; the expected marks follow from the geometry."""
 
-import math
 import os
 import tempfile
 
@@ -445,42 +444,6 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
         self.flush_gui(150)
         self.assertEqual(rows.count(), 4)
         self.assertNotIn("(conflict", rows.item(3).text())
-
-    def partly_repeated(self):
-        """T2 of TestSketchFalseConflict: line A tangent to B at their shared end, C from the same
-        point, A's start at a signed distance from C, added in the open sketch: a solve that starts
-        from the solved place calls the whole Coincident a repeat. One row of the Coincident repeats what the
-        rest says; every constraint holds"""
-        at, along = V(40, 25, 0), V(-math.sqrt(0.5), -math.sqrt(0.5), 0)
-        across = V(1, 0, 0)
-        for start, end in ((at - along * 6, at), (at, at + along * 25), (at, at + across * 4)):
-            self.sketch.addGeometry(Part.LineSegment(start, end), False)
-        self.sketch.addConstraint(
-            [
-                Sketcher.Constraint("Coincident", 2, 1, 1, 1),
-                Sketcher.Constraint("Tangent", 0, 1),
-                Sketcher.Constraint("Coincident", 0, 2, 1, 1),
-                Sketcher.Constraint("Distance", 0, 1, 2, 6 * math.sqrt(0.5) * 1.05),
-            ]
-        )
-        self.assertEqual(self.sketch.solve(), 0)
-        self.flush_gui(150)
-
-    def testAPartialRepeatThatHoldsIsQuiet(self):
-        """ops#1455: under Onshape's keymap the panel says the DoF state"""
-        self.enter()
-        self.partly_repeated()
-        self.assertEqual(list(self.sketch.PartiallyRedundantConstraints), [3])
-        status = self.widget(QtWidgets.QLabel, "labelStatusLink")
-        self.assertIn("degrees of freedom", status.text())
-
-    def testAPartialRepeatUnderTheFreeCADKeymap(self):
-        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "FreeCAD")
-        self.enter()
-        self.partly_repeated()
-        self.assertEqual(list(self.sketch.PartiallyRedundantConstraints), [3])
-        status = self.widget(QtWidgets.QLabel, "labelStatus")
-        self.assertIn("Partially redundant", status.text())
 
     def testFreeCADKeymapKeepsItsMarks(self):
         """The FreeCAD keymap: C1's repeat shows FreeCAD's redundant state, no quiet link"""

@@ -22,8 +22,6 @@
 
 
 #include <algorithm>
-#include <array>
-#include <map>
 #include <optional>
 #include <unordered_set>
 
@@ -354,23 +352,6 @@ public:
 
     void updateChildren(DocumentObjectDataPtr other)
     {
-        // Its own document item's parents too (ops#1455: a mark is looked for up these; one left
-        // here for a child no longer held could name a deleted object)
-        auto obj = viewObject->getObject();
-        for (auto child : childSet) {
-            if (!other->childSet.contains(child)) {
-                auto parents = docItem->_ParentMap.find(child);
-                if (parents != docItem->_ParentMap.end()) {
-                    parents->second.erase(obj);
-                }
-            }
-        }
-        for (auto child : other->childSet) {
-            if (child->getDocument() == obj->getDocument()
-                && child->getDocument() == docItem->document()->getDocument()) {
-                docItem->_ParentMap[child].insert(obj);
-            }
-        }
         children = other->children;
         childSet = other->childSet;
     }
@@ -4278,7 +4259,6 @@ void TreeWidget::slotShowHidden(const Gui::Document& Doc)
     auto it = DocumentMap.find(&Doc);
     if (it != DocumentMap.end()) {
         it->second->updateItemsVisibility(it->second, it->second->showHidden());
-        it->second->testStatus();  // the marks of what is hidden (ops#1455)
     }
 }
 
@@ -4638,12 +4618,7 @@ void TreeWidget::onItemCollapsed(QTreeWidgetItem* item)
 {
     // object item collapsed
     if (item && item->type() == TreeWidget::ObjectType) {
-        auto objItem = static_cast<DocumentObjectItem*>(item);
-        objItem->setExpandedStatus(false);
-        objItem->testStatus(false);  // it shows the marks it now hides (ops#1455)
-    }
-    else if (item && item->type() == TreeWidget::DocumentType) {
-        static_cast<DocumentItem*>(item)->updateDocumentIcon();
+        static_cast<DocumentObjectItem*>(item)->setExpandedStatus(false);
     }
 }
 
@@ -4654,10 +4629,6 @@ void TreeWidget::onItemExpanded(QTreeWidgetItem* item)
         auto objItem = static_cast<DocumentObjectItem*>(item);
         objItem->setExpandedStatus(true);
         objItem->getOwnerDocument()->populateItem(objItem, false, false);
-        objItem->testStatus(false);  // its rows show their marks themselves (ops#1455)
-    }
-    else if (item && item->type() == TreeWidget::DocumentType) {
-        static_cast<DocumentItem*>(item)->updateDocumentIcon();
     }
 }
 
@@ -4979,9 +4950,6 @@ void TreeWidget::updateVisibilityIcons()
 {
     for (auto tree : TreeWidget::Instances) {
         QSignalBlocker blocker(tree);
-        for (const auto& entry : tree->DocumentMap) {
-            entry.second->testStatus();  // the marks again: a preference may have changed them
-        }
         for (QTreeWidgetItemIterator it(tree); *it; ++it) {
             auto item = *it;
             if (item->type() == ObjectType) {
@@ -6414,203 +6382,18 @@ Gui::Document* DocumentItem::document() const
     return this->pDocument;
 }
 
-namespace
-{
-// FreeCAD-CH (ops#1455): how strongly an object is marked in the tree. A container that failed
-// only through a member doesn't count: the member does, as for F8 (problemItems())
-int markLevel(const App::DocumentObject* obj)
-{
-    if (obj->isError()) {
-        return failedThroughMember(obj) ? 0 : 3;
-    }
-    if (!obj->isWarning()) {
-        return 0;
-    }
-    if (App::ReferenceReport::isSamePlaceWarning(obj)) {
-        return TreeParams::getShowSamePlaceWarnings() ? 1 : 0;
-    }
-    return 2;
-}
-
-// The mark of what a row keeps from sight: the row's own marks as outlines, so that the two
-// can be told apart
-QPixmap insideMarkPixmap(int level)
-{
-    static std::map<int, QPixmap> made;
-    auto [it, added] = made.try_emplace(level);
-    if (added) {
-        const QColor color = level == 3 ? QColor(0xcc, 0x00, 0x00)
-            : level == 2                ? QColor(0xb8, 0x86, 0x00)
-                                        : QColor(0xc9, 0xbc, 0x7a);
-        QPixmap px(10, 10);
-        px.fill(Qt::transparent);
-        QPainter painter(&px);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(color, 1.4));
-        painter.setBrush(QColor(255, 255, 255, 230));
-        if (level == 3) {
-            painter.drawEllipse(QRectF(1.0, 1.0, 8.0, 8.0));
-        }
-        else {
-            painter.drawPolygon(QPolygonF({QPointF(5.0, 1.2), QPointF(9.1, 8.8), QPointF(0.9, 8.8)}));
-        }
-        painter.end();
-        it->second = px;
-    }
-    return it->second;
-}
-}  // namespace
-
-// Calls visit(child, parent) for each step from obj up to the rows that hold it, the document's
-// (parent null) last. A Link that shows another object's children is no parent here: the mark is
-// at the original. visit returns whether to go on from that parent
-template<typename Visit>
-void DocumentItem::walkUp(App::DocumentObject* obj, Visit&& visit) const
-{
-    std::vector<App::DocumentObject*> pending {obj};
-    while (!pending.empty()) {
-        auto* child = pending.back();
-        pending.pop_back();
-        bool held = false;
-        auto parents = _ParentMap.find(child);
-        if (parents != _ParentMap.end()) {
-            for (auto* parent : parents->second) {
-                if (parent->getLinkedObject(false) != parent) {
-                    continue;
-                }
-                held = true;
-                if (visit(child, parent)) {
-                    pending.push_back(parent);
-                }
-            }
-        }
-        if (!held) {
-            visit(child, nullptr);
-        }
-    }
-}
-
-void DocumentItem::collectMarks()
-{
-    marksBelow.clear();
-    marksOfHidden.clear();
-    const auto raise = [](auto& marks, const App::DocumentObject* obj, int level) {
-        auto& mark = marks[obj];
-        const bool raised = mark < level;
-        mark = std::max(mark, level);
-        return raised;
-    };
-    const bool allShown = showHidden();
-    for (const auto& [obj, data] : ObjectMap) {
-        if (obj->getDocument() != document()->getDocument()) {
-            continue;
-        }
-        const int level = markLevel(obj);
-        if (level == 0) {
-            continue;
-        }
-        raise(marksBelow, nullptr, level);
-        walkUp(obj, [&](App::DocumentObject* child, App::DocumentObject* parent) {
-            if (!allShown) {
-                auto found = ObjectMap.find(child);
-                if (found != ObjectMap.end() && !found->second->viewObject->showInTree()) {
-                    raise(marksOfHidden, parent, level);
-                }
-            }
-            // each parent is gone through once per level at most: a ring ends
-            return parent && raise(marksBelow, parent, level);
-        });
-    }
-}
-
-int DocumentItem::markInside(const App::DocumentObject* obj, bool expanded) const
-{
-    const auto& marks = expanded ? marksOfHidden : marksBelow;
-    auto found = marks.find(obj);
-    return found == marks.end() ? 0 : found->second;
-}
-
-QString DocumentItem::insideText(const App::DocumentObject* obj, bool expanded) const
-{
-    if (markInside(obj, expanded) == 0) {
-        return {};
-    }
-    const bool allShown = showHidden();
-    std::array<int, 4> counts {};
-    std::vector<std::pair<int, QString>> names;
-    for (auto* marked : document()->getDocument()->getObjects()) {
-        const int level = ObjectMap.contains(marked) ? markLevel(marked) : 0;
-        if (level == 0 || marked == obj) {
-            continue;
-        }
-        bool inside = !obj && !expanded;
-        std::unordered_set<const App::DocumentObject*> seen;
-        walkUp(marked, [&](App::DocumentObject* child, App::DocumentObject* parent) {
-            if (parent == obj) {
-                bool hidden = false;
-                if (expanded && !allShown) {
-                    auto found = ObjectMap.find(child);
-                    hidden = found != ObjectMap.end() && !found->second->viewObject->showInTree();
-                }
-                inside = inside || !expanded || hidden;
-            }
-            return parent && !inside && seen.insert(parent).second;
-        });
-        if (inside) {
-            ++counts[level];
-            names.emplace_back(-level, QString::fromUtf8(marked->Label.getValue()));
-        }
-    }
-    if (names.empty()) {
-        return {};
-    }
-    QStringList parts;
-    if (counts[3] > 0) {
-        parts << TreeWidget::tr("%n failed", nullptr, counts[3]);
-    }
-    if (const int warnings = counts[1] + counts[2]; warnings > 0) {
-        parts << (warnings == 1 ? TreeWidget::tr("1 warning")
-                                : TreeWidget::tr("%1 warnings").arg(warnings));
-    }
-    std::ranges::stable_sort(names, {}, &std::pair<int, QString>::first);
-    QStringList labels;
-    for (std::size_t i = 0; i < std::min<std::size_t>(names.size(), 3); ++i) {
-        labels << names[i].second;
-    }
-    if (names.size() > 3) {
-        labels << QStringLiteral("...");
-    }
-    return TreeWidget::tr("Inside: %1 (%2)")
-        .arg(parts.join(QStringLiteral(", ")), labels.join(QStringLiteral(", ")));
-}
-
-void DocumentItem::updateDocumentIcon()
-{
-    const QPixmap& base = document()->getDocument()->testStatus(App::Document::PartialDoc)
-        ? *TreeWidget::documentPartialPixmap
-        : *TreeWidget::documentPixmap;
-    if (const int level = markInside(nullptr, isExpanded()); level > 0) {
-        setBaseIcon(
-            0,
-            BitmapFactory().merge(base, insideMarkPixmap(level), BitmapFactoryInst::TopRight)
-        );
-        // setBaseIcon() has just set the row's own tip (a read-only file's) or none
-        const QString tip = toolTip(0);
-        const QString inside = insideText(nullptr, isExpanded());
-        setToolTip(0, tip.isEmpty() ? inside : tip + QLatin1Char('\n') + inside);
-    }
-    else {
-        setBaseIcon(0, base);
-    }
-}
-
 void DocumentItem::testStatus()
 {
-    collectMarks();
     for (const auto& v : ObjectMap) {
         v.second->testStatus();
     }
-    updateDocumentIcon();
+
+    setBaseIcon(
+        0,
+        document()->getDocument()->testStatus(App::Document::PartialDoc)
+            ? *TreeWidget::documentPartialPixmap
+            : *TreeWidget::documentPixmap
+    );
 }
 
 void DocumentItem::setData(int column, int role, const QVariant& value)
@@ -7471,10 +7254,8 @@ enum Status
     Freezed = 1 << 5,
     Warning = 1 << 6,  // computed on a guessed or partly resolved element reference (ops#127)
     Held = 1 << 7,     // held by a roll-back bar: not recomputed until the bar passes it (ops#127)
-    SamePlace = 1 << 8,  // a warning of references found again in the same place (ops#391)
-    Inside = 3 << 9  // two bits: the stronger mark of what the row keeps from sight (ops#1455)
+    SamePlace = 1 << 8  // a warning of references found again in the same place (ops#391)
 };
-constexpr int insideShift = 9;
 }
 
 void DocumentObjectItem::testStatus(bool resetStatus)
@@ -7539,10 +7320,7 @@ void DocumentObjectItem::setIconOverlays(int currentStatus, QPixmap& overlays) c
 void DocumentObjectItem::generateIcon(int currentStatus, QIcon::Mode mode, QIcon& icon)
 {
     QPixmap px;
-    if (const int inside = (currentStatus & Status::Inside) >> insideShift; inside > 0) {
-        px = insideMarkPixmap(inside);
-    }
-    else if (currentStatus & Status::Error) {
+    if (currentStatus & Status::Error) {
         static QPixmap pxError;
         if (pxError.isNull()) {
             // object is in error state
@@ -7722,17 +7500,6 @@ void DocumentObjectItem::testStatus(bool resetStatus, QIcon& icon1, QIcon& icon2
         | ((object()->showInTree() ? 0 : 1) << 3) | ((pObject->isError() ? 1 : 0) << 2)
         | ((pObject->isTouched() || pObject->mustExecute() == 1 ? 1 : 0) << 1) | (visible ? 1 : 0);
 
-    // A row shows the strongest mark it keeps from sight where that is stronger than its own
-    // (ops#1455)
-    int inside = 0;
-    if (object()->getDocument() == getOwnerDocument()->document()) {
-        inside = getOwnerDocument()->markInside(pObject, isExpanded());
-        const int own = pObject->isError() ? 3 : !warning ? 0 : samePlace ? 1 : 2;
-        if (inside <= own) {
-            inside = 0;
-        }
-        currentStatus |= inside << insideShift;
-    }
 
     if (!resetStatus && previousStatus == currentStatus) {
         return;
@@ -7784,9 +7551,7 @@ void DocumentObjectItem::testStatus(bool resetStatus, QIcon& icon1, QIcon& icon2
         mode = QIcon::Disabled;
     }
 
-    // The rows of one object share their icon, but one may be closed and another open
-    QIcon insideIcon;
-    QIcon& icon = inside > 0 ? insideIcon : mode == QIcon::Normal ? icon1 : icon2;
+    QIcon& icon = mode == QIcon::Normal ? icon1 : icon2;
 
     if (icon.isNull()) {
         generateIcon(currentStatus, mode, icon);
@@ -7804,17 +7569,7 @@ void DocumentObjectItem::testStatus(bool resetStatus, QIcon& icon1, QIcon& icon2
 QVariant DocumentObjectItem::data(int column, int role) const
 {
     if (column == 0 && role == Qt::ToolTipRole && object()) {
-        QString tip = object()->getToolTip();
-        if (object()->getDocument() == getOwnerDocument()->document()) {
-            const QString inside
-                = getOwnerDocument()->insideText(object()->getObject(), isExpanded());
-            if (!inside.isEmpty()) {
-                if (tip.isEmpty()) {
-                    tip = QTreeWidgetItem::data(column, role).toString();
-                }
-                tip = tip.isEmpty() ? inside : tip + QLatin1Char('\n') + inside;
-            }
-        }
+        const QString tip = object()->getToolTip();
         if (!tip.isEmpty()) {
             return tip;
         }

@@ -35,7 +35,6 @@
 #include <Gui/Selection/SelectionObject.h>
 
 #include "DrawSketchHandler.h"
-#include "PickRefusal.h"  // FreeCAD-CH (ops#1455): wrongPick
 #include "ViewProviderSketch.h"
 
 #include <Mod/Part/App/Geometry.h>
@@ -112,7 +111,7 @@ void CmdSketcherSwitchVirtualSpace::activated(int iMsg)
         // only one sketch with its subelements are allowed to be selected
         if (selection.size() != 1
             || !selection[0].isObjectTypeOf(Sketcher::SketchObject::getClassTypeId())) {
-            wrongPick(
+            Gui::TranslatedUserWarning(
                 getActiveGuiDocument(),
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select constraints from the sketch.")
@@ -123,7 +122,7 @@ void CmdSketcherSwitchVirtualSpace::activated(int iMsg)
         // get the needed lists and objects
         const std::vector<std::string>& SubNames = selection[0].getSubNames();
         if (SubNames.empty()) {
-            wrongPick(
+            Gui::TranslatedUserWarning(
                 getActiveGuiDocument(),
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select constraints from the sketch.")
@@ -153,7 +152,7 @@ void CmdSketcherSwitchVirtualSpace::activated(int iMsg)
         // get the needed lists and objects
         const std::vector<std::string>& SubNames = selection[0].getSubNames();
         if (SubNames.empty()) {
-            wrongPick(
+            Gui::TranslatedUserWarning(
                 getActiveGuiDocument(),
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select constraints from the sketch.")

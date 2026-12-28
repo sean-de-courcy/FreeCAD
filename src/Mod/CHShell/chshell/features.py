@@ -340,15 +340,6 @@ class FeaturesView(QtWidgets.QWidget):
         self.errors.setVisible(False)
         self.errors.toggled.connect(lambda _on: self.apply_filter())
         head.addWidget(self.errors)
-        # the rows with a warning, beside those in error (ops#1455)
-        self.warnings = QtWidgets.QToolButton(self)
-        self.warnings.setProperty("class", "ShellFlat")
-        self.warnings.setCheckable(True)
-        self.warnings.setText("!")
-        self.warnings.setStyleSheet("color: %s; font-weight: 700;" % style.colors()["warning"])
-        self.warnings.setVisible(False)
-        self.warnings.toggled.connect(lambda _on: self.apply_filter())
-        head.addWidget(self.warnings)
         lay.addLayout(head)
         # Onshape's bar above the Feature list: the active configuration, one control per input
         self.config_bar = configurations.ConfigBar(self)
@@ -491,9 +482,8 @@ class FeaturesView(QtWidgets.QWidget):
                 # its document closed: nothing of it shows again with the next one (its rows,
                 # the error icon with its count) until that one's list is built
                 self.list.clear()
-                for button in (self.errors, self.warnings):
-                    button.setChecked(False)
-                    button.setVisible(False)
+                self.errors.setChecked(False)
+                self.errors.setVisible(False)
             return
         if self.list._drag in ("bar", "rows") or self.list.state() == QtWidgets.QAbstractItemView.EditingState:
             self.rebuild()
@@ -544,7 +534,9 @@ class FeaturesView(QtWidgets.QWidget):
             if number and number not in started:
                 started.add(number)
                 members = [x for j, x in enumerate(rows) if folder_of.get(x["name"]) == number]
-                inside = {x.get("status") for x in members if not x.get("held") and not x.get("suppressed")}
+                failing = closed and any(
+                    x.get("status") == "error" and not x.get("held") and not x.get("suppressed") for x in members
+                )
                 entries.append(
                     {
                         "kind": "folder",
@@ -552,8 +544,7 @@ class FeaturesView(QtWidgets.QWidget):
                         "folder": number,
                         "closed": closed,
                         "label": "%s (%d)" % (folders[number - 1]["name"], len(members)),
-                        # what a closed folder keeps from sight (ops#1455)
-                        "status": next((s for s in ("error", "warning") if closed and s in inside), ""),
+                        "status": "error" if failing else "",
                     }
                 )
             e = dict(r)
@@ -570,13 +561,6 @@ class FeaturesView(QtWidgets.QWidget):
         self.errors.setToolTip(util.tr("%d feature(s) in error: click to show only them") % errors)
         if errors == 0 and self.errors.isChecked():
             self.errors.setChecked(False)
-        warned = sum(
-            1 for i, r in enumerate(rows) if i < bar and r.get("status") == "warning" and not r.get("suppressed")
-        )
-        self.warnings.setVisible(warned > 0)
-        self.warnings.setToolTip(util.tr("%d feature(s) with a warning: click to show only them") % warned)
-        if warned == 0 and self.warnings.isChecked():
-            self.warnings.setChecked(False)
         self._covers = {}
         for r in rows:
             for covered in r.get("covers", []):
@@ -715,7 +699,7 @@ class FeaturesView(QtWidgets.QWidget):
     def apply_filter(self):
         text = self.filter.text().strip().lower()
         only_errors = self.errors.isChecked() or text == ":errors"
-        only_warnings = self.warnings.isChecked() or text == ":warnings"
+        only_warnings = text == ":warnings"
         doc = self.doc()
         past_bar = False
         for i in range(self.list.count()):
@@ -726,14 +710,13 @@ class FeaturesView(QtWidgets.QWidget):
                 item.setHidden(False)
                 continue
             if kind in ("group", "folder"):
-                item.setHidden(bool(text) or only_errors or only_warnings)
+                item.setHidden(bool(text) or only_errors)
                 continue
             status = item.data(STATUS) or ""
-            if only_errors or only_warnings:
-                wanted = (["error"] if only_errors else []) + (["warning"] if only_warnings else [])
-                hide = status not in wanted or (
-                    past_bar and (self.errors.isChecked() or self.warnings.isChecked())
-                )
+            if only_errors:
+                hide = status != "error" or (past_bar and self.errors.isChecked())
+            elif only_warnings:
+                hide = status != "warning"
             elif text:
                 label = item.text().lower()
                 type_name = ""

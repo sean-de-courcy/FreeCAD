@@ -39,7 +39,6 @@
 #include <Mod/Sketcher/App/SketchObject.h>
 
 #include "DrawSketchHandler.h"
-#include "PickRefusal.h"  // FreeCAD-CH (ops#1455): wrongPick
 #include "Utils.h"
 #include "ViewProviderSketch.h"
 #include "SnapManager.h"
@@ -167,7 +166,7 @@ void CmdSketcherConvertToNURBS::activated(int iMsg)
     if (GeoIdList.empty()) {
         abortCommand();
 
-        wrongPick(
+        Gui::TranslatedUserWarning(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("None of the selected elements is an edge.")
@@ -240,7 +239,7 @@ void CmdSketcherIncreaseDegree::activated(int iMsg)
     }
 
     if (ignored) {
-        wrongPick(
+        Gui::TranslatedUserWarning(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr(
@@ -325,7 +324,7 @@ void CmdSketcherDecreaseDegree::activated(int iMsg)
     }
 
     if (ignored) {
-        wrongPick(
+        Gui::TranslatedUserWarning(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr(
@@ -419,7 +418,7 @@ void CmdSketcherIncreaseKnotMultiplicity::activated(int iMsg)
     if (SubNames.size() > 1) {
         // Check that only one object is selected,
         // as we need only one object to get the new GeoId after multiplicity change
-        wrongPick(
+        Gui::TranslatedUserWarning(
             getActiveGuiDocument()->getDocument(),
             QObject::tr("Wrong selection"),
             QObject::tr("The selection comprises more than one item. Select just one knot.")
@@ -487,7 +486,7 @@ void CmdSketcherIncreaseKnotMultiplicity::activated(int iMsg)
     }
 
     if (notaknot) {
-        wrongPick(
+        Gui::TranslatedUserWarning(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("None of the selected elements is a knot of a B-spline")
@@ -576,7 +575,7 @@ void CmdSketcherDecreaseKnotMultiplicity::activated(int iMsg)
     if (SubNames.size() > 1) {
         // Check that only one object is selected,
         // as we need only one object to get the new GeoId after multiplicity change
-        wrongPick(
+        Gui::TranslatedUserWarning(
             getActiveGuiDocument()->getDocument(),
             QObject::tr("Wrong selection"),
             QObject::tr("The selection comprises more than one item. Select just one knot.")
@@ -630,7 +629,7 @@ void CmdSketcherDecreaseKnotMultiplicity::activated(int iMsg)
     }
 
     if (notaknot) {
-        wrongPick(
+        Gui::TranslatedUserWarning(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("None of the selected elements is a knot of a B-spline")
@@ -1019,7 +1018,7 @@ void CmdSketcherInsertKnot::activated(int iMsg)
         );
     }
     else {
-        wrongPick(
+        Gui::TranslatedUserWarning(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr(
@@ -1140,7 +1139,7 @@ void CmdSketcherJoinCurves::activated(int iMsg)
             break;
         }
         default: {
-            wrongPick(
+            Gui::TranslatedUserWarning(
                 Obj,
                 QObject::tr("Wrong selection"),
                 QObject::tr("Two end points, or coincident point should be selected.")
