@@ -47,6 +47,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 
 import FreeCAD as App
@@ -674,8 +675,13 @@ SAME_IN_PART = "same in part"
 # How many objects that couldn't be read the report names (ops#1520)
 UNREAD_SHOWN = 8
 
-# How long a document's test of the objects whose counts alone differ may take (_onlyDivided)
+# How long a document's tests of whole shapes may take (_onlyDivided, then _movedUnseen)
 SAME_BODY_SECONDS = 10.0
+
+# From where on a shape whose counts, volume, area, centre and box all agree counts as changed: of its
+# size, and in mm (ops#1543). Ten times the check's tolerance: a recompute alone moves the walls of real
+# models by up to 0.00002 mm where these values stay within it, and nobody is to be told of that
+MOVED_TOLERANCE = tuple(10 * t for t in CompatRecord.CROSS_PLATFORM_TOLERANCE)
 
 _state = {}  # document name -> what the hooks found, for one openDocuments call
 
@@ -1448,8 +1454,47 @@ def _onlyDivided(doc, found, beforeShapes, afterShapes):
     faces, edges or vertices, and what is known of the others whose counts alone differ: (set of
     names, {name: text}). Equal counts, volume, area, centre and box don't prove it (four holes
     turned on their circle keep them all), so Part.sameBodies compares the shapes (ops#1530)."""
+    divided = set()
+    known = {}
+    names = [n for n, lines in found.items() if _countsOnly(lines)]
+    results = _sameBodies(doc, names, beforeShapes, afterShapes, SAME_BODY_SECONDS)
+    for name, (same, why, distance) in results.items():
+        if same:
+            divided.add(name)
+            continue
+        if same is None:
+            text = "counts differ, not examined further"
+        elif distance is not None and distance > CompatRecord.CROSS_PLATFORM_TOLERANCE[1]:
+            text = f"shape changed, at least {distance:.2g} mm off; volume and area equal"
+        else:
+            text = f"shape changed ({why})"
+        known[name] = text
+    return divided, known
+
+
+def _movedUnseen(doc, names, beforeShapes, afterShapes, seconds):
+    """Of the objects `names`, whose shape the recompute changed though its counts, volume, area,
+    centre and box agree: those that did move ({name: text}) and the names of those the time didn't
+    reach. Four holes turned on their circle keep all these values (ops#1543)."""
+    results = _sameBodies(doc, names, beforeShapes, afterShapes, seconds, MOVED_TOLERANCE)
+    moved = {}
+    unknown = set()
+    for name, (same, why, distance) in results.items():
+        if same is False:
+            far = distance is not None and distance > MOVED_TOLERANCE[1]
+            what = f"at least {distance:.2g} mm off" if far else why
+            moved[name] = f"shape changed, {what}; counts, volume and area equal"
+        elif same is None:
+            unknown.add(name)
+            App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {name}: shape not examined ({why})\n")
+    return moved, unknown
+
+
+def _sameBodies(doc, names, beforeShapes, afterShapes, seconds, tolerance=None):
+    """{name: (same, why not, distance)} by Part.sameBodies for those of `names` it can judge: not a
+    sketch, whose geometry the check compares, and no unbounded shape, which can't be sampled."""
     pairs = []  # [before, after, [names]]: a Body and its tip share their shape
-    for name in sorted(n for n, lines in found.items() if _countsOnly(lines)):
+    for name in sorted(names):
         obj = doc.getObject(name)
         before, after = beforeShapes.get(name), afterShapes.get(name)
         if obj is None or before is None or after is None:
@@ -1459,37 +1504,27 @@ def _onlyDivided(doc, found, beforeShapes, afterShapes):
         try:
             if CompatRecord._infinite(before) or CompatRecord._infinite(after):
                 continue  # can't be sampled
-            for one, other, names in pairs:
+            for one, other, alike in pairs:
                 if one.isEqual(before) and other.isEqual(after):
-                    names.append(name)
+                    alike.append(name)
                     break
             else:
                 pairs.append([before, after, [name]])
         except Exception:
             continue
     if not pairs:
-        return set(), {}
+        return {}
+    rel, tol = tolerance or CompatRecord.CROSS_PLATFORM_TOLERANCE
     try:
-        results = Part.sameBodies([(b, a) for b, a, _names in pairs], SAME_BODY_SECONDS)
+        results = Part.sameBodies([(b, a) for b, a, _names in pairs], max(seconds, 0.0), tol, rel)
     except Exception as e:
         App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': shapes not examined ({e})\n")
         results = [(None, str(e), None, 0, 0)] * len(pairs)
-    divided = set()
-    known = {}
-    for (_before, _after, names), (same, why, distance, _nb, _na) in zip(pairs, results):
-        if same:
-            divided.update(names)
-            continue
-        if same is None:
-            text = "counts differ, not examined further"
-        elif distance is not None and distance > CompatRecord.CROSS_PLATFORM_TOLERANCE[1]:
-            text = f"shape changed, at least {distance:.2g} mm off; volume and area equal"
-        else:
-            text = f"shape changed ({why})"
-        for name in names:
-            known[name] = text
-            App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {name}: {text} ({why})\n")
-    return divided, known
+    return {
+        name: (same, why, distance)
+        for (_before, _after, alike), (same, why, distance, _nb, _na) in zip(pairs, results)
+        for name in alike
+    }
 
 
 def _percent(old, new):
@@ -1721,7 +1756,16 @@ def _finishOne(doc, state):
         _warnUnread(doc, unread)
     found = compareRecords(before, after, notCompared)
     # Before the saved results are put back below: the shapes held here stay as they were
-    folded, known = _onlyDivided(doc, found, state.get("beforeShapes", {}), afterShapes)
+    start = time.monotonic()
+    shapes = (state.get("beforeShapes", {}), afterShapes)
+    folded, known = _onlyDivided(doc, found, *shapes)
+    unseen = [n for n in state["measured"] if n not in found and n not in notCompared]
+    left = SAME_BODY_SECONDS - (time.monotonic() - start)
+    moved, unknown = _movedUnseen(doc, unseen, *shapes, left)
+    # Not known to be the same: no window for it, but the file is kept at the first save
+    notCompared.update({n: "its shape changed, and could not be examined in time" for n in unknown})
+    known.update(moved)
+    found.update({n: [f"{n}.shape: {text}"] for n, text in moved.items()})
     if limitedClosure:
         _showSavedResults(doc, state, limited, limitedClosure, foreign)
     if not found:
@@ -1739,15 +1783,15 @@ def _finishOne(doc, state):
     old = releaseName(state["release"])
     new = buildName()
     matters = [n for n in sorted(found) if n not in folded]
-    # Nothing to tell the user: every object was compared, and none differs in more than how its
-    # shape is divided (ops#1530)
+    # Nothing to tell the user: none of the objects compared differs in more than how its shape is
+    # divided (ops#1530); the file is kept at the first save, whatever was left out
     quiet = bool(found) and not matters and state.get("cacheable", True) and not unchecked
     for objName, why in sorted(notCompared.items()):
         App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {objName} not compared: {why}\n")
     if len(notCompared) > len(unread):
         text = (
             f"'{doc.Label}': {len(notCompared) - len(unread)} objects not compared (inputs changed since saved, "
-            f"or not recomputed)"
+            f"not recomputed, or not examined in time)"
         )
         if quiet:
             _tell(text, doc.Name, quiet=True)

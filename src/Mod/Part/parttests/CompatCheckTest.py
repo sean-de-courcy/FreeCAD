@@ -166,9 +166,10 @@ def _divided(shape, y=0.0):
 
 
 class HoledPlate:
-    """A Part::FeaturePython plate with four holes on a circle. `how` {object name: "divided" or
-    "turned"} is the stand-in change: the same body with its faces divided, or that with the holes
-    turned by 45 degrees, which keeps volume, area, centre and box too."""
+    """A Part::FeaturePython plate with four holes on a circle. `how` {object name: "divided",
+    "turned", "moved" or "noise"} is the stand-in change: the same body with its faces divided; that
+    with the holes turned by 45 degrees, which keeps volume, area, centre and box too; the holes
+    turned alone; and the holes 0.00002 mm further out."""
 
     how = {}
 
@@ -177,8 +178,9 @@ class HoledPlate:
 
     def execute(self, obj):
         how = HoledPlate.how.get(obj.Name)
-        shape = _plate(_ring(4, 6, 45 if how == "turned" else 0))
-        obj.Shape = _divided(shape) if how else shape
+        radius = 6.00002 if how == "noise" else 6
+        shape = _plate(_ring(4, radius, 45 if how in ("turned", "moved") else 0))
+        obj.Shape = _divided(shape) if how in ("divided", "turned") else shape
 
     def dumps(self):
         return None
@@ -1609,6 +1611,30 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual((entry["objects"], entry["folded"]), (["PlateA"], ["PlateB"]))
         self.assertNotIn("quiet", entry)
 
+    def testAMovedShapeWithEqualValuesIsReported(self):
+        """Four holes turned by 45 degrees keep the counts, volume, area, centre and box: reported,
+        with the old file kept, not called "same" (ops#1543). Holes 0.00002 mm further out, as a
+        recompute alone moves real models, stay "same"."""
+        for how, verdict in (("moved", "differ"), ("noise", "same")):
+            with self.subTest(how):
+                # Arrange
+                folder = os.path.join(self.dir, how)
+                os.makedirs(folder)
+                path = self._savedPlates("CompatCheckPlates" + how, folder)
+                self._change(PlateA=how)
+
+                # Act
+                doc, _ = self._open(path)
+                report = CompatCheck.reports[doc.Name]
+
+                # Assert
+                self.assertEqual(report["verdict"], verdict)
+                self.assertGreater(report["measured"], 0, "the shape did change")
+                self.assertEqual(os.path.isdir(self._legacyFolder(path)), verdict == "differ")
+                if verdict == "differ":
+                    self.assertEqual(list(report["objects"]), ["PlateA"])
+                    self.assertRegex(report["objects"]["PlateA"], r"^shape changed, at least 0\.\d+ mm")
+
     def testOutOfTimeIsListedAsNotExamined(self):
         """An object the time limit leaves unsettled is listed, never called changed."""
         path = self._savedPlates()
@@ -1619,6 +1645,36 @@ class CompatCheckTest(unittest.TestCase):
             CompatCheck.reports[doc.Name]["objects"],
             {"PlateA": "counts differ, not examined further"},
         )
+
+    def testAMovedShapeOutOfTimeKeepsTheFile(self):
+        """A changed shape whose values agree, which the time limit leaves unexamined: no window, but
+        the save keeps the old file, at the next open too, and beside a plate only divided."""
+        for name, how in (("Alone", {}), ("Beside", {"PlateB": "divided"})):
+            with self.subTest(name):
+                # Arrange
+                folder = os.path.join(self.dir, name)
+                os.makedirs(folder)
+                path = self._savedPlates("CompatCheckPlates" + name, folder)
+                self._change(PlateA="moved", **how)
+                compare = Part.sameBodies
+
+                def late(pairs, seconds, absolute, relative):
+                    late = absolute > CompatRecord.CROSS_PLATFORM_TOLERANCE[1]
+                    return compare(pairs, 0.0 if late else seconds, absolute, relative)
+
+                # Act
+                with mock.patch.object(Part, "sameBodies", late):
+                    doc, _ = self._open(path)
+                report = CompatCheck.reports[doc.Name]
+                App.closeDocument(doc.Name)
+                again, _ = self._open(path)
+
+                # Assert
+                self.assertFalse(report.get("objects"))
+                self.assertIn("PlateA", report["notCompared"])
+                self.assertFalse(self._cacheEntry(path).get("complete"))
+                self.assertFalse(os.path.exists(self._legacyFolder(path)))
+                self._assertSaveKeepsTheFile(again, path)
 
     def testACopyOfAnotherVersionIsNotNoted(self):
         """The copy made of the file's second version is not taken for a copy of the first, which the
