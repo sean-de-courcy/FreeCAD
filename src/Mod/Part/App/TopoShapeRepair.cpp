@@ -204,6 +204,33 @@ struct Bounds
     }
 };
 
+bool isDegenerated(const TopoDS_Shape& shape)
+{
+    return shape.ShapeType() == TopAbs_EDGE && BRep_Tool::Degenerated(TopoDS::Edge(shape));
+}
+
+// Whether two elements that are bounded alike are the same one. A zero-length edge (a pole of a
+// sphere, a cone's tip) has no curve, so findSubShapesWithSharedVertex() finds neither it nor a
+// face that has one: such an edge is another one at the same vertex, such a face the one on the
+// same surface (ops#1552).
+bool alikeInItself(const TopoShape& one, const TopoShape& other, TopAbs_ShapeEnum type)
+{
+    if (type == TopAbs_EDGE
+        && (isDegenerated(one.getShape()) || isDegenerated(other.getShape()))) {
+        return isDegenerated(one.getShape()) && isDegenerated(other.getShape());
+    }
+    if (type == TopAbs_FACE) {
+        for (TopExp_Explorer it(one.getShape(), TopAbs_EDGE); it.More(); it.Next()) {
+            if (isDegenerated(it.Current())) {
+                std::unique_ptr<Geometry> first(Geometry::fromShape(one.getShape(), true));
+                std::unique_ptr<Geometry> second(Geometry::fromShape(other.getShape(), true));
+                return first && second && first->isSame(*second, tolerance, tolerance);
+            }
+        }
+    }
+    return one.findSubShapesWithSharedVertex(other).size() == 1;
+}
+
 // theOneLike() for the element \a index of \a shape whose boundary all has a match in \a other
 // (\a matches, by index): the one element of \a other bounded by exactly the elements they match
 // that has the element's geometry and vertices too, or 0. theOneLike() compares the element with
@@ -240,7 +267,7 @@ int theOneBoundedAlike(
     int found = 0;
     for (const int j : candidates->second) {
         if (otherBounds.of[j] == bounding
-            && other.getSubTopoShape(type, j).findSubShapesWithSharedVertex(element).size() == 1) {
+            && alikeInItself(other.getSubTopoShape(type, j), element, type)) {
             if (found) {
                 return 0;
             }
