@@ -477,3 +477,73 @@ TEST_F(GCSFirstOrderTest, contradictionBesideAPointOnABSplineGetsItsTrial)  // N
     EXPECT_TRUE(System()->hasConflicting());
     expectAsDrawn();
 }
+
+// FreeCAD-CH (ops#1455): what a drag leaves in place
+
+TEST_F(GCSTest, freeMotionFollowsTheExactConstraints)  // NOLINT
+{
+    // a sized line, its ends level: they share one y in the reduced system
+    double x1 = 0.0;
+    double y1 = 0.0;
+    double x2 = 20.0;
+    double y2 = 0.0;
+    double length = 20.0;
+    double fixed = 3.0;
+    GCS::Point p1(&x1, &y1);
+    GCS::Point p2(&x2, &y2);
+    System()->addConstraintP2PDistance(p1, p2, &length, 1);
+    System()->addConstraintEqual(&y1, &y2, 2);
+    GCS::VEC_pD unknowns {&x1, &y1, &x2, &y2};
+    System()->declareUnknowns(unknowns);
+    System()->initSolution();
+
+    const auto motion = System()->freeMotion({&x1, &y1, &x2, &y2, &fixed});
+
+    ASSERT_TRUE(motion.has_value());
+    EXPECT_GT(motion->row(0).norm(), 0.1);
+    EXPECT_NEAR((motion->row(0) - motion->row(2)).norm(), 0.0, 1e-12);  // it can't get longer
+    EXPECT_NEAR((motion->row(1) - motion->row(3)).norm(), 0.0, 1e-12);  // nor turn
+    EXPECT_NEAR(motion->row(1).norm(), 1.0, 1e-12);                     // but go up
+    EXPECT_NEAR(motion->row(0).dot(motion->row(1)), 0.0, 1e-12);
+    EXPECT_EQ(motion->row(4).norm(), 0.0);
+}
+
+TEST_F(GCSTest, aDragConstraintIsExactAndNoPartOfTheDiagnosis)  // NOLINT
+{
+    double x = 1.0;
+    double y = 2.0;
+    double toX = 5.0;
+    double toY = 6.0;
+    double heldX = 1.0;
+    GCS::Point point(&x, &y);
+    GCS::Point target(&toX, &toY);
+    GCS::VEC_pD unknowns {&x, &y};
+    System()->declareUnknowns(unknowns);
+    System()->initSolution();
+    ASSERT_EQ(System()->dofsNumber(), 2);
+    System()->addConstraintP2PCoincident(target, point, GCS::DefaultTemporaryConstraint);
+    System()->addConstraintEqual(&x, &heldX, GCS::DragConstraint);
+    System()->initSolution();
+
+    EXPECT_TRUE(System()->canHoldDragConstraints());
+    ASSERT_EQ(System()->solve(), GCS::Success);
+    System()->applySolution();
+    EXPECT_NEAR(x, 1.0, 1e-10);
+    EXPECT_NEAR(y, 6.0, 1e-8);
+    EXPECT_EQ(System()->dofsNumber(), 2);
+}
+
+TEST_F(GCSTest, aDragConstraintThatRepeatsAnotherCantBeHeld)  // NOLINT
+{
+    double x = 1.0;
+    double y = 2.0;
+    double held = 1.0;
+    System()->addConstraintEqual(&x, &held, GCS::DragConstraint);
+    System()->addConstraintEqual(&x, &held, GCS::DragConstraint);
+    GCS::VEC_pD unknowns {&x, &y};
+    System()->declareUnknowns(unknowns);
+    System()->initSolution();
+
+    EXPECT_FALSE(System()->canHoldDragConstraints());
+    EXPECT_FALSE(System()->freeMotion({&x}).has_value());
+}

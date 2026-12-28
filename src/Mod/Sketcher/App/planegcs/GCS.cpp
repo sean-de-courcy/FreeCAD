@@ -2438,7 +2438,9 @@ void System::initSolution(Algorithm alg)
             clists[cid],
             std::back_inserter(clist0),
             std::back_inserter(clist1),
-            [](auto constr) { return constr->getTag() >= 0; }
+            [](auto constr) {
+                return constr->getTag() >= 0 || constr->getTag() == DragConstraint;
+            }
         );
 
         if (!clist0.empty()) {
@@ -2450,6 +2452,95 @@ void System::initSolution(Algorithm alg)
     }
 
     isInit = true;
+}
+
+std::optional<Eigen::MatrixXd> System::freeMotion(const VEC_pD& params)
+{
+    if (!isInit) {
+        return std::nullopt;
+    }
+
+    // the component of each parameter, and the parameter that stands for it in the reduced system
+    const auto count = static_cast<Eigen::Index>(params.size());
+    std::vector<double*> kept(params.size(), nullptr);
+    std::map<int, std::vector<Eigen::Index>> rowsOf;
+    for (Eigen::Index row = 0; row < count; ++row) {
+        double* param = params[row];
+        if (pIndex.find(param) == pIndex.end()) {
+            continue;  // no unknown: it stays
+        }
+        for (int cid = 0; cid < static_cast<int>(plists.size()); ++cid) {
+            if (std::ranges::find(plists[cid], param) != plists[cid].end()) {
+                const auto reduced = reductionmaps[cid].find(param);
+                kept[row] = reduced == reductionmaps[cid].end() ? param : reduced->second;
+                rowsOf[cid].push_back(row);
+                break;
+            }
+        }
+    }
+
+    Eigen::MatrixXd motion = Eigen::MatrixXd::Zero(count, 0);
+    const auto append = [&motion, count](Eigen::Index columns) {
+        const Eigen::Index first = motion.cols();
+        motion.conservativeResize(count, first + columns);
+        motion.rightCols(columns).setZero();
+        return first;
+    };
+    for (const auto& [cid, rows] : rowsOf) {
+        VEC_pD bound;  // the parameters the component's exact constraints know
+        Eigen::MatrixXd Z;
+        if (SubSystem* exact = subSystems[cid]) {
+            exact->getParamList(bound);
+            Eigen::MatrixXd J;
+            exact->redirectParams();
+            exact->calcJacobi(bound, J);
+            exact->revertParams();
+            if (qp_null_space(J, Z) != 0) {
+                return std::nullopt;
+            }
+        }
+        const Eigen::Index first = append(Z.cols());
+        std::map<double*, Eigen::Index> alone;  // no exact constraint: a direction of its own
+        for (const Eigen::Index row : rows) {
+            const auto at = std::ranges::find(bound, kept[row]);
+            if (at != bound.end()) {
+                motion.row(row).segment(first, Z.cols()) = Z.row(at - bound.begin());
+                continue;
+            }
+            auto [direction, isNew] = alone.try_emplace(kept[row], 0);
+            if (isNew) {
+                direction->second = append(1);
+            }
+            motion(row, direction->second) = 1.0;
+        }
+    }
+    return motion;
+}
+
+bool System::canHoldDragConstraints()
+{
+    if (!isInit) {
+        return false;
+    }
+    for (SubSystem* exact : subSystems) {
+        std::vector<Constraint*> constraints;
+        if (exact) {
+            exact->getConstraintList(constraints);
+        }
+        if (std::ranges::none_of(constraints, [](auto constr) {
+                return constr->getTag() == DragConstraint;
+            })) {
+            continue;
+        }
+        Eigen::MatrixXd J, Z;
+        exact->redirectParams();
+        exact->calcJacobi(J);
+        exact->revertParams();
+        if (qp_null_space(J, Z) != 0) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void System::setReference()

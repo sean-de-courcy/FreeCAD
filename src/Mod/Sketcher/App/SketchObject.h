@@ -660,7 +660,8 @@ public:
         const std::vector<GeoElementId>& geoEltIds,
         const Base::Vector3d& toPoint,
         bool relative = false,
-        bool updateGeoBeforeMoving = false
+        bool updateGeoBeforeMoving = false,
+        MoveKind kind = MoveKind::Placed
     );
     int moveGeometry(
         int GeoId,
@@ -1932,7 +1933,7 @@ inline int SketchObject::initTemporaryMove(std::vector<GeoElementId> moved, bool
         solve();
     }
 
-    return solvedSketch.initMove(moved, fine);
+    return solvedSketch.initMove(moved, fine, MoveKind::Dragged);
 }
 
 inline int SketchObject::initTemporaryMove(int geoId, PointPos pos, bool fine /*=true*/)
@@ -1961,7 +1962,7 @@ inline int SketchObject::initTemporaryBSplinePieceMove(
 inline int SketchObject::
     moveGeometriesTemporary(std::vector<GeoElementId> geoEltIds, Base::Vector3d toPoint, bool relative /*=false*/)
 {
-    return solvedSketch.moveGeometries(geoEltIds, toPoint, relative);
+    return solvedSketch.moveGeometries(geoEltIds, toPoint, relative, MoveKind::Dragged);
 }
 inline int SketchObject::moveGeometryTemporary(int geoId, PointPos pos, Base::Vector3d toPoint, bool relative /*=false*/)
 {
