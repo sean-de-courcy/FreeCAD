@@ -1456,6 +1456,57 @@ protected:
         bool isSame(const SolveInputs& other) const;
     };
     SolveInputs solveInputs() const;
+    /// FreeCAD-CH (ops#1551, notes/sketcher-value-typed-back-1551.md): a figure this sketch had, by what it
+    /// was solved with. When those values and that used geometry return, so does the figure
+    struct FigureState
+    {
+        SolveInputs inputs;  ///< without the constraints' sides, which are put back with the figure
+        std::vector<Base::Vector3d> frame;       ///< the sketch's own place
+        std::map<long, std::string> seenFrom;    ///< by Id: how the source of a used line is seen (getEndNames)
+        std::vector<long> structure;  ///< which constraints and curves there are, those not in force too
+        std::vector<ConstraintOrientations> sides;  ///< of each constraint
+        std::uint64_t figure {0};     ///< of the curves' places and sizes, to the bit
+        bool heldAsSaved {false};     ///< ops#1557: with settledInputs
+        bool clean {false};           ///< all constraints hold (or are held as saved), nothing used is missing
+        bool returned {false};        ///< this figure was put back
+
+        bool hasSameInputs(const FigureState& other) const;
+    };
+    struct RememberedFigure
+    {
+        FigureState state;
+        std::vector<std::unique_ptr<Part::Geometry>> geometry;
+        std::vector<double> values;  ///< of each constraint: the reference dimensions' go with the figure
+
+        RememberedFigure() = default;
+        ~RememberedFigure() = default;
+        RememberedFigure(const RememberedFigure&) = delete;
+        RememberedFigure& operator=(const RememberedFigure&) = delete;
+        RememberedFigure(RememberedFigure&&) = default;
+        RememberedFigure& operator=(RememberedFigure&&) = default;
+    };
+    FigureState figureStateNow() const;
+    /// Whether each curve lies where \a figure has it, within 1e-7
+    bool liesAsIn(const RememberedFigure& figure) const;
+    /// Writes the places and sizes of \a figure into the curves as they are now (their Ids, construction
+    /// and other extensions stay), and \a sides into the constraints
+    void writeFigure(const std::vector<std::unique_ptr<Part::Geometry>>& figure,
+                     const std::vector<ConstraintOrientations>& sides);
+    /// Forgets the figures when something else than a solve moved a curve, turned a side, or added or
+    /// removed a curve or a constraint since the last one. Before the used geometry is rebuilt
+    void forgetFiguresIfEdited();
+    /// Keeps the figure the last solve left if the inputs have changed since, then puts back the one
+    /// that belongs to them now. True: it is the sketch's solution, solved and written
+    bool returnToFigure();
+    bool solveFromFigure(const RememberedFigure& figure);
+    std::vector<double> constraintValues() const;
+    /// Writes \a values into the reference dimensions, as a solve does
+    void writeReferences(const std::vector<double>& values);
+    /// Notes the state a solve, an open or an undo left. \a clean: as FigureState::clean
+    void noteFigure(bool clean);
+    void noteSolvedFigure();
+    /// what solve() does when no remembered figure returns
+    int solveAsDrawn(bool updateGeoAfterSolving);
     /// Whether nothing was changed since settledInputs were noted; empties them once something was
     bool inputsAreSettled();
     /// Whether each curve lies where the other list has it, at the same size, within 1e-7
@@ -1716,6 +1767,14 @@ private:
     /// a redo or an aborted step. Never noted after a solve, never saved. None once an input changed
     std::optional<SolveInputs> settledInputs;
     bool lastSolveHeld {false};  // the last solve kept what the drawing misses as it came
+    /// FreeCAD-CH (ops#1551): the figures a changed input left, at most maxFigures: the first stays, the
+    /// others are the latest. All with the constraints and curves of `standing`. Never saved
+    std::vector<RememberedFigure> figures;
+    std::optional<FigureState> standing;  // the figure the sketch was last left in
+    static constexpr std::size_t maxFigures = 8;
+    bool figuresPaused {false};   // a solve is running, or one that takes no figure
+    bool figureReturned {false};  // the last solve put one back
+    bool executing {false};
 
     std::vector<int> lastConflicting;
     std::vector<int> lastRedundant;

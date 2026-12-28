@@ -2946,6 +2946,27 @@ void SketchObject::writeTurnedLines()
 
 int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
 {
+    // FreeCAD-CH (ops#1551): the solves inside a solve come here too, and ask for no figure
+    figureReturned = false;
+    if (!updateGeoAfterSolving || figuresPaused || isRestoring() || Constraints.isWithheld()) {
+        return solveAsDrawn(updateGeoAfterSolving);
+    }
+    Base::StateLocker pausing(figuresPaused, true);
+    if (!executing) {
+        forgetFiguresIfEdited();  // execute() asked before it rebuilt the used geometry
+    }
+    if (returnToFigure()) {
+        figureReturned = true;
+        noteSolvedFigure();
+        return 0;
+    }
+    const int err = solveAsDrawn(true);
+    noteSolvedFigure();
+    return err;
+}
+
+int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
+{
     Part::KernelBudget::PhaseTimer phase(Part::KernelBudget::Phase::Solve);
     // lent by execute() for this solve alone (ops#1455, turnsATiedPoint)
     auto externalsBefore = std::exchange(externalsBeforeRebuild, {});

@@ -28,6 +28,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchMissingExternal.py
     SketcherTests/TestSketchWithheldConstraints.py
     SketcherTests/TestSketchHeldAsSaved.py
+    SketcherTests/TestSketchValueBack.py
     SketcherTests/TestSketchAbortedStep.py
     SketcherTests/TestSketchD4Solve.py
     SketcherTests/TestSketchExternalTypes.py
