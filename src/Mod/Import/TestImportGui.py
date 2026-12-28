@@ -21,7 +21,9 @@
 #                                                                         *
 # **************************************************************************
 
+import json
 import os
+import struct
 import tempfile
 import unittest
 import FreeCAD as App
@@ -37,6 +39,25 @@ class ExportImportTest(unittest.TestCase):
 
     def tearDown(self):
         App.closeDocument(self.doc.Name)
+
+    def testGltfOfAnObjectNeverShown(self):
+        """
+        FreeCAD-CH (ops#1303): a hidden object has no display mesh; its file was empty. It is
+        meshed for the export only: its bounding box stays the exact one
+        """
+        cylinder = self.doc.addObject("Part::Cylinder", "Cylinder")
+        cylinder.ViewObject.Visibility = False
+        cylinder.Radius, cylinder.Height = 7, 9
+        self.doc.recompute()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "cylinder.glb")
+            ImportGui.export([cylinder], path)
+            with open(path, "rb") as file:
+                data = file.read()
+        size = struct.unpack("<I", data[12:16])[0]
+        content = json.loads(data[20 : 20 + size])
+        self.assertEqual(len(content.get("meshes", [])), 1)
+        self.assertAlmostEqual(cylinder.Shape.BoundBox.YLength, 14, delta=1e-6)
 
     def testSaveLoadStepFile(self):
         """
