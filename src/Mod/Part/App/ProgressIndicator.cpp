@@ -1881,6 +1881,11 @@ bool pastDeadline()
     return scopeDepth > 0 && !onWorker && scopeOverLimit();
 }
 
+bool stopped()
+{
+    return scopeDepth > 0 && !onWorker && !scopeFired.empty();
+}
+
 UncountedTime::UncountedTime()
     : active(scopeDepth > 0 && !onWorker)
 {

@@ -191,6 +191,10 @@ PartExport bool checkValidChanged(
  * (stopIfPastDeadline(); kernel layer step 2, never skipped with a warning). */
 PartExport bool pastDeadline();
 
+/** Whether a stop (the limit, Esc, the memory ceiling) was noted for this thread's feature, which then
+ * fails at its end whatever comes after (Scope::fired()): nothing more is worth trying (ops#1565). */
+PartExport bool stopped();
+
 /** Whether this thread runs a feature's recompute (inside a Scope, not on a worker). */
 PartExport bool inScope();
 

@@ -115,21 +115,27 @@ App::DocumentObjectExecReturn* Revolution::execute()
     return executeRevolved(Part::RevolMode::FuseWithBase);
 }
 
-TopoShape Revolution::makeShape(const TopoShape& base, const TopoShape& revolve) const
+TopoShape Revolution::makeShape(
+    const TopoShape& base,
+    const TopoShape& revolve,
+    bool withoutTolerance
+) const
 {
+    // negative: OCCT's fuzzy tolerance grows with the size of the two (setAutoFuzzy())
+    const double tolerance = withoutTolerance ? 0.0 : -1.0;
     // In 1.0 there was a bug that caused the order of operations to be reversed.
     // Changing the order may impact geometry order and the results of refine operation,
     // hence we need to support both ways to ensure compatibility.
     const bool fuses = booleanOperation == BooleanOperation::Union;
     if (fuses && FuseOrder.getValue() == FeatureFirst) {
-        return makeTopoShape(false).makeElementFuse({revolve, base});
+        return makeTopoShape(false).makeElementFuse({revolve, base}, nullptr, tolerance);
     }
     // Remove and Intersect take the Operation's maker (ops#640 rank 20); Add fuses as before
     return makeTopoShape(false).makeElementBoolean(
         fuses ? Part::OpCodes::Fuse : getBooleanMaker(),
         {base, revolve},
         nullptr,
-        -1.0,
+        tolerance,
         Part::ElementMapPolicy::Propagate,
         booleanInputCheck(),
         &booleanInputsValid,
