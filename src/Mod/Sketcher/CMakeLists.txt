@@ -39,7 +39,9 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchTiedDimensions.py
     SketcherTests/TestSketchSaddleStart.py
     SketcherTests/TestSketchRedundancy.py
+    SketcherTests/TestSketchHeldTangent.py
     SketcherTests/TestSketchFalseConflict.py
+    SketcherTests/TestSketchWidestPoint.py
     SketcherTests/TestSketchMovedReference.py
     SketcherTests/TestSketchRepeats.py
     SketcherTests/TestSketchTwinCorner.py

@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import tempfile
+import types
 import unittest
 from unittest import mock
 import zipfile
@@ -875,6 +876,26 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual(len(calls), 1, "checked at the first open only")
         self.assertNotIn("Checked", log2)
         self.assertFalse([o.Name for o in again.Objects if "Touched" in o.State])
+
+    def testFrozenInARolledBackBodyLeavesNothingTouched(self):
+        """A frozen feature keeps its saved result, so what a roll-back bar holds after it isn't
+        stale: the check leaves neither touched, as a plain open does (ops#1528)."""
+        for name in ("Box", "Hole"):  # what the held feature reads; the held feature itself
+            with self.subTest(frozen=name):
+                # Arrange
+                path = self._rolledBack()
+                self._freeze(path, name)
+
+                # Act
+                doc, log = self._open(path)
+
+                # Assert
+                self.assertRegex(log, r"Checked 'CompatCheckRolledBack' .*: same")
+                self.assertEqual(
+                    CompatCheck.reports[doc.Name]["notCompared"].get(name), CompatCheck.FROZEN
+                )
+                self.assertEqual([o.Name for o in doc.Objects if "Touched" in o.State], [])
+                App.closeDocument(doc.Name)
 
     def testHeldAfterSavedTouchedInputStaysTouched(self):
         """A feature after the roll-back bar whose input was saved touched (an edit saved before
@@ -2012,18 +2033,73 @@ class CompatCheckTest(unittest.TestCase):
                     self.assertFalse(os.path.exists(self._legacyFolder(path)))
                 App.closeDocument(doc.Name)
 
-    def testAFrozenObjectsDependantIsCompared(self):
-        """A frozen object keeps its saved result, and what depends on it is compared: a changed
-        result there is reported, and the file as it was is kept (ops#1527)."""
-        # Arrange
-        path = self._saved("CompatCheckFrozen")
+    def _freeze(self, path, name):
+        """Marks the object `name` of the file as frozen."""
 
         def freeze(text):
-            text, count = re.subn(r'(<Object type=[^>]*name="Tool" )', r'\1Freeze="1" ', text)
+            text, count = re.subn(rf'(<Object type=[^>]*name="{name}" )', r'\1Freeze="1" ', text)
             self.assertEqual(count, 1)
             return text
 
         _editDocumentXml(path, freeze)
+
+    def _savedFrozen(self, name):
+        """The document of _saved() as an older release's file, with its Tool frozen."""
+        path = self._saved(name)
+        self._freeze(path, "Tool")
+        return path
+
+    def testAFrozenObjectIsNamedAndTheFileKept(self):
+        """A frozen object is not recomputed, so "same" doesn't vouch for it: it alone is listed as
+        not compared, and a save keeps the file as it was first, also after an open the cache
+        answers (ops#1528)."""
+        # Arrange
+        path = self._savedFrozen("CompatCheckFrozenSame")
+
+        for again in (False, True):
+            with self.subTest(again=again):
+                # Act
+                doc, log = self._open(path)
+
+                # Assert
+                if not again:
+                    report = CompatCheck.reports[doc.Name]
+                    self.assertEqual(report["verdict"], "same", log)
+                    self.assertEqual(report["notCompared"], {"Tool": CompatCheck.FROZEN})
+                    self.assertIn("same, but for the objects not compared", log)
+                self.assertEqual(doc.Tool.getStatusString(), "Freezed")
+                if again:
+                    self._assertSaveKeepsTheFile(doc, path)
+                App.closeDocument(doc.Name)
+
+    def testAFrozenAssemblyIsNotSolved(self):
+        """The check solves the assemblies after its recompute, but not a frozen one (ops#1528)."""
+        # Arrange
+        solved = []
+
+        def assembly(name, status):
+            return types.SimpleNamespace(
+                TypeId="Assembly::AssemblyObject",
+                Label=name,
+                getStatusString=lambda: status,
+                solve=lambda: solved.append(name),
+            )
+
+        doc = types.SimpleNamespace(
+            Label="Doc", Objects=[assembly("Free", "Valid"), assembly("Frozen", "Freezed")]
+        )
+
+        # Act
+        CompatCheck._solveAssemblies(doc)
+
+        # Assert
+        self.assertEqual(solved, ["Free"])
+
+    def testAFrozenObjectsDependantIsCompared(self):
+        """A frozen object keeps its saved result, and what depends on it is compared: a changed
+        result there is reported, and the file as it was is kept (ops#1527)."""
+        # Arrange
+        path = self._savedFrozen("CompatCheckFrozen")
 
         def widen(d):  # the stand-in for a result change
             d.Fillet.Edges = [(i, 0.7, 0.7) for i, _r1, _r2 in d.Fillet.Edges]
@@ -2038,8 +2114,58 @@ class CompatCheckTest(unittest.TestCase):
         report = CompatCheck.reports[doc.Name]
         self.assertEqual(report["verdict"], "differ", log)
         self.assertEqual(list(report["objects"]), ["Fillet"])
+        self.assertEqual(report["notCompared"], {"Tool": CompatCheck.FROZEN})
         self.assertTrue(os.path.isfile(report["copy"]))
         self.assertAlmostEqual(doc.Tool.Shape.Volume, 2 * math.pi, places=6)
+
+    def testDigestsOfADeeplyNestedCompound(self):
+        """Part.shapeDigests and Part.shapeMeasures on 8 copies of a compound nested 10000 deep,
+        the same 1 mm box beside each level (ops#1526): the writer calls itself once per level,
+        and on macOS a thread with the default stack, 512 KB, crashed. Every copy has one
+        digest, the same, and the volume of its 10000 boxes. The compound is read from BREP
+        text: makeCompound() level by level takes minutes at this depth."""
+        # Arrange
+        import re
+        import Part
+
+        depth = 10000
+        box = Part.makeCompound([Part.makeBox(1, 1, 1)]).exportBrepToString()
+        head, rest = box.split("\nTShapes ", 1)
+        count, rest = rest.split("\n", 1)
+        body = rest.rsplit("\nCo\n", 1)[0]  # the box's shapes, without its compound
+        # The shapes are numbered from the end: the box's come after the depth compounds
+
+        def shift(match):
+            return match.group(1) + str(int(match.group(2)) + depth - 1)
+
+        shifted = [
+            re.sub(r"([+-])(\d+)", shift, line)
+            if re.match(r"^(?:[+-]\d+ \d+ )+\*$", line)
+            else line
+            for line in body.split("\n")
+        ]
+        levels = ["Co\n\n0100000\n+%d 0 *" % (depth + 1)]
+        levels += ["Co\n\n0100000\n+%d 0 +%d 0 *" % (k, depth + 1) for k in range(depth, 1, -1)]
+        nested = Part.Shape()
+        nested.importBrepFromString(
+            "%s\nTShapes %d\n%s\n%s\n\n+1 0\n"
+            % (head, int(count) + depth - 1, "\n".join(shifted), "\n".join(levels))
+        )
+        inner, levelCount = nested, 0
+        while inner.ShapeType == "Compound":
+            inner, levelCount = inner.SubShapes[0], levelCount + 1
+        self.assertEqual(levelCount, depth)
+
+        # Act
+        digests = Part.shapeDigests([nested] * 8)
+        measures = Part.shapeMeasures([(nested, 0)] * 8)
+
+        # Assert
+        self.assertIsNotNone(digests[0])
+        self.assertEqual(digests, [digests[0]] * 8)
+        for measure in measures:
+            self.assertIsNotNone(measure)
+            self.assertAlmostEqual(measure[0], float(depth), places=6)
 
     def testShapeEntriesAreThePropertiesValues(self):
         """CompatRecord.shapeEntries (Part.shapeMeasures, in parallel) gives exactly the entries

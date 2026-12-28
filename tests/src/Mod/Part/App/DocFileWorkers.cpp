@@ -6,12 +6,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <BRep_Builder.hxx>
@@ -446,6 +449,31 @@ TEST_F(DocFileWorkersTest, aWorkerHasTheStackOfTheMainThread)
     const auto job = workers.submit([&frames] { frames = useStack(std::size_t(6) << 20); });
     EXPECT_TRUE(workers.wait(*job));
     EXPECT_EQ(frames, 1536U);
+}
+
+TEST_F(DocFileWorkersTest, eachOfRunOnWorkerThreadsHasTheStackOfTheMainThread)
+{
+    // ops#1526: Part.shapeDigests ran on std::threads, with macOS's 512 KB, and none of the work
+    // runs on the calling thread, which has 1 MB on Windows
+    constexpr std::size_t threads = 3;
+    std::vector<std::size_t> frames(threads, 0);
+    std::atomic<std::size_t> next {0};
+    std::mutex mutex;
+    std::vector<std::thread::id> ids;
+    Base::runOnWorkerThreads(threads, [&] {
+        const std::size_t i = next++;
+        {
+            std::lock_guard lock(mutex);
+            ids.push_back(std::this_thread::get_id());
+        }
+        if (i < threads) {
+            frames[i] = useStack(std::size_t(6) << 20);
+        }
+    });
+    EXPECT_EQ(frames, std::vector<std::size_t>(threads, 1536U));
+    ASSERT_EQ(ids.size(), threads);
+    EXPECT_EQ(std::count(ids.begin(), ids.end(), std::this_thread::get_id()), 0);
+    EXPECT_GE(Base::workerStackSize(), std::size_t(8) << 20);
 }
 
 TEST_F(DocFileWorkersTest, withoutThreadsTheCallerDoesTheWork)

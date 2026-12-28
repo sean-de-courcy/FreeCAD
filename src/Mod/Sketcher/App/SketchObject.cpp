@@ -870,6 +870,17 @@ App::DocumentObjectExecReturn* SketchObject::execute()
             drawn = copiesOf(Geometry.getValues());
         }
     }
+    // the references' old places, for the solve to see what they moved past (ops#1455). Not for a
+    // sketch turned over: its references are mirrored, which is no way they went
+    auto lendReferences = [&]() {
+        if (externalError.empty() && !turnedOver) {
+            externalsBeforeRebuild.clear();
+            for (const auto& geo : referencesBefore) {
+                externalsBeforeRebuild.emplace_back(geo->clone());
+            }
+        }
+    };
+    lendReferences();
     int err = this->solve(true);
 
     // FreeCAD-CH (ops#1509): the references all moved by one rigid motion. A solve that failed, was
@@ -904,6 +915,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
                 || !samePlaces(Geometry.getValues(), image, 1e-5)) {
                 // not expected, the trial solved there: the plain solve again. It ends as before: the
                 // image meets every constraint, so no dimension changed for solve() to ramp
+                lendReferences();
                 err = solveFrom(drawn);
             }
             else {
@@ -1871,6 +1883,10 @@ static inline bool checkMigration(Part::PropertyGeometryList &prop)
 
 void SketchObject::onChanged(const App::Property* prop)
 {
+    // FreeCAD-CH (ops#1303): the handlers below may set the solver up again
+    if (prop == &Geometry || prop == &ExternalGeo || prop == &Constraints) {
+        solverSetUpIsCurrent = false;
+    }
     if (prop == &Geometry) {
         onGeometryChanged();
     }
@@ -2664,11 +2680,18 @@ void SketchObject::migrateConstraintOrientations()
         return;
     }
     auto constraints = Constraints.getValues();
+    bool changed = false;
     for (auto& constr : constraints) {
+        const auto before = constr->Orientation.toUnderlyingType();
         setOrientation(constr, false);
+        changed = changed || constr->Orientation.toUnderlyingType() != before;
     }
 
-    Constraints.setValues(std::move(constraints));
+    // FreeCAD-CH (ops#1303): the write sets the solver up again, on the same input when no
+    // orientation changed since the set-up that accepting the geometry made
+    if (changed || !solverSetUpIsCurrent) {
+        Constraints.setValues(std::move(constraints));
+    }
 }
 
 bool SketchObject::refusesEditOfConstraints()

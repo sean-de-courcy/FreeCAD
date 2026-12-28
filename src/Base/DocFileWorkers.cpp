@@ -182,6 +182,38 @@ struct DocFileWorkers::Threads
     std::vector<boost::thread> list;  // std::thread takes no stack size
 };
 
+std::size_t Base::workerStackSize()
+{
+    return stackSize();
+}
+
+void Base::runOnWorkerThreads(std::size_t count, const std::function<void()>& work)
+{
+    std::vector<boost::thread> threads;
+    const int error = errno;
+    try {
+        const std::size_t wanted = stackSize();
+        boost::thread::attributes attributes;
+        attributes.set_stack_size(wanted);
+        if (attributes.get_stack_size() >= wanted) {
+            threads.reserve(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                threads.emplace_back(attributes, work);
+            }
+        }
+    }
+    catch (const std::exception&) {
+        // No more threads: those there are do the work
+        errno = error;
+    }
+    if (threads.empty()) {
+        work();  // the system refused the threads or their stack
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+}
+
 std::size_t Base::docFileWorkerMembersForTesting()
 {
     return finishedMembers;
