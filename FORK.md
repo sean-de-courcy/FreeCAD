@@ -820,7 +820,8 @@ names it.
 | `fix/i1590-side-turns` | fix | ops#1590 | - | `fix/i1586-split-outline` `5117bca34d` | - | never (fork fix; a level or upright side with a fixed length no longer turns round in an edit) |
 | `fix/i1540-orphan-edge` | fix | ops#1540 | - | `cand/train17` `3930821fbb` | - | never (fork fix; an edge keeps its reference when a cut renames one of its two faces; its one commit picked) |
 | `fix/i1588-pieces` | fix | ops#1588 | - | `fix/i1576-tests` `e883368086` | - | never (fork fix; two sketch lines on one piece of a cut edge stay apart when the sketch is reordered or a guess is accepted) |
-| `cand/train18` | infra | ops#1303 | - | `cand/train17` `e9f0ad34ad` | - | never (train 18: the parts without a PR of their own: ops#1455, ops#1540, ops#1583, ops#1584, ops#1586, ops#1588, ops#1590) |
+| `fix/i1597-piece-where-it-was` | fix | ops#1597 | - | `cand/train17` `e9f0ad34ad` | - | never (fork fix; a piece of an edge that joined and parted is guessed where it was) |
+| `cand/train18` | infra | ops#1303 | - | `cand/train17` `e9f0ad34ad` | - | never (train 18: the parts without a PR of their own: ops#1455, ops#1540, ops#1583, ops#1584, ops#1586, ops#1588, ops#1590, ops#1597) |
 
 ## Fork-only commits in carried topics
 
