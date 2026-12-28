@@ -95,6 +95,14 @@ struct AppExport SolverEntry
             ? guess.held[static_cast<std::size_t>(heldLevel)].fingerprint
             : guess.origFingerprint;
     }
+    /// The lookup has just given a missing reference, whose rejected element held the original's own
+    /// name, that name's element again (ops#1503): it only counts where the original was as saved.
+    /// A pick made since the rejection carries no such record (pairRewrite()).
+    bool nameRejected() const
+    {
+        return kind == Kind::Exact && !guessed && guess.rejectsOriginalName()
+            && exactName == guess.origName;
+    }
     /// \a oldFingerprint parsed, at the first call: pass 1 writes the text, the solve only reads it
     /// (ops#1303: the solve parsed each record three times).
     const Data::ElementFingerprint& oldRecord() const

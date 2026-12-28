@@ -92,7 +92,8 @@ AppExport void repairReference(PropertyLinkBase* prop,
 /// (`?Edge5`), and its owner fails at the next recompute. Its record becomes a rejection (kind
 /// `rejected`, the rejected elements as alternatives with role `rejected`): the solver never
 /// offers them for it again, its fingerprint (the rejected element's) goes, and it still snaps
-/// back when the original's name gives an element again.
+/// back when the original's name gives an element again. If the element rejected held that name
+/// itself, only when it gives the original as it was saved (ops#1503).
 AppExport void markReferenceBroken(PropertyLinkBase* prop, int localIndex);
 
 }  // namespace App
