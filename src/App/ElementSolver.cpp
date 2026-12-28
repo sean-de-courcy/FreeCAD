@@ -7307,8 +7307,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
     // of them, or one less, renames the face. The other face keeps its very name; the renamed one is
     // the one face of the target that the same operation named so, from some of the same edges and no
     // others, or from all of them and more. The edge lies on both, and on the saved line holding all
-    // of the saved edge: its faces and its place agree. Anything less is no answer. An ordered twin
-    // isn't asked for: its counter says nothing about which of the group this is.
+    // of the saved edge, with its faces on the same sides: its faces and its place agree. Anything
+    // less is no answer. An ordered twin isn't asked for: its counter says nothing about which of the
+    // group this is.
     auto betweenRenamedFaces = [&](const Pool& pool,
                                    const std::set<int>& dropped,
                                    const std::vector<int>& members,
@@ -7384,6 +7385,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         for (int k : dropped) {
             const auto on = input.facesOf(pool.elements[k].index);
             const auto& names = pool.elements[k].names;
+            const ElementFingerprint& now = fingerprintOf(pool.elements[k]);
             // Tier 1 takes no edge whose last section differs (a later cut's piece): geometry may
             if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
                     return NameAncestry::topAgrees(oldName, n);
@@ -7391,10 +7393,13 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 || std::find(on.begin(), on.end(), kept) == on.end()
                 || std::find(on.begin(), on.end(), renamed) == on.end()
                 || !holdsOldEdge(*saved,
-                                 fingerprintOf(pool.elements[k]),
+                                 now,
                                  input.diagonal,
                                  input.tolerances,
-                                 input.continuationDistance)) {
+                                 input.continuationDistance)
+                // The other straight edge of a half cylinder and its flat, moved to the old one's place
+                || (!saved->sides.empty() && !now.sides.empty()
+                    && !sidesAgree(saved->sides, now.sides, input.tolerances.angle))) {
                 continue;
             }
             if (found >= 0) {

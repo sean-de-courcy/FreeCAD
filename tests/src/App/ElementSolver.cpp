@@ -12357,6 +12357,26 @@ TEST(SolveOwner, renamedNeighbourNeedsTheWholeEdgeAtItsPlace)
     expectBroken(input, "no record");
 }
 
+TEST(SolveOwner, renamedNeighbourNeedsTheSameSides)
+{
+    // Half a cylinder and its flat share two straight edges. With one left at a time, the other one, moved
+    // to the old one's place, lies between the same two faces, which run the other way from it
+    RenamedTop slab;
+    auto input = slab.input();
+    auto edge = RenamedTop::along(21, 40);
+    edge.sides = {{0, Base::Vector3d(0, 1, 0)}, {'+', Base::Vector3d()}};
+    input.entries[0].fingerprint = edge;
+    RenamedTop::edgeNow(input, edge);
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_EQ(outcome.element, "Edge3");
+    EXPECT_EQ(outcome.tier, 1);
+
+    edge.sides.front().direction = Base::Vector3d(0, -1, 0);
+    RenamedTop::edgeNow(input, edge);
+    expectBroken(input, "the other edge of the two faces");
+}
+
 TEST(SolveOwner, renamedNeighbourNeedsBothFaces)
 {
     RenamedTop slab;
