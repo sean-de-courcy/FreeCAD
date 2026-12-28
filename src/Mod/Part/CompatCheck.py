@@ -1238,8 +1238,14 @@ def _say(text, name=None):
         _report(name)["lines"].append(text)
 
 
-def _warn(text, name=None):
-    App.Console.PrintWarning(_PREFIX + text + "\n")
+def _warn(text, name=None, alone=False):
+    """A warning; with `name` also a line of that document's report. In the GUI such a line goes to
+    the report view only: CompatCheckGui tells the report in one message (ops#1599). Not a line that
+    stands `alone`, of a report without a verdict, which has no message."""
+    if name and App.GuiUp and not alone:
+        App.Console.PrintDeveloperWarning(_PREFIX + text + "\n")
+    else:
+        App.Console.PrintWarning(_PREFIX + text + "\n")
     if name:
         _report(name)["lines"].append(text)
 
@@ -2109,6 +2115,7 @@ def restored(checked, migrated):
                         f"'{doc.Label}': {len(unread)} objects not checked (could not be read); a "
                         f"save keeps the file as it was first",
                         doc.Name,
+                        alone=True,
                     )
                 if not state.get("limitedBefore") and not unread:
                     _leftOut(doc.FileName)
@@ -2210,6 +2217,10 @@ def finish(checked, migrated, stoppedDocs=()):
         _notWaitedFor.clear()
         _keys.clear()
         _opened = []  # the pending files of this open keep its list
+        if App.GuiUp and checked:
+            import CompatCheckGui
+
+            CompatCheckGui.tellSoon()
 
 
 # ---------------------------------------------------------------------------------------------

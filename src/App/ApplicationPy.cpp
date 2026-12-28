@@ -1788,10 +1788,13 @@ PyObject* ApplicationPy::sSetCompatFlag(PyObject* /*self*/, PyObject* args)
         const std::string flag(name);
         // ResultsCurrent: the check's cache vouches for every result the file holds (ops#1491)
         // OlderResults: opened as saved, for a Revert (ops#1556)
+        // CheckErrors, CheckWarnings: what got worse in the check's recompute, cleared by the message
+        // that tells it (ops#1599)
         if (flag != "LegacyCopy" && flag != "NoLegacyCopy" && flag != "ResultsCurrent"
-            && flag != "OlderResults") {
+            && flag != "OlderResults" && flag != "CheckErrors" && flag != "CheckWarnings") {
             PyErr_Format(PyExc_ValueError,
-                         "Unknown flag '%s' (LegacyCopy, NoLegacyCopy, ResultsCurrent, OlderResults)",
+                         "Unknown flag '%s' (LegacyCopy, NoLegacyCopy, ResultsCurrent, OlderResults, "
+                         "CheckErrors, CheckWarnings)",
                          name);
             return nullptr;
         }

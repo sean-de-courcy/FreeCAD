@@ -495,8 +495,10 @@ def setCompatFlag(doc: Document, name: str, message: str, bound: bool = False, /
     was could be made; the GUI asks before saving in place. `ResultsCurrent` (ops#1491): the
     check's cache vouches that every result the file holds is what this build computes, so a
     refusal on them may be retried after recomputing them. `OlderResults` (ops#1556): the file was
-    opened as saved, and a Revert sets setOlderResults()'s note again. A flag is never saved, holds only
-    while the document has the file it was set for, and a save to that file clears both.
+    opened as saved, and a Revert sets setOlderResults()'s note again. `CheckErrors` and
+    `CheckWarnings` (ops#1599): what got worse in the check's recompute, until a message tells it.
+    A flag is never saved, holds only while the document has the file it was set for, and a save to
+    that file clears both.
     With `bound` the flag belongs to the place (a legacy folder's file): a restore that reads
     another version of that path keeps it; otherwise only an unchanged file's restore does.
     """
@@ -504,7 +506,7 @@ def setCompatFlag(doc: Document, name: str, message: str, bound: bool = False, /
 
 def getCompatFlag(doc: Document, name: str, /) -> str:
     """The message of `doc`'s upgrade-check flag `name` (`LegacyCopy`, `NoLegacyCopy`,
-    `ResultsCurrent`), or ""
+    `ResultsCurrent`, `CheckErrors`, `CheckWarnings`), or ""
     when it isn't set (ops#323 PR E2).
     """
     ...

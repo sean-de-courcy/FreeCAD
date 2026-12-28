@@ -277,7 +277,14 @@ public:
             part("Made only in part", labels[static_cast<std::size_t>(Tells::Partial)]);
             part("Could not be solved", labels[static_cast<std::size_t>(Tells::Unsolved)]);
         }
-        if (labels[static_cast<std::size_t>(Tells::Failed)].empty()) {
+        // During the upgrade check's recompute at an open: kept for the check's own message, so that
+        // the open gives one (CompatCheckGui.afterOpen(), ops#1599)
+        const bool failed = !labels[static_cast<std::size_t>(Tells::Failed)].empty();
+        if (!compatFlag(doc, "CheckRunning").empty()) {
+            setCompatFlag(doc, failed ? "CheckErrors" : "CheckWarnings", text);
+            return;
+        }
+        if (!failed) {
             Base::Console().userWarning(doc->Label.getValue(), "%s\n", text.c_str());
         }
         else {
