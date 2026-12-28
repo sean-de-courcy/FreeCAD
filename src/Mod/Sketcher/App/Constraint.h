@@ -136,6 +136,9 @@ struct TurnedMark
     };
     /// Not saved: known only while the file is open
     std::optional<Before> from;
+    /// (ops#1574) The line's source turned over and the side stayed. Saved, as a `Turned` of 2; no `from`:
+    /// the mark goes when the source turns over again
+    bool left {false};
 };
 
 class SketcherExport Constraint: public Base::Persistence
