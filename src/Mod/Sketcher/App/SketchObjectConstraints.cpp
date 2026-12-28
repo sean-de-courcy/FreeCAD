@@ -2449,7 +2449,15 @@ bool SketchObject::solveTurningLines()
             constraint->setValue(value);
         }
         solvedSketch.setTurnedLines({});
-        solvedSketch.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount());
+        try {
+            solvedSketch.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount());
+        }
+        catch (...) {
+            // half set up it may still point at the lengths above, which end here
+            solvedSketch.clear();
+            solverNeedsUpdate = true;
+            throw;
+        }
     };
     auto isSetUp = [this](int dof) {
         return dof >= 0 && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts()

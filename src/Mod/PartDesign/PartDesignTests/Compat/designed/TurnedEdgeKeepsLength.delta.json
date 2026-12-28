@@ -1,0 +1,30 @@
+{
+ "approved": "",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchEdgeThroughZero.testDistanceAndBack",
+   "integration": "set back, the line ends turned round and the outline crosses itself, without a message",
+   "here": "the outline is whole"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testSideComesBackToo",
+   "integration": "the line ends turned round",
+   "here": "the outline is whole"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1551",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1551",
+  "objectTypes": [
+   "Sketcher::SketchObject (a line with a driving Angle, when the only changed dimension is the distance to that line and it moves the line's ends past each other)"
+  ],
+  "release": "the first release after the PR merges",
+  "text": "The line first keeps its drawn length and what is free moves, as before release 22. It turns round only if it cannot keep it. Edits of other dimensions turn it as they did. A distance made larger and set back can leave a free height up to about 1.5 mm off, in rare sketches much more, where release 22 came back exactly. A file that is only opened stays as saved."
+ },
+ "releaseNote": "Making the distance to an angled edge smaller and setting it back no longer leaves the outline crossing itself.",
+ "why": "notes/sketcher-turned-edge-1523.md and notes/sketcher-ends-pass-1455.md in the ops repo. Waits for Onshape's row ps-3. No corpus model is known to change."
+}
