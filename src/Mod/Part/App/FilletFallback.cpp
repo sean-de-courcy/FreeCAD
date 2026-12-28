@@ -278,7 +278,8 @@ void stopIfCancelled()
 }
 
 /// Whether the construction's Booleans and splits run on OCCT's thread pool
-/// (KernelBudget::parallelBooleans(), ops#1564). Each takes cancelStep(), so a stop ends it
+/// (KernelBudget::parallelBooleans(), ops#1564). Each takes cancelStep(), so a stop ends it.
+/// Not Corner2Part's (c2pBoolean(), its sheet's split): serial always, for its bound (ops#1573)
 Standard_Boolean runParallel()
 {
     return KernelBudget::parallelBooleans() ? Standard_True : Standard_False;
@@ -25021,9 +25022,11 @@ TopoDS_Shape c2pBoolean(
     operation.SetArguments(arguments);
     operation.SetTools(toolShapes);
     operation.SetNonDestructive(Standard_True);
-    operation.SetRunParallel(runParallel());
+    // Serial (ops#1564, c909's answer (a)): Corner2Part's bound counts this thread's CPU time only
+    // (ops#1573), so on OCCT's pool its sectors would run on past it
+    operation.SetRunParallel(Standard_False);
     c2pWithinBound(what);
-    buildOnPool(operation);
+    operation.Build(cancelStep());
     stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!operation.IsDone() || operation.HasErrors()) {
         refuseBoolean("Corner2Part: " + what + " failed");
@@ -25883,9 +25886,10 @@ TopoDS_Shape c2pPiece(
     arguments.Append(sheet);
     splitter.SetArguments(arguments);
     splitter.SetNonDestructive(Standard_True);
-    splitter.SetRunParallel(runParallel());
+    // Serial, as c2pBoolean()'s, for Corner2Part's bound (ops#1564, ops#1573)
+    splitter.SetRunParallel(Standard_False);
     c2pWithinBound(what);
-    buildOnPool(splitter);
+    splitter.Build(cancelStep());
     stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!splitter.IsDone() || splitter.HasErrors()) {
         refuseBoolean(std::string("Corner2Part: ") + what + " failed");
@@ -30707,6 +30711,9 @@ std::string contractMeasure(
     }
     catch (const std::exception& e) {
         out << "\terror: " << e.what();
+    }
+    catch (const Stopped&) {
+        throw;  // the run's cancel: the stop, not a measure's error (ops#1564)
     }
     catch (...) {
         out << "\terror";
