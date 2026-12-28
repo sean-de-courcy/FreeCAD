@@ -353,6 +353,16 @@ void markReferenceBroken(PropertyLinkBase* prop, int localIndex)
                 && bareMappedName(reference.shadows[i].newName) == guess.origName) {
                 alternative.role = GuessRecord::rejectedNameRole;
                 rejected.alternatives.push_back(std::move(alternative));
+                // Rejected where the original was (a guess made for its names): being there is no
+                // reason to take it again either
+                const auto fingerprints = prop->getElementFingerprints();
+                const auto held = static_cast<std::size_t>(i) < fingerprints.size()
+                    ? Data::ElementFingerprint::fromString(fingerprints[i])
+                    : Data::ElementFingerprint();
+                const auto original = Data::ElementFingerprint::fromString(guess.origFingerprint);
+                if (held.isValid() && original.isValid() && fingerprintsAgree(original, held, 1.0)) {
+                    rejected.origFingerprint.clear();
+                }
             }
         }
     }

@@ -3671,6 +3671,8 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
         // The stored index, before the lookup rewrites the shadow to its hit (ops#103)
         const char* storedElement = Data::findElementName(shadow.oldName.c_str());
         std::string storedIndex = storedElement ? storedElement : "";
+        const bool wasMissing = Data::hasMissingElement(shadow.oldName.c_str())
+            || Data::hasMissingElement(subs[i].c_str());
         if (prop->_updateElementReference(feature,
                                           obj,
                                           subs[i],
@@ -3812,6 +3814,7 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
             && !Data::hasMissingElement(storedIndex.c_str())) {
             entry.storedIndex = std::move(storedIndex);
         }
+        entry.wasMissing = wasMissing;
         entry.policy = prop->getElementPolicy();
         if (froms && i < froms->size()) {
             entry.from = (*froms)[i];
@@ -3973,7 +3976,8 @@ static void remapMissingName(const PropertyLinkBase::MissingNameRemap& remap,
                              const App::DocumentObject* obj,
                              std::string& sub,
                              PropertyLinkBase::ShadowSub& shadow,
-                             std::string* fingerprint)
+                             std::string* fingerprint,
+                             App::GuessRecord* guess)
 {
     if (!remap || !obj || !Data::hasMissingElement(shadow.oldName.c_str())) {
         return;
@@ -4000,6 +4004,15 @@ static void remapMissingName(const PropertyLinkBase::MissingNameRemap& remap,
             return ids(obj, id);
         });
     }
+    // a rejection of the original's own name (ops#1503) rejects the copy's
+    if (guess && guess->rejectsOriginalName() && guess->origName == bare) {
+        guess->origName = *renamed;
+        if (ids) {
+            remapFingerprintIds(guess->origFingerprint, [&](long id) {
+                return ids(obj, id);
+            });
+        }
+    }
 }
 
 void PropertyLinkSub::remapMissingElementNames(const MissingNameRemap& remap, const MissingIdRemap& ids)
@@ -4011,7 +4024,8 @@ void PropertyLinkSub::remapMissingElementNames(const MissingNameRemap& remap, co
                          _pcLinkSub,
                          _cSubList[i],
                          _ShadowSubList[i],
-                         i < _Fingerprints.size() ? &_Fingerprints[i] : nullptr);
+                         i < _Fingerprints.size() ? &_Fingerprints[i] : nullptr,
+                         i < _Records.size() ? &_Records[i].guess : nullptr);
     }
 }
 
@@ -5666,7 +5680,8 @@ void PropertyLinkSubList::remapMissingElementNames(const MissingNameRemap& remap
                          _lValueList[i],
                          _lSubList[i],
                          _ShadowSubList[i],
-                         i < _Fingerprints.size() ? &_Fingerprints[i] : nullptr);
+                         i < _Fingerprints.size() ? &_Fingerprints[i] : nullptr,
+                         i < _Records.size() ? &_Records[i].guess : nullptr);
     }
 }
 
@@ -8097,7 +8112,8 @@ void PropertyXLink::remapMissingElementNames(const MissingNameRemap& remap, cons
                          _pcLink,
                          _SubList[i],
                          _ShadowSubList[i],
-                         i < _Fingerprints.size() ? &_Fingerprints[i] : nullptr);
+                         i < _Fingerprints.size() ? &_Fingerprints[i] : nullptr,
+                         i < _Records.size() ? &_Records[i].guess : nullptr);
     }
 }
 

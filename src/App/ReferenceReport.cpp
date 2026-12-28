@@ -526,7 +526,9 @@ std::string guessedText(const ReferenceReport::Slot& slot,
     }
     std::vector<std::string> alternatives;
     for (const auto& alternative : guess.alternatives) {
-        alternatives.push_back(alternative.index);
+        if (alternative.role != GuessRecord::rejectedNameRole) {  // no element of its own (ops#1503)
+            alternatives.push_back(alternative.index);
+        }
     }
     if (!alternatives.empty()) {
         ss << "; alternatives: ";

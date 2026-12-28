@@ -1308,3 +1308,82 @@ class TestLoneCrossingMoved(unittest.TestCase):
         App.repairReference(self.s2, "ExternalGeometry", 0, held)
         self.doc.recompute()
         self.assertClean(20, 16)
+
+    def testRejectedCrossingPickedAgainThroughItsProperty(self):
+        """The pick is newer than the rejection: it stays, also at the next edits and after reopening."""
+        self.build()
+        vertex, _ = self.vertexAt(V(20, 15, 5))
+        cs = self.body.newObject("PartDesign::CoordinateSystem", "Frame")
+        cs.AttachmentSupport = [(self.tip, vertex)]
+        cs.MapMode = "Translate"
+        self.doc.recompute()
+        self.edit((9, 16))
+        self.assertIn("Warning", cs.State)
+        App.markReferenceBroken(cs, "AttachmentSupport", 0)
+        self.edit((9, 17))
+        self.assertTrue(cs.AttachmentSupport[0][1][0].startswith("?"), cs.AttachmentSupport)
+        vertex, _ = self.vertexAt(V(20, 17, 5))
+        cs.AttachmentSupport = [(self.tip, vertex)]
+        self.doc.recompute()
+        for y in (17, 18, 19):
+            self.edit((9, y))
+            self.assertFalse(cs.AttachmentSupport[0][1][0].startswith("?"), cs.AttachmentSupport)
+            self.assertLess((cs.Placement.Base - V(20, y, 5)).Length, 1e-6)
+        path = os.path.join(self.folder, "picked.FCStd")
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        self.doc = App.openDocument(path)
+        cs = self.doc.getObject("Frame")
+        self.doc.recompute(None, True)
+        self.assertFalse(cs.AttachmentSupport[0][1][0].startswith("?"), cs.AttachmentSupport)
+
+    def testRejectedCrossingHealsUnderASuppressedFeature(self):
+        """A feature suppressed since before the pick says nothing about the original."""
+        self.build(chamfer=1)
+        self.doc.Chamfer.Suppressed = True
+        self.doc.recompute()
+        self.external(V(20, 15, 5))
+        self.edit((9, 16))
+        App.markReferenceBroken(self.s2, "ExternalGeometry", 0)
+        self.missing = self.link()
+        self.edit((9, 17))
+        self.assertStaysRejected()
+        self.edit((9, 15))
+        self.assertClean(20, 15)
+
+    def testRejectedCrossingCopied(self):
+        """The copy keeps the rejection, under its own names, and heals as the source does."""
+        self.rejected()
+        self.doc.recompute()
+        other = App.newDocument("LoneCrossingCopy")
+        try:
+            other.ReferenceSolver = True
+            other.copyObject(self.body, True)
+            other.recompute()
+            self.s1, sketch = other.getObject("S1"), other.getObject("S2")
+            for y, clean in ((16, False), (17, False), (15, True)):
+                self.setDatum(9, y)
+                other.recompute()
+                if clean:
+                    self.assertFalse(self.link(sketch).startswith("?"), self.link(sketch))
+                    self.assertNotIn("Warning", sketch.State)
+                else:
+                    self.assertTrue(self.link(sketch).startswith("?"), self.link(sketch))
+        finally:
+            App.closeDocument(other.Name)
+
+    def testRejectUndone(self):
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, 16))
+        held = self.link()
+        self.doc.UndoMode = 1
+        self.doc.openTransaction("reject")
+        App.markReferenceBroken(self.s2, "ExternalGeometry", 0)
+        self.doc.commitTransaction()
+        self.doc.recompute()
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertEqual(self.link(), held)
+        self.edit((9, 17))
+        self.assertWarned(20, 17)

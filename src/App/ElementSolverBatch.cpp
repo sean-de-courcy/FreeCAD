@@ -2130,8 +2130,9 @@ bool solveElementReferences(DocumentObject* feature,
         }
         // Whether the target's frame moved since the record, for every entry (a missing one's
         // picks are judged by it too): the reference's record, a snap-back probe's original
-        const std::string& record = entry.guessed ? entry.probeFingerprint()
-                                                  : entry.oldFingerprint;
+        // (a rejected name's too, ops#1503)
+        const bool ofOriginal = entry.guessed || entry.nameRejected();
+        const std::string& record = ofOriginal ? entry.probeFingerprint() : entry.oldFingerprint;
         if (framedRecord(record)) {
             if (!frameRead) {
                 frameRead = true;
@@ -2147,7 +2148,7 @@ bool solveElementReferences(DocumentObject* feature,
                 // The chain moved as one piece (decision 218): the record is read mapped to where
                 // the element is now, and the frame's check (211) is skipped. A feature-held
                 // record maps by its frames, a Body-held one (body coordinates) by the motion
-                const auto& saved = entry.guessed ? entry.probeRecord() : entry.oldRecord();
+                const auto& saved = ofOriginal ? entry.probeRecord() : entry.oldRecord();
                 std::optional<Data::ElementFingerprint::PieceMotion> piece;
                 if (saved.isValid() && !saved.sources.empty() && (saved.frame || targetIsBody)) {
                     if (!sourcesRead) {
@@ -2791,8 +2792,7 @@ bool solveElementReferences(DocumentObject* feature,
         // ops#1503: a reference whose rejected element held the original's own name: the lookup
         // gave it that name's element again, which only counts where the original was
         const auto nameRejected = [](const SolverEntry* e) {
-            return e->kind == SolverEntry::Kind::Exact && !e->guessed && e->guess.rejectsOriginalName()
-                && e->exactName == e->guess.origName;
+            return e->nameRejected();
         };
         const bool anyNameRejected = std::any_of(entries.begin(), entries.end(), nameRejected);
         if (!anyMissing && !anyGuessed && !anyNameRejected && !exactMayNeedSolving()
@@ -2848,12 +2848,8 @@ bool solveElementReferences(DocumentObject* feature,
                     continue;
                 }
                 bool back = false;
-                if (!reverse && !entry->turned && !entry->frame
-                    && passThroughOf(*entry) == PassThrough::None) {
-                    const auto original =
-                        recordOf(*entry,
-                                 Data::ElementFingerprint::fromString(entry->guess.origFingerprint),
-                                 tolerances.angle);
+                if (!reverse && !entry->turned && !entry->frame) {  // judged as a probe is, below
+                    const auto original = recordOf(*entry, entry->probeRecord(), tolerances.angle);
                     const auto now = fingerprintOf(entry->oldIndex);
                     back = original.isValid() && now.isValid()
                         && fingerprintsAgree(original, now, diagonal);
