@@ -46,12 +46,14 @@
 #include <limits>
 
 #include <boost/algorithm/string.hpp>
+#include <boost/algorithm/string/regex.hpp>
 #include <boost/bimap.hpp>
 #include <boost/graph/strong_components.hpp>
 #include <boost/graph/topological_sort.hpp>
 
 #include <boost/regex.hpp>
 #include <random>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -90,6 +92,7 @@
 #include "ElementSolverEdits.h"
 #include "ExpressionParser.h"
 #include "GeoFeature.h"
+#include "GeoFeatureGroupExtension.h"
 #include "GroupExtension.h"
 #include "License.h"
 #include "Link.h"
@@ -130,6 +133,207 @@ namespace App
 // into an object the recompute stopped, before the rule's afterStop() clears its shape.
 void takeElementReferencesInto(DocumentObject* target);
 }  // namespace App
+
+namespace
+{
+// FreeCAD-CH (ops#1455): the warning of a feature that reads a shape held in a container placed
+// apart from its own. It reads the shape as if both stood at one place. One line of the object's
+// warning text, known by its end: it is set and taken back whatever else warns there.
+const std::string placedApartEnd = ", which is placed apart from this: its position is not taken "
+                                   "into account. Use a binder, or put both at the same place";
+
+// The warning text without that line
+std::string withoutPlacedApart(const std::string& text)
+{
+    std::string rest;
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        if (!line.ends_with(placedApartEnd)) {
+            rest += (rest.empty() ? "" : "\n") + line;
+        }
+    }
+    return rest;
+}
+
+// Whether every clause of a warning text is a reference found again in the same place (ops#391)
+bool onlySamePlace(const std::string& text)
+{
+    std::vector<std::string> clauses;
+    boost::split_regex(clauses, text, boost::regex("; |\n"));
+    return std::ranges::all_of(clauses, [](const std::string& clause) {
+        return clause.find(" found again in the same place (") != std::string::npos;
+    });
+}
+
+// That line for @p obj, or none. Only for an object with a place of its own: a measured variable
+// or a joint isn't placed, and works with the places of what it reads
+std::string placedApartLine(const DocumentObject* obj)
+{
+    if (!obj->isDerivedFrom<GeoFeature>() || GeoFeatureGroupExtension::areLinksValid(obj)) {
+        return {};
+    }
+    const auto place = [](const DocumentObject* group) {
+        return group ? GeoFeature::getGlobalPlacement(group) : Base::Placement();
+    };
+    std::vector<DocumentObject*> links;
+    GeoFeatureGroupExtension::getInvalidLinkObjects(obj, links);
+    const Base::Placement own = place(GeoFeatureGroupExtension::getGroupOfObject(obj));
+    for (const auto* link : links) {
+        const auto* group = GeoFeatureGroupExtension::getGroupOfObject(link);
+        if (!place(group).isSame(own, 1e-7)) {  // Precision::Confusion(); App doesn't link OCCT
+            std::string name = link->Label.getValue();
+            if (group) {
+                name += std::string(" of ") + group->Label.getValue();
+            }
+            return "reads " + name + placedApartEnd;
+        }
+    }
+    return {};
+}
+
+// FreeCAD-CH (ops#1455, ops#1434): what a warning tells, read from its text, which joins the lines
+// of several sites and comes back with a saved file. Partial: something of the result is missing.
+// Unsolved: a sketch left constraints out. Other: the result is whole (a guess, the same place, a
+// note): the tree's mark and its tooltip say it, and no message interrupts. A new text that tells
+// of something lost is added here; until then it is quiet, never without its mark.
+enum class Tells
+{
+    Other = 0,
+    Unsolved = 1,
+    Partial = 2,
+    Failed = 3  // an error, never read from a warning
+};
+
+Tells whatItTells(const std::string& text)
+{
+    static const boost::regex partial(
+        "computed on (\\d+ of \\d+ |the frozen geometry of )"  // ReferenceReport::describe()
+        "|Some external references are missing: "  // SketchObject, without the reference solver
+        "| isn't made at (any instance of |\\d+ of \\d+ instances)"  // FeatureTransformed
+        "|Rounds \\d+ of \\d+ parts: "  // FeatureDressUp, a step over several parts
+        "|Failed to \\w+ selections on "  // FeatureDressUp, a part passed through
+    );
+    if (boost::regex_search(text, partial)) {
+        return Tells::Partial;
+    }
+    if (text.find("Sketch could not be solved: ") != std::string::npos) {
+        return Tells::Unsolved;
+    }
+    return Tells::Other;
+}
+
+// Whether @p text is the error of an object that failed only because its input @p input did
+bool followsFrom(const DocumentObject* input, const std::string& text)
+{
+    if (!input->isError()) {
+        return false;
+    }
+    const std::string label(input->Label.getValue());
+    return text == "'" + label + "' has an error"
+        || text.ends_with(" links to '" + label + "', which has an error");
+}
+
+// What got worse in a recompute, for the one message it gives (ops#1455, ops#1434)
+class Worse
+{
+public:
+    void add(const DocumentObject* obj, Tells tells, const std::string& text)
+    {
+        labels[static_cast<std::size_t>(tells)].emplace_back(obj->Label.getValue());
+        only = std::string(obj->Label.getValue()) + ": " + text;
+        ++count;
+    }
+    // To the user alone: the report view has each object's own line. By a preference: 1, one
+    // message for a recompute; 0, none (the tree's marks and the report view are the same)
+    void tell(const Document* doc) const
+    {
+        if (count == 0
+            || GetApplication()
+                    .GetParameterGroupByPath("User parameter:BaseApp/Preferences/NotificationArea")
+                    ->GetInt("FeatureProblems", 1)
+                == 0) {
+            return;
+        }
+        std::string text = only;
+        if (count > 1) {
+            text.clear();
+            const auto part = [&text](const char* what, const std::vector<std::string>& names) {
+                if (names.empty()) {
+                    return;
+                }
+                text += std::string(text.empty() ? "" : ". ") + what + ": ";
+                const std::size_t shown = std::min<std::size_t>(names.size(), 3);
+                for (std::size_t i = 0; i < shown; ++i) {
+                    text += (i ? ", " : "") + names[i];
+                }
+                if (names.size() > shown) {
+                    text += " and " + std::to_string(names.size() - shown) + " more";
+                }
+            };
+            part("Failed", labels[static_cast<std::size_t>(Tells::Failed)]);
+            part("Made only in part", labels[static_cast<std::size_t>(Tells::Partial)]);
+            part("Could not be solved", labels[static_cast<std::size_t>(Tells::Unsolved)]);
+        }
+        if (labels[static_cast<std::size_t>(Tells::Failed)].empty()) {
+            Base::Console().userWarning(doc->Label.getValue(), "%s\n", text.c_str());
+        }
+        else {
+            Base::Console().userError(doc->Label.getValue(), "%s\n", text.c_str());
+        }
+    }
+
+private:
+    std::array<std::vector<std::string>, 4> labels;
+    std::string only;
+    int count = 0;
+};
+
+// Sets or takes back that line on every object of the document. All of them, not the recomputed
+// ones: moving a Body recomputes none of the features that read into it. Without a placed
+// container (the usual document) nothing is asked but that.
+void markPlacedApart(Document* doc, const std::vector<DocumentObject*>& objects)
+{
+    const bool anyPlaced = std::ranges::any_of(objects, [](const DocumentObject* obj) {
+        const auto* geo = freecad_cast<const GeoFeature*>(obj);
+        return geo && obj->hasExtension(GeoFeatureGroupExtension::getExtensionClassTypeId())
+            && !geo->Placement.getValue().isIdentity(1e-7);
+    });
+    for (auto* obj : objects) {
+        const char* warning = doc->getWarningDescription(obj);
+        if (!anyPlaced && !warning) {
+            continue;
+        }
+        const std::string text = warning ? warning : "";
+        std::string line;
+        if (anyPlaced && !obj->isError()) {
+            try {
+                line = placedApartLine(obj);
+            }
+            catch (const Base::Exception& e) {
+                FC_LOG(obj->getFullName() << ": places not compared: " << e.what());
+            }
+        }
+        if (line.empty() && text.find(placedApartEnd) == std::string::npos) {
+            continue;
+        }
+        std::string now = withoutPlacedApart(text);
+        if (!line.empty()) {
+            now += (now.empty() ? "" : "\n") + line;
+        }
+        if (now == text) {
+            continue;
+        }
+        if (now.empty()) {
+            doc->clearWarning(obj);
+        }
+        else {
+            doc->setWarning(obj, now);
+            // setWarning() gives the normal level: the quieter one again where nothing else is left
+            ReferenceReport::setSamePlaceWarning(obj, line.empty() && onlySamePlace(now));
+        }
+    }
+}
+}  // namespace
 
 namespace
 {
@@ -2420,6 +2624,7 @@ static void forgetWarningsAndErrors(DocumentP& d)
         ReferenceReport::forgetWarningState(entry.second);
     }
     d._ErrorPrinted.clear();
+    d._ProblemKnown.clear();
 }
 
 void Document::clearDocument() // NOLINT
@@ -3655,6 +3860,10 @@ std::vector<DocumentObject*> Document::readObjects(Base::XMLReader& reader)
                         // Printed when it was set: again only when its text changes (decision
                         // 100)
                         d->_ErrorPrinted[obj] = text;
+                        // Known, unless it follows from another's: its own fault is then new
+                        if (!std::string(text).ends_with("has an error")) {
+                            d->_ProblemKnown[obj] = static_cast<int>(Tells::Failed);
+                        }
                     }
                 }
                 if (reader.hasAttribute("Freeze")) {
@@ -3668,7 +3877,10 @@ std::vector<DocumentObject*> Document::readObjects(Base::XMLReader& reader)
                     // It was reported when it was set: shown again only when its text changes
                     // (ops#391); its level is derived in afterRestore()
                     d->_WarningLog[obj].reported = true;
-                    ReferenceReport::notePrintedWarning(obj, text);
+                    ReferenceReport::notePrintedWarning(obj, withoutPlacedApart(text));
+                    if (!obj->isError()) {
+                        d->_ProblemKnown[obj] = static_cast<int>(whatItTells(text));
+                    }
                 }
             }
         }
@@ -5977,6 +6189,9 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         obj->setStatus(ObjectStatus::Recompute2, false);
     }
 
+    // Before the observers: the tree shows what this marks (ops#1455)
+    markPlacedApart(this, d->objectArray);
+
     // Keep the document marked as Recomputing while signalRecomputed() runs.
     // Those observers may execute Python or GUI code; clearing the status
     // first would let re-entrant code see the document as stable before
@@ -6091,26 +6306,27 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
                         reportedNow.insert(it);
                         const std::string own(text);
                         const auto inputs = it->getOutList();
-                        const bool followsFrom = std::ranges::any_of(inputs, [&](auto input) {
-                            if (!input->isError() || !reportedNow.contains(input)) {
-                                return false;
-                            }
-                            const std::string label(input->Label.getValue());
-                            return own == "'" + label + "' has an error"
-                                || own.ends_with(" links to '" + label + "', which has an error");
+                        const bool following = std::ranges::any_of(inputs, [&](auto input) {
+                            return reportedNow.contains(input) && followsFrom(input, own);
                         });
-                        if (followsFrom) {
+                        if (following) {
                             FC_LOG(it->getFullName() << ": " << own);
                             continue;
                         }
-                        Base::Console().error("%s: %s\n", it->Label.getValue(), text);
+                        // The report view; the user gets one message for the recompute, below
+                        Base::Console().developerError(
+                            std::string(),
+                            "%s: %s\n",
+                            it->Label.getValue(),
+                            text
+                        );
                     }
                 }
             }
         }
     }
-    // The warnings set in this recompute (ops#127): to the Report view and the notification area
-    // (Console().warning(); userWarning() doesn't reach the Report view), once when a warning
+    // The warnings set in this recompute (ops#127): to the Report view (developerWarning(); the
+    // notification area gets one message for the recompute, below), once when a warning
     // appears and again only when its text changes, not at every recompute of its owner
     // (ops#391). The tree's marker stays until it is accepted or fixed. A same-place warning
     // whose marker the tree hides goes to the log.
@@ -6136,16 +6352,75 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         if (!it->isAttachedToDocument() || it->isError()) {
             continue;
         }
-        if (!ReferenceReport::notePrintedWarning(it, found->second.text)) {
+        // A container placed apart is shown in the tree only (ops#1455)
+        const std::string text = withoutPlacedApart(found->second.text);
+        if (text.empty()) {
+            ReferenceReport::forgetPrintedWarning(it);
+            continue;
+        }
+        if (!ReferenceReport::notePrintedWarning(it, text)) {
             continue;
         }
         if (ReferenceReport::isSamePlaceWarning(it) && !samePlaceShown()) {
-            FC_LOG(it->getFullName() << ": " << found->second.text);
+            FC_LOG(it->getFullName() << ": " << text);
         }
         else {
-            Base::Console().warning("%s: %s\n", it->Label.getValue(), found->second.text.c_str());
+            // The report view only: the tree marks it, a closed row above it too
+            Base::Console().developerWarning(
+                std::string(),
+                "%s: %s\n",
+                it->Label.getValue(),
+                text.c_str()
+            );
         }
     }
+
+    // One message for the whole recompute, of what got worse in it (ops#1455, ops#1434): an
+    // object that now failed, is made only in part or left constraints out, and didn't after the
+    // last recompute that went through it. An old problem whose text changed is not worse; an
+    // object that failed only because its input did is not named (every text of such a failure
+    // ends the same, whatever the input is called by now). A command's silent trial writes nothing
+    // down: the first recompute after it says what it left. An object of another document a link
+    // reaches has its texts and its last state there
+    Worse worse;
+    for (auto it : topoSortedObjects) {
+        if (testStatus(Status::IgnoreErrorOnRecompute)) {
+            break;
+        }
+        const Document* owner = it->getDocument();
+        if (!owner || !it->isAttachedToDocument()) {
+            continue;
+        }
+        auto now = Tells::Other;
+        std::string text;
+        if (it->isError()) {
+            // this recompute's own text first: the other document's may be of an earlier failure
+            const char* why = failedNow.contains(it) ? getErrorDescription(it) : nullptr;
+            if (!why) {
+                why = owner->getErrorDescription(it);
+            }
+            text = why ? why : "failed";
+            if (!text.ends_with("has an error")) {
+                now = Tells::Failed;
+            }
+        }
+        else if (const char* warning = owner->getWarningDescription(it)) {
+            text = withoutPlacedApart(warning);
+            now = whatItTells(text);
+        }
+        auto& known = owner->d->_ProblemKnown;
+        const auto last = known.find(it);
+        if (static_cast<int>(now) > (last == known.end() ? 0 : last->second)) {
+            worse.add(it, now, text);
+        }
+        if (now == Tells::Other) {
+            known.erase(it);
+        }
+        else {
+            known[it] = static_cast<int>(now);
+        }
+    }
+    worse.tell(this);
 
     for (auto doc : GetApplication().getDocuments()) {
         decltype(doc->d->pendingRemove) objects;
@@ -7080,6 +7355,7 @@ void Document::_removeObject(DocumentObject* pcObject, RemoveObjectOptions optio
     // Another object may take its address (ops#391)
     ReferenceReport::forgetWarningState(pcObject);
     d->_ErrorPrinted.erase(pcObject);
+    d->_ProblemKnown.erase(pcObject);
 
     // Erase last to avoid invalidating pcObject->pcNameInDocument
     // when it is still needed in Transaction::addObjectNew

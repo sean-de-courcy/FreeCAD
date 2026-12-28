@@ -10439,7 +10439,7 @@ bool touchLimitBuilds(
     if (!finishConstruction(result, *outcome, input, op)) {
         return false;
     }
-    FC_MSG(what << ": built by the exact construction where a hole touches its band within "
+    FC_LOG(what << ": built by the exact construction where a hole touches its band within "
                    "tolerance (ops#1471)"
                 << (invalidMaker ? "; the repair warnings above were its trial of OCCT's result" : ""));
     return true;

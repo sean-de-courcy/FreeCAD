@@ -81,6 +81,7 @@
 #include "Utils.h"
 #include "ViewProviderSketch.h"
 #include "Command.h"
+#include "PickRefusal.h"  // FreeCAD-CH (ops#1455): wrongPick
 
 // Hint: this is to prevent to re-format big parts of the file. Remove it later again.
 // clang-format off
@@ -1333,7 +1334,7 @@ void CmdSketcherValidateSketch::activated(int iMsg)
     std::vector<Gui::SelectionObject> selection =
         getSelection().getSelectionEx(nullptr, Sketcher::SketchObject::getClassTypeId());
     if (selection.size() != 1) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             getActiveGuiDocument(),
             qApp->translate("CmdSketcherValidateSketch", "Wrong selection"),
             qApp->translate("CmdSketcherValidateSketch", "Select only 1 sketch."));
@@ -1374,7 +1375,7 @@ void CmdSketcherMirrorSketch::activated(int iMsg)
     std::vector<Gui::SelectionObject> selection =
         getSelection().getSelectionEx(nullptr, Sketcher::SketchObject::getClassTypeId());
     if (selection.empty()) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             getActiveGuiDocument(),
             qApp->translate("CmdSketcherMirrorSketch", "Wrong selection"),
             qApp->translate("CmdSketcherMirrorSketch", "Select at least 1 sketch"));
@@ -1924,7 +1925,7 @@ void CmdSketcherMergeSketches::activated(int iMsg)
     std::vector<Gui::SelectionObject> selection =
         getSelection().getSelectionEx(nullptr, Sketcher::SketchObject::getClassTypeId());
     if (selection.size() < 2) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             getActiveGuiDocument(),
             qApp->translate("CmdSketcherMergeSketches", "Wrong selection"),
             qApp->translate("CmdSketcherMergeSketches", "Select at least 2 sketches"));
