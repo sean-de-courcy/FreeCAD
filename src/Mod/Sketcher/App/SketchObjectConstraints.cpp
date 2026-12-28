@@ -2110,6 +2110,27 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
     std::erase_if(sides, [&](const Side& side) {
         return !shrunk.contains(side.circle) && !isOnItsSide(side);
     });
+    // where the trial starts such a circle: from where it is drawn, now across the line, the solver takes
+    // the nearer side, the wrong one
+    std::map<int, Way> beside;
+    for (const Side& side : sides) {
+        if (shrunk.contains(side.circle)) {
+            continue;
+        }
+        const auto* circle = static_cast<const Part::GeomCircle*>(sketch.getGeometry(side.circle));
+        const auto* solved = static_cast<const Part::GeomCircle*>(kept[side.circle].get());
+        const Base::Vector3d normal = normalNow(side);
+        const double off = normal * (circle->getCenter() - solver.getPoint(side.line, PointPos::start));
+        const auto drawn = tiny.find(side.circle);  // it gets its size back too, unless that is its dimension
+        const double radius = drawn != tiny.end() && !hasASizeDimension(constraints, side.circle)
+            ? drawn->second
+            : solved->getRadius();
+        const Way way {normal, radius - off};
+        const auto [known, isNew] = beside.emplace(side.circle, way);
+        if (!isNew && known->second.length < way.length) {
+            known->second = way;
+        }
+    }
 
     std::vector<std::pair<Constraint*, double>> references;  // every solve writes them
     for (Constraint* c : constraints) {
@@ -2125,17 +2146,20 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
         solver.setUpSketch(pointersTo(kept), constraints, externals);
     };
 
-    // the start: as drawn, each of them put where it touches the line from its side
+    // the start: as drawn, each circle put where it touches its line from its side
     std::vector<Part::Geometry*> start = sketch.getCompleteGeometry();
     std::vector<std::unique_ptr<Part::GeomCircle>> placed;  // outlive the solver's use of them
-    for (const auto& [id, way] : ways) {
-        if (!shrunk.contains(id)) {
-            continue;
-        }
+    const auto put = [&](int id, const Way& way) {
         const auto* drawn = static_cast<const Part::GeomCircle*>(start[id]);
         placed.emplace_back(static_cast<Part::GeomCircle*>(drawn->clone()));
         placed.back()->setCenter(drawn->getCenter() + way.normal * way.length);
         start[id] = placed.back().get();
+    };
+    for (const auto& [id, radius] : shrunk) {
+        put(id, ways.at(id));
+    }
+    for (const auto& [id, way] : beside) {
+        put(id, way);
     }
     // the sizes, after the sketch's own constraints so that the indices stay
     std::vector<std::unique_ptr<Constraint>> sizes;

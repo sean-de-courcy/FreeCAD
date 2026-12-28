@@ -145,20 +145,39 @@ class TestSketchCircleCollapse(unittest.TestCase):
         self.assertAlmostEqual(s.Geometry[1].Radius, 0.3, delta=1e-6)
         self.assertAlmostEqual(abs(s.Geometry[1].Center.x - 6), 0.3, delta=1e-6)
 
-    def testACircleBesideItComesBackWithIt(self):
-        """A second circle, radius 1, touches the line and the first circle. Shrinking to a point, the
-        first one takes it across the line; both keep their side instead."""
-        s = self.build()
+    def testAnotherCircleAtTheSameLine(self):
+        """A circle of radius 1 above, at the same line: it is on its side in the plain solution too, and
+        has to stay there while the first one gets its size back."""
+        for d in (3, 6):
+            with self.subTest(d=d):
+                self.fresh()
+                s = self.build()
+                s.addGeometry(Part.Circle(V(1, 3, 0), V(0, 0, 1), 1))
+                s.addConstraint([C("Radius", 1, 1.0), C("Tangent", 1, -3), C("DistanceY", 0, 3, 1, 3, 3.0)])
+                self.doc.recompute()
+                self.assertCircle(RADIUS, RADIUS)
+                self.move(d)
+                self.assertCircle(d + RADIUS, RADIUS)
+                self.assertBeside(d + 1, 3)
+
+    def testACircleThatTouchesBoth(self):
+        """The second circle touches the line and the first circle. Beside a point it slides down to
+        its height; with the size it goes back up."""
+        s = self.build(C("Block", 0))
         y = (3.5**2 - 1.5**2) ** 0.5
         s.addGeometry(Part.Circle(V(1, y, 0), V(0, 0, 1), 1))
         s.addConstraint([C("Radius", 1, 1.0), C("Tangent", 1, -3), C("Tangent", 0, 1)])
         self.doc.recompute()
         self.assertCircle(RADIUS, RADIUS)
-        self.move(3)
-        self.assertCircle(3 + RADIUS, RADIUS)
-        self.assertAlmostEqual(s.Geometry[1].Radius, 1, delta=1e-6)
-        self.assertAlmostEqual(s.Geometry[1].Center.x, 4, delta=1e-6)
-        self.assertAlmostEqual(s.Geometry[1].Center.y, y, delta=1e-6)
+        self.move(4)
+        self.assertCircle(4 + RADIUS, RADIUS)
+        self.assertBeside(5, y)
+
+    def assertBeside(self, x, y):
+        circle = self.s.Geometry[1]
+        self.assertAlmostEqual(circle.Radius, 1, delta=1e-6)
+        self.assertAlmostEqual(circle.Center.x, x, delta=1e-6)
+        self.assertAlmostEqual(circle.Center.y, y, delta=1e-6)
 
     def testTwoEqualCircles(self):
         """The second circle touches no line and shrinks with the first."""
