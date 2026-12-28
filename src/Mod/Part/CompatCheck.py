@@ -82,6 +82,87 @@ RELEASE_TAGS = {
     23: "fork-2.4.5",
 }
 
+# Every type that refines its result: a change of refine itself can show in each of them, not only in
+# those of the corpus models (testRefineChangesNameEveryRefiningType)
+_REFINING = (
+    "Part::Common",
+    "Part::Cut",
+    "Part::Fuse",
+    "Part::MultiCommon",
+    "Part::MultiFuse",
+    "Part::Refine",
+    "Part::Section",
+    "PartDesign::AdditiveBox",
+    "PartDesign::AdditiveCone",
+    "PartDesign::AdditiveCylinder",
+    "PartDesign::AdditiveEllipsoid",
+    "PartDesign::AdditiveHelix",
+    "PartDesign::AdditiveLoft",
+    "PartDesign::AdditivePipe",
+    "PartDesign::AdditivePrism",
+    "PartDesign::AdditiveSphere",
+    "PartDesign::AdditiveTorus",
+    "PartDesign::AdditiveWedge",
+    "PartDesign::Boolean",
+    "PartDesign::Box",
+    "PartDesign::Chamfer",
+    "PartDesign::Cone",
+    "PartDesign::CurvePattern",
+    "PartDesign::Cylinder",
+    "PartDesign::Defeaturing",
+    "PartDesign::Draft",
+    "PartDesign::DressUp",
+    "PartDesign::Ellipsoid",
+    "PartDesign::FaceLinearPattern",
+    "PartDesign::FaceMirrored",
+    "PartDesign::FacePattern",
+    "PartDesign::FacePolarPattern",
+    "PartDesign::FeatureAddSub",
+    "PartDesign::FeatureAddSubPython",
+    "PartDesign::FeatureAdditivePython",
+    "PartDesign::FeatureApply",
+    "PartDesign::FeatureExtrude",
+    "PartDesign::FeaturePrimitive",
+    "PartDesign::FeatureRefine",
+    "PartDesign::FeatureRefinePython",
+    "PartDesign::FeatureSubtractivePython",
+    "PartDesign::Fillet",
+    "PartDesign::Groove",
+    "PartDesign::Helix",
+    "PartDesign::Hole",
+    "PartDesign::LinearPattern",
+    "PartDesign::Loft",
+    "PartDesign::Mirrored",
+    "PartDesign::MultiTransform",
+    "PartDesign::Pad",
+    "PartDesign::Pipe",
+    "PartDesign::Pocket",
+    "PartDesign::PolarPattern",
+    "PartDesign::Prism",
+    "PartDesign::ProfileBased",
+    "PartDesign::Revolution",
+    "PartDesign::Scaled",
+    "PartDesign::Sphere",
+    "PartDesign::Split",
+    "PartDesign::SubShapeBinder",
+    "PartDesign::SubShapeBinderPython",
+    "PartDesign::SubtractiveBox",
+    "PartDesign::SubtractiveCone",
+    "PartDesign::SubtractiveCylinder",
+    "PartDesign::SubtractiveEllipsoid",
+    "PartDesign::SubtractiveHelix",
+    "PartDesign::SubtractiveLoft",
+    "PartDesign::SubtractivePipe",
+    "PartDesign::SubtractivePrism",
+    "PartDesign::SubtractiveSphere",
+    "PartDesign::SubtractiveTorus",
+    "PartDesign::SubtractiveWedge",
+    "PartDesign::Thickness",
+    "PartDesign::Torus",
+    "PartDesign::Transformed",
+    "PartDesign::Wedge",
+)
+
 # The registry of result changes: one entry per change, added by the PR that makes it (a
 # `compat-change` PR): {"release": the first release with it, "issue": "ops#n", "types": the object
 # types whose results it changes, "text": what changed, for the user, "records": the names of the
@@ -89,17 +170,12 @@ RELEASE_TAGS = {
 # testDesignedChangesAreRegistered fails for a designed record no entry names (ops#1303)
 # The types are those of the objects the PR's delta.json files record as changed, read from the
 # corpus models (a Body is left out: its result is its tip's, and with it every difference in a
-# Body would be explained)
+# Body would be explained); a change of refine has all of _REFINING
 RESULT_CHANGES = [
     {
         "release": 17,
         "issue": "ops#1428",
-        "types": (
-            "Part::Fuse",
-            "PartDesign::Pocket",
-            "PartDesign::SubtractiveCylinder",
-            "PartDesign::SubtractiveTorus",
-        ),
+        "types": _REFINING,
         "text": "refine joins a whole circle left in pieces into one edge, so chamfers and "
         "fillets on it are one exact face (fork PR 722)",
     },
@@ -114,25 +190,7 @@ RESULT_CHANGES = [
     {
         "release": 16,
         "issue": "ops#1488",
-        "types": (
-            "Part::Common",
-            "Part::Cut",
-            "Part::Fuse",
-            "Part::MultiCommon",
-            "Part::MultiFuse",
-            "Part::Refine",
-            "PartDesign::Boolean",
-            "PartDesign::CurvePattern",
-            "PartDesign::FeatureApply",
-            "PartDesign::Groove",
-            "PartDesign::LinearPattern",
-            "PartDesign::Mirrored",
-            "PartDesign::MultiTransform",
-            "PartDesign::Pad",
-            "PartDesign::Pocket",
-            "PartDesign::PolarPattern",
-            "PartDesign::Revolution",
-        ),
+        "types": _REFINING,
         "text": "refine merges the pieces of one elliptic-cylinder wall (an ellipse extruded off "
         "its normal) into one face, with fewer edges and vertices on it (fork PR 671)",
     },
@@ -1658,6 +1716,33 @@ def _storedOnly(obj, lines):
     return bool(lines) and all(CompatRecord.COUNTS_ROW.fullmatch(row) for row in rows)
 
 
+_VOLUME_LINE = re.compile(r"[^.\s]+\.shape\.volume: expected (\S+), got (\S+)")
+
+
+def _withoutVolumeShift(lines, shape):
+    """An object's difference lines without the one on its volume, when its counts changed too and
+    the volume moved by no more than a surface that stays within the check's tolerance (a length)
+    can move it: that length times the area (of the bounded part, as recorded). Joining the pieces of an edge moves the computed volume
+    a little on the same body (ops#1575). Part.sameBodies still has to find the shapes alike."""
+    if shape is None or not any(".shape.counts[" in line for line in lines):
+        return lines
+    kept = []
+    most = None
+    for line in lines:
+        values = _VOLUME_LINE.fullmatch(line)
+        try:
+            if values:
+                if most is None:
+                    bounded = CompatRecord._bounded(shape)[0]
+                    most = CompatRecord.CROSS_PLATFORM_TOLERANCE[1] * bounded.Area if bounded else 0.0
+                if abs(float(values[2]) - float(values[1])) <= most:
+                    continue
+        except Exception:
+            pass  # not a number, or no area: the line stays
+        kept.append(line)
+    return kept
+
+
 def _onlyDivided(doc, found, beforeShapes, afterShapes, seconds=None):
     """Of the objects that differ (`found`) those that are the same shape in the same place, only
     divided into other faces, edges or vertices or stored at another Placement, and what is known of
@@ -1666,13 +1751,16 @@ def _onlyDivided(doc, found, beforeShapes, afterShapes, seconds=None):
     compares the shapes (ops#1530)."""
     divided = set()
     known = {}
-    names = [n for n, lines in found.items() if _storedOnly(doc.getObject(n), lines)]
+    left = {n: _withoutVolumeShift(lines, beforeShapes.get(n)) for n, lines in found.items()}
+    names = [n for n, lines in left.items() if _storedOnly(doc.getObject(n), lines)]
     seconds = SAME_BODY_SECONDS if seconds is None else seconds
     results = _sameBodies(doc, names, beforeShapes, afterShapes, seconds)
     for name, (same, why, distance) in results.items():
         if same:
             divided.add(name)
             continue
+        if left[name] != found[name]:
+            continue  # its volume differs: listed with that, as any object with a changed value
         if same is None:
             counts = any(".shape.counts[" in line for line in found[name])
             text = f"{'counts differ' if counts else 'Placement changed'}, {NOT_EXAMINED}"

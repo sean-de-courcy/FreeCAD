@@ -167,11 +167,13 @@ def _divided(shape, y=0.0):
 
 class HoledPlate:
     """A Part::FeaturePython plate with four holes on a circle. `how` {object name: "divided",
-    "turned", "moved" or "noise"} is the stand-in change: the same body with its faces divided; that
-    with the holes turned by 45 degrees, which keeps volume, area, centre and box too; the holes
-    turned alone; and the holes 0.00002 mm further out."""
+    "turned", "moved", "noise", "shifted" or "wider"} is the stand-in change: the same body with
+    its faces divided; that with the holes turned by 45 degrees, which keeps volume, area, centre
+    and box too; the holes turned alone; the holes 0.00002 mm further out; and the divided body
+    with the radius `hole` of the holes 0.000002 mm or 0.001 mm larger."""
 
     how = {}
+    hole = 1.0
 
     def __init__(self, obj):
         obj.Proxy = self
@@ -179,8 +181,10 @@ class HoledPlate:
     def execute(self, obj):
         how = HoledPlate.how.get(obj.Name)
         radius = 6.00002 if how == "noise" else 6
-        shape = _plate(_ring(4, radius, 45 if how in ("turned", "moved") else 0))
-        obj.Shape = _divided(shape) if how in ("divided", "turned") else shape
+        hole = HoledPlate.hole + {"shifted": 2e-6, "wider": 1e-3}.get(how, 0)
+        shape = _plate(_ring(4, radius, 45 if how in ("turned", "moved") else 0), hole)
+        divided = ("divided", "turned", "shifted", "wider")
+        obj.Shape = _divided(shape) if how in divided else shape
 
     def dumps(self):
         return None
@@ -433,6 +437,35 @@ class CompatCheckTest(unittest.TestCase):
                     self.assertRegex(t, r"^[A-Za-z]+::[A-Za-z0-9]+$")
                 self.assertTrue(change["text"].strip())
 
+    def testRefineChangesNameEveryRefiningType(self):
+        """Every type this build can refine is among the types of the changes of refine itself: a
+        Pad whose circle refine now joins was listed with five changes, none of them that one, as
+        its entry named only the four types of the corpus models (ops#1428, ops#1543)."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not built")
+
+        doc = App.newDocument("CompatCheckRefining")
+        refining = {"Part::Refine"}
+        for name in doc.supportedTypes():
+            if name.startswith(("Part::", "PartDesign::")):
+                try:
+                    obj = doc.addObject(name, "Object")
+                except Exception:
+                    continue  # an abstract type
+                if obj is not None and "Refine" in obj.PropertiesList:
+                    refining.add(name)
+        changes = [c for c in CompatCheck.RESULT_CHANGES if c["text"].startswith("refine ")]
+
+        # Assert
+        self.assertGreater(len(refining), 50)
+        self.assertEqual(len(changes), 2)
+        for change in changes:
+            with self.subTest(change["issue"]):
+                self.assertEqual(refining - set(change["types"]), set())
+
     def testOlderFilletDifferenceIsExplained(self):
         """A file saved by fork-2.2.0 (release 16) whose Part::Fillet computes differently: the
         report gives the fillet entry's text (fork PR 727, release 17) instead of "not explained";
@@ -458,9 +491,10 @@ class CompatCheckTest(unittest.TestCase):
         self.assertIn("computes differently", log)
         self.assertRegex(log, r"  Fillet: ")
         self.assertNotIn("not explained by a listed change", log)
-        own = [t for t in explained if t.startswith("fork-2.3.0: ")]
-        self.assertEqual(len(own), 1, explained)
+        own = sorted(t for t in explained if t.startswith("fork-2.3.0: "))
+        self.assertEqual(len(own), 2, explained)  # the cut's refine has a change of its own
         self.assertRegex(own[0], r"^fork-2\.3\.0: a fillet around a ring .*\(ops#1431\)$")
+        self.assertRegex(own[1], r"^fork-2\.3\.0: refine joins a whole circle .*\(ops#1428\)$")
         self.assertIn("computes differently", log2)
         self.assertEqual([t for t in explained2 if t.startswith("fork-2.3.0: ")], [], explained2)
 
@@ -1779,6 +1813,62 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual((entry["objects"], entry["folded"]), (["PlateA"], ["PlateB"]))
         self.assertNotIn("quiet", entry)
 
+    def testAVolumeShiftOfADivisionIsFolded(self):
+        """Dividing or joining edges moves the computed volume a little on the same body: such an
+        object is folded away, though the shift is beyond the check's tolerance for a volume. The
+        divided plate with holes 0.001 mm wider is a real change: listed with its volume. Holes of a
+        radius of half the plate's thickness keep its area while they grow (ops#1575)."""
+        # Arrange
+        HoledPlate.hole = 2.0
+        self.addCleanup(setattr, HoledPlate, "hole", 1.0)
+        path = self._savedPlates()
+        self._change(PlateA="wider", PlateB="shifted")
+
+        # Act
+        doc, _ = self._open(path)
+        report = CompatCheck.reports[doc.Name]
+        now = doc.getObject("PlateB").Shape.Volume
+        saved = _plate(_ring(4, 6, 0), 2.0).Volume
+
+        # Assert
+        self.assertGreater(abs(now - saved) / saved, 1e-8, "beyond the tolerance")
+        self.assertEqual(list(report["objects"]), ["PlateA"])
+        self.assertRegex(report["objects"]["PlateA"], r"volume -[\d.e-]+ %")
+        self.assertEqual(report["folded"], ["PlateB"])
+
+    def testARealChangeUnderTheVolumeBoundIsListed(self):
+        """A real change whose volume moves less than a surface within the tolerance could move it is
+        told by the shapes: holes 0.00005 mm wider on a divided plate, and a hole in a large thin
+        plate that keeps area, centre and box. Without time to compare them nothing is folded."""
+        # Arrange
+        doc = App.newDocument("CompatCheckUnderTheBound")
+        name = doc.addObject("Part::Feature", "Plate").Name
+        large = Part.makeBox(1000, 1000, 1, App.Vector(-500, -500, 0))
+        bored = large.cut(Part.makeCylinder(1, 1)).Solids[0]
+        cases = [
+            ("wider holes", _plate(_ring(4, 6, 0), 2.0), _plate(_ring(4, 6, 0), 2.00005), False),
+            ("a new hole in a large plate", large, bored, False),
+            ("holes wider by less than the tolerance", _plate(_ring(4, 6, 0), 2.0),
+             _plate(_ring(4, 6, 0), 2.000002), True),
+        ]
+        for what, before, after, expected in cases:
+            after = _divided(after)
+            records = [{"objects": {name: {"shape": CompatRecord.shapeEntry(s, False)}}} for s in (before, after)]
+            with self.subTest(what):
+                # Act
+                found = CompatCheck.compareRecords(*records)
+                folded, _known = CompatCheck._onlyDivided(doc, found, {name: before}, {name: after})
+                hurried, _known = CompatCheck._onlyDivided(
+                    doc, found, {name: before}, {name: after}, 0.0
+                )
+
+                # Assert
+                left = CompatCheck._withoutVolumeShift(found[name], before)
+                self.assertTrue(any(".shape.volume" in line for line in found[name]), found)
+                self.assertTrue(all(".shape.counts[" in line for line in left), "under the bound")
+                self.assertEqual(folded, {name} if expected else set())
+                self.assertEqual(hurried, set(), "no time: listed")
+
     def testAMovedShapeWithEqualValuesIsReported(self):
         """Four holes turned by 45 degrees keep the counts, volume, area, centre and box: reported,
         with the old file kept, not called "same" (ops#1543). Holes 0.00002 mm further out, as a
@@ -1872,10 +1962,27 @@ class CompatCheckTest(unittest.TestCase):
         sketch = doc.addObject("Sketcher::SketchObject", "Sketch").Name
         solid = doc.addObject("Part::Feature", "Solid").Name
         faces = "{0}.shape.counts[1]: 10 -> 14"
-        others = ("{0}.shape.counts[0]: 1 -> 2", "{0}.refs[0].key: a -> b", "{0}.shape.volume: 1 -> 2")
+        # the surface may move by 0.00001 mm, so the volume by that times the area; alone, without
+        # a changed count, the smallest shift is listed too
+        volume = "{0}.shape.volume: expected %r, got %r"
+        most = 1e-5 * whole.Area
+        others = (
+            "{0}.shape.counts[0]: expected 1, got 2",
+            "{0}.refs[0].key: expected a, got b",
+            volume % (1000.0, 1000.0 + 1.1 * most),
+            volume % (1000.0, 1000.0 - 1.1 * most),
+            volume % (1000.0, float("nan")),
+        )
+        small = volume % (1000.0, 1000.0 + 0.9 * most)
         cases = [
             ("a sketch", sketch, [faces], whole, divided, False),
             ("counts alone", solid, [faces], whole, divided, True),
+            ("a small shift of the volume", solid, [faces, small], whole, divided, True),
+            ("that shift alone", solid, [small], whole, divided, False),
+            ("a shift beside an endless face", solid, [faces, volume % (1000.0, 1001.0)],
+             Part.Compound([whole, endless]), Part.Compound([divided, endless]), False),
+            ("that shift on another body", solid, [faces, small], whole,
+             _divided(_plate(_ring(4, 6, 45))), False),
             ("an unbounded face", solid, [faces], endless, endless, False),
         ] + [(line, solid, [faces, line], whole, divided, False) for line in others]
 
