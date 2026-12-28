@@ -132,6 +132,16 @@ public:
         getExternalGeoExt()->setSource(source);
     }
 
+    const std::string& getEndNames() const override
+    {
+        return getExternalGeoExt()->getEndNames();
+    }
+
+    void setEndNames(const std::string& names) override
+    {
+        getExternalGeoExt()->setEndNames(names);
+    }
+
     /** GeometryExtension Interface **/
     inline long getId() const override
     {

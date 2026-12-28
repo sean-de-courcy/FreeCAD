@@ -1,0 +1,45 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineRedrawn",
+   "here": "right (row xl2-5)",
+   "integration": "wrong at 100, 135 and 180 degrees: on the other side of the line, silently; right at 89"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testPlateTurnedOverUnderItsLongEdge",
+   "here": "right (row xl2-8), the plate's sketch turned; the solid turned by its Placement as before",
+   "integration": "wrong: above the line, silently"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineRedrawnAfterOpening",
+   "here": "right with the names in the file; without them as before",
+   "integration": "wrong"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testSketchTurnedOverWithItsLineRedrawn",
+   "here": "right",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testAnotherLineTheOtherWay",
+   "here": "right",
+   "integration": "right"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1531",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1531",
+  "objectTypes": [
+   "Sketcher::SketchObject (a signed Distance or Tangent on a projected line)"
+  ],
+  "release": "21",
+  "text": "A dimension or tangency to a projected line keeps its side when the line's own sketch or solid turns it by 90 degrees or more, or the plate it bounds is turned over by its sketch; the figure went to the other side of the line with no message. It needs the names of the line's ends, which a sketch saves from its next recompute on; without them it is solved as before (ops#1531)."
+ },
+ "releaseNote": "A figure dimensioned to a projected line stays on its side when a dimension turns that line by 90 degrees or more.",
+ "why": "ops#1531 (notes/sketcher-external-ramp-1512.md in the ops repo). No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}

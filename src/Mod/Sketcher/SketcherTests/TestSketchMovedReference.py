@@ -12,8 +12,10 @@ was not read in Onshape.
 
 import math
 import os
+import re
 import tempfile
 import unittest
+import zipfile
 
 import FreeCAD as App
 import Part
@@ -621,29 +623,6 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
         self.assertNotIn("Invalid", self.sketch.State)
         self.assertEqual(self.sketch.solve(), 0)
 
-    # The same turns, but the line's own dimensions turn it. From 90 degrees on the distance to the line
-    # reads its side again and the circle lands on the other one, silently (ops#1531). Read: row xl2-5
-    @unittest.expectedFailure
-    def testUsedLineRedrawn(self):
-        for degrees, place in ((100, (-8.397, 18.828)), (135, (10.607, -17.678)), (180, (20, -5))):
-            with self.subTest(degrees=degrees):
-                source = self.doc.addObject("Sketcher::SketchObject", "Drawn")
-                source.addGeometry(Part.LineSegment(V(0, 0, 0), V(60, 0, 0)))
-                source.addConstraint(
-                    [
-                        C("Coincident", 0, 1, -1, 1),
-                        C("DistanceX", -1, 1, 0, 2, 60.0),
-                        C("DistanceY", -1, 1, 0, 2, 0.0),
-                    ]
-                )
-                self.use(source, "Edge1")
-                g = self.circle(20, 5, "line and start")
-                x, y = turned((60, 0), (0, 0), degrees)
-                source.setDatum(2, y)
-                source.setDatum(1, x)
-                self.doc.recompute()
-                self.assertAt(g, *place)
-
     def testUsedLineTurned(self):
         turns = ((45, 0), (60, 0), (89, 0), (100, 0), (135, 0), (180, 0), (90, 6))
         read = {
@@ -686,6 +665,140 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
                     self.doc.recompute()
                     self.assertAt(g, *place)
 
+    def redrawn(self, solid):
+        """the line (0,0)-(60,0) in a sketch, or the edge of a solid on it, each corner dimensioned"""
+        self.corners = [(0, 0), (60, 0), (60, -30), (0, -30)][: 4 if solid else 2]
+        n = len(self.corners)
+        self.source = self.doc.addObject("Sketcher::SketchObject", "Drawn")
+        points = [V(*corner, 0) for corner in self.corners]
+        lines = n if solid else 1
+        self.source.addGeometry(
+            [Part.LineSegment(points[i], points[(i + 1) % n]) for i in range(lines)]
+        )
+        if solid:
+            self.source.addConstraint([C("Coincident", i, 2, (i + 1) % n, 1) for i in range(n)])
+        self.datums = []
+        for i, (x, y) in enumerate(self.corners):
+            at = (i, 1) if solid else (0, i + 1)
+            self.datums.append(
+                self.source.addConstraint(
+                    [C("DistanceX", -1, 1, *at, x), C("DistanceY", -1, 1, *at, y)]
+                )
+            )
+        if not solid:
+            self.use(self.source, "Edge1")
+            return
+        pad = self.doc.addObject("Part::Extrusion", "Solid")
+        pad.Base = self.source
+        pad.DirMode = "Custom"
+        pad.Dir = V(0, 0, 1)
+        pad.LengthFwd = 10
+        pad.Solid = True
+        self.doc.recompute()
+        there = [
+            i
+            for i, edge in enumerate(pad.Shape.Edges, 1)
+            if all(abs(v.Y) < 1e-6 and abs(v.Z) < 1e-6 for v in edge.Vertexes)
+        ]
+        self.assertEqual(len(there), 1)
+        self.solid = pad.Name
+        self.use(pad, f"Edge{there[0]}")
+
+    def turn(self, degrees, longer=0):
+        for (x, y), datums in zip(self.corners, self.datums):
+            place = turned((x + longer if x else x, y), (0, 0), degrees)
+            for datum, value in zip(datums, place):
+                self.source.setDatum(datum, value)
+        self.doc.recompute()
+
+    def besideTheLine(self):
+        """5 from the line, 20.616 from the point (0,0), whichever end of the used line that is"""
+        start = self.sketch.ExternalGeo[2].StartPoint
+        g = self.sketch.addGeometry(Part.Circle(V(20, 5, 0), V(0, 0, 1), 2))
+        self.sketch.addConstraint(
+            [
+                C("Radius", g, 2.0),
+                C("Distance", g, 3, -3, 5.0),
+                C("Distance", g, 3, -3, 1 if start.Length < 1 else 2, math.hypot(20, 5)),
+            ]
+        )
+        self.doc.recompute()
+        self.assertAt(g, 20, 5)
+        return g
+
+    def testUsedLineRedrawn(self):
+        """a sketch line or a solid's edge that its dimensions turn, not a placement (ops#1531)"""
+        for solid in (False, True):
+            for degrees, place in (
+                (89, (-4.650, 20.084)),
+                (100, (-8.397, 18.828)),
+                (135, (10.607, -17.678)),
+                (180, (20, -5)),
+            ):
+                with self.subTest(solid=solid, degrees=degrees):
+                    self.redrawn(solid)
+                    g = self.besideTheLine()
+                    self.turn(degrees)
+                    self.assertAt(g, *place)
+
+    def reopened(self, change=lambda text: text):
+        """the document saved, its Document.xml changed, and opened again"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "saved.FCStd")
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            with zipfile.ZipFile(path) as packed:
+                parts = [(item, packed.read(item)) for item in packed.infolist()]
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as packed:
+                for item, data in parts:
+                    if item.filename == "Document.xml":
+                        data = change(data.decode("utf-8")).encode("utf-8")
+                    packed.writestr(item, data)
+            self.doc = App.openDocument(path)
+        self.source = self.doc.getObject("Drawn")
+        self.sketch = self.doc.getObject("Figure")
+
+    def testUsedLineRedrawnAfterOpening(self):
+        """the ends' names are in the file; one without them, as every older one, computes as before"""
+
+        removed = []
+
+        def without(text):
+            bare, count = re.subn(' EndNames="[^"]*"', "", text)
+            removed.append(count)
+            return bare
+
+        for change, place in ((lambda text: text, (10.607, -17.678)), (without, (17.678, -10.607))):
+            with self.subTest(place=place):
+                self.redrawn(False)
+                g = self.besideTheLine()
+                self.reopened(change)
+                self.turn(135)
+                self.assertAt(g, *place)
+                self.tearDown()
+                self.setUp()
+        self.assertEqual(removed, [1])
+
+    def testSketchTurnedOverWithItsLineRedrawn(self):
+        """the line runs the other way because the sketch looks at it from behind: the figure stays"""
+        self.redrawn(False)
+        g = self.besideTheLine()
+        self.sketch.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(0, 1, 0), 180))
+        self.turn(0, longer=1)
+        self.assertLess(self.sketch.ExternalGeo[2].EndPoint.x, -60)
+        self.assertAt(g, 20, 5)
+
+    def testAnotherLineTheOtherWay(self):
+        """really exchanged ends: the same place drawn from the other end leaves the figure there"""
+        source = self.doc.addObject("Part::Feature", "Source")
+        source.Shape = Part.LineSegment(V(0, 0, 0), V(60, 0, 0)).toShape()
+        self.use(source, "Edge1")
+        g = self.besideTheLine()
+        source.Shape = Part.LineSegment(V(60, 0, 0), V(0, 0, 0)).toShape()
+        self.doc.recompute()
+        self.assertGreater(self.sketch.ExternalGeo[2].StartPoint.x, 59)
+        self.assertAlmostEqual(self.sketch.Geometry[g].Center.y, 5, 5)
+
     def plate(self):
         """60 x 30, its corner at the origin; the edge at x 60 used"""
         self.source = self.doc.addObject("Sketcher::SketchObject", "Plate")
@@ -717,6 +830,22 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
                 self.source.Placement.Rotation = App.Rotation(V(0, 1, 0), 180)
                 self.doc.recompute()
                 self.assertAt(g, place, 10)
+
+    def testPlateTurnedOverUnderItsLongEdge(self):
+        """the circle 5 above the used edge from the corner (0,0), the plate below it: the edge runs the
+        other way after the turn, so the circle is below it. Read: row xl2-8, the plate's sketch turned.
+        The solid turned by its own Placement: as in the releases, not read (ExternalSideFromFrame)"""
+        for moved, y in (("sketch", -5), ("solid", 5)):
+            with self.subTest(moved=moved):
+                self.redrawn(True)
+                g = self.besideTheLine()
+                turnedOne = self.source if moved == "sketch" else self.doc.getObject(self.solid)
+                turnedOne.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(0, 1, 0), 180))
+                self.doc.recompute()
+                self.assertAt(g, 20, y)
+                turnedOne.Placement = App.Placement()
+                self.doc.recompute()
+                self.assertAt(g, 20, 5)
 
     def testPlateShifted(self):
         """the edge passes the circle drawn 15 inside it between a shift of 14 and one of 16"""

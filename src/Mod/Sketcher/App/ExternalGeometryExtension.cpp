@@ -44,6 +44,7 @@ void ExternalGeometryExtension::copyAttributes(Part::GeometryExtension* cpy) con
     static_cast<ExternalGeometryExtension*>(cpy)->RefIndex = this->RefIndex;
     static_cast<ExternalGeometryExtension*>(cpy)->Flags = this->Flags;
     static_cast<ExternalGeometryExtension*>(cpy)->Source = this->Source;
+    static_cast<ExternalGeometryExtension*>(cpy)->EndNames = this->EndNames;
 }
 
 void ExternalGeometryExtension::restoreAttributes(Base::XMLReader& reader)
@@ -54,6 +55,7 @@ void ExternalGeometryExtension::restoreAttributes(Base::XMLReader& reader)
     RefIndex = reader.getAttribute<long>("RefIndex", -1);
     Flags = FlagType(reader.getAttribute<unsigned long>("Flags", 0));
     Source = reader.getAttribute<const char*>("Source", "");
+    EndNames = reader.getAttribute<const char*>("EndNames", "");
 }
 
 void ExternalGeometryExtension::saveAttributes(Base::Writer& writer) const
@@ -67,6 +69,9 @@ void ExternalGeometryExtension::saveAttributes(Base::Writer& writer) const
     // FreeCAD-CH (ops#264 e2): only where there is one; a build before ignores it
     if (!Source.empty()) {
         writer.Stream() << "\" Source=\"" << Base::Persistence::encodeAttribute(Source);
+    }
+    if (!EndNames.empty()) {  // FreeCAD-CH (ops#1531)
+        writer.Stream() << "\" EndNames=\"" << Base::Persistence::encodeAttribute(EndNames);
     }
 }
 
