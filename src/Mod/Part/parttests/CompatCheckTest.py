@@ -2119,16 +2119,20 @@ class CompatCheckTest(unittest.TestCase):
         self.assertAlmostEqual(doc.Tool.Shape.Volume, 2 * math.pi, places=6)
 
     def testDigestsOfADeeplyNestedCompound(self):
-        """Part.shapeDigests and Part.shapeMeasures on 8 copies of a compound nested 10000 deep,
-        the same 1 mm box beside each level (ops#1526): the writer calls itself once per level,
-        and on macOS a thread with the default stack, 512 KB, crashed. Every copy has one
-        digest, the same, and the volume of its 10000 boxes. The compound is read from BREP
+        """Part.shapeDigests and Part.shapeMeasures on 8 copies of a compound nested 10000 deep
+        (4000 on Windows), the same 1 mm box beside each level (ops#1526): the writer calls itself
+        once per level, and on macOS a thread with the default stack, 512 KB, crashed. Every copy
+        has one digest, the same, and the volume of its boxes. The compound is read from BREP
         text: makeCompound() level by level takes minutes at this depth."""
         # Arrange
         import re
         import Part
 
-        depth = 10000
+        # Freeing the compound calls itself once per level too, here on the main thread. Its 1 MB
+        # stack on Windows is too small for that at 6500 levels (5000 pass), whatever the digests
+        # do. At 4000 levels the digests passed on Windows before ops#1526 as well, so there this
+        # test checks their values only; the crash it guards against shows on macOS.
+        depth = 4000 if os.name == "nt" else 10000
         box = Part.makeCompound([Part.makeBox(1, 1, 1)]).exportBrepToString()
         head, rest = box.split("\nTShapes ", 1)
         count, rest = rest.split("\n", 1)
