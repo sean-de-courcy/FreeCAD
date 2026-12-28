@@ -1478,6 +1478,39 @@ void logUnmeasured(const SolverEntry& entry)
                                      << " can't be measured; kept by its name unchecked");
 }
 
+// Whether \a name was made from the face's edges alone (ops#1546): a face without history, whose
+// last own section is LOW without NDU. It lists the outer edges that have a name, often a single
+// one, and the face across that edge can get the same name in the next edit.
+bool isEdgeMadeFaceName(const std::string& name)
+{
+    const auto& decoded = Data::MappedName::getDecodedMappedName(Data::ownSectionsOf(name));
+    return !decoded.empty() && decoded.back().hasMapperFlag(Data::MAPPER_FLAG_LOWER)
+        && !decoded.back().hasMapperFlag(Data::MAPPER_FLAG_NON_DUPLICATE);
+}
+
+// Whether \a now is another surface than \a saved, or the same kind turned (a plane's normal with
+// its side, an axis without sense). What either doesn't record says nothing.
+bool turnedOrOtherKind(const Data::ElementFingerprint& saved,
+                       const Data::ElementFingerprint& now,
+                       double angleTolerance)
+{
+    if (saved.kind.empty() || now.kind.empty()) {
+        return false;
+    }
+    if (saved.kind != now.kind) {
+        return true;
+    }
+    if (!saved.direction || !now.direction || saved.direction->Length() <= 0.0
+        || now.direction->Length() <= 0.0) {
+        return false;
+    }
+    double cosine = *saved.direction * *now.direction;
+    if (saved.kind != "Plane") {
+        cosine = std::abs(cosine);
+    }
+    return std::atan2((*saved.direction % *now.direction).Length(), cosine) > angleTolerance;
+}
+
 // Whether an exact reference must be solved, from \a saved, its saved fingerprint, and \a now,
 // its element's current one: it may be split (Task 2 PR 7: a line edge or an arc that it now
 // lies strictly within, or a plane it now lies in, smaller), or it moved and \a occupied says
@@ -3067,6 +3100,133 @@ bool solveElementReferences(DocumentObject* feature,
                 }
             }
         }
+        // An exact hit on an edge-made face name that left its place for another kind of surface or
+        // another direction (ops#1546): the face across an edge may have got the name. The one flat
+        // face on the saved plane that covers the old face is the old one: the reference goes there.
+        // Otherwise it stays, a face can turn in an edit. Warned both ways, never broken. A pass of
+        // its own after the solver's: an owner isn't solved for it, so its other references are
+        // left as they are, and what they took is known here. Nothing on a target that failed, as
+        // for the solver's guesses.
+        std::set<const SolverEntry*> keptBySolver;  // moved, and kept for a reason it gives
+        auto checkEdgeMade = [&]() {
+            if (reverse || feature->isError()) {
+                return;
+            }
+            for (const auto* entry : entries) {
+                // A record of another kind has its warning already
+                const bool kept = entry->guess.kind == "moved"
+                    && entry->guess.origName == entry->exactName;
+                if (entry->kind != SolverEntry::Kind::Exact || entry->guessed
+                    || (!entry->guess.empty() && !kept) || entry->frame || entry->turned
+                    || entry->oldFingerprint.empty() || indexType(entry->oldIndex) != "Face"
+                    || passThroughOf(*entry) != PassThrough::None
+                    || keptBySolver.count(entry) > 0 || !isEdgeMadeFaceName(entry->exactName)) {
+                    continue;
+                }
+                auto& settled = resolutions[entry->prop];
+                if (std::any_of(settled.begin(), settled.end(), [&](const auto& other) {
+                        return other.index == entry->index;
+                    })) {
+                    continue;  // the solver decided it
+                }
+                const std::string& hit = entry->oldIndex;
+                const auto saved = recordOf(*entry, entry->oldRecord(), tolerances.angle);
+                const auto now = fingerprintOf(hit);
+                if (!saved.isValid() || !now.isValid() || saved.type != 'F') {
+                    continue;
+                }
+                SolverResolution resolution;
+                if (kept) {
+                    const auto original =
+                        recordOf(*entry,
+                                 Data::ElementFingerprint::fromString(entry->guess.origFingerprint),
+                                 tolerances.angle);
+                    if (original.isValid() && fingerprintsAgree(original, now, diagonal)) {
+                        // Back as it was saved, in one edit or several: held plainly again
+                        resolutionFor(*entry, hit, entry->exactName, resolution);
+                        settled.push_back(resolution);
+                        FC_LOG(referenceName(entry->prop)
+                               << "[" << entry->index << "]: " << hit
+                               << " (the original as saved, its record dropped)");
+                        continue;
+                    }
+                }
+                if (!turnedOrOtherKind(saved, now, tolerances.angle)) {
+                    continue;
+                }
+                ReferenceReport::Entry item;
+                item.status = ReferenceReport::Status::Resolved;
+                std::vector<std::string> old;
+                const auto* data = geo->getPropertyOfGeometry()
+                    ? geo->getPropertyOfGeometry()->getComplexData()
+                    : nullptr;
+                const double eps = continuationDistance * std::max(1.0, diagonal);
+                if (data && saved.kind == "Plane" && saved.center && elementHoldsPointFunction) {
+                    const Base::Vector3d point = saved.inside ? *saved.inside : *saved.center;
+                    const unsigned long count = data->countSubElements("Face");
+                    for (unsigned long k = 1; k <= count; ++k) {
+                        const std::string index = "Face" + std::to_string(k);
+                        Data::ElementFingerprint intrinsic;
+                        std::optional<Base::Vector3d> anchor;
+                        if (index == hit
+                            || (hintOf && hintOf(index, intrinsic, anchor)
+                                && !Data::intrinsicAgrees(saved, intrinsic, tolerances))) {
+                            continue;
+                        }
+                        const auto face = fingerprintOf(index);
+                        if (Data::planeAgrees(saved, face, diagonal, tolerances, continuationDistance)
+                            && Data::coversExtent(saved, face, diagonal, continuationDistance)
+                            && elementHoldsPointFunction(geo, index.c_str(), point, eps)) {
+                            old.push_back(index);
+                        }
+                    }
+                }
+                // Held by another reference of the same list: no second one there
+                const bool taken = old.size() == 1
+                    && (std::any_of(settled.begin(), settled.end(), [&](const auto& other) {
+                            const std::string there = entry->prefix + old.front();
+                            return other.shadow.oldName == there
+                                || std::any_of(other.pieces.begin(),
+                                               other.pieces.end(),
+                                               [&](const auto& piece) {
+                                                   return piece.second.oldName == there;
+                                               });
+                        })
+                        || std::any_of(entries.begin(), entries.end(), [&](const auto* other) {
+                               return other != entry && other->prop == entry->prop
+                                   && other->kind == SolverEntry::Kind::Exact && !other->guessed
+                                   && other->prefix == entry->prefix
+                                   && other->oldIndex == old.front();
+                           }));
+                const bool moves = old.size() == 1 && !taken;
+                const std::string to = moves ? old.front() : hit;
+                resolutionFor(*entry, to, moves ? nameAt(to) : entry->exactName, resolution);
+                resolution.status = SolverResolution::Status::Guessed;
+                resolution.guess = guessRecordFor(*entry, moves ? "tier3" : "moved");
+                std::vector<std::string> others = moves ? std::vector<std::string> {hit} : old;
+                for (const auto& index : others) {
+                    GuessRecord::Alternative alternative;
+                    alternative.index = index;
+                    alternative.role = moves ? "name" : "place";
+                    resolution.guess.alternatives.push_back(std::move(alternative));
+                    item.candidates.emplace_back(index, nameAt(index));
+                    item.candidateRoles.emplace_back(moves ? "name" : "place");
+                    item.candidateDistances.push_back(std::numeric_limits<double>::quiet_NaN());
+                }
+                item.kind = resolution.guess.kind;
+                item.tier = moves ? 3 : 4;
+                item.newIndex = to;
+                item.evidence = moves
+                    ? to + " covers the old face; " + hit + " now has its name, made from an edge"
+                    : hit + " has the name, made from an edge, but faces another way or is another "
+                            "surface";
+                FC_LOG(referenceName(entry->prop)
+                       << "[" << entry->index << "]: " << entry->exactName << " -> " << to << " ("
+                       << item.evidence << ")");
+                settled.push_back(resolution);
+                report(*entry, std::move(item));
+            }
+        };
         if (!anyMissing && !reverse) {
             // Every entry, not up to the first: each unmeasurable one is logged.
             bool needed = false;
@@ -3103,6 +3263,7 @@ bool solveElementReferences(DocumentObject* feature,
                 }
             }
             if (!needed) {
+                checkEdgeMade();
                 continue;
             }
         }
@@ -3862,6 +4023,7 @@ bool solveElementReferences(DocumentObject* feature,
                     FC_LOG(referenceName(entry.prop) << "[" << entry.index << "]: "
                                                      << outcome.element << " kept ("
                                                      << outcome.evidence << ")");
+                    keptBySolver.insert(&entry);
                 }
                 continue;
             }
@@ -4171,6 +4333,7 @@ bool solveElementReferences(DocumentObject* feature,
             }
             report(entry, std::move(item));
         }
+        checkEdgeMade();
     }
 
     // Write back, once per property visited, and rebuild its report for this target.
