@@ -391,6 +391,9 @@ class Card(QtWidgets.QFrame):
                     title = obj.Label
             except Exception:
                 pass
+        if not title:
+            # a Python form with no title, nothing in edit: its `.ui`'s own window title
+            title = forms.inner_title(panel)
         self.grip.set_title(title, error)
 
     @util.guarded
