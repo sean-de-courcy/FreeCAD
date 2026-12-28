@@ -6490,7 +6490,7 @@ void DocumentItem::walkUp(App::DocumentObject* obj, Visit&& visit) const
     }
 }
 
-void DocumentItem::collectMarks(const std::vector<std::pair<App::DocumentObject*, int>>& marked)
+void DocumentItem::collectMarks()
 {
     marksBelow.clear();
     marksOfHidden.clear();
@@ -6501,7 +6501,14 @@ void DocumentItem::collectMarks(const std::vector<std::pair<App::DocumentObject*
         return raised;
     };
     const bool allShown = showHidden();
-    for (const auto& [obj, level] : marked) {
+    for (const auto& [obj, data] : ObjectMap) {
+        if (obj->getDocument() != document()->getDocument()) {
+            continue;
+        }
+        const int level = markLevel(obj);
+        if (level == 0) {
+            continue;
+        }
         raise(marksBelow, nullptr, level);
         walkUp(obj, [&](App::DocumentObject* child, App::DocumentObject* parent) {
             if (!allShown) {
@@ -6599,40 +6606,9 @@ void DocumentItem::updateDocumentIcon()
 
 void DocumentItem::testStatus()
 {
-    // One pass over the objects, since this runs at each change of a document of any size: the
-    // rows are tested with the marks of the last time, then those whose mark changed once more
-    std::vector<std::pair<App::DocumentObject*, int>> marked;
-    for (const auto& [obj, data] : ObjectMap) {
-        data->testStatus();
-        if (obj->getDocument() == document()->getDocument()) {
-            if (const int level = markLevel(obj); level > 0) {
-                marked.emplace_back(obj, level);
-            }
-        }
-    }
-    const auto lastBelow = std::move(marksBelow);
-    const auto lastOfHidden = std::move(marksOfHidden);
-    collectMarks(marked);
-
-    // A key may name an object deleted since: it is only looked up, never read
-    std::unordered_set<const App::DocumentObject*> changed;
-    const auto compare = [&changed](const auto& one, const auto& other) {
-        for (const auto& [obj, level] : one) {
-            auto found = other.find(obj);
-            if (found == other.end() || found->second != level) {
-                changed.insert(obj);
-            }
-        }
-    };
-    compare(lastBelow, marksBelow);
-    compare(marksBelow, lastBelow);
-    compare(lastOfHidden, marksOfHidden);
-    compare(marksOfHidden, lastOfHidden);
-    for (const auto* obj : changed) {
-        auto found = ObjectMap.find(const_cast<App::DocumentObject*>(obj));
-        if (found != ObjectMap.end()) {
-            found->second->testStatus();
-        }
+    collectMarks();
+    for (const auto& v : ObjectMap) {
+        v.second->testStatus();
     }
     updateDocumentIcon();
 }
@@ -7749,9 +7725,7 @@ void DocumentObjectItem::testStatus(bool resetStatus, QIcon& icon1, QIcon& icon2
     // A row shows the strongest mark it keeps from sight where that is stronger than its own
     // (ops#1455)
     int inside = 0;
-    // isExpanded() looks the row up among its siblings: asked only where there is a mark below
-    if (object()->getDocument() == getOwnerDocument()->document()
-        && getOwnerDocument()->markInside(pObject, false) > 0) {
+    if (object()->getDocument() == getOwnerDocument()->document()) {
         inside = getOwnerDocument()->markInside(pObject, isExpanded());
         const int own = pObject->isError() ? 3 : !warning ? 0 : samePlace ? 1 : 2;
         if (inside <= own) {
