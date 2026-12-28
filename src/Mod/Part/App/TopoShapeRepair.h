@@ -41,8 +41,8 @@ class TopoShape;
  *
  * Elements the repair changed keep their new names. V2 element maps only, as
  * TopoShape::appendElementSection(). For a feature that repairs its own result (PartDesign's
- * Fillet and Chamfer); TopoShape::makeElementWires() and the boolean maker's invalid inputs call
- * fix() as it is.
+ * Fillet and Chamfer) and for the boolean maker's invalid inputs (ops#1552);
+ * TopoShape::makeElementWires() calls fix() as it is.
  *
  * \a before is the shape as it was before the repair, names included. It must share no
  * sub-shapes with \a shape (make it with TopoShape::makeElementCopy()), since fix() changes them
