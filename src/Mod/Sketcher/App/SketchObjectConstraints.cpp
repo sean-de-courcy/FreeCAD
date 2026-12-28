@@ -2330,6 +2330,15 @@ static std::optional<int> solveTrimPointsLast(const SketchObject& sketch,
     return std::nullopt;
 }
 
+// FreeCAD-CH (ops#1523): whether a dimension has another value than the one remembered. A file holds 16
+// digits, which may read back as the double next to the one saved, and an expression writes the exact
+// value again: no edit. The bound is the one of nearlyEqual() in App/PropertyExpressionEngine.cpp.
+static bool isAnotherValue(double remembered, double now)
+{
+    return std::abs(remembered - now)
+        > 1e-9 * std::max({1e-3, std::abs(remembered), std::abs(now)});
+}
+
 // FreeCAD-CH (ops#1523, notes/sketcher-turned-edge-1523.md): a line whose ends a changed dimension moves
 // past each other. Onshape turns it round and keeps the rest (the height of a rectangle whose corner
 // it cuts); an Angle measured from start to end does not allow that, and the solver would stop
@@ -2367,7 +2376,7 @@ bool SketchObject::solveTurningLines()
         // a dimension whose value changed, not one just added to a rough drawing
         if (!c->isDimensional() || external(c->First) || external(c->Second) || external(c->Third)
             || i >= known.size() || known[i].first != datumIdentity(*c)
-            || !std::isfinite(known[i].second) || known[i].second == c->getValue()) {
+            || !std::isfinite(known[i].second) || !isAnotherValue(known[i].second, c->getValue())) {
             return false;
         }
         changed = true;
