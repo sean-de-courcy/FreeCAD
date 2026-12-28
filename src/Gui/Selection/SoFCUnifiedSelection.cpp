@@ -239,6 +239,15 @@ std::vector<std::size_t> nearestPlaneFirst(const std::vector<PlanePick>& picks)
     return order;
 }
 
+bool goesBeforePlane(const Candidate& other, const Candidate& plane)
+{
+    if (other.passesGate != plane.passesGate) {
+        return other.passesGate;
+    }
+    constexpr int line = 2;  // SoFCUnifiedSelection::getPriority()
+    return other.priority >= line;
+}
+
 }  // namespace Gui::SelectionPickPolicy
 
 // *************************************************************************
@@ -531,43 +540,65 @@ static SelectionPickPolicy::PlanePick planePick(
     return found;
 }
 
+namespace
+{
+struct PickedPoints
+{
+    /// Everything but the origin planes, nearest first
+    std::vector<const SoPickedPoint*> others;
+    /// The origin planes where they are at rest, the nearest plane first
+    std::vector<const SoPickedPoint*> planes;
+    /// Those picked only on what their hover or selection adds to them
+    std::vector<const SoPickedPoint*> drawnLarger;
+    /// What is drawn on top as the planes are, and before them: a dragger, an axis's letter
+    bool othersOnTop {false};
+};
+}  // namespace
+
 // FreeCAD-CH (ops#1454): the picked points, nearest first. The origin planes are picked on top of
 // everything (SoPickStyle::SHAPE_ON_TOP), for which Coin counts every one of them at distance 0:
-// among themselves they came in scene order, Top before Front wherever the two overlapped. They
-// keep their places in the list and are put in them by their real depth
-static std::vector<const SoPickedPoint*> pickedPoints(SoHandleEventAction* action, const Document* doc)
+// among themselves they came in scene order, Top before Front wherever the two overlapped. They are
+// put in order by their real depth, and apart from the rest (ops#1522)
+static PickedPoints pickedPoints(SoHandleEventAction* action, const Document* doc)
 {
     const SoPickedPointList& list = action->getPickedPointList();
-    std::vector<const SoPickedPoint*> points;
-    std::vector<std::size_t> places;
+    PickedPoints points;
+    std::vector<const SoPickedPoint*> onPlanes;
     std::vector<SelectionPickPolicy::PlanePick> planes;
     const bool order = doc && action->getEvent() && list.getLength() > 1;
     for (int i = 0, count = list.getLength(); i < count; ++i) {
-        points.push_back(list[i]);
         auto path = order ? Gui::toFullPath(list[i]->getPath()) : nullptr;
         auto vp = path ? doc->getViewProviderByPathFromTail(path) : nullptr;
         if (auto* plane = Base::freecad_cast<ViewProviderPlane*>(vp)) {
-            places.push_back(points.size() - 1);
+            onPlanes.push_back(list[i]);
             const SbViewVolume& volume = SoViewVolumeElement::get(action->getState());
             planes.push_back(planePick(*action, volume, *plane, *list[i]));
         }
+        else {
+            points.others.push_back(list[i]);
+        }
     }
-    const std::vector<const SoPickedPoint*> found = points;
-    const std::vector<std::size_t> ranked = SelectionPickPolicy::nearestPlaneFirst(planes);
-    for (std::size_t i = 0; i < ranked.size(); ++i) {
-        points[places[i]] = found[places[ranked[i]]];
+    for (std::size_t i : SelectionPickPolicy::nearestPlaneFirst(planes)) {
+        const bool atRest = std::ranges::any_of(planes, [&](const auto& pick) {
+            return pick.plane == planes[i].plane && pick.resting;
+        });
+        (atRest ? points.planes : points.drawnLarger).push_back(onPlanes[i]);
     }
+    // Every plane is at distance 0: before them comes only what is at 0 too, by its place in the scene
+    points.othersOnTop = !onPlanes.empty() && !points.others.empty()
+        && points.others.front() == list[0];
     return points;
 }
 
-std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getPickedList(
+std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::pickedInfos(
     SoHandleEventAction* action,
+    const std::vector<const SoPickedPoint*>& points,
     bool singlePick
 ) const
 {
     ViewProvider* last_vp = nullptr;
     std::vector<PickedInfo> ret;
-    for (const SoPickedPoint* point : pickedPoints(action, this->pcDocument)) {
+    for (const SoPickedPoint* point : points) {
         PickedInfo info;
         info.pp = point;
         info.vpd = nullptr;
@@ -610,12 +641,6 @@ std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getPickedLis
         ret.push_back(info);
     }
 
-    // A selection gate rejected every hit. Treat this like an empty pick so the event can reach
-    // the active view provider without a rejected-selection notification.
-    if (!canFinalizeSinglePick(ret)) {
-        return {};
-    }
-
     if (ret.size() <= 1) {
         return ret;
     }
@@ -634,6 +659,61 @@ std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getPickedLis
     }
     if (itPicked != ret.begin()) {
         std::swap(*itPicked, *ret.begin());
+    }
+    return ret;
+}
+
+std::vector<SoFCUnifiedSelection::PickedInfo> SoFCUnifiedSelection::getPickedList(
+    SoHandleEventAction* action,
+    bool singlePick
+) const
+{
+    // FreeCAD-CH (ops#1522): a plane hovered or selected is drawn larger, and is then picked in
+    // another way at the same place (its face instead of its outline), or where it isn't at rest.
+    // Ranked with the rest by that, the highlight went back and forth between the plane and an axis or
+    // an edge beside it at every move, and a click took the other one. So each is chosen among its own
+    // kind, and what comes first of the two depends on the mouse and the scene at rest alone
+    const PickedPoints points = pickedPoints(action, this->pcDocument);
+    std::vector<PickedInfo> ret = pickedInfos(action, points.others, singlePick);
+    const auto add = [&ret](std::vector<PickedInfo> picked, bool first) {
+        if (first) {
+            ret.swap(picked);
+        }
+        ret.insert(ret.end(), picked.begin(), picked.end());
+    };
+
+    // A dragger (no object) or an axis's letter over a plane is what the user sees there
+    const bool onTop = points.othersOnTop && !ret.empty()
+        && ret.front().pp == points.others.front()
+        && (!ret.front().vpd || passesSelectionGate(ret.front()));
+
+    std::vector<PickedInfo> planes = pickedInfos(action, points.planes, singlePick);
+    if (!planes.empty()) {
+        const auto plane = getPickCandidate(planes.front(), nullptr);
+        const bool first = ret.empty()
+            || (!onTop
+                && !SelectionPickPolicy::goesBeforePlane(
+                    getPickCandidate(ret.front(), nullptr),
+                    plane
+                ));
+        add(std::move(planes), first);
+    }
+    // Where there is nothing else to select, a plane keeps the hover on all of what it shows
+    std::vector<PickedInfo> drawnLarger = pickedInfos(action, points.drawnLarger, singlePick);
+    if (!drawnLarger.empty()) {
+        const bool first = ret.empty()
+            || (!onTop && !passesSelectionGate(ret.front())
+                && passesSelectionGate(drawnLarger.front()));
+        add(std::move(drawnLarger), first);
+    }
+    if (singlePick && ret.size() > 1) {
+        ret.erase(ret.begin() + 1, ret.end());
+    }
+
+    // A selection gate rejected every hit. Treat this like an empty pick so the event can reach
+    // the active view provider without a rejected-selection notification.
+    if (!canFinalizeSinglePick(ret)) {
+        return {};
     }
     return ret;
 }
