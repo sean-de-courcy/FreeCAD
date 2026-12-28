@@ -2237,14 +2237,19 @@ bool SketchObject::closeTwinCorners(
 // their drawn length: they move and never pass through zero. Where a length has to change, the try
 // without that follows. True when every constraint is met to 1e-7, those the second diagnosis calls
 // repeats included, and no angle is met by shrinking lines (the code after a solve would take the plain
-// solve again, which failed). Otherwise the solver is set up from the drawn geometry again, and the
-// reference dimensions, which every solve writes, have their values back.
-static bool solveTrimPointsLast(const SketchObject& sketch, Sketch& solver)
+// solve again, which failed), nor does \a accept, the caller's own bar, refuse it. Otherwise the
+// solver is set up from the drawn geometry again, and the reference dimensions, which every solve
+// writes, have their values back. The degrees of freedom of the setup that solved it, for the caller
+// to keep with that setup's diagnosis: the one from the drawn geometry can differ. None when refused.
+static std::optional<int> solveTrimPointsLast(const SketchObject& sketch,
+                                              Sketch& solver,
+                                              const std::function<bool()>& accept = {})
 {
     const std::set<long> points = sketch.getUsedTrimPointIds();
     if (points.empty()) {
-        return false;
+        return std::nullopt;
     }
+    int solvedDoF = 0;
     const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
     std::set<int> skipped;
     std::set<int> cutLines;
@@ -2295,8 +2300,8 @@ static bool solveTrimPointsLast(const SketchObject& sketch, Sketch& solver)
                       const std::vector<Constraint*>& imposed,
                       const std::set<int>& without) {
         solver.setSkippedConstraints(without);
-        const int dof = solver.setUpSketch(geometry, imposed, sketch.getExternalGeometryCount());
-        return dof >= 0 && !solver.hasMalformedConstraints() && !solver.hasConflicts()
+        solvedDoF = solver.setUpSketch(geometry, imposed, sketch.getExternalGeometryCount());
+        return solvedDoF >= 0 && !solver.hasMalformedConstraints() && !solver.hasConflicts()
             && solver.solve() == GCS::Success && !collapsesACurve(sketch, solver);
     };
     auto solvesInTurn = [&](const std::vector<Constraint*>& first) {
@@ -2323,8 +2328,9 @@ static bool solveTrimPointsLast(const SketchObject& sketch, Sketch& solver)
             sketch.getCompleteGeometry(), constraints, sketch.getExternalGeometryCount());
     };
     try {
-        if ((!lengths.empty() && solvesInTurn(withLengths)) || solvesInTurn(constraints)) {
-            return true;
+        if (((!lengths.empty() && solvesInTurn(withLengths)) || solvesInTurn(constraints))
+            && (!accept || accept())) {
+            return solvedDoF;
         }
     }
     catch (...) {
@@ -2332,7 +2338,7 @@ static bool solveTrimPointsLast(const SketchObject& sketch, Sketch& solver)
         throw;
     }
     setUpAsDrawn();
-    return false;
+    return std::nullopt;
 }
 
 // FreeCAD-CH (ops#1523): a line whose ends a changed dimension moves past each other. Least motion
@@ -2582,6 +2588,15 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     bool byContinuation = false;  // the main solve was reached only by ramping a datum (ops#658)
     bool byEquation = false;      // accepted by the B2 retry, with its own diagnosis (ops#1455)
 
+    // FreeCAD-CH (ops#1455): the reference dimensions as they are, for a solve that is refused in the
+    // end: every solve writes them, also one whose geometry is not kept
+    std::vector<std::pair<Constraint*, double>> references;
+    for (Constraint* c : Constraints.getValues()) {
+        if (!c->isDriving) {
+            references.emplace_back(c, c->getValue());
+        }
+    }
+
     // redundancy is a lower priority problem than conflict/over-constraint/solver error
     // we set it here because we are indeed going to solve, as we can. However, we still want to
     // provide the right error code.
@@ -2601,8 +2616,10 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     }
     else {
         // the solve sequence, run again by the B2 retry below
+        std::optional<int> trimDoF;  // solved by solveTrimPointsLast, whose setup the solver holds
         auto runSolve = [&]() {
             byContinuation = false;
+            trimDoF.reset();
             // FreeCAD-CH (ops#656 D4 row 1): a changed dimension moves its own entity first
             lastSolverStatus = solveLadderOrPlain(Constraints.getValues(), newcomer);
             if (lastSolverStatus != 0 && !lastSolvedDatums.empty()) {
@@ -2625,9 +2642,12 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                     byContinuation = lastSolverStatus == 0;
                 }
             }
-            if (lastSolverStatus != 0 && solveTrimPointsLast(*this, solvedSketch)) {
-                lastSolverStatus = 0;
-                byContinuation = true;  // as the ramp: a plain solve does not repeat it
+            if (lastSolverStatus != 0) {
+                trimDoF = solveTrimPointsLast(*this, solvedSketch);
+                if (trimDoF) {
+                    lastSolverStatus = 0;
+                    byContinuation = true;  // as the ramp: a plain solve does not repeat it
+                }
             }
         };
         if (err == 0 && lastDoF > 0 && newcomer < 0 && solveKeepingTurnedLines()) {
@@ -2636,6 +2656,10 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         }
         else {
             runSolve();
+            if (trimDoF) {
+                lastDoF = *trimDoF;
+                retrieveSolverDiagnostics();
+            }
         }
         const int firstStatus = lastSolverStatus;
         if (firstStatus != 0 && err != -2) {// solving
@@ -2715,7 +2739,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 }
                 if (accepted) {
                     byEquation = true;
-                    lastDoF = retryDoF;
+                    lastDoF = trimDoF.value_or(retryDoF);
                     retrieveSolverDiagnostics();
                     err = 0;
                 }
@@ -2830,8 +2854,10 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             // left out to keep the curve, the solution stands as before. FreeCAD-CH (ops#1455): with a
             // point that Trim left, the solve without it first can keep the curve and every constraint;
             // not traded for a figure that flipped, since the user was warned before
-            if (solveTrimPointsLast(*this, solvedSketch)
-                && !leavesTheDrawnSide(*this, solvedSketch)) {
+            if (const auto dof = solveTrimPointsLast(
+                    *this, solvedSketch, [&] { return !leavesTheDrawnSide(*this, solvedSketch); })) {
+                lastDoF = *dof;
+                retrieveSolverDiagnostics();
                 lastSolverStatus = 0;
                 solvedAsIs = false;  // a plain solve does not repeat it
             }
@@ -2943,6 +2969,11 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 Base::StateLocker again(solvingAgain, true);
                 return solve(true);
             }
+        }
+    }
+    else {
+        for (const auto& [constraint, value] : references) {
+            constraint->setValue(value);
         }
     }
 
