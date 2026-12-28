@@ -354,6 +354,23 @@ public:
 
     void updateChildren(DocumentObjectDataPtr other)
     {
+        // Its own document item's parents too (ops#1455: a mark is looked for up these; one left
+        // here for a child no longer held could name a deleted object)
+        auto obj = viewObject->getObject();
+        for (auto child : childSet) {
+            if (!other->childSet.contains(child)) {
+                auto parents = docItem->_ParentMap.find(child);
+                if (parents != docItem->_ParentMap.end()) {
+                    parents->second.erase(obj);
+                }
+            }
+        }
+        for (auto child : other->childSet) {
+            if (child->getDocument() == obj->getDocument()
+                && child->getDocument() == docItem->document()->getDocument()) {
+                docItem->_ParentMap[child].insert(obj);
+            }
+        }
         children = other->children;
         childSet = other->childSet;
     }
@@ -4261,6 +4278,7 @@ void TreeWidget::slotShowHidden(const Gui::Document& Doc)
     auto it = DocumentMap.find(&Doc);
     if (it != DocumentMap.end()) {
         it->second->updateItemsVisibility(it->second, it->second->showHidden());
+        it->second->testStatus();  // the marks of what is hidden (ops#1455)
     }
 }
 
@@ -4961,6 +4979,9 @@ void TreeWidget::updateVisibilityIcons()
 {
     for (auto tree : TreeWidget::Instances) {
         QSignalBlocker blocker(tree);
+        for (const auto& entry : tree->DocumentMap) {
+            entry.second->testStatus();  // the marks again: a preference may have changed them
+        }
         for (QTreeWidgetItemIterator it(tree); *it; ++it) {
             auto item = *it;
             if (item->type() == ObjectType) {
@@ -6573,12 +6594,11 @@ void DocumentItem::updateDocumentIcon()
             0,
             BitmapFactory().merge(base, insideMarkPixmap(level), BitmapFactoryInst::TopRight)
         );
-        const QString tip = toolTip(0);
-        const QString inside = insideText(nullptr, isExpanded());
-        setToolTip(0, tip.isEmpty() ? inside : tip + QLatin1Char('\n') + inside);
+        setToolTip(0, insideText(nullptr, isExpanded()));  // the row has no other
     }
     else {
         setBaseIcon(0, base);
+        setToolTip(0, {});
     }
 }
 

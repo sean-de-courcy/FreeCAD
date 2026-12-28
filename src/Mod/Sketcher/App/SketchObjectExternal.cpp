@@ -84,6 +84,7 @@
 #include <gp_Pln.hxx>
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/regex.hpp>
 
 #include <HLRAlgo_Projector.hxx>
 #include <HLRBRep_Algo.hxx>
@@ -5773,7 +5774,17 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     // reference), the line goes to the log (ops#1455)
     const auto reportFailedProjection = [this](const std::string& ref, const char* why) {
         const auto* doc = getDocument();
-        if (isError() || (doc && doc->getWarningDescription(this))) {
+        std::string element = ref.substr(ref.find_last_of(".;?") + 1);
+        const auto names = [&element](const char* text, const std::string& before) {
+            return text && !element.empty()
+                && boost::regex_search(text, boost::regex(before + element + "\\b"));
+        };
+        if (!std::ranges::all_of(element, [](unsigned char c) { return std::isalnum(c); })) {
+            element.clear();  // a mapped name, which no text says
+        }
+        if (doc
+            && ((isError() && names(doc->getErrorDescription(this), "\\b"))
+                || names(doc->getWarningDescription(this), "Missing \\w+ reference: "))) {
             FC_LOG("Failed to project external geometry in " << getFullName() << ": " << ref
                                                              << std::endl << why);
         }

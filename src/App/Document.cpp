@@ -46,6 +46,7 @@
 #include <limits>
 
 #include <boost/algorithm/string.hpp>
+#include <boost/algorithm/string/regex.hpp>
 #include <boost/bimap.hpp>
 #include <boost/graph/strong_components.hpp>
 #include <boost/graph/topological_sort.hpp>
@@ -152,6 +153,16 @@ std::string withoutPlacedApart(const std::string& text)
         }
     }
     return rest;
+}
+
+// Whether every clause of a warning text is a reference found again in the same place (ops#391)
+bool onlySamePlace(const std::string& text)
+{
+    std::vector<std::string> clauses;
+    boost::split_regex(clauses, text, boost::regex("; |\n"));
+    return std::ranges::all_of(clauses, [](const std::string& clause) {
+        return clause.find(" found again in the same place (") != std::string::npos;
+    });
 }
 
 // That line for @p obj, or none. Only for an object with a place of its own: a measured variable
@@ -317,6 +328,8 @@ void markPlacedApart(Document* doc, const std::vector<DocumentObject*>& objects)
         }
         else {
             doc->setWarning(obj, now);
+            // setWarning() gives the normal level: the quieter one again where nothing else is left
+            ReferenceReport::setSamePlaceWarning(obj, line.empty() && onlySamePlace(now));
         }
     }
 }
@@ -3864,7 +3877,7 @@ std::vector<DocumentObject*> Document::readObjects(Base::XMLReader& reader)
                     // It was reported when it was set: shown again only when its text changes
                     // (ops#391); its level is derived in afterRestore()
                     d->_WarningLog[obj].reported = true;
-                    ReferenceReport::notePrintedWarning(obj, text);
+                    ReferenceReport::notePrintedWarning(obj, withoutPlacedApart(text));
                     if (!obj->isError()) {
                         d->_ProblemKnown[obj] = static_cast<int>(whatItTells(text));
                     }
@@ -6365,37 +6378,45 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
     // One message for the whole recompute, of what got worse in it (ops#1455, ops#1434): an
     // object that now failed, is made only in part or left constraints out, and didn't after the
     // last recompute that went through it. An old problem whose text changed is not worse; an
-    // object that failed only because its input did is not named.
+    // object that failed only because its input did is not named (every text of such a failure
+    // ends the same, whatever the input is called by now). A command's silent trial writes nothing
+    // down: the first recompute after it says what it left. An object of another document a link
+    // reaches has its texts and its last state there
     Worse worse;
-    const bool silent = testStatus(Status::IgnoreErrorOnRecompute);
     for (auto it : topoSortedObjects) {
-        if (!it->isAttachedToDocument()) {
+        if (testStatus(Status::IgnoreErrorOnRecompute)) {
+            break;
+        }
+        const Document* owner = it->getDocument();
+        if (!owner || !it->isAttachedToDocument()) {
             continue;
         }
         auto now = Tells::Other;
         std::string text;
         if (it->isError()) {
-            const char* why = getErrorDescription(it);
+            const char* why = owner->getErrorDescription(it);
+            if (!why) {
+                why = getErrorDescription(it);
+            }
             text = why ? why : "failed";
-            const auto inputs = it->getOutList();
-            if (!std::ranges::any_of(inputs, [&](auto input) { return followsFrom(input, text); })) {
+            if (!text.ends_with("has an error")) {
                 now = Tells::Failed;
             }
         }
-        else if (const char* warning = getWarningDescription(it)) {
+        else if (const char* warning = owner->getWarningDescription(it)) {
             text = withoutPlacedApart(warning);
             now = whatItTells(text);
         }
-        auto& known = d->_ProblemKnown[it];
-        if (static_cast<int>(now) > known) {
-            if (silent) {
-                continue;  // a command's trial: said by the first recompute after it
-            }
+        auto& known = owner->d->_ProblemKnown;
+        const auto last = known.find(it);
+        if (static_cast<int>(now) > (last == known.end() ? 0 : last->second)) {
             worse.add(it, now, text);
         }
-        known = static_cast<int>(now);
-        if (known == 0) {
-            d->_ProblemKnown.erase(it);
+        if (now == Tells::Other) {
+            known.erase(it);
+        }
+        else {
+            known[it] = static_cast<int>(now);
         }
     }
     worse.tell(this);

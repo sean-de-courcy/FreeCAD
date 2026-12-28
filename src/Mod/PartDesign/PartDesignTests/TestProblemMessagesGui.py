@@ -116,7 +116,8 @@ class TestProblemMessagesGui(unittest.TestCase):
         profile, fillet = self.padWithFillet()
         self.assertEqual(self.popUps(lambda: self.drawAgain(profile)), [])
         self.assertIn("Warning", fillet.State)
-        self.assertIn("Fillet: " + fillet.getStatusString().split(";")[0][:20], report())
+        text = fillet.getStatusString()[len("Warning: "):]
+        self.assertIn("Fillet: " + text, report())
 
     def testAPartialResultInterrupts(self):
         """One of two edges is gone: the fillet is made on the other, and that is said."""
@@ -176,6 +177,34 @@ class TestProblemMessagesGui(unittest.TestCase):
         [message] = self.popUps(lambda: self.spoil(c))
         self.assertTrue(message.startswith("Pocket2: "), message)
         self.assertEqual(self.popUps(a.touch), [])
+
+    def testANewNameIsNoNewProblem(self):
+        """What fails through a failed feature is not news once that feature is renamed."""
+        [pocket] = self.pocketed(1)
+        reader = self.doc.addObject("PartDesign::SubShapeBinder", "Reader")
+        reader.Support = [(pocket, ("",))]
+        self.doc.recompute()
+        self.popUps(lambda: self.spoil(pocket))
+        pocket.Label = "Renamed"
+        self.assertEqual(self.popUps(lambda: self.pocketed(1, first=1)), [])
+
+    def testAFailureInALinkedDocumentIsKnownThere(self):
+        """An old failure in another document says nothing when a link to it is recomputed."""
+        folder = tempfile.mkdtemp(prefix="linked1455-")
+        self.addCleanup(os.rmdir, folder)
+        for name in ("part.FCStd", "assembly.FCStd"):
+            self.addCleanup(os.remove, os.path.join(folder, name))
+        [pocket] = self.pocketed(1)
+        self.popUps(lambda: self.spoil(pocket))
+        self.doc.saveAs(os.path.join(folder, "part.FCStd"))
+        other = App.newDocument("Assembly1455")
+        try:
+            other.saveAs(os.path.join(folder, "assembly.FCStd"))
+            link = other.addObject("App::Link", "Placed")
+            link.LinkedObject = pocket.getParentGeoFeatureGroup()
+            self.assertEqual(self.popUps(other.recompute), [])
+        finally:
+            App.closeDocument(other.Name)
 
     def testSevenFailuresNameThree(self):
         """P9"""
