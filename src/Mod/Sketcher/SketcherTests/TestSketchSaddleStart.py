@@ -1033,6 +1033,31 @@ class TestSketchSaddleStart(unittest.TestCase):
                 for got, want in zip(_ends(sk, 0), there):
                     self.assertAt(got, want.x, want.y)
 
+    def testT41dUndoneAcceptance(self):
+        """a returned figure's mark is accepted: undone it is marked, done again it is not, at each recompute"""
+        for recomputed in (True, False):
+            with self.subTest(recomputed=recomputed):
+                turn, sk = self._guessed()
+                turn(0)
+                turn(90)
+                self._marked(sk)
+                self.doc.UndoMode = 1
+                self.doc.openTransaction("Accept")
+                sk.acceptTurnedConstraints(sk.getTurnedConstraints())
+                if recomputed:
+                    self.doc.recompute()
+                self.doc.commitTransaction()
+                for step, check in (
+                    (self.doc.undo, self._marked),
+                    (self.doc.redo, self._unmarked),
+                    (self.doc.undo, self._marked),
+                ):
+                    step()
+                    for _ in range(2):
+                        self._again(sk)
+                        check(sk)
+                self.doc.UndoMode = 0
+
     def testT41cAcceptedAtAnotherValue(self):
         """marked at two radii of a circle beside it, accepted at the second: gone at the first too"""
         for accepted in (False, True):

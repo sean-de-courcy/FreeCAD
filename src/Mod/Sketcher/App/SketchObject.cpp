@@ -1065,7 +1065,10 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     // FreeCAD-CH (ops#1486): before anything below can end the recompute: the geometry is written
     std::string turnedNotes = settleTurnedMarks();
     if (standing) {
-        standing->turned = figureStateNow().turned;  // ops#1551: the marks as this recompute leaves them
+        standing->turned.clear();  // ops#1551: the marks as this recompute leaves them
+        for (const Constraint* c : Constraints.getValues()) {
+            standing->turned.push_back(c->turned);
+        }
     }
 
     // this is not necessary for sketch representation in edit mode, unless we want to trigger an
@@ -2747,6 +2750,10 @@ bool SketchObject::returnToFigure()
             }
             if (!standing->returned || (standing->heldAsSaved && !settledInputs)) {
                 return false;  // nothing returns, or a value set again: an edit (ops#1557)
+            }
+            if (const auto known = ofInputs(now); known != figures.end()) {
+                // it stays, and so do its marks as they are: an undo can have changed them
+                known->state.turned = now.turned;
             }
         }
         else if (const auto known = ofInputs(*standing); known != figures.end()) {
