@@ -42,6 +42,17 @@ class TestSketchExternalFrames(unittest.TestCase):
         f.Shape = Part.LineSegment(a, b).toShape()
         return f
 
+    def _lineSource(self, a, b):
+        """A line whose edge keeps its id when its ends move"""
+        f = self.doc.addObject("Part::Line", "L1")
+        self._draw(f, a, b)
+        return f
+
+    @staticmethod
+    def _draw(f, a, b):
+        f.X1, f.Y1, f.Z1 = a
+        f.X2, f.Y2, f.Z2 = b
+
     def _circle(self, sk, geoId):
         """The circle at signed Distance 5 from the external geoId, DoF 0"""
         line = sk.ExternalGeo[-geoId - 1]
@@ -62,8 +73,8 @@ class TestSketchExternalFrames(unittest.TestCase):
         )
         return i
 
-    def _model(self, a, b):
-        f = self._source("L1", a, b)
+    def _model(self, a, b, source=None):
+        f = source or self._source("L1", a, b)
         sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
         self.doc.recompute()
         sk.addExternal(f.Name, "Edge1")
@@ -103,11 +114,11 @@ class TestSketchExternalFrames(unittest.TestCase):
         earlier rule, which may be wrong, so the sketch has a warning (ops#1455: it had only a
         line in the report view). Drawn again the same way round: none. The mark stays through
         recomputes, a save and a reopen until it is accepted."""
-        f, sk, i = self._model(V(0, 0, 0), V(10, 0, 0))
-        f.Shape = Part.LineSegment(V(0, 2, 0), V(10, 2, 0)).toShape()
+        f, sk, i = self._model(None, None, self._lineSource(V(0, 0, 0), V(10, 0, 0)))
+        self._draw(f, V(0, 2, 0), V(10, 2, 0))
         self.doc.recompute()
         self.assertNotIn("Warning", sk.State)
-        f.Shape = Part.LineSegment(V(10, 5, 0), V(0, 5, 0)).toShape()
+        self._draw(f, V(10, 5, 0), V(0, 5, 0))
         self.doc.recompute()
         self.assertIn("Warning", sk.State)
         self.assertNotIn("Invalid", sk.State)
@@ -137,16 +148,16 @@ class TestSketchExternalFrames(unittest.TestCase):
         """The same turn, and the source drawn again as it was: the circle is on its old side of the
         line, so the mark is gone; where it is not, the mark stays. A line that nothing is read against
         has no mark"""
-        f, sk, i = self._model(V(0, 0, 0), V(10, 0, 0))
+        f, sk, i = self._model(None, None, self._lineSource(V(0, 0, 0), V(10, 0, 0)))
         bare = self.doc.addObject("Sketcher::SketchObject", "Bare")
         self.doc.recompute()
         bare.addExternal(f.Name, "Edge1")
         self.doc.recompute()
-        f.Shape = Part.LineSegment(V(10, 5, 0), V(0, 5, 0)).toShape()
+        self._draw(f, V(10, 5, 0), V(0, 5, 0))
         self.doc.recompute()
         self.assertIn("Warning", sk.State)
         self.assertNotIn("Warning", bare.State)
-        f.Shape = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toShape()
+        self._draw(f, V(0, 0, 0), V(10, 0, 0))
         self.doc.recompute()
         self.assertEqual(sk.solve(), 0)
         if sk.Geometry[i].Center.y > 0:
@@ -158,10 +169,10 @@ class TestSketchExternalFrames(unittest.TestCase):
     def testAFailedSketchTellsOfTheTurn(self):
         """The same turn in a sketch that then fails: a sketch in error shows its error only, so
         the error names the turn, once (ops#1455)."""
-        f, sk, i = self._model(V(0, 0, 0), V(10, 0, 0))
+        f, sk, i = self._model(None, None, self._lineSource(V(0, 0, 0), V(10, 0, 0)))
         line = sk.addGeometry(Part.LineSegment(V(0, 20, 0), V(5, 20, 0)))
         sk.addConstraint(Sketcher.Constraint("Midpoint", line, 1, line))  # malformed (ops#640)
-        f.Shape = Part.LineSegment(V(10, 5, 0), V(0, 5, 0)).toShape()
+        self._draw(f, V(10, 5, 0), V(0, 5, 0))
         self.doc.recompute()
         self.assertIn("Invalid", sk.State)
         self.assertIn("malformed", sk.getStatusString())
