@@ -88,14 +88,14 @@ class TestSketchResizedSource(unittest.TestCase):
     def _place(self, kind, placement):
         (self.doc.Body if kind == "pad" else self.doc.Src).Placement = placement
 
-    def _isAt(self, y, marked=0):
+    def _isAt(self, y, marked=0, status=("Valid",)):
         self.doc.recompute()
         sk = self.doc.Sketch
         center = sk.Geometry[0].Center
         self.assertLess((center - V(15, y, 0)).Length, 1e-6, center)
         self.assertEqual(len(sk.getTurnedConstraints()), marked, sk.getStatusString())
         if not marked:
-            self.assertEqual(sk.getStatusString(), "Valid")
+            self.assertIn(sk.getStatusString(), status)
 
     def testResizedThenTurnedOver(self):
         for kind, name, y in SIZES:
@@ -164,7 +164,9 @@ class TestSketchResizedSource(unittest.TestCase):
     def testALineDrawnFromItsOtherEndStays(self):
         src = self._lineSource()
         src.Geometry = [Part.LineSegment(V(30, 12, 0), V(0, 12, 0))]
-        self._isAt(17)
+        # the new line has a new name, and is found by its place
+        again = "Warning: Edge reference found again in the same place (ExternalGeometry[0])"
+        self._isAt(17, status=("Valid", again))
 
     def testALineWhoseEndsChangePlacesStays(self):
         """The same line with the same ends' names, each end where the other was"""
