@@ -196,6 +196,9 @@ struct AppExport SolverResolution
     std::string from;
     /// Resolved by a collapse: the reference's `from` is cleared.
     bool clearFrom = false;
+    /// Guessed: written also where another reference of the list holds the element: two pieces of a
+    /// split face, joined (ops#1568), each with its record, so that both come back.
+    bool keepSecond = false;
     /// Broken: the reference's fingerprint is cleared too (a pick the user rejected: its
     /// fingerprint is the rejected element's, ops#127).
     bool clearFingerprint = false;
