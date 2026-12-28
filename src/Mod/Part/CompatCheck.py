@@ -992,6 +992,17 @@ RESULT_CHANGES = [
         "before, they were lost for good. Opening or recomputing a file changes nothing, "
         "and lines saved as lost stay lost (ops#1576)",
     },
+    {
+        "release": 25,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TurnBesideTouchingEnd",),
+        "text": "an edited dimension that takes the ends of a line past each other turns that line "
+        "round also in a sketch where another line or arc ends on the point where two curves "
+        "only touch; the dimension was left out with a warning and the figure stayed as it "
+        "was. Opening a file changes nothing, and neither does a recompute, unless it gives a"
+        " dimension a new value, as an expression can (ops#1455)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
