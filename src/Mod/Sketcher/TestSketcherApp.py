@@ -78,6 +78,7 @@ from SketcherTests.TestSketchRedundancy import TestSketchRedundancy  # FreeCAD-C
 from SketcherTests.TestSketchHeldTangent import TestSketchHeldTangent  # FreeCAD-CH, ops#1471
 from SketcherTests.TestSketchFalseConflict import TestSketchFalseConflict  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchWidestPoint import TestSketchWidestPoint  # FreeCAD-CH, ops#1455
+from SketcherTests.TestSketchDrag import TestSketchDrag  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchMovedReference import TestSketchMovedReference  # FreeCAD-CH, ops#1512
 from SketcherTests.TestSketchMovedReference import (  # FreeCAD-CH, ops#1512, ops#1531, ops#1534
     TestSketchReferenceAsOnshape,

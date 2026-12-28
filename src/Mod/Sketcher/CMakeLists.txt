@@ -44,6 +44,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchHeldTangent.py
     SketcherTests/TestSketchFalseConflict.py
     SketcherTests/TestSketchWidestPoint.py
+    SketcherTests/TestSketchDrag.py
     SketcherTests/TestSketchMovedReference.py
     SketcherTests/TestSketchRepeats.py
     SketcherTests/TestSketchTwinCorner.py

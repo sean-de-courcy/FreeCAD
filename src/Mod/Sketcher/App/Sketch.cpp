@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numbers>
 #include <iostream>
 #include <limits>
@@ -202,7 +203,7 @@ void Sketch::clear()
     Constrs.clear();
 
     GCSsys.clear();
-    isInitMove = false;
+    resetInitMove();
     ConstraintsCounter = 0;
     Conflicting.clear();
     Redundant.clear();
@@ -569,6 +570,7 @@ bool Sketch::analyseBlockedConstraintDependentParameters(
 void Sketch::clearTemporaryConstraints()
 {
     GCSsys.clearByTag(GCS::DefaultTemporaryConstraint);
+    GCSsys.clearByTag(GCS::DragConstraint);
 }
 
 void Sketch::calculateDependentParametersElements()
@@ -6090,6 +6092,9 @@ int Sketch::internalSolve(std::string& solvername, int level)
             GCSsys.undoSolution();
             updateGeometry();
             Base::Console().warning("Invalid solution from %s solver.\n", solvername.c_str());
+            if (dragHolds.rule != DragHolds::Rule::None) {
+                ret = GCS::SuccessfulSolutionInvalid;  // FreeCAD-CH (ops#1455): goes on without them
+            }
         }
         else {
             updateNonDrivingConstraints();
@@ -6206,8 +6211,10 @@ int Sketch::internalSolve(std::string& solvername, int level)
     return ret;
 }
 
-int Sketch::initMove(const std::vector<GeoElementId>& geoEltIds, bool fine)
+int Sketch::initMove(const std::vector<GeoElementId>& geoEltIds, bool fine, MoveKind kind)
 {
+    dragHolds = {};
+    moveKind = kind;
     if (hasConflicts()) {
         // don't try to move sketches that contain conflicting constraints
         isInitMove = false;
@@ -6216,7 +6223,19 @@ int Sketch::initMove(const std::vector<GeoElementId>& geoEltIds, bool fine)
     isFine = fine;
 
     clearTemporaryConstraints();
+    addMoveTargets(geoEltIds);
+    GCSsys.initSolution();
+    if (kind == MoveKind::Dragged) {
+        chooseDragHolds(geoEltIds);
+    }
+    isInitMove = true;
 
+    return 0;
+}
+
+void Sketch::addMoveTargets(const std::vector<GeoElementId>& geoEltIds)
+{
+    arcCentreHold = -1;
     MoveParameters.clear();
 
     // We need to reserve enough size in the vec or the dynamic resizing
@@ -6436,16 +6455,251 @@ int Sketch::initMove(const std::vector<GeoElementId>& geoEltIds, bool fine)
                 int i = GCSsys.addConstraintP2PCoincident(p1, center, GCS::DefaultTemporaryConstraint);
                 GCSsys.rescaleConstraint(i - 1, 0.01);
                 GCSsys.rescaleConstraint(i, 0.01);
+                arcCentreHold = i;
             }
         }
     }
 
     InitParameters = MoveParameters;
+}
 
+namespace
+{
+
+/// FreeCAD-CH (ops#1455): motions below this are none (per unit of the most a parameter can move)
+constexpr double noMotion = 1e-7;
+
+/// FreeCAD-CH (ops#1455): equations taken one after the other, as the motions they forbid
+class HeldMotions
+{
+public:
+    /// what is left of a motion once the equations taken hold
+    Eigen::RowVectorXd left(Eigen::RowVectorXd motion) const
+    {
+        for (const Eigen::RowVectorXd& held : taken) {
+            motion -= motion.dot(held) * held;
+        }
+        return motion;
+    }
+
+    bool allows(const Eigen::RowVectorXd& motion) const
+    {
+        return left(motion).norm() > noMotion;
+    }
+
+    /// false if the equations taken before imply this one
+    bool take(const Eigen::RowVectorXd& motion)
+    {
+        const Eigen::RowVectorXd rest = left(motion);
+        const double size = rest.norm();
+        if (size <= noMotion) {
+            return false;
+        }
+        taken.push_back(left(rest / size).normalized());  // twice: against rounding
+        return true;
+    }
+
+private:
+    std::vector<Eigen::RowVectorXd> taken;
+};
+
+}  // namespace
+
+std::set<int> Sketch::curvesAtEnds(int geoId) const
+{
+    const auto indexOf = [this](int id) {
+        return id < 0 ? id + static_cast<int>(Geoms.size()) : id;
+    };
+    std::set<std::pair<int, PointPos>> points {{geoId, PointPos::start}, {geoId, PointPos::end}};
+    std::set<int> curves;
+    for (bool grown = true; grown;) {
+        grown = false;
+        for (const ConstrDef& def : Constrs) {
+            const Constraint* constraint = def.constr;
+            if (!constraint || constraint->FirstPos == PointPos::none
+                || (constraint->Type != Coincident && constraint->Type != PointOnObject
+                    && constraint->Type != Tangent && constraint->Type != Perpendicular)) {
+                continue;
+            }
+            const std::pair first {indexOf(constraint->First), constraint->FirstPos};
+            const std::pair second {indexOf(constraint->Second), constraint->SecondPos};
+            if (second.second == PointPos::none) {  // the first point lies on the second curve
+                if (points.contains(first)) {
+                    curves.insert(second.first);
+                }
+            }
+            else if (points.contains(first) != points.contains(second)) {
+                points.insert({first, second});
+                grown = true;
+            }
+        }
+    }
+    for (const auto& [id, pos] : points) {
+        if (id >= 0 && id < static_cast<int>(Geoms.size()) && Geoms[id].type != Point) {
+            curves.insert(id);
+        }
+    }
+    curves.erase(geoId);
+    return curves;
+}
+
+void Sketch::chooseDragHolds(const std::vector<GeoElementId>& geoEltIds)
+{
+    if (geoEltIds.size() != 1) {
+        return;
+    }
+    const int geoId = checkGeoId(geoEltIds[0].GeoId);
+    const PointPos pos = geoEltIds[0].Pos;
+    if (Geoms[geoId].type == Line && (pos == PointPos::none || pos == PointPos::mid)) {
+        chooseLineHolds(geoId);
+    }
+    if (dragHolds.rule == DragHolds::Rule::None || dragHolds.rule == DragHolds::Rule::LineStays) {
+        return;
+    }
+    if (dragHolds.rule != DragHolds::Rule::ArcEnd && !dragHolds.needed[0] && !dragHolds.needed[1]) {
+        dragHolds = {};  // the constraints do it all
+        return;
+    }
+
+    addDragHolds(geoId, pos);
     GCSsys.initSolution();
-    isInitMove = true;
+    if (!GCSsys.canHoldDragConstraints()) {
+        dragHolds = {};
+        clearTemporaryConstraints();
+        addMoveTargets(geoEltIds);
+        GCSsys.initSolution();
+    }
+}
 
-    return 0;
+void Sketch::chooseLineHolds(int geoId)
+{
+    const GCS::Line& line = Lines[Geoms[geoId].index];
+    const Base::Vector2d along(*line.p2.x - *line.p1.x, *line.p2.y - *line.p1.y);
+    const double length = along.Length();
+    if (length < Precision::Confusion()) {
+        return;
+    }
+
+    // the line's two ends, then what tells whether a curve at an end is fixed where it lies
+    GCS::VEC_pD params {line.p1.x, line.p1.y, line.p2.x, line.p2.y};
+    std::vector<std::pair<int, Eigen::Index>> curves;
+    bool othersMove = false;
+    for (const int id : curvesAtEnds(geoId)) {
+        curves.emplace_back(id, static_cast<Eigen::Index>(params.size()));
+        if (Geoms[id].type == Line) {
+            const GCS::Line& other = Lines[Geoms[id].index];
+            params.insert(params.end(), {other.p1.x, other.p1.y, other.p2.x, other.p2.y});
+        }
+        else if (Geoms[id].type == Circle || Geoms[id].type == Arc) {
+            const GCS::Circle& other = Geoms[id].type == Circle
+                ? Circles[Geoms[id].index]
+                : static_cast<const GCS::Circle&>(Arcs[Geoms[id].index]);
+            params.insert(params.end(), {other.center.x, other.center.y, other.rad});
+        }
+        else {
+            othersMove = true;
+        }
+    }
+
+    const auto motion = GCSsys.freeMotion(params);
+    if (!motion) {
+        return;
+    }
+    const auto start = motion->middleRows(0, 2);
+    const auto end = motion->middleRows(2, 2);
+    if (start.norm() <= noMotion || end.norm() <= noMotion) {
+        // an end that can't move at all: the line could only turn about it, and it doesn't. The end
+        // of a crank at its dead centre only looks like that, so the line is pulled aside once.
+        // (Not found: a slider at the dead centre of a crank it hangs on. No pull at the line moves it)
+        const Base::Vector2d aside(-along.y / 10.0, along.x / 10.0);
+        const std::array<double, 4> ends {*line.p1.x, *line.p1.y, *line.p2.x, *line.p2.y};
+        for (std::size_t i = 0; i + 1 < MoveParameters.size(); i += 2) {
+            MoveParameters[i] += aside.x;
+            MoveParameters[i + 1] += aside.y;
+        }
+        const bool solved = GCSsys.solve(isFine, GCS::DogLeg) == GCS::Success;
+        bool startStays = false;
+        bool endStays = false;
+        if (solved) {
+            GCSsys.applySolution();
+            constexpr double unmoved = 1e-6;
+            startStays = std::hypot(*line.p1.x - ends[0], *line.p1.y - ends[1]) <= unmoved;
+            endStays = std::hypot(*line.p2.x - ends[2], *line.p2.y - ends[3]) <= unmoved;
+        }
+        GCSsys.undoSolution();
+        GCSsys.evaluateDrivenConstraints();
+        MoveParameters = InitParameters;
+        if (startStays || endStays) {
+            dragHolds.rule = DragHolds::Rule::LineStays;
+        }
+        return;
+    }
+
+    // Where a curve at an end can give way, the drag is solved as any other move: what Onshape
+    // leaves in place then waits for its rows dr-1 and dr-2
+    for (const auto& [id, row] : curves) {
+        if (Geoms[id].type == Line) {
+            const GCS::Line& other = Lines[Geoms[id].index];
+            const Base::Vector2d by(*other.p2.x - *other.p1.x, *other.p2.y - *other.p1.y);
+            const Eigen::RowVector2d across(-by.y, by.x);
+            const double size = std::max(across.norm(), Precision::Confusion());
+            // a line that only slides along itself or gets longer stays the line it is
+            othersMove = othersMove || (across * motion->middleRows(row, 2)).norm() > noMotion * size
+                || (across * motion->middleRows(row + 2, 2)).norm() > noMotion * size;
+        }
+        else if (Geoms[id].type == Circle || Geoms[id].type == Arc) {
+            othersMove = othersMove || motion->middleRows(row, 3).norm() > noMotion;
+        }
+    }
+    if (othersMove) {
+        return;
+    }
+
+    const Eigen::RowVector2d direction(along.x / length, along.y / length);
+    const Eigen::RowVector2d across(-direction.y(), direction.x());
+    const Eigen::RowVectorXd turns = across * (end - start);
+    const Eigen::RowVectorXd stretches = direction * (end - start);
+    const Eigen::RowVectorXd goesSideways = across * start;
+
+    HeldMotions held;
+    const bool needsDirection = held.take(turns);
+    if (!held.allows(goesSideways)) {
+        return;  // a ladder between two walls: it only moves by turning
+    }
+    const bool needsLength = held.take(stretches);
+    if (!held.allows(goesSideways)) {
+        return;  // between two lines that aren't parallel: it only moves by getting longer
+    }
+    dragHolds.rule = DragHolds::Rule::Line;
+    dragHolds.needed = {needsDirection, needsLength};
+    dragValues = {0.0, 0.0, direction.x(), direction.y(), length};
+}
+
+void Sketch::addDragHolds(int geoId, [[maybe_unused]] PointPos pos)
+{
+    const auto [first, second] = dragHolds.needed;
+    switch (dragHolds.rule) {
+        case DragHolds::Rule::Line: {
+            GCS::Line& line = Lines[Geoms[geoId].index];
+            if (first) {
+                GCS::Line direction;
+                direction.p1 = GCS::Point(&dragValues[0], &dragValues[1]);
+                direction.p2 = GCS::Point(&dragValues[2], &dragValues[3]);
+                GCSsys.addConstraintParallel(line, direction, GCS::DragConstraint);
+            }
+            if (second) {
+                GCSsys.addConstraintP2PDistance(
+                    line.p1,
+                    line.p2,
+                    &dragValues[4],
+                    GCS::DragConstraint
+                );
+            }
+            break;
+        }
+        default:
+            break;
+    }
 }
 
 int Sketch::initMove(int geoId, PointPos pos, bool fine)
@@ -6457,11 +6711,15 @@ int Sketch::initMove(int geoId, PointPos pos, bool fine)
 void Sketch::resetInitMove()
 {
     isInitMove = false;
+    moveKind = MoveKind::Placed;
+    dragHolds = {};
 }
 
 int Sketch::initBSplinePieceMove(int geoId, PointPos pos, const Base::Vector3d& firstPoint, bool fine)
 {
     isFine = fine;
+    moveKind = MoveKind::Placed;
+    dragHolds = {};
 
     geoId = checkGeoId(geoId);
 
@@ -6524,15 +6782,20 @@ int Sketch::initBSplinePieceMove(int geoId, PointPos pos, const Base::Vector3d& 
     return 0;
 }
 
-int Sketch::moveGeometries(const std::vector<GeoElementId>& geoEltIds, Base::Vector3d toPoint, bool relative)
+int Sketch::moveGeometries(
+    const std::vector<GeoElementId>& geoEltIds,
+    Base::Vector3d toPoint,
+    bool relative,
+    MoveKind kind
+)
 {
     if (hasConflicts()) {
         // don't try to move sketches that contain conflicting constraints
         return -1;
     }
 
-    if (!isInitMove) {
-        initMove(geoEltIds);
+    if (!isInitMove || (kind == MoveKind::Placed && moveKind == MoveKind::Dragged)) {
+        initMove(geoEltIds, true, kind);
         initToPoint = toPoint;
         moveStep = 0;
     }
@@ -6544,13 +6807,68 @@ int Sketch::moveGeometries(const std::vector<GeoElementId>& geoEltIds, Base::Vec
             else {
                 // I am getting too far away from the original solution so reinit the solution
                 if ((toPoint - initToPoint).Length() > 20 * moveStep) {
-                    initMove(geoEltIds);
+                    // FreeCAD-CH (ops#1455): holding what was chosen at the press
+                    isFine = true;
+                    clearTemporaryConstraints();
+                    addMoveTargets(geoEltIds);
+                    if (dragHolds.rule != DragHolds::Rule::None) {
+                        addDragHolds(checkGeoId(geoEltIds[0].GeoId), geoEltIds[0].Pos);
+                    }
+                    GCSsys.initSolution();
+                    if (dragHolds.rule != DragHolds::Rule::None && !GCSsys.canHoldDragConstraints()) {
+                        dragHolds = {};
+                        clearTemporaryConstraints();
+                        addMoveTargets(geoEltIds);
+                        GCSsys.initSolution();
+                    }
                     initToPoint = toPoint;
                 }
             }
         }
     }
 
+    if (dragHolds.rule == DragHolds::Rule::LineStays) {
+        return GCS::Success;
+    }
+
+    setMoveTargets(geoEltIds, toPoint, relative);
+    int result = solve();
+    // FreeCAD-CH (ops#1455): an arc's end that could go anywhere stops short of the cursor: the held
+    // end is too far away for the radius
+    bool stopsShort = false;
+    if (result == GCS::Success && dragHolds.rule == DragHolds::Rule::ArcEnd && dragHolds.freeEnd) {
+        const int geoId = checkGeoId(geoEltIds[0].GeoId);
+        const Base::Vector3d end = getPoint(geoId, geoEltIds[0].Pos);
+        stopsShort = std::hypot(end.x - MoveParameters[0], end.y - MoveParameters[1])
+            > 0.01 * *Arcs[Geoms[geoId].index].rad;
+    }
+    if (dragHolds.rule != DragHolds::Rule::None && (result != GCS::Success || stopsShort)) {
+        // What is held is in the way of this drag: it goes on without. After a failed solve the solver
+        // has put the parameters back, but a group's members lie where the step before left them: the
+        // frames as they were then, captured by solve(), still tell how far they have to go
+        dragHolds = {};
+        clearTemporaryConstraints();
+        addMoveTargets(geoEltIds);
+        GCSsys.initSolution();
+        setMoveTargets(geoEltIds, toPoint, relative);
+        if (stopsShort) {
+            captureGroupStates();
+        }
+        std::string solvername;
+        result = internalSolve(solvername);
+        if (result == GCS::Success) {
+            applyGroupTransformations();
+        }
+    }
+    return result;
+}
+
+void Sketch::setMoveTargets(
+    const std::vector<GeoElementId>& geoEltIds,
+    const Base::Vector3d& toPoint,
+    bool relative
+)
+{
     if (relative) {
         for (size_t i = 0; i < MoveParameters.size() - 1; i += 2) {
             MoveParameters[i] = InitParameters[i] + toPoint.x;
@@ -6633,8 +6951,6 @@ int Sketch::moveGeometries(const std::vector<GeoElementId>& geoEltIds, Base::Vec
             }
         }
     }
-
-    return solve();
 }
 
 int Sketch::moveGeometry(int geoId, PointPos pos, Base::Vector3d toPoint, bool relative)

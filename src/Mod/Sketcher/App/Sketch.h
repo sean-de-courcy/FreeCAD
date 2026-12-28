@@ -26,6 +26,7 @@
 
 #include <memory>
 #include <functional>
+#include <array>
 #include <optional>
 #include <map>
 #include <tuple>
@@ -43,6 +44,13 @@ namespace Sketcher
 {
 // Forward declarations
 class SolverGeometryExtension;
+
+/// FreeCAD-CH (ops#1455): who moves the geometry
+enum class MoveKind
+{
+    Placed,  ///< a command or a script: what is moved goes as near its target as it can
+    Dragged  ///< the user's drag: also, what Onshape leaves in place while dragging stays
+};
 
 class SketcherExport Sketch: public Base::Persistence
 {
@@ -307,7 +315,11 @@ public:
     /** initializes a point (or curve) drag by setting the current
      * sketch status as a reference
      */
-    int initMove(const std::vector<GeoElementId>& geoEltIds, bool fine = true);
+    int initMove(
+        const std::vector<GeoElementId>& geoEltIds,
+        bool fine = true,
+        MoveKind kind = MoveKind::Placed
+    );
     int initMove(int geoId, PointPos pos, bool fine = true);
 
     /** Initializes a B-spline piece drag by setting the current
@@ -326,12 +338,15 @@ public:
     /** move this point (or curve) to a new location and solve.
      * This will introduce some additional weak constraints expressing
      * a condition for satisfying the new point location!
-     * The relative flag permits moving relatively to the current position
+     * The relative flag permits moving relatively to the current position.
+     * A move that initMove() has set up keeps the kind it was given there, except that a Placed
+     * one never runs with the equations of a drag.
      */
     int moveGeometries(
         const std::vector<GeoElementId>& geoEltIds,
         Base::Vector3d toPoint,
-        bool relative = false
+        bool relative = false,
+        MoveKind kind = MoveKind::Placed
     );
     int moveGeometry(int geoId, PointPos pos, Base::Vector3d toPoint, bool relative = false);
 
@@ -819,6 +834,31 @@ private:
     Base::Vector3d initToPoint;
     double moveStep;
 
+    /// FreeCAD-CH (ops#1455): what a drag leaves in place, chosen once, at the press. A new start
+    /// on the way holds the same, at the values of the press.
+    struct DragHolds
+    {
+        enum class Rule
+        {
+            None,       ///< nothing: the drag is solved as any other move
+            LineStays,  ///< a line of which an end is held: nothing moves
+            Line,       ///< the line's direction and its length
+            ArcEnd,     ///< the arc's other end, x and y
+            ArcBody     ///< the arc's two angles
+        };
+        Rule rule = Rule::None;
+        /// which of the rule's two equations are needed: one that the constraints imply is left
+        /// out, since the solver refuses equations that depend on each other
+        std::array<bool, 2> needed {};
+        bool freeEnd = false;  ///< ArcEnd: the dragged end can go anywhere, not only along a curve
+    };
+    MoveKind moveKind = MoveKind::Placed;
+    DragHolds dragHolds;
+    /// the values the equations hold; the solver has pointers to them
+    std::array<double, 5> dragValues {};
+    /// the last of the two constraints that hold a dragged arc's centre a little, -1 if none
+    int arcCentreHold = -1;
+
     // Group related things :
     /// container to store information about groups
     struct GroupLineState
@@ -977,6 +1017,21 @@ private:
     void calculateDependentParametersElements();
 
     void clearTemporaryConstraints();
+
+    // FreeCAD-CH (ops#1455): a drag as Onshape does it, notes in ops, sketcher-drag-1455.md
+    void addMoveTargets(const std::vector<GeoElementId>& geoEltIds);
+    void setMoveTargets(
+        const std::vector<GeoElementId>& geoEltIds,
+        const Base::Vector3d& toPoint,
+        bool relative
+    );
+    void chooseDragHolds(const std::vector<GeoElementId>& geoEltIds);
+    void chooseLineHolds(int geoId);
+    void chooseArcEndHolds(int geoId, PointPos pos);
+    void chooseArcBodyHolds(int geoId);
+    void addDragHolds(int geoId, PointPos pos);
+    /// the curves that the ends of the line are joined to or lie on
+    std::set<int> curvesAtEnds(int geoId) const;
 
     void buildInternalAlignmentGeometryMap(const std::vector<Constraint*>& constraintList);
 
