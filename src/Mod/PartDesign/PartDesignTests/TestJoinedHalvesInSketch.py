@@ -361,6 +361,9 @@ class TestJoinedHalvesInSketch(unittest.TestCase):
         self.checkRightOrLost((0, 18), (25, 40))
 
     def testOneOfTwoCutsTurnedOver(self):
+        """The right end piece now ends at the cut's other wall, so its name comes back nowhere. It
+        may be guessed on the piece at the middle of the whole edge, a wrong one here, as before
+        ops#1576; the sketch has to say so."""
         for title, notches, at in (
             ("one profile", [[(8, 12), (25, 30)]], {"number": 1}),
             ("two pockets", [[(8, 12)], [(25, 30)]], {"which": 1}),
@@ -372,7 +375,14 @@ class TestJoinedHalvesInSketch(unittest.TestCase):
                 self.turnOver(33, 27, **at)
                 self.recompute()
                 self.part()
-                self.checkRightOrLost((0, 8), (12, 27), (33, 40))
+                self.checkRightOrLost((0, 8), (12, 27))
+                *span, lost = self.used()[self.ids[2]]
+                if not lost and span != [33, 40]:
+                    self.assertIn("Warning", self.user.State)
+                    rows = App.getReferenceReport(self.user)
+                    kinds = {row["index"]: row["guess_kind"] for row in rows}
+                    self.assertEqual(kinds.get(2), "piece", rows)
+                    self.assertIn("ExternalGeometry[2], the piece at the saved centre", self.user.getStatusString())
 
     def testTheCutFromTheEdgesOwnSketch(self):
         """The plate and the notch from one sketch: the walls have the edge's own maker too."""
