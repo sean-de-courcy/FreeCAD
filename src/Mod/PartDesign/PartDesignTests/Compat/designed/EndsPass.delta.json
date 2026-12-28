@@ -1,0 +1,85 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchEndsPass.testAHorizontalBarAtADistanceTurnsRound",
+   "here": "right: solved, the line turns round, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testAParallelBarAtADistanceTurnsRound",
+   "here": "right: solved, the line turns round, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testTheDistanceKeepsItsSideAfterTheTurn",
+   "here": "right: solved, the line turns round, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testATurnedBarIsTheSameAfterSaveAndUndo",
+   "here": "right: solved, the line turns round, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testFourCrossingLinesWithNothingFree",
+   "here": "right: solved, the line turns round, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testAnOverlappingRectangleWithFreedomLeft",
+   "here": "right: solved, the line turns round, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testTheWholeOutlineOfTwoRectangles",
+   "here": "right: solved, the line turns round, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testASolidOnTheTurnedBar",
+   "here": "right: solved, and the solid on the sketch keeps its volume",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testAnEditThatPassesNothingIsUnchanged",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchEndsPass.testAnImpossibleValueIsStillRefused",
+   "here": "unchanged",
+   "integration": "right: left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testAnImpossibleValueWithTheDirectionHeldIsStillRefused",
+   "here": "unchanged",
+   "integration": "right: left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testALineThroughAHeldPointIsStillRefused",
+   "here": "unchanged",
+   "integration": "right: left out, with a warning"
+  },
+  {
+   "case": "TestSketchEndsPass.testAFileSavedWithTheValueLeftOutStaysAsItIs",
+   "here": "unchanged",
+   "integration": "right: drawn as saved"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1455",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1455",
+  "objectTypes": [
+   "Sketcher::SketchObject (a line that a point or a circle has a distance from, when a changed dimension moves its ends past each other)"
+  ],
+  "release": "24",
+  "text": "The line turns round and every dimension is met. Before, the dimension was left out with a warning and the figure stayed as it was. Nothing changes when a file is opened or recomputed without an edit, also not in a file saved with a dimension left out. A file that is only opened and recomputed meets this only if the recompute gives a dimension another value than the saved one: from an expression, a spreadsheet or a linked file. Where the outline then crosses itself, a feature built on it can fail or give two solids, where it kept its old shape before."
+ },
+ "releaseNote": "Changing a dimension so far that the ends of a line pass each other now also works for a line held by a distance: the line turns round. Before, the dimension was refused.",
+ "why": "notes/sketcher-ends-pass-1455.md in the ops repo; commits 370611f6a7 and 411aeafe10. Onshape turns such a line round with no message for a piece without a distance and for a line with a distance and an angle; a line with a distance and no angle is not read there yet (row ps-2), so the texts do not name Onshape. No test has run on a build with this change yet. No corpus model is known to change (Tier F of train 16 has not run), so this record sits outside the generation folders and lists the designed cases."
+}

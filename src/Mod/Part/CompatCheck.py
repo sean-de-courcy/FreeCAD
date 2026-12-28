@@ -816,6 +816,15 @@ RESULT_CHANGES = [
         "or read before PartDesign was loaded, they could stay at the old place on the "
         "turned part with no message, until FreeCAD was started again (ops#1549)",
     },
+    {
+        "release": 24,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("EndsPass",),
+        "text": "an edited dimension that takes the ends of a line past each other turns that "
+        "line round also where only a distance to the line fixes its side; the dimension was left out "
+        "with a warning and the figure stayed as it was (ops#1455)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
