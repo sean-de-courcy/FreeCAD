@@ -48,6 +48,7 @@ from SketcherTests.TestSketchExternalTypes import TestSketchExternalTypes
 from SketcherTests.TestSketchExternalTypes import TestSketchImplicitExternals  # ops#634
 from SketcherTests.TestSketchWithheldConstraints import TestSketchWithheldConstraints  # ops#1525
 from SketcherTests.TestSketchHeldAsSaved import TestSketchHeldAsSaved  # FreeCAD-CH, ops#1557
+from SketcherTests.TestSketchValueBack import TestSketchValueBack  # FreeCAD-CH, ops#1551
 from SketcherTests.TestSketchAbortedStep import TestSketchAbortedStep  # FreeCAD-CH, ops#1555
 from SketcherTests.TestSketchExternalArcToCircle import TestSketchExternalArcToCircle  # ops#1464
 from SketcherTests.TestSketchCarbonCopyElements import TestSketchCarbonCopyElements

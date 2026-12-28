@@ -347,6 +347,23 @@ class TestSketchHeldAsSaved(unittest.TestCase):
                 self.isApplied(across=18.0)
             self.close()
 
+    def testBackToTheSavedValue(self):
+        """another value, then the saved one: the saved drawing (ops#1551). The same value once more is an
+        edit, as before"""
+        self.older()
+        self.recompute()
+        self.set(18.0)
+        self.recompute()
+        self.isApplied(across=18.0)
+        self.set(2 * R)
+        for _ in range(2):
+            self.recompute()
+            self.isAsSaved()
+        self.set(2 * R)
+        for _ in range(2):
+            self.recompute()
+            self.isApplied()
+
     def testAnotherConstraint(self):
         self.older()
         self.recompute()

@@ -748,17 +748,16 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
                     self.assertAt(g, *place)
 
     def testUsedLineRedrawnAndBack(self):
-        """typing the old value back gives the drawing back from 135 and 180. From 89, 90 and 100 it does
-        not, a known limit: (-20, 5) is nearer to where the circle is then. Onshape's record says "back
-        exact" (row xl2-5; whether a value typed back gives the drawing back: ops#1551)"""
+        """typing the old value back gives the drawing back (ops#1551), as in Onshape (row xl2-5), also
+        from 89, 90 and 100, where (-20, 5) is nearer to where the circle is then"""
         for solid in (False, True):
-            for degrees, x in ((89, -20), (90, -20), (100, -20), (135, 20), (180, 20)):
+            for degrees in (89, 90, 100, 135, 180):
                 with self.subTest(solid=solid, degrees=degrees):
                     self.redrawn(solid)
                     g = self.besideTheLine()
                     self.turn(degrees)
                     self.turn(0)
-                    self.assertAt(g, x, 5)
+                    self.assertAt(g, 20, 5)
 
     def testEdgeTurnedRoundInItsOwnSketch(self):
         """the cut corner of TestSketchEdgeThroughZero, narrowed until the cut edge's ends have passed each
