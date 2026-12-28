@@ -50,6 +50,7 @@ from PartDesignTests.TestPad import (
     TestUpToACurvedFace,  # FreeCAD-CH, ops#1039
     TestUpToFirstLastRoundFace,  # FreeCAD-CH, ops#1039 (review rv540)
     TestPadColumnThroughElbow,  # FreeCAD-CH, ops#1086
+    TestUpToFaceManyHoles,  # FreeCAD-CH, ops#1146
 )
 from PartDesignTests.TestPocket import TestPocket
 from PartDesignTests.TestPocket import TestRefineKeepsAValidResult  # FreeCAD-CH, ops#640
@@ -60,6 +61,7 @@ from PartDesignTests.TestRevolve import TestRevolve
 from PartDesignTests.TestPipe import TestPipe
 from PartDesignTests.TestPipe import TestPipeEndNames  # FreeCAD-CH, ops#351
 from PartDesignTests.TestPipe import TestPipeCorners  # FreeCAD-CH, ops#370
+from PartDesignTests.TestPipe import TestPipeKinkCorner  # FreeCAD-CH, ops#1098
 from PartDesignTests.TestPipe import TestJointsWhenABendStraightens  # FreeCAD-CH, ops#446
 from PartDesignTests.TestPipe import TestBaseAfterAnInvalidPipe  # FreeCAD-CH, ops#310
 from PartDesignTests.TestPipe import TestBaseAfterAnInvalidBaseFeature  # FreeCAD-CH, ops#310
@@ -78,6 +80,8 @@ from PartDesignTests.TestPipeOnshape import (  # FreeCAD-CH, sweeps as Onshape's
     TestPipeEndAfterThePathGrows,
     TestThreadCapFollowsEdits,
     TestHelixTurnNamesNeverPass,
+    TestPipeSelfOverlapUntouched,  # FreeCAD-CH, ops#640
+    TestPipeThinReferencesKeepTheirSide,  # FreeCAD-CH, ops#640
     TestPipeHelixTurnsCountFromTheStart,
     TestThreadToothOnTheCylinder,
     TestPipeSelfOverlap,
@@ -164,6 +168,7 @@ from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCAD-CH, ops#1040 K2
 from PartDesignTests.TestFilletVertexEnds import TestFilletEndsPastTheEndFace  # FreeCAD-CH, ops#898 L, P
 from PartDesignTests.TestFilletTouch import TestFilletTouch  # FreeCAD-CH, ops#1471
+from PartDesignTests.TestFilletTouch import TestFilletTouchOnSpline  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFilletTouch import TestTouchCutRefusal, TestTouchDeclinedRunWarns  # FreeCAD-CH, ops#1485
 from PartDesignTests.TestFileInputRetry import TestFileInputRetry  # FreeCAD-CH, ops#1491
 from PartDesignTests.TestFilletFailureText import (  # FreeCAD-CH, ops#640 F2, ops#701
@@ -275,11 +280,13 @@ from PartDesignTests.TestSolidOps import TestThicken, TestThickenOnshapeOptions,
 from PartDesignTests.TestSolidOps import TestThickenObliqueLeg, TestThickenSeamLeg, TestThickenPlanarCaps  # FreeCAD-CH (ops#640)
 from PartDesignTests.TestSolidOps import TestThickenSheetCaps  # FreeCAD-CH (ops#889)
 from PartDesignTests.TestSolidOps import TestThickenLegEnd  # FreeCAD-CH (ops#1223)
+from PartDesignTests.TestSolidOps import TestThickenSplitEndLoops, TestThickenSplitEndWalls  # FreeCAD-CH, ops#1223, ops#1303
 
 # Studio features (FreeCAD-CH, ops#654, ops#655)
 from PartDesignTests.TestStudioList import (
     TestStudioList,
     TestStudioListProperty,
+    TestObjectIds,  # FreeCAD-CH, ops#654
 )
 from PartDesignTests.TestApply import TestApply
 from PartDesignTests.TestStudioOwner import TestStudioOwner
@@ -320,6 +327,7 @@ from PartDesignTests.Compat.TestCompatRecord import TestCompatNamesAndTypeEntrie
 from PartDesignTests.Compat.TestCompatRecord import TestCompatReopenBoxGap  # ops#785
 from PartDesignTests.Compat.TestCompatRecord import TestCompatBoxExplained  # ops#855
 from PartDesignTests.Compat.TestCompatRecord import TestCompatOrderMark  # ops#1367
+from PartDesignTests.Compat.TestCompatRecord import TestCompatMovedBody  # FreeCAD-CH, ops#683
 from PartDesignTests.TestBooleanSpeed import TestBooleanSpeed  # ops#1463
 from PartDesignTests.TestLoneCrossingMoved import TestLoneCrossingMoved  # ops#1497
 from PartDesignTests.TestCutEdgeRejoined import TestCutEdgeRejoined  # ops#1455

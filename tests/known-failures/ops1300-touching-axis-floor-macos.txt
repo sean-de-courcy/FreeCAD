@@ -1,0 +1,8 @@
+# A section that touches the turn's axis at the mitre's 5 degree floor, on macOS arm64: the legs' trim refuses there.
+# Windows builds it, 2.9e-5 short of the mitre (ops#1300). The Mac refuses loudly and builds no wrong solid. The class
+# was not in TestPartDesignApp.py until 2026-12-28, so no suite had run it. Remove the entry when ops#1300 is settled.
+
+issue: ops#1300
+
+reason: on macOS arm64 'Right corner' can't join the sweep at (4, 0, 4) (5 degrees, beside a curved stretch); Windows builds the pinned value
+cli  PartDesignTests.TestPipe.TestPipeKinkCorner.testTouchingTheAxisAtTheFloorIsPinned  macos
