@@ -465,6 +465,22 @@ RESULT_CHANGES = [
     },
     {
         "release": 22,
+        "issue": "ops#1552",
+        "types": (
+            "PartDesign::Boolean",
+            "PartDesign::Chamfer",
+            "PartDesign::Draft",
+            "PartDesign::Fillet",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("RepairedToolNames",),
+        "text": "a boolean that has to repair a tool keeps the names of the faces the repair leaves "
+        "as they were, so a value typed back brings the old names back; a reference saved on a "
+        "name the repair had changed stays on the same edge or face, with a warning",
+    },
+    {
+        "release": 22,
         "issue": "ops#1546",
         "types": (
             "PartDesign::CoordinateSystem",
