@@ -27,6 +27,8 @@ x, y 1..5 on its top, its sketch attached to the block's top face; a hole of rad
 vertical edge at (20, 0). Every volume is computed from these numbers."""
 
 import math
+import os
+import tempfile
 import unittest
 
 import FreeCAD as App
@@ -468,6 +470,38 @@ class TestRegenerate(RegenerateModel, unittest.TestCase):
         self.edit("Edit Boss", preview)
         self.assertEqual(self.doc.UndoNames, ["Edit Boss"])
         self.assertRegenerated(total(boss=8))
+
+    def testFirstRecomputeOfAnOpenedFileLeavesNoStep(self):
+        """Every feature recomputed for the first time after the file was opened, each with the shape
+        it had: the Body's version of the names is written, which no file keeps and no user sets:
+        no step. A Length changed is a step, and its undo restores the Length."""
+        members = ("body", "blockSketch", "block", "bossSketch", "boss", "holeSketch", "hole", "fillet")
+        names = {member: getattr(self, member).Name for member in members}
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "Regenerate.FCStd")
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)
+        self.doc.UndoMode = 1
+        self.regenerate(True)
+        for member, name in names.items():
+            setattr(self, member, self.doc.getObject(name))
+
+        def refresh():
+            for feature in self.features():
+                feature.touch()
+            self.doc.recompute()
+
+        self.assertEqual(self.body._ElementMapVersion, "", "nothing left to write")
+        self.edit("Refresh", refresh)
+        self.assertNotEqual(self.body._ElementMapVersion, "")
+        self.assertEqual(self.doc.UndoNames, [])
+        self.assertRegenerated(total())
+        self.edit("Edit Boss", self.setLength(self.boss, 8))
+        self.assertEqual(self.doc.UndoNames, ["Edit Boss"])
+        self.doc.undo()
+        self.assertAlmostEqual(self.boss.Length.Value, 5, places=6)
+        self.assertRegenerated(total())
 
     def testInputChangeLeavesOneStep(self):
         """A Length change with the preview's recompute: one step, whose undo restores the

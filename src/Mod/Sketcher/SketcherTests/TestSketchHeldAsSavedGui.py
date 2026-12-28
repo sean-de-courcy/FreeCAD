@@ -340,19 +340,30 @@ class TestSketchHeldAsSavedGui(SketcherGuiTestCase):
         self.isAsSaved()
 
     def testADrag(self):
-        """a line beside the slot dragged by its end: the line follows, the slot stays"""
+        """a line beside the slot dragged by its end: the line follows, the slot stays. It is one
+        undo step; the undo brings the line's end and every value back, the redo the drag"""
         self.saved(line=True)
         rules = len(self.sketch.Constraints)
+        values = [c.Value for c in self.sketch.Constraints]
+        end = self.sketch.Geometry[self.line].EndPoint
         self.enter()
         self.drag((60, 0), (60, 9))
         self.assertLess((self.sketch.Geometry[self.line].EndPoint - V(60, 9, 0)).Length, 0.5)
         self.assertEqual(len(self.sketch.Constraints), rules, "the drag added a constraint")
         self.is_as_drawn()
         self.leave()
-        # The first recompute after any file's opening writes the solid's map version: a step of its
-        # own when the editor closes, in a sketch with nothing left out too
-        steps = [name for name in self.doc.UndoNames if name != "Sketch recompute"]
-        self.assertEqual(steps, ["Drag Point"])
+        self.assertEqual(self.doc.UndoNames, ["Drag Point"])
+        dragged = self.sketch.Geometry[self.line].EndPoint
+        for action, there, undos, redos in (
+            (self.doc.undo, end, [], ["Drag Point"]),
+            (self.doc.redo, dragged, ["Drag Point"], []),
+        ):
+            action()
+            self.flush_gui(100)
+            self.assertEqual((self.doc.UndoNames, self.doc.RedoNames), (undos, redos))
+            self.assertLess((self.sketch.Geometry[self.line].EndPoint - there).Length, 1e-9)
+            self.assertEqual([c.Value for c in self.sketch.Constraints], values)
+            self.is_as_drawn()
         self.recompute()
         self.isAsSaved()
 
