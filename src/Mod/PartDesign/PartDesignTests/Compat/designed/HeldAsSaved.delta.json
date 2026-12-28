@@ -102,6 +102,11 @@
    "case": "TestSketchHeldAsSaved.testNothingMissing",
    "here": "unchanged",
    "integration": "right"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testALineOnATurnedEdge",
+   "here": "right: stays as saved",
+   "integration": "wrong: the end of the line moves with the used point though nothing was changed"
   }
  ],
  "format": 1,
@@ -112,7 +117,7 @@
   "objectTypes": [
    "Sketcher::SketchObject (saved with some of its constraints not met by the drawing, which fork-2.4.1 or earlier left out with a warning)"
   ],
-  "release": "the first release after the fix/i1557-held-as-saved PR merges",
+  "release": "23",
   "text": "Such a sketch is solved as fork-2.4.1 solved it, which left those constraints out, for as long as nothing it depends on has changed since the file was opened, or since an undo, a redo or an aborted step brought the state back: the constraints in force with their values (to 1e-9 of the value) and texts, and the place of the outside geometry they name (to 1e-7 mm). A changed or retyped dimension, a constraint added, deleted, switched off or on, or outside geometry that lies elsewhere ends it, and the sketch solves with every way this release has. A sketch saved touched or failed is not held. Nothing is written to the file."
  },
  "releaseNote": "A sketch that was saved with an edit left out no longer changes just because the file is opened or recomputed. Its warning says how to apply the edit.",
