@@ -11979,6 +11979,189 @@ TEST(SolveOwner, mergedNeighboursReadATrimmedJoint)
 }
 
 // ---------------------------------------------------------------------------------------------
+// A renamed neighbour (ops#1540)
+
+namespace
+{
+
+// A slab 40 x 30 x 5 (sketch 5, pad 6) cut by a box (tag 9) in the middle of its front edge, which
+// leaves the slab's trimmed front and top without history: each is named from its edges that have
+// one (LOW), and the edge between them from the two (UPP). The reference holds the right half of the
+// top front edge, x 21..40. The box moved to the corner x = 0 leaves x 5..40, and the slab's edge at
+// x = 0 is trimmed too: the top's name loses it. The front's is made from the upright at x = 40.
+struct RenamedTop
+{
+    std::string left = generated({sketchVertex({"g1v1", "g4v2"})}, 6, "XTR", 'E');
+    std::string right = generated({sketchVertex({"g1v2", "g2v1"})}, 6, "XTR", 'E');
+    std::string front = lower({right});
+    std::string oldTop = lower({rim(2), rim(3), rim(4)});
+    std::string newTop = lower({rim(2), rim(3)});
+    std::string bottom = lower({sketchEdge(2), sketchEdge(3)});
+    std::string oldEdge = upper({front, oldTop}, 9, "CUT");
+
+    static std::string rim(int geoId)
+    {
+        return section({}, {sketchEdge(geoId)}, 6, "XTR", 0, 'E', {"PRJ"});
+    }
+    static std::string lower(const std::vector<std::string>& edges, int tag = 9)
+    {
+        return section({}, edges, tag, "CUT", 0, 'F', {"LOW"});
+    }
+    // The slab's edge along x, from \a from to \a to
+    static ElementFingerprint along(double from, double to, double z = 5, double y = 0)
+    {
+        return fingerprint('E',
+                           "Line",
+                           to - from,
+                           Base::Vector3d((from + to) / 2, y, z),
+                           Base::Vector3d(1, 0, 0));
+    }
+
+    // Edge3 is the edge now, Edge1 the front's bottom one, Edge14 the top's at the cut's corner
+    SolveInput input() const
+    {
+        SolveInput input;
+        input.diagonal = 50.2;
+        input.pool["Edge"] = {
+            element("Edge1", {upper({front, bottom}, 9, "CUT")}),
+            element("Edge3", {upper({front, newTop}, 9, "CUT")}),
+            element("Edge14", {upper({lower({left}), newTop}, 9, "CUT")}),
+        };
+        input.faces = {element("Face1", {front}),
+                       element("Face2", {bottom}),
+                       element("Face4", {newTop}),
+                       element("Face7", {lower({left})})};
+        RefinedBend::lieOn(input,
+                           {{"Edge1", {"Face1", "Face2"}},
+                            {"Edge3", {"Face1", "Face4"}},
+                            {"Edge14", {"Face4", "Face7"}}});
+        input.entries = {missing(oldEdge, "Edge")};
+        input.entries[0].fingerprint = along(21, 40);
+        edgeNow(input, along(5, 40));
+        return input;
+    }
+    static void edgeNow(SolveInput& input, const ElementFingerprint& now)
+    {
+        measure(input,
+                {{"Edge1", along(5, 40, 0)},
+                 {"Edge3", now},
+                 {"Edge14",
+                  fingerprint('E', "Line", 25, Base::Vector3d(0, 17.5, 5), Base::Vector3d(0, 1, 0))}},
+                nullptr);
+    }
+};
+
+void expectBroken(const SolveInput& input, const char* why)
+{
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Broken) << why << ": " << outcome.element << ", " << outcome.evidence;
+}
+
+}  // namespace
+
+TEST(SolveOwner, renamedNeighbourKeepsTheEdge)
+{
+    // The top's name lost an edge
+    RenamedTop slab;
+    auto input = slab.input();
+    auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_EQ(outcome.element, "Edge3");
+    EXPECT_EQ(outcome.tier, 1);
+
+    //   and gained one: the slab was cut in two before, its right half's top had one edge
+    input.entries[0].oldName = upper({slab.front, RenamedTop::lower({RenamedTop::rim(2)})}, 9, "CUT");
+    outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_EQ(outcome.element, "Edge3");
+    EXPECT_EQ(outcome.tier, 1);
+}
+
+TEST(SolveOwner, renamedNeighbourNeedsTheWholeEdgeAtItsPlace)
+{
+    RenamedTop slab;
+    auto input = slab.input();
+    RenamedTop::edgeNow(input, RenamedTop::along(5, 40, 8));
+    expectBroken(input, "the slab got thicker too");
+    // an L-shaped tool leaves an island at the picked end, under a top of its own: the longer
+    // piece alone lies between the two faces
+    RenamedTop::edgeNow(input, RenamedTop::along(21, 34));
+    expectBroken(input, "a part of the edge");
+    RenamedTop::edgeNow(input, RenamedTop::along(-10, 26));
+    expectBroken(input, "mostly another edge");
+    input = slab.input();
+    input.entries[0].fingerprint = ElementFingerprint();
+    expectBroken(input, "no record");
+}
+
+TEST(SolveOwner, renamedNeighbourNeedsBothFaces)
+{
+    RenamedTop slab;
+    auto input = slab.input();
+    //   the front gone by name too
+    const std::string otherFront = RenamedTop::lower({slab.left, slab.right});
+    input.faces[0] = element("Face1", {otherFront});
+    expectBroken(input, "both faces renamed");
+
+    //   two faces whose names nest with the old top's
+    input = slab.input();
+    input.faces.push_back(element("Face9", {RenamedTop::lower({RenamedTop::rim(4)})}));
+    expectBroken(input, "two renamed faces");
+
+    //   a top that shares some edges only, and one another operation named
+    for (const auto& top : {RenamedTop::lower({RenamedTop::rim(2), RenamedTop::rim(7)}),
+                            RenamedTop::lower({RenamedTop::rim(2), RenamedTop::rim(3)}, 11)}) {
+        input = slab.input();
+        input.faces[2] = element("Face4", {top});
+        expectBroken(input, top.c_str());
+    }
+
+    //   the edge lies on another face than the renamed one
+    input = slab.input();
+    RefinedBend::lieOn(input,
+                       {{"Edge1", {"Face1", "Face2"}},
+                        {"Edge3", {"Face1", "Face20"}},
+                        {"Edge14", {"Face4", "Face7"}}});
+    expectBroken(input, "off the renamed face");
+}
+
+TEST(SolveOwner, renamedNeighbourIsNotForATwin)
+{
+    // One of two ordered pieces between the same faces: its counter doesn't say which it was
+    RenamedTop slab;
+    auto input = slab.input();
+    input.entries[0].fingerprint.twinCount = 2;
+    expectBroken(input, "a twin by its record");
+    //   by its name alone, as the boolean orders the pieces between two faces (a record without a
+    //   twin count)
+    input = slab.input();
+    input.entries[0].oldName = Data::MappedName::makeEncodedSection(std::vector<std::string> {},
+                                                                    {slab.front, slab.oldTop},
+                                                                    "9",
+                                                                    "CUT",
+                                                                    "0",
+                                                                    'E',
+                                                                    "0of2",
+                                                                    {"UPP"},
+                                                                    std::vector<std::string> {});
+    expectBroken(input, "a twin by its name");
+}
+
+TEST(SolveOwner, renamedNeighbourLeavesALaterPieceToGeometry)
+{
+    // The cut kept the edge as a piece of itself, and names it anew now: tier 1 can't take a name with another
+    // last section, so geometry decides as before, with its warning
+    RenamedTop slab;
+    auto input = slab.input();
+    input.entries[0].oldName = piece(slab.oldEdge, 9, "CUT", 0, 'E');
+    input.entries[0].fingerprint = RenamedTop::along(5, 40);
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_EQ(outcome.element, "Edge3");
+    EXPECT_EQ(outcome.tier, 3);
+}
+
+// ---------------------------------------------------------------------------------------------
 // A missing generator (ops#454)
 
 namespace
