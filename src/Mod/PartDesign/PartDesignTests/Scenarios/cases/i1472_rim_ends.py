@@ -565,7 +565,8 @@ class EndsBetweenRibsReopenedRefined(Reopens, EndsBase):
 
 def withoutEnds(path):
     """Rewrites a saved file's records as an earlier release wrote them: a version 10 record
-    (`10|E|...|e<ends>`) loses its last field and becomes version 9."""
+    (`10|E|...|e<ends>`) loses its last field and becomes version 9, and so does a version 13 record
+    (`13|E|...|e<ends>|_|_|s<faces>`, ops#1560), which loses its last four."""
     with zipfile.ZipFile(path) as z:
         items = [(info, z.read(info.filename)) for info in z.infolist()]
     stripped = 0
@@ -573,10 +574,11 @@ def withoutEnds(path):
     def strip(match):
         nonlocal stripped
         fields = match.group(2).split("|")
-        if fields[0] != "10" or not fields[-1].startswith("e"):
+        after = {"10": 1, "13": 4}.get(fields[0])  # the fields from the end faces on
+        if after is None or not fields[-after].startswith("e"):
             return match.group(0)
         stripped += 1
-        return match.group(1) + "|".join(["9"] + fields[1:-1]) + '"'
+        return match.group(1) + "|".join(["9"] + fields[1:-after]) + '"'
 
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for info, data in items:
