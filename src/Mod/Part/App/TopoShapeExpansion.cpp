@@ -8995,6 +8995,10 @@ struct ContractContext
     std::size_t selected {0};
     /// Other copies of \a input a route built on, its subshapes in the same order (15.19)
     std::vector<TopoDS_Shape> copies;
+    /// Where \a input is a copy the route built on (15.18): the base and contour train 11 measured
+    /// against, which a refusal is measured against again (15.22: no new refusals)
+    TopoDS_Shape original;
+    std::vector<TopoDS_Shape> originalContour;
 };
 thread_local ContractContext lastContract;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 /// The context the last verdict on this thread consumed, kept for the feature's later replacements
@@ -9485,6 +9489,9 @@ private:
                 lastContract.set = true;
                 lastContract.input = from;
                 lastContract.contour = along;
+                lastContract.original = from.IsSame(was) ? TopoDS_Shape() : was;
+                lastContract.originalContour
+                    = from.IsSame(was) ? std::vector<TopoDS_Shape>() : wasAlong;
                 lastContract.returned = shape;
                 lastContract.radius = size1;
                 lastContract.by = by;
@@ -9762,75 +9769,92 @@ std::string contractJudge(
         }
     }
     const TopoDS_Shape inputSolids = contractSolids(context.input);  // the returned shape's base
-    const TopoDS_Shape fromSolids = from.IsSame(context.input) ? inputSolids : contractSolids(from);
-    std::string measures;
-    std::vector<std::string> why;
-    try {
-        Part::SignalException sig;
-        // A verdict that isn't late is on the shape Part::checkDressUp() has just passed, whole; its
-        // solids alone (a base's loose parts left out) are another shape, checked here
-        const bool wholeChecked = !late && result.IsSame(input);
-        measures = measureContractCopy(
-            result,
-            fromSolids,
-            contour,
-            true,
-            r,
-            r,
-            -1,
-            {},
-            wholeChecked
-        );
-        why = FilletFallback::contractVerdict(measures, r);
-        // The repair dropped a fin or loose parts that the input has too: the change in volume is
-        // the round's on the shape makeElementFillet returned, so sign and rho are read there;
-        // rails, centre, ball and validity stay on what the feature gets (fx 9). That shape is the
-        // one before the repair, which no check has passed
-        if (!late && !context.returned.IsNull() && !context.returned.IsSame(input)
-            && std::any_of(why.begin(), why.end(), [](const std::string& w) {
-                   return w == "sign" || w == "rho";
-               })) {
-            const std::string returned = measureContractCopy(
-                contractSolids(context.returned),
-                inputSolids,
-                context.contour,
-                true,
-                r,
-                r,
-                -1,
-                {}
-            );
-            const std::vector<std::string> whyReturned = FilletFallback::contractVerdict(returned, r);
-            if (whyReturned.empty() || whyReturned.front() != "unmeasured") {
-                why.erase(
-                    std::remove_if(
-                        why.begin(),
-                        why.end(),
-                        [](const std::string& w) { return w == "sign" || w == "rho"; }
-                    ),
-                    why.end()
+    // The measure and its verdict against \a against along \a along, with the returned-shape rule
+    auto judgeAgainst = [&](const TopoDS_Shape& against,
+                            const std::vector<TopoDS_Shape>& along,
+                            std::string& measures,
+                            std::vector<std::string>& why) {
+        try {
+            Part::SignalException sig;
+            // A verdict that isn't late is on the shape Part::checkDressUp() has just passed,
+            // whole; its solids alone (a base's loose parts left out) are another shape, checked
+            // here
+            const bool wholeChecked = !late && result.IsSame(input);
+            measures = measureContractCopy(result, against, along, true, r, r, -1, {}, wholeChecked);
+            why = FilletFallback::contractVerdict(measures, r);
+            // The repair dropped a fin or loose parts that the input has too: the change in volume
+            // is the round's on the shape makeElementFillet returned, so sign and rho are read
+            // there; rails, centre, ball and validity stay on what the feature gets (fx 9). That
+            // shape is the one before the repair, which no check has passed
+            if (!late && !context.returned.IsNull() && !context.returned.IsSame(input)
+                && std::any_of(why.begin(), why.end(), [](const std::string& w) {
+                       return w == "sign" || w == "rho";
+                   })) {
+                const std::string returned = measureContractCopy(
+                    contractSolids(context.returned),
+                    against,
+                    along,
+                    true,
+                    r,
+                    r,
+                    -1,
+                    {}
                 );
-                for (const auto& w : whyReturned) {
-                    if (w == "sign" || w == "rho") {
-                        why.push_back(w);
+                const std::vector<std::string> whyReturned
+                    = FilletFallback::contractVerdict(returned, r);
+                if (whyReturned.empty() || whyReturned.front() != "unmeasured") {
+                    why.erase(
+                        std::remove_if(
+                            why.begin(),
+                            why.end(),
+                            [](const std::string& w) { return w == "sign" || w == "rho"; }
+                        ),
+                        why.end()
+                    );
+                    for (const auto& w : whyReturned) {
+                        if (w == "sign" || w == "rho") {
+                            why.push_back(w);
+                        }
                     }
+                    measures += "\treturned\t" + returned;
                 }
-                measures += "\treturned\t" + returned;
             }
         }
-    }
-    catch (...) {
-        why = {"unmeasured"};
-    }
-    if (roundOnly) {
-        why.erase(
-            std::remove_if(
-                why.begin(),
-                why.end(),
-                [](const std::string& w) { return w == "sign" || w == "rho"; }
-            ),
-            why.end()
+        catch (...) {
+            why = {"unmeasured"};
+        }
+        if (roundOnly) {
+            why.erase(
+                std::remove_if(
+                    why.begin(),
+                    why.end(),
+                    [](const std::string& w) { return w == "sign" || w == "rho"; }
+                ),
+                why.end()
+            );
+        }
+    };
+    std::string measures;
+    std::vector<std::string> why;
+    judgeAgainst(from.IsSame(context.input) ? inputSolids : contractSolids(from), contour, measures, why);
+    // ops#1303 15.22: measured against a copy the route built on (15.18, 15.19), a refusal stands
+    // only where train 11's measure, against the base it measured, refuses too: the copy makes the
+    // measure cheaper and never refuses a round that measure passed (MANDATE R3)
+    const bool onCopy = !from.IsSame(context.input) || !context.original.IsNull();
+    if (onCopy && !why.empty() && why.front() != "unmeasured") {
+        const bool fromInput = context.original.IsNull();
+        std::string again;
+        std::vector<std::string> whyAgain;
+        judgeAgainst(
+            contractSolids(fromInput ? context.input : context.original),
+            fromInput ? context.contour : context.originalContour,
+            again,
+            whyAgain
         );
+        measures += "\toriginal\t" + again;
+        if (whyAgain.empty() || whyAgain.front() == "unmeasured") {
+            why.clear();
+        }
     }
     if (!contractPath().empty()) {
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(

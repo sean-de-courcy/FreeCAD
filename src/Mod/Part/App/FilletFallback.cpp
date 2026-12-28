@@ -30573,11 +30573,13 @@ std::string contractMeasure(
                             }
                         }
                     }
-                    if (acrossTrim && std::abs(best - r) > 1e-6 * r) {
+                    if (acrossTrim && best >= 0 && std::abs(best - r) > 1e-6 * r) {
                         gp_Pnt foot;
                         double d = 0.0;
-                        if (contractProject(*acrossTrim, centre, foot, d)
-                            && (best < 0 || std::abs(d - r) < std::abs(best - r))) {
+                        // Only nearer than a reading that stands (15.22): where no support
+                        // gave one, this station reads no centre today and none is added
+                        if (contractProject(*acrossTrim, centre, foot, d) && best >= 0
+                            && std::abs(d - r) < std::abs(best - r)) {
                             BRepClass_FaceClassifier onSupport(*acrossTrim, foot, floorTol);
                             if (onSupport.State() == TopAbs_IN || onSupport.State() == TopAbs_ON) {
                                 best = d;
