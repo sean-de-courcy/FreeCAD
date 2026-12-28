@@ -83,10 +83,28 @@ protected:
     }
 };
 
+/// Whether a place moves nothing: none, or one with a unit matrix, as the parts of a Body's Shape have
+/// where its Tip's have none. A point moved by it keeps its numbers, there and back
+bool movesNothing(const TopLoc_Location& place)
+{
+    if (place.IsIdentity()) {
+        return true;
+    }
+    const gp_Trsf& move = place.Transformation();
+    for (int row = 1; row <= 3; ++row) {
+        for (int column = 1; column <= 4; ++column) {
+            if (move.Value(row, column) != (row == column ? 1.0 : 0.0)) {
+                return false;
+            }
+        }
+    }
+    return move.ScaleFactor() == 1.0;
+}
+
 bool sameLocation(const TopLoc_Location& first, const TopLoc_Location& second)
 {
-    if (first.IsIdentity() || second.IsIdentity()) {
-        return first.IsIdentity() == second.IsIdentity();
+    if (movesNothing(first) || movesNothing(second)) {
+        return movesNothing(first) && movesNothing(second);
     }
     const gp_Trsf& one = first.Transformation();
     const gp_Trsf& two = second.Transformation();
@@ -124,7 +142,7 @@ public:
             || !sameLocation(from.Location(), to.Location())) {
             return false;
         }
-        located = located || !from.Location().IsIdentity();
+        located = located || !movesNothing(from.Location());
         const void* one = from.TShape().get();
         const void* two = to.TShape().get();
         const auto [entry, isNew] = pairs.try_emplace(one, two);
