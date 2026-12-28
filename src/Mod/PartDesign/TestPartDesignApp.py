@@ -327,3 +327,4 @@ from PartDesignTests.TestRegionGrownPick import TestRegionGrownPick  # ops#1455
 from PartDesignTests.TestPieceBorderMoved import TestPieceBorderMoved  # ops#1455
 from PartDesignTests.TestTwoEditsKeepTheFace import TestTwoEditsKeepTheFace  # ops#1506
 from PartDesignTests.TestRepairedToolNames import TestRepairedToolNames  # ops#1552
+from PartDesignTests.TestFaceFoundBySource import TestFaceFoundBySource  # ops#1545
