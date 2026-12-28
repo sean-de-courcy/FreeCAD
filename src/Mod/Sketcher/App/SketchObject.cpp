@@ -881,6 +881,8 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         }
     };
     lendReferences();
+    Base::StateLocker noting(notingEdgeSides, true);  // ops#1486
+    edgeSideNotes.clear();
     int err = this->solve(true);
 
     // FreeCAD-CH (ops#1509): the references all moved by one rigid motion. A solve that failed, was
@@ -913,6 +915,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
                     Base::StateLocker lock(managedoperation, true);
                     Geometry.setValues(values);  // copies them
                 }
+                edgeSideNotes.clear();  // of the solution this one replaces
                 return this->solve(true);
             };
             err = solveFrom(image);
@@ -1044,7 +1047,9 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         FC_LOG(getFullName() << ": " << externalError);
     }
 
-    for (const std::string* warning : {&externalWarning, &conflictWarning}) {
+    // FreeCAD-CH (ops#1486): a line that turned with a used edge to a side nobody chose is told once, in
+    // the recompute that turned it: from the next one on it is drawn that way
+    for (const std::string* warning : {&externalWarning, &conflictWarning, &edgeSideNotes}) {
         if (warning->empty()) {
             continue;
         }

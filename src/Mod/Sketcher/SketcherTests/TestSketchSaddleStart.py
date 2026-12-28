@@ -7,6 +7,7 @@
 # named up to about 1e-12 rad off the right angle and solved from 1e-11 on. Designed geometry: two
 # joined lines, the expected result defined by the constraints (angles 1e-9, lengths 1e-7).
 
+import itertools
 import math
 import os
 import tempfile
@@ -607,6 +608,239 @@ class TestSketchSaddleStart(unittest.TestCase):
                 self._accepted(sk)
                 self._turnPad(profile, deg)
                 self._solvedAround(sk, ((0, 0), (10, 0)), ((10, 0), (10, 6)))
+
+    # ---- ops#1486: a line on the used edge's FAR end, which the turn takes 14 mm away. E runs
+    # (0,0)-(10,0), its source turns 90 or 270 about the origin
+
+    def _farLine(self, source, kind, length, order="FPD", *more):
+        """A line from E's far end, back along E (or up from it for a Perpendicular), with its tie F, its
+        pair P and its length D added in this order; its source's turn, and the sketch"""
+        if source == "part":
+            src = self.doc.addObject("Part::Feature", "Src")
+            src.Shape = Part.LineSegment(V(0, 0, 0), V(10, 0, 0)).toShape()
+            sk = self.doc.addObject("Sketcher::SketchObject", "Ext")
+            self.doc.recompute()
+            sk.addExternal(src.Name, "Edge1")
+            turn = lambda deg: self._turn(src, deg)
+        else:
+            loop = [(0, 0), (10, 0), (10, 10), (0, 10)]
+            draw = self._outline(loop) if source == "loop" else None
+            profile, pad = self._pad(draw=draw)
+            sk = self._onXZ(pad, (0, 0), (10, 0))
+            turn = lambda deg: self._turnPad(profile, deg)
+        self._stored(sk, (0, 0), (10, 0))
+        stop = V(10 - length, 0, 0) if kind[0] == "Parallel" else V(10, length, 0)
+        sk.addGeometry(Part.LineSegment(V(10, 0, 0), stop))
+        parts = {
+            "F": C("Coincident", 0, 1, -3, 2),
+            "P": C(*kind),
+            "D": C("Distance", 0, length),
+        }
+        for letter in order:
+            sk.addConstraint(parts[letter])
+        for geo, constraints in more:
+            sk.addGeometry(geo)
+            sk.addConstraint(constraints)
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertTrue(sk.isValid())
+        self.assertNotIn("Warning", sk.State)
+        return turn, sk
+
+    _along = ("Parallel", 0, -3)
+    _edgeFirst = ("Perpendicular", -3, 0)
+    _lineFirst = ("Perpendicular", 0, -3)
+
+    def _again(self, sk):
+        sk.touch()
+        self.doc.recompute()
+
+    def _staysAround(self, sk, *lines):
+        """The pair is left out with its warning, at every recompute, and the lines are there."""
+        for _ in range(3):
+            self.assertIn("Warning", sk.State)
+            self.assertIn("Sketch could not be solved", sk.getStatusString())
+            self._assertLines(sk, *lines)
+            self._again(sk)
+
+    # T30: E's direction is known: the line follows it whatever its length and the order its constraints
+    # came in, and stays (Onshape O2a, O3a)
+    def testT30FarEndFollowsTheEdge(self):
+        for kind, want in (
+            (self._along, lambda n: (0, 10 + n)),
+            (self._edgeFirst, lambda n: (-n, 10)),
+            (self._lineFirst, lambda n: (n, 10)),
+        ):
+            for length in (3, 6, 10):
+                for order in itertools.permutations("DFP") if length == 10 else ("DFP", "FPD"):
+                    for deg, s in ((90, 1), (270, -1)):
+                        with self.subTest(kind=kind, length=length, order=order, turn=deg):
+                            turn, sk = self._farLine("cap", kind, length, order)
+                            turn(deg)
+                            x, y = want(length)
+                            for _ in range(2):
+                                self._accepted(sk)
+                                self.assertNotIn("Warning", sk.State)
+                                self._assertLines(sk, ((0, 10 * s), (x * s, y * s)))
+                                self._again(sk)
+
+    # T31: E's direction is not known, and the turn leaves a conflict: the line goes along with its tied
+    # end, not turned, and the warning stays until the user settles it. (The old solve tilted the line:
+    # the next recompute turned it to one side, silently.) A new length is taken
+    def testT31UnknownEdgeKeepsTheWarning(self):
+        for source in ("part", "loop"):
+            for kind, way in ((self._along, V(-1, 0, 0)), (self._edgeFirst, V(0, 1, 0))):
+                for order in itertools.permutations("DFP"):
+                    for deg, s in ((90, 1), (270, -1)):
+                        with self.subTest(source=source, kind=kind, order=order, turn=deg):
+                            turn, sk = self._farLine(source, kind, 6, order)
+                            turn(deg)
+                            start = V(0, 10 * s, 0)
+                            stop = start + way * 6
+                            self._staysAround(sk, ((start.x, start.y), (stop.x, stop.y)))
+                            sk.setDatum(order.index("D"), 12)
+                            self.doc.recompute()
+                            stop = start + way * 12
+                            self._staysAround(sk, ((start.x, start.y), (stop.x, stop.y)))
+
+    # T31b: an oblique edge, near the origin and far from it, short lines and long ones
+    def testT31bObliqueEdge(self):
+        c, s = math.cos(math.radians(37)), math.sin(math.radians(37))
+        for x, y in ((0, 0), (1000, -700)):
+            for length in (0.1, 10):
+                with self.subTest(at=(x, y), length=length):
+                    a, b = V(x, y, 0), V(x + 10 * c, y + 10 * s, 0)
+                    src = self.doc.addObject("Part::Feature", "Src")
+                    src.Shape = Part.LineSegment(a, b).toShape()
+                    sk = self.doc.addObject("Sketcher::SketchObject", "Ext")
+                    self.doc.recompute()
+                    sk.addExternal(src.Name, "Edge1")
+                    back = V(-c, -s, 0) * length
+                    sk.addGeometry(Part.LineSegment(b, b + back))
+                    sk.addConstraint([C("Distance", 0, length), C("Coincident", 0, 1, -3, 2)])
+                    sk.addConstraint(C(*self._along))
+                    self.doc.recompute()
+                    self.assertNotIn("Warning", sk.State)
+                    tip = V(x - 10 * s, y + 10 * c, 0)
+                    turned = App.Rotation(V(0, 0, 1), 90)
+                    src.Placement = App.Placement(a - turned.multVec(a), turned)
+                    self.doc.recompute()
+                    stop = tip + back
+                    self._staysAround(sk, ((tip.x, tip.y), (stop.x, stop.y)))
+
+    # T31c: undo, redo, and a file saved in that state
+    def testT31cUndoRedoSaveReopen(self):
+        self.doc.UndoMode = 1
+        turn, sk = self._farLine("part", self._along, 6)
+        self.doc.openTransaction("Turn")
+        turn(90)
+        self.doc.commitTransaction()
+        there = ((0, 10), (-6, 10))
+        self._staysAround(sk, there)
+        self.doc.undo()
+        self.doc.recompute()
+        self._assertLines(sk, ((10, 0), (4, 0)))
+        self.assertNotIn("Warning", sk.State)
+        self.doc.redo()
+        self._again(sk)
+        self._staysAround(sk, there)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "far.FCStd")
+            name = sk.Name
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)  # tearDown closes it
+            sk = self.doc.getObject(name)
+            self._again(sk)
+            self._staysAround(sk, there)
+
+    # T32: E's direction is known, but another line hangs on the line: neither is turned alone (T26b).
+    # Both go along with the tied end and the warning stays. (They tilted, then folded over, silently)
+    def testT32HungLineGoesAlong(self):
+        for deg, s in ((90, 1), (270, -1)):
+            with self.subTest(turn=deg):
+                hung = (
+                    Part.LineSegment(V(0, 0, 0), V(0, 6, 0)),
+                    [C("Coincident", 1, 1, 0, 2), C("Perpendicular", 1, 0), C("Distance", 1, 6)],
+                )
+                turn, sk = self._farLine("cap", self._along, 10, "FPD", hung)
+                turn(deg)
+                y = 10 * s
+                self._staysAround(sk, ((0, y), (-10, y)), ((-10, y), (-10, y + 6)))
+
+    # T32b: the same through another line's end on E's far vertex, the tie written edge first, and with an
+    # arc joined by a Tangent
+    def testT32bTiedThroughAnotherLine(self):
+        turn, sk = self._farLine("part", self._along, 6, "PD")
+        sk.addGeometry(Part.LineSegment(V(10, -5, 0), V(10, 0, 0)))
+        sk.addConstraint([C("Coincident", 0, 1, 1, 2), C("Coincident", -3, 2, 1, 2)])
+        self.doc.recompute()
+        turn(90)
+        for _ in range(3):
+            self.assertIn("Sketch could not be solved", sk.getStatusString())
+            self.assertAt(_ends(sk, 0)[0], 0, 10)
+            self.assertAt(_ends(sk, 0)[1], -6, 10)
+            self._again(sk)
+
+    def testT32cTangentArcGoesAlong(self):
+        circle = Part.Circle(V(4, 2, 0), V(0, 0, 1), 2)
+        arc = Part.ArcOfCircle(circle, math.pi, 1.5 * math.pi)  # from (2,2) to (4,0)
+        more = (arc, [C("Tangent", 1, 2, 0, 2), C("Radius", 1, 2)])
+        turn, sk = self._farLine("part", self._along, 6, "FPD", more)
+        turn(90)
+        for _ in range(3):
+            self.assertIn("Sketch could not be solved", sk.getStatusString())
+            self.assertAt(_ends(sk, 0)[0], 0, 10)
+            self.assertAt(_ends(sk, 0)[1], -6, 10)
+            self.assertAt(_ends(sk, 1)[1], -6, 10)
+            self._again(sk)
+
+    # T33: E's direction is not known and the solve finds no conflict to name (the line as long as E, its
+    # length added last): it lands on a side by chance. Said once, in the recompute that turned it
+    def testT33GuessedSideIsTold(self):
+        for source in ("part", "loop"):
+            for kind in (self._along, self._edgeFirst):
+                for deg in (90, 270):
+                    with self.subTest(source=source, kind=kind, turn=deg):
+                        turn, sk = self._farLine(source, kind, 10, "FPD")
+                        turn(deg)
+                        self.assertEqual(sk.solve(), 0)
+                        self.assertIn("Warning", sk.State)
+                        self.assertIn("Edge1 turned a right angle", sk.getStatusString())
+                        self.assertIn("ExternalEdge1. It could have", sk.getStatusString())
+                        there = _ends(sk, 0)
+                        self._again(sk)
+                        self.assertTrue(sk.isValid())
+                        self.assertNotIn("Warning", sk.State)
+                        for before, after in zip(there, _ends(sk, 0)):
+                            self.assertAt(after, before.x, before.y)
+
+    # T33b: known, no conflict to name, and a line hung on it, so it is not turned alone: told
+    def testT33bAgainstAKnownEdgeIsTold(self):
+        turn, sk = self._farLine("cap", self._along, 10, "FP")
+        sk.addGeometry(Part.LineSegment(V(0, 0, 0), V(0, 6, 0)))
+        sk.addConstraint([C("Coincident", 1, 1, 0, 2), C("Perpendicular", 1, 0), C("Distance", 1, 6)])
+        sk.addConstraint(C("Distance", 0, 10))
+        self.doc.recompute()
+        turn(90)
+        a, b = _ends(sk, 0)
+        self.assertAt(a, 0, 10)
+        if abs(b.x) < 1e-7:  # turned: against the edge, or it needs no word
+            self.assertAt(b, 0, 0)
+            self.assertIn("but runs against that edge", sk.getStatusString())
+        else:
+            self._staysAround(sk, ((0, 10), (-10, 10)), ((-10, 10), (-10, 16)))
+
+    # T34: a tenth of a degree off the right angle nothing is said and nothing left out
+    def testT34OffTheRightAngleIsQuiet(self):
+        for source in ("part", "cap"):
+            for deg in (89.9, 90.1, 269.9, 270.1):
+                with self.subTest(source=source, turn=deg):
+                    turn, sk = self._farLine(source, self._along, 6)
+                    turn(deg)
+                    self.assertEqual(sk.solve(), 0)
+                    self.assertTrue(sk.isValid())
+                    self.assertNotIn("Warning", sk.State)
 
     # T27, T28: a line tied to the turned edge by a Tangent, or by both its ends on it, has no side to
     # read; a Parallel then added to a second sketch line must not settle it silently (2.4.1 did)

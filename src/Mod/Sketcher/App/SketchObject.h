@@ -1421,6 +1421,12 @@ protected:
     /// FreeCAD-CH (ops#1455, saddle start round 2): how Onshape runs the edge behind an external line,
     /// against the line as stored: +1 the same way, -1 the other way, 0 not known
     int externalEdgeSense(int geoId) const;
+    /// FreeCAD-CH (ops#1486): the constraints (1-based) that hold a line to a used edge, drawn a right
+    /// angle off, and that the solver's solution meets against the way Onshape's edge is known to run
+    std::vector<int> pairsAgainstTheirEdge() const;
+    /// FreeCAD-CH (ops#1486): adds to edgeSideNotes each line the solver's solution turned a right angle
+    /// to a used edge on a side that is a guess (the edge's direction is not known) or against the edge
+    void noteEdgeSides();
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
     /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run.
     /// \a newcomer: the index of the constraint the user has just added, or -1
@@ -1652,6 +1658,10 @@ private:
     float lastSolveTime;
     bool lastSolvedAroundConflict {false};
     std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
+    /// FreeCAD-CH (ops#1486): noteEdgeSides()'s lines for the recompute's warning, over the solves of one
+    /// execute(); no other solve writes them
+    std::string edgeSideNotes;
+    bool notingEdgeSides {false};
     bool lastSolveAccepted {false};   // FreeCAD-CH (ops#1455 PR 4)
     /// FreeCAD-CH (ops#1455): the external geometry from before its rebuild, lent to the next solve()
     std::vector<std::unique_ptr<Part::Geometry>> externalsBeforeRebuild;
