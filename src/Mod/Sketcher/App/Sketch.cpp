@@ -6556,6 +6556,9 @@ void Sketch::chooseDragHolds(const std::vector<GeoElementId>& geoEltIds)
     else if (Geoms[geoId].type == Arc && (pos == PointPos::start || pos == PointPos::end)) {
         chooseArcEndHolds(geoId, pos);
     }
+    else if (Geoms[geoId].type == Arc && pos == PointPos::none) {
+        chooseArcBodyHolds(geoId);
+    }
     if (dragHolds.rule == DragHolds::Rule::None || dragHolds.rule == DragHolds::Rule::LineStays) {
         return;
     }
@@ -6711,6 +6714,39 @@ void Sketch::chooseArcEndHolds(int geoId, PointPos pos)
     dragValues = {*other.x, *other.y};
 }
 
+void Sketch::chooseArcBodyHolds(int geoId)
+{
+    const GCS::Arc& arc = Arcs[Geoms[geoId].index];
+    const auto motion
+        = GCSsys.freeMotion({arc.startAngle, arc.endAngle, arc.center.x, arc.center.y, arc.rad});
+    if (!motion) {
+        return;
+    }
+    // in how many ways the centre and the radius still change
+    const auto freedom = [&motion](HeldMotions held) {
+        std::array<Eigen::Index, 3> rows {2, 3, 4};
+        std::ranges::sort(rows, std::greater {}, [&motion](Eigen::Index row) {
+            return motion->row(row).norm();
+        });
+        int count = 0;
+        for (const Eigen::Index row : rows) {
+            count += held.take(motion->row(row)) ? 1 : 0;
+        }
+        return count;
+    };
+
+    HeldMotions held;
+    const int before = freedom(held);
+    const bool needsStart = held.take(motion->row(0));
+    const bool needsEnd = held.take(motion->row(1));
+    if (before == 0 || freedom(held) != before) {
+        return;  // between two held ends only the bulge changes; the cap of a slot swings with it
+    }
+    dragHolds.rule = DragHolds::Rule::ArcBody;
+    dragHolds.needed = {needsStart, needsEnd};
+    dragValues = {*arc.startAngle, *arc.endAngle};
+}
+
 void Sketch::addDragHolds(int geoId, PointPos pos)
 {
     const auto [first, second] = dragHolds.needed;
@@ -6745,6 +6781,16 @@ void Sketch::addDragHolds(int geoId, PointPos pos)
             // the centre goes where the two ends put it
             GCSsys.rescaleConstraint(arcCentreHold - 1, 0.0);
             GCSsys.rescaleConstraint(arcCentreHold, 0.0);
+            break;
+        }
+        case DragHolds::Rule::ArcBody: {
+            GCS::Arc& arc = Arcs[Geoms[geoId].index];
+            if (first) {
+                GCSsys.addConstraintEqual(arc.startAngle, &dragValues[0], GCS::DragConstraint);
+            }
+            if (second) {
+                GCSsys.addConstraintEqual(arc.endAngle, &dragValues[1], GCS::DragConstraint);
+            }
             break;
         }
         default:

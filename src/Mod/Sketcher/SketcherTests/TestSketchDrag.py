@@ -203,6 +203,30 @@ class TestSketchDrag(unittest.TestCase):
         self.assertAt(a, END, 10, 60, 1)  # the cursor pulls softly
         self.assertAlmostEqual(self.sk.Geometry[a].Radius, 10, 6)
 
+    def testArcByItsBodyKeepsItsAngles(self):
+        """the centre and the sweep stay, the radius goes from 10 to 15 (Onshape SF-A7)"""
+        a = self.arc(80, 40, 10, 45, 135)
+        self.drag(a, CURVE, 80, 55)
+        c = 15 * math.sqrt(0.5)
+        self.assertAt(a, MID, 80, 40)
+        self.assertAt(a, START, 80 + c, 40 + c)
+        self.assertAt(a, END, 80 - c, 40 + c)
+
+    def testArcWithHeldPartsStillFollows(self):
+        """held ends: the body's drag changes the bulge; held centre: an end's drag the radius"""
+        a = self.arc(0, 0, 10, 0, 90)
+        self.con("Coincident", a, START, self.held(10, 0), START)
+        self.con("Coincident", a, END, self.held(0, 10), START)
+        self.drag(a, CURVE, 8, 8)
+        self.assertAt(a, START, 10, 0)
+        self.assertAt(a, END, 0, 10)
+        self.assertGreater(abs(self.sk.Geometry[a].Radius - 10), 0.5)
+        b = self.arc(100, 0, 10, 0, 90)
+        self.con("Coincident", b, MID, self.held(100, 0), START)
+        self.drag(b, END, 100, 14)
+        self.assertAt(b, END, 100, 14, 3)
+        self.assertAt(b, MID, 100, 0)
+
     # -- as Onshape already, and to stay so -------------------------------------------------------
     def testFreeSizedLineShifts(self):
         a = self.line(0, 0, 20, 0)
@@ -262,6 +286,23 @@ class TestSketchDrag(unittest.TestCase):
         self.doc.recompute()
         for pos, p in zip((START, END), before):
             self.assertAt(a, pos, p.x, p.y, 9)
+
+    def testSlotSwingsByItsCap(self):
+        """one cap's centre held, the width sized: the other cap goes sideways, not only out"""
+        left = self.arc(0, 0, 5, 90, 270)
+        right = self.arc(30, 0, 5, -90, 90)
+        top = self.line(30, 5, 0, 5)
+        low = self.line(0, -5, 30, -5)
+        self.con("Tangent", left, START, top, END)
+        self.con("Tangent", left, END, low, START)
+        self.con("Tangent", right, START, low, END)
+        self.con("Tangent", right, END, top, START)
+        self.con("Coincident", left, MID, -1, START)
+        self.con("Radius", right, 5.0)
+        self.drag(right, CURVE, 30, 15)
+        centre = self.sk.getPoint(right, MID)
+        self.assertGreater(centre.y, 5)
+        self.assertAt(left, MID, 0, 0)
 
     def testADragLeavesNothingBehind(self):
         """what one drag held is free for the next one, and the freedom counted is the same"""
