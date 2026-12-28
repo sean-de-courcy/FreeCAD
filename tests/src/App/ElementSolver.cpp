@@ -3657,6 +3657,64 @@ TEST(SolveOwner, collapseWhenTheOthersAreGone)
     EXPECT_EQ(outcomes[2].status, SolveStatus::Removed);
 }
 
+TEST(SolveOwner, collapseWhenTheElementItCameFromIsBack)
+{
+    // F (0..5) became another maker's edge P at an edit (0..5.25, longer than F). The value typed
+    // back, P is gone and F is there again: P is no piece of F by its name and doesn't lie within
+    // it, but F is the element saved with the expansion (ops#1584).
+    const auto f = generated({sketchEdge(1)}, 7, "Extrude", 'E');
+    const auto p = generated({sketchEdge(9)}, 8, "CUT", 'E');
+    const auto q = generated({sketchEdge(8)}, 8, "CUT", 'E');
+    auto solve = [&](const std::map<std::string, ElementFingerprint>& now,
+                     std::vector<SolveInput::Entry> members) {
+        SolveInput input;
+        input.diagonal = 24.5;
+        input.pool["Edge"] = {element("Edge1", {f})};
+        if (now.contains("Edge2")) {
+            input.pool["Edge"].push_back(element("Edge2", {q}));
+        }
+        measure(input, now, nullptr);
+        input.entries = std::move(members);
+        return Data::solveOwner(input);
+    };
+    auto grown = [&](double to, const ElementFingerprint& first) {
+        auto entry = missing(p, "Edge");
+        entry.fingerprint = lineX(0, to);
+        entry.fromFingerprint = first;
+        return member(entry, f, "a", 0);
+    };
+
+    //   as saved, and longer than saved (a third value)
+    for (double now : {5.0, 5.1}) {
+        auto outcomes = solve({{"Edge1", lineX(0, now)}}, {grown(5.25, lineX(0, 5))});
+        EXPECT_EQ(describe(outcomes[0]),
+                  "resolved Edge1 0 [] pieces merged back: " + f + " found exactly collapsed")
+            << now;
+    }
+    //   the name gives a piece of F (it holds F's centre, not all of F), or a twin elsewhere
+    for (const auto& now : {lineX(0, 4), lineX(10, 15), lineX(0, 5, 3)}) {
+        auto outcomes = solve({{"Edge1", now}}, {grown(5.25, lineX(0, 5))});
+        EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    }
+    //   no saved fingerprint of F: nothing shows that it is back
+    auto outcomes = solve({{"Edge1", lineX(0, 5)}}, {grown(5.25, ElementFingerprint())});
+    EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    //   the user rejected F for this reference
+    auto rejected = grown(5.25, lineX(0, 5));
+    rejected.excluded = {"Edge1"};
+    outcomes = solve({{"Edge1", lineX(0, 5)}}, {rejected});
+    EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    //   another piece is an edge of its own: two edges could be meant
+    auto other = exact("Edge2", "Edge");
+    other.exactName = q;
+    other.fingerprint = lineX(7, 9);
+    other.fromFingerprint = lineX(0, 5);
+    outcomes = solve({{"Edge1", lineX(0, 5)}, {"Edge2", lineX(7, 9)}},
+                     {grown(5.25, lineX(0, 5)), member(other, f, "a", 1)});
+    EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[1].status, SolveStatus::Exact);
+}
+
 TEST(SolveOwner, noCollapseWhenAMissingMemberLiesElsewhere)
 {
     // After a notch, {X exact (0..8), Y missing, saved 12..20}: Y's line was drawn again with a

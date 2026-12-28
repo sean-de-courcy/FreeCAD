@@ -74,6 +74,62 @@ class TestNamingSolver(unittest.TestCase):
         self.assertTrue(fillet.isValid())
         return pad, fillet
 
+    def wallWithSlot(self, thick):
+        """A wall 40 wide, `thick` + 1 deep and 30 high; a slot 10 wide and 5 high from the plane
+        y = `thick` out to the front, y = 0; a second cut, same width and floor, from the plane
+        y = 5 to the back; a fillet, radius 0.3, on the slot's floor edge at x = 5."""
+        doc = self.newDocument()
+        body = models.body(doc)
+
+        def box(name, y, corners):
+            sketch = models.sketch(doc, name, models.rectangle(*corners), body)
+            sketch.Placement = App.Placement(App.Vector(0, y, 0), App.Rotation(X, 90))
+            return sketch
+
+        wall = models.pad(body, box("WallSketch", 0, (-20, 0, 20, 30)), thick + 1)
+        wall.Reversed = True
+        slot = models.pocket(body, box("SlotSketch", thick, (-5, 15, 5, 20)), thick, "Slot")
+        slot.Reversed = True
+        rest = models.pocket(body, box("RestSketch", 5, (-5, 15, 5, 25)), 10, "Rest")
+        doc.recompute()
+        fillet = body.newObject("PartDesign::Fillet", "Fillet")
+        fillet.Base = (rest, edge("line", direction=(0, 1, 0), through=(5, 1, 15)).one(rest.Shape))
+        fillet.Radius = 0.3
+        doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+
+        def become(value):
+            wall.Length = value + 1
+            slot.Profile[0].Placement.Base = App.Vector(0, value, 0)
+            slot.Length = value
+            doc.recompute()
+
+        return fillet, become
+
+    def testPickOnAnotherMakersEdgeComesBack(self):
+        """ops#1584: at 5.25 the two cuts overlap and the picked edge, longer now, is the second
+        cut's; the pick follows it. At 5 again the slot's own edge is back, and the pick with it,
+        plain: the solid is the first one, and nothing is reported."""
+        # Arrange
+        fillet, become = self.wallWithSlot(5)
+        picked, volume = fillet.Base[1], fillet.Shape.Volume
+        centre = fillet.Shape.Solids[0].CenterOfMass
+
+        for _ in range(2):
+            # Act
+            become(5.25)
+            self.assertTrue(fillet.isValid(), fillet.getStatusString())
+            self.assertEqual(len(fillet.Base[1]), 1)
+            self.assertEqual(App.getReferenceReport(fillet)[0]["status"], "expanded")
+            become(5)
+
+            # Assert
+            self.assertTrue(fillet.isValid(), fillet.getStatusString())
+            self.assertEqual(fillet.Base[1], picked)
+            self.assertAlmostEqual(fillet.Shape.Volume, volume, 6)
+            self.assertTrue(fillet.Shape.Solids[0].CenterOfMass.isEqual(centre, 1e-6))
+            self.assertEqual(fillet.getStatusString(), "Valid")
+
     def testReportListsCandidatesAndRepairUsesOne(self):
         """AmbiguousHalves' model: a datum point at the centre of mass of a pad's top face, which
         a groove across the middle then splits into two halves. The point has no element to go
