@@ -42,6 +42,17 @@ class TestSketchExternalFrames(unittest.TestCase):
         f.Shape = Part.LineSegment(a, b).toShape()
         return f
 
+    def _lineSource(self, a, b):
+        """A line whose edge keeps its id when its ends move"""
+        f = self.doc.addObject("Part::Line", "L1")
+        self._draw(f, a, b)
+        return f
+
+    @staticmethod
+    def _draw(f, a, b):
+        f.X1, f.Y1, f.Z1 = a
+        f.X2, f.Y2, f.Z2 = b
+
     def _circle(self, sk, geoId):
         """The circle at signed Distance 5 from the external geoId, DoF 0"""
         line = sk.ExternalGeo[-geoId - 1]
@@ -62,8 +73,8 @@ class TestSketchExternalFrames(unittest.TestCase):
         )
         return i
 
-    def _model(self, a, b):
-        f = self._source("L1", a, b)
+    def _model(self, a, b, source=None):
+        f = source or self._source("L1", a, b)
         sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
         self.doc.recompute()
         sk.addExternal(f.Name, "Edge1")
@@ -97,6 +108,36 @@ class TestSketchExternalFrames(unittest.TestCase):
                 self._assertAt(sk, i, want, label)
                 self.doc.removeObject(sk.Name)
                 self.doc.removeObject(f.Name)
+
+    def testAnUndecidedTurnIsMarked(self):
+        """A source drawn again, reversed and off its old line: the sides are read again by the
+        earlier rule, which may be wrong, so the sketch has a warning (ops#1455: it had only a
+        line in the report view). Drawn again the same way round: none. The next recompute that
+        turns nothing takes the warning back."""
+        f, sk, i = self._model(None, None, self._lineSource(V(0, 0, 0), V(10, 0, 0)))
+        self._draw(f, V(0, 2, 0), V(10, 2, 0))
+        self.doc.recompute()
+        self.assertNotIn("Warning", sk.State)
+        self._draw(f, V(10, 5, 0), V(0, 5, 0))
+        self.doc.recompute()
+        self.assertIn("Warning", sk.State)
+        self.assertNotIn("Invalid", sk.State)
+        self.assertIn("The external line ExternalEdge1 turned past 90 degrees", sk.getStatusString())
+        sk.touch()
+        self.doc.recompute()
+        self.assertNotIn("Warning", sk.State)
+
+    def testAFailedSketchTellsOfTheTurn(self):
+        """The same turn in a sketch that then fails: a sketch in error shows its error only, so
+        the error names the turn, once (ops#1455)."""
+        f, sk, i = self._model(None, None, self._lineSource(V(0, 0, 0), V(10, 0, 0)))
+        line = sk.addGeometry(Part.LineSegment(V(0, 20, 0), V(5, 20, 0)))
+        sk.addConstraint(Sketcher.Constraint("Midpoint", line, 1, line))  # malformed (ops#640)
+        self._draw(f, V(10, 5, 0), V(0, 5, 0))
+        self.doc.recompute()
+        self.assertIn("Invalid", sk.State)
+        self.assertIn("malformed", sk.getStatusString())
+        self.assertEqual(sk.getStatusString().count("turned past 90 degrees"), 1)
 
     def testLineRolledAboutItself(self):
         """A single line rolled 180 degrees about itself (a datum line whose attachment flips):

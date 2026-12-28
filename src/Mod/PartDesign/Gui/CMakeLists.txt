@@ -248,6 +248,8 @@ SET(PartDesignGuiModule_SRCS
     EnumFlags.h
     Resources/PartDesign.qrc
     PreCompiled.h
+    PickMessage.cpp
+    PickMessage.h
     SketchWorkflow.cpp
     SketchWorkflow.h
     StudioGui.cpp

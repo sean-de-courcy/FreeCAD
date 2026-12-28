@@ -700,6 +700,10 @@ bool GeoFeatureGroupExtension::isLinkValid(App::Property* prop)
 
     // no cross CS link for local links.
     auto result = getScopedObjectsFromLink(prop, LinkScope::Local);
+    if (result.empty()
+        && !obj->hasExtension(App::GeoFeatureGroupExtension::getExtensionClassTypeId())) {
+        return true;  // not a link, or an empty one: the group (a search) isn't needed
+    }
     auto group = getGroupOfObject(obj);
     if (!group && obj->isDerivedFrom<App::DocumentObjectGroup>()) {
         return true; // this prop comes from Std_Group, scopes also are meaningless

@@ -227,6 +227,37 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         self.assertNotIn("Left out of the selection", self.status())
         self.close(ok=False)
 
+    def testAWrongPickIsALineInTheStatusBar(self):
+        """ops#1455: "Set tip" with nothing selected: Onshape's keymap says it in the status bar,
+        with nothing to click away; FreeCAD's keymap, or a hidden line, opens the window."""
+        text = "Select exactly one Part Design feature or a body"
+        bar = Gui.getMainWindow().statusBar()
+        self.keymap("Onshape")
+        self.select()
+        line = bar.findChild(QtWidgets.QLabel, "actionLabel")
+        # the second time with the button's tip up, which Qt shows in the line's place
+        for tip in ("", "Moves the tip of the body"):
+            line.clear()
+            bar.showMessage(tip) if tip else bar.clearMessage()
+            Gui.runCommand("PartDesign_MoveTip")
+            pump(0.3)
+            self.assertEqual(self.modals, [])
+            self.assertIn(text, line.text())
+            self.assertTrue(line.isVisibleTo(bar), "the line is covered")
+        # hidden alone, by the status bar's menu
+        chosen = App.ParamGet("User parameter:BaseApp/Preferences/StatusBar")
+        self.addCleanup(chosen.SetBool, "actionLabel", chosen.GetBool("actionLabel", True))
+        chosen.SetBool("actionLabel", False)
+        Gui.runCommand("PartDesign_MoveTip")
+        self.assertTrue(waitFor(lambda: self.modals), "said nowhere")
+        self.assertIn(text, self.modals[0])
+        chosen.SetBool("actionLabel", True)
+        self.modals.clear()
+        self.keymap("FreeCAD")
+        Gui.runCommand("PartDesign_MoveTip")
+        self.assertTrue(waitFor(lambda: self.modals), "no window")
+        self.assertIn(text, self.modals[0])
+
     def testFreeCADKeymapKeepsTheRefusal(self):
         """Under the FreeCAD keymap an edge and the XY plane are refused whole, as before: the
         modal, and no Fillet."""
