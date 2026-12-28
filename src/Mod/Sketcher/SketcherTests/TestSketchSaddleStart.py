@@ -796,7 +796,7 @@ class TestSketchSaddleStart(unittest.TestCase):
             self._again(sk)
 
     # T33: E's direction is not known and the solve finds no conflict to name (the line as long as E, its
-    # length added last): it lands on a side by chance. Said once, in the recompute that turned it
+    # length added last): it lands on a side by chance. Said, and still said at the next recomputes
     def testT33GuessedSideIsTold(self):
         for source in ("part", "loop"):
             for kind in (self._along, self._edgeFirst):
@@ -809,9 +809,12 @@ class TestSketchSaddleStart(unittest.TestCase):
                         self.assertIn("Edge1 turned a right angle", sk.getStatusString())
                         self.assertIn("ExternalEdge1. It could have", sk.getStatusString())
                         there = _ends(sk, 0)
-                        self._again(sk)
-                        self.assertTrue(sk.isValid())
-                        self.assertNotIn("Warning", sk.State)
+                        text = sk.getStatusString()
+                        for _ in range(2):
+                            self._again(sk)
+                            self.assertTrue(sk.isValid())
+                            self.assertEqual(sk.getStatusString(), text)
+                            self.assertEqual(text.count("turned a right angle"), 1)
                         for before, after in zip(there, _ends(sk, 0)):
                             self.assertAt(after, before.x, before.y)
 
@@ -830,6 +833,158 @@ class TestSketchSaddleStart(unittest.TestCase):
             self.assertIn("but runs against that edge", sk.getStatusString())
         else:
             self._staysAround(sk, ((0, 10), (-10, 10)), ((-10, 10), (-10, 16)))
+
+    # ---- ops#1486: the mark of a line turned to a guessed side stays until it is seen to
+
+    _told = "Edge1 turned a right angle to be parallel to ExternalEdge1. It could have"
+
+    def _guessed(self, *more):
+        """T33's line from a Part edge, turned 90 to a guessed side: marked"""
+        turn, sk = self._farLine("part", self._along, 10, "FPD", *more)
+        turn(90)
+        self._marked(sk)
+        return turn, sk
+
+    def _marked(self, sk, text=None):
+        self.assertTrue(sk.isValid())
+        self.assertIn("Warning", sk.State)
+        self.assertEqual(sk.getStatusString().count(text or self._told), 1, sk.getStatusString())
+        self.assertIn(True, [c.Turned for c in sk.Constraints])
+
+    def _unmarked(self, sk):
+        self.assertTrue(sk.isValid())
+        self.assertNotIn("Warning", sk.State)
+        self.assertNotIn(True, [c.Turned for c in sk.Constraints])
+
+    def _reopened(self, sk):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "turned.FCStd")
+            name = sk.Name
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)  # tearDown closes it
+            return self.doc.getObject(name)
+
+    # T35: through a save and a reopen, twice; a sketch in which nothing turned saves nothing new
+    def testT35MarkIsSaved(self):
+        _, sk = self._farLine("part", self._along, 10, "FPD")
+        self.assertNotIn(b"Turned=", sk.dumpPropertyContent("Constraints", Compression=0))
+        self.doc.removeObject(sk.Name)
+        _, sk = self._guessed()
+        there = _ends(sk, 0)
+        for _ in range(2):
+            sk = self._reopened(sk)
+            self._again(sk)
+            self._marked(sk)
+            for before, after in zip(there, _ends(sk, 0)):
+                self.assertAt(after, before.x, before.y)
+
+    # T36: the source back at its old place: the mark goes when the line is back too, and stays when it
+    # landed on the other side. After a reopen the old directions are not known: it stays
+    def testT36SourceGoesBack(self):
+        turn, sk = self._guessed()
+        turn(0)
+        self.assertTrue(sk.isValid())
+        a, b = _ends(sk, 0)
+        self.assertAt(a, 10, 0)
+        if b.x < 10:
+            self._unmarked(sk)
+        else:
+            self._marked(sk)
+        turn, sk = self._guessed()
+        name = self.doc.getObject("Src001").Name
+        sk = self._reopened(sk)
+        self._turn(self.doc.getObject(name), 0)
+        self._marked(sk)
+
+    # T37: Undo takes the mark off with the turn, Redo puts it back
+    def testT37UndoRedo(self):
+        self.doc.UndoMode = 1
+        turn, sk = self._farLine("part", self._along, 10, "FPD")
+        self.doc.openTransaction("Turn")
+        turn(90)
+        self.doc.commitTransaction()
+        self._marked(sk)
+        self.doc.undo()
+        self._again(sk)
+        self._unmarked(sk)
+        self.doc.redo()
+        self._again(sk)
+        self._marked(sk)
+
+    # T38: an edit of the line or of its constraint ends it; one elsewhere in the sketch doesn't, and the
+    # text has the line's new number
+    def testT38EditsThatEndIt(self):
+        def drag(sk):
+            end = _ends(sk, 0)[1]
+            self.assertEqual(sk.moveGeometry(0, 2, end), 0)
+
+        def switchOffAndOn(sk):
+            sk.toggleActive(1)
+            sk.toggleActive(1)
+
+        def accept(sk):
+            self.assertEqual(sk.getTurnedConstraints(), [1])
+            with self.assertRaises(ValueError):
+                sk.acceptTurnedConstraints([1, 99])
+            self.assertEqual(sk.getTurnedConstraints(), [1])
+            sk.acceptTurnedConstraints([1])
+
+        def delete(sk):
+            sk.delConstraint(1)
+
+        for edit in (drag, switchOffAndOn, accept, delete):
+            with self.subTest(edit=edit.__name__):
+                _, sk = self._guessed()
+                edit(sk)
+                self.doc.recompute()
+                self._unmarked(sk)
+                self._again(sk)
+                self._unmarked(sk)
+
+    def testT38bEditsElsewhere(self):
+        _, sk = self._guessed()
+        sk.addGeometry(Part.LineSegment(V(20, 20, 0), V(30, 25, 0)))
+        sk.addConstraint(C("Distance", 1, 12))
+        self.doc.recompute()
+        self._marked(sk)
+        sk.setDatum(sk.ConstraintCount - 1, 15)
+        self.doc.recompute()
+        self._marked(sk)
+        self.assertEqual(sk.moveGeometry(1, 2, V(33, 27, 0)), 0)
+        self.doc.recompute()
+        self._marked(sk)
+        sk.delGeometry(1)
+        self.doc.recompute()
+        self._marked(sk)
+
+    # T39: two lines on one edge have a mark each; the text follows the line's number
+    def testT39TwoLinesOnOneEdge(self):
+        second = (
+            Part.LineSegment(V(10, 0, 0), V(0, 0, 0)),
+            [C("Coincident", 1, 1, -3, 2), C("Parallel", 1, -3), C("Distance", 1, 10)],
+        )
+        _, sk = self._guessed(second)
+        self._marked(sk, "Edge2 turned a right angle to be parallel to ExternalEdge1. It could have")
+        self.assertEqual([c.Turned for c in sk.Constraints].count(True), 2)
+        sk.delGeometry(0)
+        self.doc.recompute()
+        self._marked(sk)
+        self.assertNotIn("Edge2", sk.getStatusString())
+
+    # T40: a copy of the sketch has not turned; nor has a sketch that is opened and only recomputed
+    def testT40CopyAndOldFile(self):
+        _, sk = self._guessed()
+        copy = self.doc.copyObject(sk, False)
+        self.assertNotIn(True, [c.Turned for c in copy.Constraints])
+        self.assertIn(True, [c.Turned for c in sk.Constraints])
+        sk.toggleActive(1)
+        sk.toggleActive(1)  # turned, and without its mark: as an older release saved it
+        self.doc.recompute()
+        sk = self._reopened(sk)
+        for _ in range(2):
+            self._again(sk)
+            self._unmarked(sk)
 
     # T34: a tenth of a degree off the right angle nothing is said and nothing left out
     def testT34OffTheRightAngleIsQuiet(self):

@@ -610,6 +610,12 @@ public:
     /// toggle the driving status of this constraint
     int toggleActive(int ConstrId);
 
+    /// FreeCAD-CH (ops#1486): the constraints that carry the mark of a turned line (Constraint::turned)
+    std::vector<int> getTurnedConstraints() const;
+    /// FreeCAD-CH (ops#1486): takes the mark off these constraints: the user accepts how their lines run.
+    /// The warning goes with the next recompute. -1, with nothing changed, when an index is invalid
+    int acceptTurnedConstraints(const std::vector<int>& constrIds);
+
     /// set the label position of the constraint
     int setLabelPosition(int ConstrId, float value);
     /// get the label position of the constraint
@@ -1424,9 +1430,15 @@ protected:
     /// FreeCAD-CH (ops#1486): the constraints (1-based) that hold a line to a used edge, drawn a right
     /// angle off, and that the solver's solution meets against the way Onshape's edge is known to run
     std::vector<int> pairsAgainstTheirEdge() const;
-    /// FreeCAD-CH (ops#1486): adds to edgeSideNotes each line the solver's solution turned a right angle
-    /// to a used edge on a side that is a guess (the edge's direction is not known) or against the edge
-    void noteEdgeSides();
+    /// FreeCAD-CH (ops#1486): notes in turnedNow each constraint whose line the solver's solution turned a
+    /// right angle to a used edge, to a side that is a guess (the edge's direction is not known) or against
+    /// the edge. \a externalsBefore: the external geometry from before its rebuild, or empty
+    void noteEdgeSides(const std::vector<std::unique_ptr<Part::Geometry>>& externalsBefore);
+    /// FreeCAD-CH (ops#1486): after the last solve of execute(): marks the constraints in turnedNow, takes
+    /// the mark off where the lines are back or run as the edge does, and returns the warning's lines
+    std::string settleTurnedMarks();
+    /// FreeCAD-CH (ops#1486): takes the mark off the constraints of a line the user edits
+    void forgetTurned(const std::vector<GeoElementId>& edited);
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
     /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run.
     /// \a newcomer: the index of the constraint the user has just added, or -1
@@ -1658,9 +1670,9 @@ private:
     float lastSolveTime;
     bool lastSolvedAroundConflict {false};
     std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
-    /// FreeCAD-CH (ops#1486): noteEdgeSides()'s lines for the recompute's warning, over the solves of one
+    /// FreeCAD-CH (ops#1486): noteEdgeSides()'s marks by constraint index, over the solves of one
     /// execute(); no other solve writes them
-    std::string edgeSideNotes;
+    std::map<int, TurnedMark> turnedNow;
     bool notingEdgeSides {false};
     bool lastSolveAccepted {false};   // FreeCAD-CH (ops#1455 PR 4)
     /// FreeCAD-CH (ops#1455): the external geometry from before its rebuild, lent to the next solve()

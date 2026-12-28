@@ -882,7 +882,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     };
     lendReferences();
     Base::StateLocker noting(notingEdgeSides, true);  // ops#1486
-    edgeSideNotes.clear();
+    turnedNow.clear();
     int err = this->solve(true);
 
     // FreeCAD-CH (ops#1509): the references all moved by one rigid motion. A solve that failed, was
@@ -915,7 +915,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
                     Base::StateLocker lock(managedoperation, true);
                     Geometry.setValues(values);  // copies them
                 }
-                edgeSideNotes.clear();  // of the solution this one replaces
+                turnedNow.clear();  // of the solution this one replaces
                 return this->solve(true);
             };
             err = solveFrom(image);
@@ -980,6 +980,9 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         appendRedundantMsg(lastRedundant, msg);
         Base::Console().log(this->getFullLabel(), "%s", msg.c_str());
     }
+
+    // FreeCAD-CH (ops#1486): before anything below can end the recompute: the geometry is written
+    std::string turnedNotes = settleTurnedMarks();
 
     // this is not necessary for sketch representation in edit mode, unless we want to trigger an
     // update of the objects that depend on this sketch (like pads)
@@ -1047,9 +1050,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         FC_LOG(getFullName() << ": " << externalError);
     }
 
-    // FreeCAD-CH (ops#1486): a line that turned with a used edge to a side nobody chose is told once, in
-    // the recompute that turned it: from the next one on it is drawn that way
-    for (const std::string* warning : {&externalWarning, &conflictWarning, &edgeSideNotes}) {
+    for (const std::string* warning : {&externalWarning, &conflictWarning, &turnedNotes}) {
         if (warning->empty()) {
             continue;
         }
