@@ -1255,6 +1255,9 @@ bool CmdSketcherViewSketchNormal::isActive()
 // reference with a closest match takes it (a missing one its first candidate, a guessed one is
 // accepted), in one undo step. The References dialog (Repair References in the tree's menu) still
 // lists every candidate.
+// Where no reference is left to match, it accepts the lines a recompute turned to a guessed side
+// (ops#1455, ops#1486; SketchObject::getTurnedConstraints()): not together with references, since the
+// status line offers one of the two at a time.
 DEF_STD_CMD_A(CmdSketcherUseClosestReferenceMatches)
 
 CmdSketcherUseClosestReferenceMatches::CmdSketcherUseClosestReferenceMatches()
@@ -1264,7 +1267,8 @@ CmdSketcherUseClosestReferenceMatches::CmdSketcherUseClosestReferenceMatches()
     sGroup = "Sketcher";
     sMenuText = QT_TR_NOOP("Use Closest Reference Matches");
     sToolTipText = QT_TR_NOOP("Each missing reference of the sketch takes its closest match, and "
-                              "a guessed one is accepted as it stands");
+                              "a guessed one is accepted as it stands. With none left, the "
+                              "lines that turned are accepted as they run");
     sWhatsThis = "Sketcher_UseClosestReferenceMatches";
     sStatusTip = sToolTipText;
     eType = ForEdit;
@@ -1279,12 +1283,22 @@ void CmdSketcherUseClosestReferenceMatches::activated(int iMsg)
     }
     Sketcher::SketchObject* sketch = vp->getSketchObject();
     std::vector<App::ReferenceRow> rows = referencesToMatch(sketch);
-    if (rows.empty()) {
+    const std::vector<int> turned = rows.empty() ? sketch->getTurnedConstraints()
+                                                 : std::vector<int>();
+    if (rows.empty() && turned.empty()) {
         return;
     }
 
-    openCommand(QT_TRANSLATE_NOOP("Command", "Use closest reference matches"));
+    openCommand(rows.empty() ? QT_TRANSLATE_NOOP("Command", "Accept turned lines")
+                             : QT_TRANSLATE_NOOP("Command", "Use closest reference matches"));
     try {
+        if (!turned.empty()) {
+            std::string indices;
+            for (int index : turned) {
+                indices += (indices.empty() ? "" : ", ") + std::to_string(index);
+            }
+            Gui::cmdAppObjectArgs(sketch, "acceptTurnedConstraints([%s])", indices);
+        }
         for (const App::ReferenceRow& row : rows) {
             // the rows name the sketch's own properties
             auto* prop = const_cast<App::PropertyLinkBase*>(row.prop);

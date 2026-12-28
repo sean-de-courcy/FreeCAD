@@ -1236,6 +1236,9 @@ private:
     /// FreeCAD-CH (ops#1392 B0): in edit, a solve moved the geometry since the regions were drawn
     /// (InternalShape is written only by a recompute, which a sketch's edit holds)
     bool regionsStale = false;
+    /// FreeCAD-CH (ops#1455): how many constraints had the mark of a turned line when the status line
+    /// was last written
+    std::size_t turnedShown = 0;
     /// The regions shown are redrawRegionsInEdit()'s, not InternalShape's (put back on unsetEdit)
     bool regionsPreviewed = false;
     /// The regions redrawRegionsInEdit() drew, which the selected regions' shading follows while

@@ -4477,6 +4477,11 @@ void ViewProviderSketch::updateData(const App::Property* prop) {
     if (prop != &getSketchObject()->Constraints) {
         signalElementsChanged();
     }
+    // FreeCAD-CH (ops#1455): the marks of turned lines are set after the last solve, which has
+    // already told the status line
+    else if (isInEditMode() && getSketchObject()->getTurnedConstraints().size() != turnedShown) {
+        UpdateSolverInformation();
+    }
 
     if (isInEditMode() && isParkedRecord(*prop)) {
         redrawParked(getSketchObject());
@@ -5227,6 +5232,8 @@ inline QString intListHelper(const std::vector<int>& ints)
 
 void ViewProviderSketch::UpdateSolverInformation()
 {
+    std::vector<int> turned = getSketchObject()->getTurnedConstraints();
+    turnedShown = turned.size();
     // Updates Solver Information with the Last solver execution at SketchObject level
     int dofs = getSketchObject()->getLastDoF();
     bool hasConflicts = getSketchObject()->getLastHasConflicts();
@@ -5322,6 +5329,16 @@ void ViewProviderSketch::UpdateSolverInformation()
                     tr("Solver failed to converge"),
                     QStringLiteral(""),
                     QStringLiteral(""));
+    }
+    // FreeCAD-CH (ops#1455, ops#1486): lines a recompute turned to a side that is a guess: named by
+    // their constraints' numbers, as above, until they are accepted
+    else if (!turned.empty()) {
+        std::ranges::for_each(turned, [](int& index) { ++index; });
+        signalSetUp(QStringLiteral("partially_redundant_constraints"),
+                    tr("Lines turned, check constraints (%1):").arg(intListHelper(turned))
+                        + QLatin1String(" "),
+                    QStringLiteral("#closestmatches"),
+                    tr("Accept"));
     }
     else if (dofs > 0) {
         signalSetUp(QStringLiteral("under_constrained"),

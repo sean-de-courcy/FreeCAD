@@ -30,6 +30,7 @@
 #include <QLayout>
 #include <QToolButton>
 
+#include <App/ReferenceRepair.h>
 #include <Gui/Application.h>
 #include <Gui/BitmapFactory.h>
 #include <Gui/ForkKeymap.h>
@@ -262,6 +263,12 @@ void TaskSketcherMessages::updateToolTip(const QString& link)
     }
     else if (link == QStringLiteral("#malformed")) {
         setLinkTooltip(tr("Selects these malformed constraints"));
+    }
+    else if (link == QStringLiteral("#closestmatches")
+             && SketcherGui::referencesToMatch(sketchView->getSketchObject()).empty()) {
+        // FreeCAD-CH (ops#1455)
+        setLinkTooltip(tr("A recompute turned these lines, and they could have turned the other way. "
+                          "Accepts them as they run, in one undo step."));
     }
     else if (link == QStringLiteral("#closestmatches")) {  // FreeCAD-CH (ops#644)
         setLinkTooltip(tr("Each missing reference takes its closest match, in one undo step. "
