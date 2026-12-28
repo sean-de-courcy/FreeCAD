@@ -47,9 +47,11 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 
 import FreeCAD as App
+import Part
 
 import CompatRecord
 
@@ -663,6 +665,14 @@ SAME_IN_PART = "same in part"
 # How many objects that couldn't be read the report names (ops#1520)
 UNREAD_SHOWN = 8
 
+# How long a document's tests of whole shapes may take (_onlyDivided, then _movedUnseen)
+SAME_BODY_SECONDS = 10.0
+
+# From where on a shape whose counts, volume, area, centre and box all agree counts as changed: of its
+# size, and in mm (ops#1543). Ten times the check's tolerance: a recompute alone moves the walls of real
+# models by up to 0.00002 mm where these values stay within it, and nobody is to be told of that
+MOVED_TOLERANCE = tuple(10 * t for t in CompatRecord.CROSS_PLATFORM_TOLERANCE)
+
 _state = {}  # document name -> what the hooks found, for one openDocuments call
 
 # The files of an older release opened here whose check has not been carried through (ops#1517), by
@@ -677,7 +687,9 @@ _opened = []
 # The check's report of each document since this session started, by document name: "verdict"
 # ("same", "same in part", "differ", "differ, warned before", "legacy", "not checked"), "lines"
 # (what the report view showed), and for a difference "objects" {name: summary line}, "copy" and "explained" (the
-# registry's texts). E2's dialog and the tests read it.
+# registry's texts). E2's dialog and the tests read it. "folded": the objects that are the same
+# shape, only divided or stored differently, which "objects" leaves out; "quiet":
+# nothing else differs and every object was compared, so the user is told nothing (ops#1530).
 reports = {}
 _PREFIX = "Compatibility check: "
 
@@ -731,6 +743,16 @@ def _say(text, name=None):
 
 def _warn(text, name=None):
     App.Console.PrintWarning(_PREFIX + text + "\n")
+    if name:
+        _report(name)["lines"].append(text)
+
+
+def _tell(text, name=None, quiet=False):
+    """A line of the report; of a quiet one (ops#1530) only the log gets it in the GUI."""
+    if not (quiet and App.GuiUp):
+        _warn(text, name)
+        return
+    App.Console.PrintLog(_PREFIX + text + "\n")
     if name:
         _report(name)["lines"].append(text)
 
@@ -1004,7 +1026,7 @@ def _build():
 
 def _storeCache(
     key, verdict, copy=None, partial=None, objects=None, complete=None, limited=(), build=None,
-    left=None,
+    left=None, folded=(), quiet=False,
 ):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
@@ -1025,6 +1047,10 @@ def _storeCache(
         entry["left"] = left  # "same", but for objects the file itself leaves out (OWN_REASONS, FROZEN)
     if objects is not None:
         entry["objects"] = sorted(objects)
+    if folded:
+        entry["folded"] = sorted(folded)
+    if quiet:
+        entry["quiet"] = True  # "differ", but only in how the shapes are divided (ops#1530)
     if complete is not None:
         # "same" for every object, none left out (ops#1491: the cache then vouches for every
         # result the file holds, and a refusal on them may be retried after recomputing them)
@@ -1039,6 +1065,10 @@ def _storeCache(
             : len(entries) - CACHE_LIMIT
         ]:
             del entries[path]
+    _writeCache(data)
+
+
+def _writeCache(data):
     path = cachePath()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1048,6 +1078,26 @@ def _storeCache(
         os.replace(temp, path)
     except OSError as e:
         _warn(f"the record of checked files could not be written ({e})")
+
+
+def _noteCopies(copies):
+    """Tells the cache's quiet entries that their file is kept now, so that a later save makes no
+    second copy (ops#1530). `copies`: {source path: copy path}."""
+    data = _loadCache()
+    noted = False
+    for source, copy in copies.items():
+        entry = data["entries"].get(_canonical(source)) if data else None
+        if not isinstance(entry, dict) or entry.get("quiet") is not True:
+            continue
+        try:  # the entry may be of another version of the file
+            alike = fileKey(copy)["sha256"] == entry.get("sha256")
+        except OSError:
+            continue
+        if alike:
+            entry["copy"] = copy
+            noted = True
+    if noted:
+        _writeCache(data)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1120,7 +1170,13 @@ def snapshot(doc):
                 # warned at an earlier open of this release: reported again in one line, not
                 # recomputed (ops#1449); the naming migration at the open still runs
                 objects = cached.get("objects")
-                _warnedBefore(doc, state, objects if isinstance(objects, list) else [])
+                objects = objects if isinstance(objects, list) else []
+                if cached.get("quiet") is True:
+                    _quietBefore(doc, state, objects)
+                    return SKIP
+                folded = cached.get("folded")
+                state["folded"] = folded if isinstance(folded, list) else []
+                _warnedBefore(doc, state, objects)
                 return SKIP
             if state["cached"] == SAME_IN_PART and isinstance(cached.get("partial"), list):
                 # "same" but for these objects, not compared then: only they are checked now, and
@@ -1296,6 +1352,14 @@ def finish(checked, migrated, stoppedDocs=()):
                 _finishOne(App.getDocument(name), state)
             except Exception as e:
                 _warn(f"'{state.get('label', name)}' not checked ({type(e).__name__}: {e})")
+        for name in checked:
+            # After every document is judged: a copy made for another one may be of this file too
+            state = _state.get(name)
+            if state and state.get("quiet") and name in App.listDocuments():
+                try:
+                    _closeQuiet(App.getDocument(name), state)
+                except Exception as e:
+                    _warn(f"'{state.get('label', name)}': no record ({type(e).__name__}: {e})")
         for name in migrated:
             state = _state.get(name)
             if state and state.get("cached") == "same" and name in App.listDocuments():
@@ -1315,6 +1379,11 @@ def finish(checked, migrated, stoppedDocs=()):
                     _recopy(doc, state)
                 except Exception as e:
                     _warn(f"'{state.get('label', name)}': no copy ({type(e).__name__}: {e})")
+            if state.get("quiet"):
+                try:
+                    _closeQuiet(doc, state)
+                except Exception as e:
+                    _warn(f"'{state.get('label', name)}': no record ({type(e).__name__}: {e})")
     finally:
         _state.clear()
         _opened = []  # the pending files of this open keep its list
@@ -1362,6 +1431,111 @@ def compareRecords(before, after, notCompared=()):
     return found
 
 
+_PLACEMENT_ROW = re.compile(r"[^.\s]+\.Placement\.(base|rotation)\[\d\]")
+
+
+def _storedOnly(obj, lines):
+    """Whether an object's difference lines are only counts of its own shape's faces, edges or
+    vertices, and, for a PartDesign feature, its own Placement: the recompute takes that from its
+    sketch or base, so it may change while the shape stays where it is (another origin of the same
+    sketch plane). Not a primitive, whose Placement is the user's or its attachment's, nor a feature
+    read by anything without a shape the check compares: a Link puts its own Placement in place of
+    the feature's and a spreadsheet cell may show it, and neither's record says that it changed."""
+    rows = [line.split(": ", 1)[0] for line in lines]
+    if (
+        obj is not None
+        and obj.isDerivedFrom("PartDesign::Feature")
+        and not obj.hasExtension("Part::AttachExtension")
+        and all(
+            reader.isDerivedFrom("Part::Feature")
+            and not reader.hasExtension("App::LinkBaseExtension")
+            for reader in obj.InList
+        )
+    ):
+        rows = [row for row in rows if not _PLACEMENT_ROW.fullmatch(row)]
+    return bool(lines) and all(CompatRecord.COUNTS_ROW.fullmatch(row) for row in rows)
+
+
+def _onlyDivided(doc, found, beforeShapes, afterShapes):
+    """Of the objects that differ (`found`) those that are the same shape in the same place, only
+    divided into other faces, edges or vertices or stored at another Placement, and what is known of
+    the others `_storedOnly` picks: (set of names, {name: text}). Equal counts, volume, area, centre
+    and box don't prove it (four holes turned on their circle keep them all), so Part.sameBodies
+    compares the shapes (ops#1530)."""
+    divided = set()
+    known = {}
+    names = [n for n, lines in found.items() if _storedOnly(doc.getObject(n), lines)]
+    results = _sameBodies(doc, names, beforeShapes, afterShapes, SAME_BODY_SECONDS)
+    for name, (same, why, distance) in results.items():
+        if same:
+            divided.add(name)
+            continue
+        if same is None:
+            counts = any(".shape.counts[" in line for line in found[name])
+            text = f"{'counts differ' if counts else 'Placement changed'}, not examined further"
+        elif distance is not None and distance > CompatRecord.CROSS_PLATFORM_TOLERANCE[1]:
+            text = f"shape changed, at least {distance:.2g} mm off; volume and area equal"
+        else:
+            text = f"shape changed ({why})"
+        known[name] = text
+    return divided, known
+
+
+def _movedUnseen(doc, names, beforeShapes, afterShapes, seconds):
+    """Of the objects `names`, whose shape the recompute changed though its counts, volume, area,
+    centre and box agree: those that did move ({name: text}) and the names of those the time didn't
+    reach. Four holes turned on their circle keep all these values (ops#1543)."""
+    results = _sameBodies(doc, names, beforeShapes, afterShapes, seconds, MOVED_TOLERANCE)
+    moved = {}
+    unknown = set()
+    for name, (same, why, distance) in results.items():
+        if same is False:
+            far = distance is not None and distance > MOVED_TOLERANCE[1]
+            what = f"at least {distance:.2g} mm off" if far else why
+            moved[name] = f"shape changed, {what}; counts, volume and area equal"
+        elif same is None:
+            unknown.add(name)
+            App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {name}: shape not examined ({why})\n")
+    return moved, unknown
+
+
+def _sameBodies(doc, names, beforeShapes, afterShapes, seconds, tolerance=None):
+    """{name: (same, why not, distance)} by Part.sameBodies for those of `names` it can judge: not a
+    sketch, whose geometry the check compares, and no unbounded shape, which can't be sampled."""
+    pairs = []  # [before, after, [names]]: a Body and its tip share their shape
+    for name in sorted(names):
+        obj = doc.getObject(name)
+        before, after = beforeShapes.get(name), afterShapes.get(name)
+        if obj is None or before is None or after is None:
+            continue
+        if obj.isDerivedFrom("Sketcher::SketchObject"):
+            continue
+        try:
+            if CompatRecord._infinite(before) or CompatRecord._infinite(after):
+                continue  # can't be sampled
+            for one, other, alike in pairs:
+                if one.isEqual(before) and other.isEqual(after):
+                    alike.append(name)
+                    break
+            else:
+                pairs.append([before, after, [name]])
+        except Exception:
+            continue
+    if not pairs:
+        return {}
+    rel, tol = tolerance or CompatRecord.CROSS_PLATFORM_TOLERANCE
+    try:
+        results = Part.sameBodies([(b, a) for b, a, _names in pairs], max(seconds, 0.0), tol, rel)
+    except Exception as e:
+        App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': shapes not examined ({e})\n")
+        results = [(None, str(e), None, 0, 0)] * len(pairs)
+    return {
+        name: (same, why, distance)
+        for (_before, _after, alike), (same, why, distance, _nb, _na) in zip(pairs, results)
+        for name in alike
+    }
+
+
 def _percent(old, new):
     if not isinstance(old, (int, float)) or not isinstance(new, (int, float)):
         return None
@@ -1370,16 +1544,24 @@ def _percent(old, new):
     return 100.0 * (new - old) / abs(old)
 
 
+def _differs(old, new):
+    """Whether two recorded values differ by more than the check's tolerance."""
+    comparison = CompatRecord._Comparison(CompatRecord.CROSS_PLATFORM_TOLERANCE)
+    comparison.value("", old, new)
+    return bool(comparison.lines)
+
+
 def summary(objName, before, after):
     """One line for an object that differs: label; volume and area in %; counts before -> after;
-    the largest box shift; references whose element moved; valid -> invalid."""
+    the largest box shift; references whose element moved; valid -> invalid; without any of these,
+    the properties. Nothing within the check's tolerance: it isn't why the object is listed."""
     e = before.get("objects", {}).get(objName, {})
     a = after.get("objects", {}).get(objName, {})
     parts = []
     es, as_ = e.get("shape") or {}, a.get("shape") or {}
     for field, label in (("volume", "volume"), ("area", "area")):
         p = _percent(es.get(field), as_.get(field))
-        if p is not None and abs(p) > 0:
+        if p is not None and _differs(es.get(field), as_.get(field)):
             parts.append(f"{label} {p:+.4g} %")
     if es.get("counts") != as_.get("counts") and (es.get("counts") or as_.get("counts")):
         parts.append(f"solids/faces/edges/vertices {es.get('counts')} -> {as_.get('counts')}")
@@ -1391,12 +1573,18 @@ def summary(objName, before, after):
     moved = []
     for ref, er in (e.get("refs") or {}).items():
         ar = (a.get("refs") or {}).get(ref)
-        if ar is None or er.get("key") != ar.get("key"):
+        if ar is None or _differs(er.get("key"), ar.get("key")):
             moved.append(f"{ref} ({er.get('sub')})")
     if moved:
         parts.append("references moved: " + ", ".join(moved[:5]) + (" ..." if len(moved) > 5 else ""))
     if e.get("invalid") is False and a.get("invalid") is True:
         parts.append("valid -> invalid")
+    if not parts:
+        ep, ap = e.get("props") or {}, a.get("props") or {}
+        changed = [p for p in sorted(ep) if p not in ap or _differs(ep[p], ap[p])]
+        if changed:
+            more = " ..." if len(changed) > 5 else ""
+            parts.append("properties changed: " + ", ".join(changed[:5]) + more)
     return "; ".join(parts) if parts else "properties changed"
 
 
@@ -1419,7 +1607,12 @@ def _warnedBefore(doc, state, objects):
     old = releaseName(state["release"])
     new = buildName()
     state["warned"] = True
-    _report(doc.Name, verdict="differ, warned before", objects={n: "" for n in objects})
+    _report(
+        doc.Name,
+        verdict="differ, warned before",
+        objects={n: "" for n in objects},
+        folded=list(state.get("folded", ())),
+    )
     _warn(
         f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
         f"{len(objects) if objects else 'some'} objects (warned before; shown as saved, not "
@@ -1433,6 +1626,63 @@ def _warnedBefore(doc, state, objects):
     else:
         _report(doc.Name, copy=copy)
         _carriedThrough(state["path"])
+
+
+def _quietBefore(doc, state, objects):
+    """`_warnedBefore` for a file whose shapes were only divided differently (ops#1530): shown as
+    saved and left touched like it, but the user was told nothing then and is told nothing now. The
+    first open's record in the document was lost if it was closed without saving, so finish()
+    writes it again."""
+    state["warned"] = True
+    state["quiet"] = list(objects)
+    if not os.path.isfile(state.get("copy") or ""):
+        state["copy"] = None
+        _leftOut(state["path"], quiet=True)
+    else:
+        _carriedThrough(state["path"])
+    _report(
+        doc.Name,
+        verdict="differ, warned before",
+        quiet=True,
+        objects={},
+        folded=list(objects),
+        copy=state["copy"],
+    )
+    _tell(
+        f"'{doc.Label}' (saved by {releaseName(state['release'])}): {len(objects)} objects are the "
+        f"same shape in {buildName()}, only divided or stored differently (found at an "
+        f"earlier open; shown as saved, not recomputed)",
+        doc.Name,
+        quiet=True,
+    )
+
+
+def _closeQuiet(doc, state):
+    """The end of an open for a file whose shapes are only divided differently (ops#1530): the
+    cache's entry at its first open, the record in the document, and no "Save changes?" for it."""
+    copy = state.get("copy")
+    copy = copy if os.path.isfile(copy or "") else None
+    objects = state["quiet"]
+    _report(doc.Name, copy=copy)
+    if not state.get("warned"):
+        _storeCache(state["key"], "differ", copy, objects=objects, quiet=True)
+    labels = [obj.Label if obj is not None else n for n, obj in ((n, doc.getObject(n)) for n in objects)]
+    _writeRecord(doc, state, copy, labels, quiet=True)
+    _resetModified(doc)
+
+
+def _writeRecord(doc, state, copy, labels, quiet=False):
+    """The record in the document of what an upgrade changed."""
+    what = "only divided or stored differently; " if quiet else ""
+    kept = copy or ("kept beside the file at the first save" if quiet else "none")
+    try:
+        meta = dict(doc.Meta)
+        meta[f"ForkCH.Upgrade.{releaseName(state['release'])}"] = (
+            f"to {buildName()}; {what}legacy copy {kept}; features: {', '.join(labels)}"
+        )
+        doc.Meta = meta
+    except Exception as e:
+        _warn(f"  the record in the document could not be written ({e})")
 
 
 def _touchAll(doc):
@@ -1453,7 +1703,9 @@ def _recopy(doc, state):
     _report(doc.Name, copy=copy)
     if copy:
         _warn(f"  the file as it was is kept as {copy}", doc.Name)
-        _storeCache(state["key"], "differ", copy, objects=objects)
+        _storeCache(
+            state["key"], "differ", copy, objects=objects, folded=state.get("folded", ())
+        )
     else:
         _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
         _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
@@ -1526,6 +1778,17 @@ def _finishOne(doc, state):
         state["cacheable"] = False
         _warnUnread(doc, unread)
     found = compareRecords(before, after, notCompared)
+    # Before the saved results are put back below: the shapes held here stay as they were
+    start = time.monotonic()
+    shapes = (state.get("beforeShapes", {}), afterShapes)
+    folded, known = _onlyDivided(doc, found, *shapes)
+    unseen = [n for n in state["measured"] if n not in found and n not in notCompared]
+    left = SAME_BODY_SECONDS - (time.monotonic() - start)
+    moved, unknown = _movedUnseen(doc, unseen, *shapes, left)
+    # Not known to be the same: no window for it, but the file is kept at the first save
+    notCompared.update({n: "its shape changed, and could not be examined in time" for n in unknown})
+    known.update(moved)
+    found.update({n: [f"{n}.shape: {text}"] for n, text in moved.items()})
     if limitedClosure:
         _showSavedResults(doc, state, limited, limitedClosure, foreign)
     if not found:
@@ -1542,14 +1805,21 @@ def _finishOne(doc, state):
     unchecked = limitedClosure | set(unread) | (state.get("limitedBefore", set()) & set(notCompared))
     old = releaseName(state["release"])
     new = buildName()
+    matters = [n for n in sorted(found) if n not in folded]
+    # Nothing to tell the user: none of the objects compared differs in more than how its shape is
+    # divided (ops#1530); the file is kept at the first save, whatever was left out
+    quiet = bool(found) and not matters and state.get("cacheable", True) and not unchecked
     for objName, why in sorted(notCompared.items()):
         App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {objName} not compared: {why}\n")
     if len(notCompared) > len(unread):
-        _say(
+        text = (
             f"'{doc.Label}': {len(notCompared) - len(unread)} objects not compared (inputs changed since saved, "
-            f"or not recomputed)",
-            doc.Name,
+            f"not recomputed, or not examined in time)"
         )
+        if quiet:
+            _tell(text, doc.Name, quiet=True)
+        else:
+            _say(text, doc.Name)
     if not found:
         if unchecked:
             _report(doc.Name, verdict=SAME_IN_PART, notCompared=notCompared)
@@ -1605,6 +1875,42 @@ def _finishOne(doc, state):
                 _storeCache(state["key"], "same")
         _resetModified(doc)
         return
+    if not matters:
+        # The old file is kept at the first save, not at a mere look at it
+        _report(
+            doc.Name,
+            verdict="differ",
+            quiet=quiet,
+            objects={},
+            folded=sorted(folded),
+            notCompared=notCompared,
+            edits=documentState(doc),
+        )
+        if quiet:
+            _leftOut(state["path"], quiet=True)
+            state["quiet"] = sorted(folded)  # finish() ends it, once every document is judged
+        _tell(
+            f"'{doc.Label}' (saved by {old}): {len(folded)} objects are the same shape in {new}, "
+            f"only divided or stored differently",
+            doc.Name,
+            quiet=quiet,
+        )
+        for objName in sorted(folded):
+            obj = doc.getObject(objName)
+            line = f"  {obj.Label if obj is not None else objName}: {summary(objName, before, after)}"
+            App.Console.PrintLog(f"{_PREFIX}{line}\n") if App.GuiUp else _warn(line)
+        if not quiet:
+            # Not in the cache: the next open checks the whole file again
+            count = len(unchecked)
+            left = f"{count} objects not checked" if count else "some objects not compared"
+            _warn(
+                f"Checked '{doc.Label}' (saved by {old}) against {new}: the same shapes, but for "
+                f"{left}. Closed without saving, it is checked again at its next open; a save "
+                f"keeps the file as it was first",
+                doc.Name,
+            )
+            _resetModified(doc)
+        return
     copy, where = _legacyCopy(doc, state)
     _carriedThrough(state["path"])  # copied, or flagged NoLegacyCopy below
     labels = []
@@ -1614,23 +1920,31 @@ def _finishOne(doc, state):
         doc.Name,
         verdict="differ",
         objects=objects,
+        folded=sorted(folded),
         notCompared=notCompared,
         copy=copy,
         edits=documentState(doc),
     )
-    headline = f"'{doc.Label}' (saved by {old}) computes differently in {new}: {len(found)} objects"
+    headline = f"'{doc.Label}' (saved by {old}) computes differently in {new}: {len(matters)} objects"
     _report(doc.Name, headline=headline)  # the GUI's first sentence: other lines may come before
     _warn(headline, doc.Name)
     for objName in sorted(found):
         obj = doc.getObject(objName)
         label = obj.Label if obj is not None else objName
         labels.append(label)
+        if objName in folded:
+            continue
         if obj is not None:
             types.add(obj.TypeId)
-        objects[objName] = summary(objName, before, after)
+        objects[objName] = known.get(objName) or summary(objName, before, after)
         _warn(f"  {label}: {objects[objName]}", doc.Name)
         for line in found[objName][:8]:
             App.Console.PrintLog(f"{_PREFIX}    {line}\n")
+    if folded:
+        _warn(
+            f"  {len(folded)} more are the same shape, only divided or stored differently",
+            doc.Name,
+        )
     texts = explanations(types, state["release"])
     _report(doc.Name, explained=texts)
     for text in texts:
@@ -1642,15 +1956,8 @@ def _finishOne(doc, state):
     else:
         _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
         _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
-    try:
-        meta = dict(doc.Meta)
-        meta[f"ForkCH.Upgrade.{old}"] = (
-            f"to {new}; legacy copy {copy if copy else 'none'}; features: {', '.join(labels)}"
-        )
-        doc.Meta = meta
-    except Exception as e:
-        _warn(f"  the record in the document could not be written ({e})")
-    _storeCache(state["key"], "differ", copy, objects=sorted(found))
+    _writeRecord(doc, state, copy, labels)
+    _storeCache(state["key"], "differ", copy, objects=matters, folded=folded)
 
 
 def documentState(doc):
@@ -1767,12 +2074,14 @@ def _carriedThrough(path):
     _pending.pop(_canonical(path), None)
 
 
-def _leftOut(path):
-    """The check of the file `path` came to its end, but some objects were not compared: a save
-    still keeps the file as it was first (ops#1527)"""
+def _leftOut(path, quiet=False):
+    """The check of the file `path` came to its end, but some objects were not compared (ops#1527),
+    or, `quiet`, their shapes are only divided differently (ops#1530): a save still keeps the file
+    as it was first"""
     pending = _pending.get(_canonical(path))
     if pending is not None:
         pending["left"] = True
+        pending["quiet"] = quiet
 
 
 def notCarriedThrough(path):
@@ -1802,6 +2111,8 @@ def noteRecovered(path):
         _pending[_canonical(path)] = {"path": path, "release": release, "key": key, "files": []}
         if cached.get("verdict") in ("same", SAME_IN_PART) and not cached.get("limited"):
             _leftOut(path)
+        elif cached.get("verdict") == "differ" and cached.get("quiet") is True:
+            _leftOut(path, quiet=True)
     except Exception as e:
         _warn(f"'{path}': not read ({type(e).__name__}: {e})")
 
@@ -1833,6 +2144,10 @@ def keepBeforeSave(path):
         copy, where = _legacyCopy(None, pending, pending["files"])
     except Exception as e:
         copy, where = None, f"{type(e).__name__}: {e}"
+    quiet = bool(pending.get("quiet"))
+    if quiet and copy:
+        _tell(f"'{os.path.basename(path)}' as it was is kept as {copy}", quiet=True)
+        return ""
     what = "did not compare every object" if pending.get("left") else "was not carried through"
     if copy:
         _warn(
@@ -1850,6 +2165,11 @@ def keepBeforeSave(path):
     for doc in App.listDocuments().values():
         if doc.FileName and _canonical(doc.FileName) == place:
             _flag(doc, "NoLegacyCopy", why)
+    if quiet:
+        return (
+            f"{buildName()} divides or stores its shapes differently than "
+            f"{releaseName(pending['release'])}, which saved it, and {why}. Save again to replace it"
+        )
     return f"its check against {buildName()} {what}, and {why}. Save again to replace it"
 
 
@@ -1857,6 +2177,10 @@ def _copied(copies, path, state):
     """_legacyCopy()'s result: every file of the set is kept now, so no later save copies it"""
     for source in copies:
         _carriedThrough(source)
+    for other in _state.values():
+        if other.get("path") in copies:
+            other["copy"] = copies[other["path"]]
+    _noteCopies(copies)
     state["copy"] = copies[path]
     return copies[path], ""
 

@@ -39,6 +39,7 @@ from unittest import mock
 import zipfile
 
 import FreeCAD as App
+import Part
 
 import CompatCheck
 import CompatRecord
@@ -137,6 +138,49 @@ class XCopy:
 
     def execute(self, obj):
         obj.Shape = obj.Source.Shape.copy()
+
+    def dumps(self):
+        return None
+
+    def loads(self, state):
+        return None
+
+
+def _plate(points, r=1.0):
+    """A plate 20 x 20 x 4 with a hole at each of `points`."""
+    shape = Part.makeBox(20, 20, 4, App.Vector(-10, -10, 0))
+    for x, y in points:
+        shape = shape.cut(Part.makeCylinder(r, 4, App.Vector(x, y, 0)))
+    return shape.Solids[0]
+
+
+def _ring(n, radius, at):
+    angles = [math.radians(at + 360 * i / n) for i in range(n)]
+    return [(radius * math.cos(a), radius * math.sin(a)) for a in angles]
+
+
+def _divided(shape, y=0.0):
+    """The same body made of the halves on both sides of the plane at `y`, their faces not joined."""
+    half = Part.makeBox(1000, 1000, 1000, App.Vector(-500, y, -500))
+    return shape.common(half).fuse(shape.cut(half)).Solids[0]
+
+
+class HoledPlate:
+    """A Part::FeaturePython plate with four holes on a circle. `how` {object name: "divided",
+    "turned", "moved" or "noise"} is the stand-in change: the same body with its faces divided; that
+    with the holes turned by 45 degrees, which keeps volume, area, centre and box too; the holes
+    turned alone; and the holes 0.00002 mm further out."""
+
+    how = {}
+
+    def __init__(self, obj):
+        obj.Proxy = self
+
+    def execute(self, obj):
+        how = HoledPlate.how.get(obj.Name)
+        radius = 6.00002 if how == "noise" else 6
+        shape = _plate(_ring(4, radius, 45 if how in ("turned", "moved") else 0))
+        obj.Shape = _divided(shape) if how in ("divided", "turned") else shape
 
     def dumps(self):
         return None
@@ -1291,6 +1335,629 @@ class CompatCheckTest(unittest.TestCase):
         # Assert
         names = sorted([os.path.basename(p) for p in paths] + [CompatCheck.LEGACY_RECORD])
         self.assertEqual(sorted(os.listdir(self._legacyFolder(paths[0]))), names)
+
+    # -- shapes only divided into other faces, edges or vertices (ops#1530) ----------------------
+
+    def _savedPlates(self, name="CompatCheckPlates", folder=None):
+        """An older file of two HoledPlates, "PlateA" and "PlateB", and a box. Returns its path."""
+        HoledPlate.how = {}
+        doc = App.newDocument(name)
+        for label in ("PlateA", "PlateB"):
+            HoledPlate(doc.addObject("Part::FeaturePython", label))
+        doc.addObject("Part::Box", "Box").Length = 7
+        doc.recompute()
+        path = os.path.join(folder or self.dir, name + ".FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+        return path
+
+    def _change(self, **how):
+        """The stand-in change of the plates at every recompute until the test ends."""
+        HoledPlate.how = how
+        self.addCleanup(setattr, HoledPlate, "how", {})
+
+    def _upgradeRecord(self, doc):
+        return [v for k, v in doc.Meta.items() if k.startswith("ForkCH.Upgrade.")]
+
+    def _cacheEntry(self, path):
+        with open(self.cache, encoding="utf-8") as fh:
+            return json.load(fh)["entries"].get(CompatCheck._canonical(path))
+
+    def testSameBodiesTellsADivisionFromAChange(self):
+        """Part.sameBodies on designed pairs. Each changed one keeps volume, area, centre and box."""
+        # Arrange
+        V = App.Vector
+
+        def posts(cells):
+            shape = Part.makeBox(20, 20, 2, V(-10, -10, 0))
+            for x, y in cells:
+                shape = shape.fuse(Part.makeBox(1, 1, 3, V(2 * x - 0.5, 2 * y - 0.5, 2)))
+            return shape.removeSplitter()
+
+        def cavities(places):
+            shape = Part.makeBox(20, 20, 20, V(-10, -10, -10))
+            for x, y in places:
+                shape = shape.cut(Part.makeBox(1, 1, 1, V(x - 0.5, y - 0.5, -0.5)))
+            return shape
+
+        def slot(sign, waves):
+            """A plate with a slot whose two walls wave alike."""
+
+            def wall(y):
+                points = []
+                for i in range(20 * waves + 1):
+                    x = i / (20 * waves)
+                    wave = math.cos(2 * math.pi * waves * x) - math.cos(4 * math.pi * waves * x)
+                    points.append(V(10 * x - 5, y + sign * 0.3 * wave, 0))
+                curve = Part.BSplineCurve()
+                curve.interpolate(points)
+                return curve.toShape()
+
+            ends = [Part.makeLine(V(x, -1, 0), V(x, 1, 0)) for x in (5, -5)]
+            wire = Part.Wire(Part.__sortEdges__([wall(-1), ends[0], wall(1), ends[1]]))
+            box = Part.makeBox(20, 20, 3, V(-10, -10, 0))
+            return box.cut(Part.Face(wire).extrude(V(0, 0, 3)))
+
+        def sheet(points, y=None, turned=False):
+            face = Part.makePlane(20, 20, V(-10, -10, 0))
+            for px, py in points:
+                hole = Part.Face(Part.Wire([Part.makeCircle(0.4, V(px, py, 0))]))
+                face = face.cut(hole)
+            if y is not None:
+                half = Part.makePlane(20, 10 - y, V(-10, y, 0))
+                face = face.common(half).fuse(face.cut(half))
+            faces = [f.reversed() if turned else f for f in face.Faces]
+            return Part.Compound(faces)
+
+        def ledge(width, seam=0.0, turned=False, halves=1):
+            """A flat ring sheet, 10 in radius and `width` wide."""
+            faces = []
+            for i in range(halves):
+                at, span = seam + 360 / halves * i, 360 / halves
+                rims = [Part.makeCircle(r, V(), V(0, 0, 1), at, at + span) for r in (10, 10 - width)]
+                if halves == 1:
+                    face = Part.Face([Part.Wire([rim]) for rim in rims])
+                    face.validate()
+                else:
+                    ends = [
+                        Part.makeLine(rims[0].valueAt(p), rims[1].valueAt(q))
+                        for p, q in zip(rims[0].ParameterRange, rims[1].ParameterRange)
+                    ]
+                    face = Part.Face(Part.Wire([rims[0], ends[1], rims[1], ends[0]]))
+                up = face.normalAt(*face.Surface.parameter(rims[0].valueAt(rims[0].FirstParameter))).z > 0
+                faces.append(face if up else face.reversed())
+            shape = faces[0].fuse(faces[1:]) if halves > 1 else faces[0]
+            return Part.Compound([f.reversed() if turned else f for f in shape.Faces])
+
+        def bumps(high, low):
+            """One free-form face with a bump up and a bump down."""
+            poles = [[V(x, y, 0) for y in range(9)] for x in range(9)]
+            for (x, y), z in ((high, 1), (low, -1)):
+                poles[x][y].z = z
+            surface = Part.BSplineSurface()
+            surface.buildFromPolesMultsKnots(
+                poles, [4, 1, 1, 1, 1, 1, 4], [4, 1, 1, 1, 1, 1, 4], range(7), range(7), False, False, 3, 3
+            )
+            return surface.toShape()
+
+        near45 = [(1, 2), (2, 1)]
+        ringA = [(a * x, b * y) for x, y in near45 for a in (1, -1) for b in (1, -1)]
+        ringB = [(a * x, b * x) for x in (1, 2) for a in (1, -1) for b in (1, -1)]
+        four, turned = _plate(_ring(4, 6, 0)), _plate(_ring(4, 6, 45))
+        two, across = _plate([(6, 0), (-6, 0)]), _plate([(0, 6), (0, -6)])
+        skew, mirrored = _plate([(6, 3), (-6, -3)]), _plate([(-6, 3), (6, -3)])
+        further = _plate([(6.0001, 0), (-6.0001, 0)])
+        cylinder = Part.makeCylinder(5, 10)
+        seam = cylinder.copy()
+        seam.rotate(V(), V(0, 0, 1), 37)
+        ball = Part.makeSphere(5)
+        arc = [Part.makeCircle(5, V(), V(0, 0, 1), a, a + 120) for a in (0, 120, 240)]
+        box = Part.makeBox(20, 20, 4, V(-10, -10, 0))
+        lineX, lineY = Part.makeLine(V(-5, 0, 2), V(5, 0, 2)), Part.makeLine(V(0, -5, 2), V(0, 5, 2))
+        dots = [Part.Vertex(x, y, 0) for x, y in ((1, 1), (-1, -1), (1, -1), (-1, 1))]
+        moved = [Part.Vertex(x, y, 0) for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1), (0, 0))]
+        profile = [Part.Wire([Part.makeCircle(5)]), Part.Wire([Part.Ellipse(V(0, 0, 10), 8, 3).toShape()])]
+        loft = Part.makeLoft(profile, True)
+        big = Part.makeBox(200, 200, 5, V(-100, -100, -20))
+        ring = Part.makeTorus(10, 2)
+        circle = Part.Wire([Part.Circle(V(10, 0, 0), V(0, 1, 0), 2).toShape()])
+        revolved = Part.Face(circle).revolve(V(), V(0, 0, 1), 360)
+        cases = [
+            ("a plate divided", four, _divided(four), True),
+            ("four holes turned 45", four, turned, False),
+            ("the same, divided", four, _divided(turned), False),
+            ("two holes turned 90", two, across, False),
+            ("the same, divided", two, _divided(across), False),
+            ("skew holes mirrored", skew, mirrored, False),
+            ("holes 0.0001 further out, divided", two, _divided(further), False),
+            ("eight posts, each wall's plane keeps area and centre", posts(ringA), posts(ringB), False),
+            ("eight posts divided", posts(ringA), _divided(posts(ringA)), True),
+            ("two cavities turned", cavities([(4, 0), (-4, 0)]), cavities([(0, 4), (0, -4)]), False),
+            ("a cylinder's seam elsewhere", cylinder, seam, True),
+            ("a cylinder divided", cylinder, _divided(cylinder), True),
+            ("a sphere divided off its poles", ball, _divided(ball, 1.3), True),
+            ("a revolved face against a torus", ring, revolved, True),
+            ("waving walls divided", slot(1, 5), _divided(slot(1, 5), 0.0), True),
+            ("waving walls turned over", slot(1, 5), slot(-1, 5), False),
+            ("the same, divided", slot(1, 5), _divided(slot(-1, 5)), False),
+            ("fifty waves turned over", slot(1, 50), slot(-1, 50), False),
+            ("bumps in one face swapped", bumps((2, 4), (6, 4)), bumps((6, 4), (2, 4)), False),
+            ("a loft on a large plate, divided", Part.Compound([big, loft]),
+             Part.Compound([big, _divided(loft, 0.7)]), True),
+            ("a circle in three pieces", Part.Wire([Part.makeCircle(5)]), Part.Wire(arc), True),
+            ("a wire beside a solid turned", Part.Compound([box, lineX]),
+             Part.Compound([_divided(box), lineY]), False),
+            ("a solid divided beside a wire", Part.Compound([box, lineX]),
+             Part.Compound([_divided(box), lineX]), True),
+            ("loose points moved", Part.Compound(dots), Part.Compound(moved), False),
+            ("a sheet divided", sheet([(7, 6), (-7, -6)]), sheet([(7, 6), (-7, -6)], 1.0), True),
+            ("a sheet's holes mirrored, divided", sheet([(7, 6), (-7, -6)]),
+             sheet([(-7, 6), (7, -6)], 1.0), False),
+            ("a sheet turned over, divided", sheet([(7, 6), (-7, -6)]),
+             sheet([(7, 6), (-7, -6)], 1.0, turned=True), False),
+        ] + [
+            # narrower than the grid of points and than the first mesh
+            (f"a ledge {width} wide, {name}", ledge(width), ledge(width, **how), expected)
+            for width in (1, 0.1, 0.01)
+            for name, how, expected in (
+                ("divided", {"halves": 2}, True),
+                ("its seam elsewhere", {"seam": 35}, True),
+                ("turned over", {"turned": True}, False),
+                ("turned over, divided", {"halves": 2, "turned": True}, False),
+            )
+        ] + [
+            ("faces on one side only", four, Part.Wire(arc), False),
+            ("no shape on one side", four, Part.Shape(), False),
+            ("no shape against an empty compound", Part.Shape(), Part.Compound([]), True),
+        ]
+
+        # Act
+        forth = Part.sameBodies([(a, b) for _n, a, b, _e in cases], 60.0)
+        back = Part.sameBodies([(b, a) for _n, a, b, _e in cases], 60.0)
+
+        # Assert
+        for (name, _a, _b, expected), one, other in zip(cases, forth, back):
+            with self.subTest(name):
+                self.assertIs(one[0], expected, one)
+                self.assertIs(other[0], expected, other)
+        self.assertEqual(
+            [r[0] for r in Part.sameBodies([(four, _divided(four))], 0.0)], [None], "no time: not known"
+        )
+        self.assertEqual(Part.sameBodies([], 1.0), [])
+        with self.assertRaises(TypeError):
+            Part.sameBodies([four], 1.0)
+
+    def testOnlyDividedIsQuiet(self):
+        """Every object that differs is only divided differently: "differ", quiet; nothing is copied
+        at the open. The record is in the document, at the second open too, which the cache answers,
+        and the first save there keeps the old file byte for byte."""
+        # Arrange
+        path = self._savedPlates()
+        with open(path, "rb") as fh:
+            original = fh.read()
+        self._change(PlateA="divided", PlateB="divided")
+
+        # Act
+        doc, _ = self._open(path)
+        report = CompatCheck.reports[doc.Name]
+        faces = len(doc.getObject("PlateA").Shape.Faces)
+        record = self._upgradeRecord(doc)
+        entry = self._cacheEntry(path)
+        App.closeDocument(doc.Name)
+        copiedAtOpen = os.path.exists(self._legacyFolder(path))
+        again, _ = self._open(path)
+        second = CompatCheck.reports[again.Name]
+
+        # Assert
+        self.assertGreater(faces, 10, "this build's result is shown")
+        self.assertEqual((report["verdict"], report["quiet"]), ("differ", True))
+        self.assertEqual((report["objects"], report["folded"]), ({}, ["PlateA", "PlateB"]))
+        self.assertEqual(len(record), 1)
+        self.assertIn("only divided or stored differently", record[0])
+        self.assertIn("PlateA", record[0])
+        self.assertFalse(copiedAtOpen)
+        self.assertEqual((entry["verdict"], entry["quiet"]), ("differ", True))
+        self.assertNotIn("copy", entry)
+        self.assertEqual((second["verdict"], second["quiet"]), ("differ, warned before", True))
+        self.assertEqual(self._upgradeRecord(again), record)
+        self.assertEqual([o.Name for o in again.Objects if "Touched" not in o.State], [])
+        self.assertFalse(CompatCheck.notCarriedThrough(path))
+        self.assertFalse(os.path.exists(self._legacyFolder(path)))
+        self._assertSaveKeepsTheFile(again, path)
+        with open(os.path.join(self._legacyFolder(path), os.path.basename(path)), "rb") as fh:
+            self.assertEqual(fh.read(), original)
+
+    def testTheFirstSaveOfAQuietFileKeepsIt(self):
+        """The same at the first open; and a recovered document at the path keeps the file too,
+        without a word that it was not checked."""
+        for name in ("CompatCheckPlatesSaved", "CompatCheckPlatesCrashed"):
+            with self.subTest(name):
+                folder = os.path.join(self.dir, name)
+                os.makedirs(folder)
+                path = self._savedPlates(name, folder)
+                self._change(PlateA="divided")
+                doc, _ = self._open(path)
+                if name.endswith("Crashed"):
+                    App.closeDocument(doc.Name)
+                    CompatCheck.noteRecovered(path)
+                    self.assertFalse(CompatCheck.notCarriedThrough(path))
+                    App.newDocument(name + "Recovered").saveAs(path)
+                    self.assertTrue(os.path.isdir(self._legacyFolder(path)))
+                else:
+                    self._assertSaveKeepsTheFile(doc, path)
+
+    def testARealChangeBesideADivisionIsListed(self):
+        """Four holes turned with the faces divided differ in counts alone, like a plate that is only
+        divided: the first is listed with how far it is off, the second folded away."""
+        # Arrange
+        path = self._savedPlates()
+        self._change(PlateA="turned", PlateB="divided")
+
+        # Act
+        doc, log = self._open(path)
+        report = CompatCheck.reports[doc.Name]
+        entry = self._cacheEntry(path)
+
+        # Assert
+        self.assertFalse(report.get("quiet"))
+        self.assertEqual(list(report["objects"]), ["PlateA"])
+        self.assertRegex(report["objects"]["PlateA"], r"^shape changed, at least [\d.]+ mm off")
+        self.assertEqual(report["folded"], ["PlateB"])
+        self.assertIn("1 objects", report["headline"])
+        self.assertIn("1 more are the same shape", log)
+        self.assertTrue(os.path.isfile(report["copy"]))
+        self.assertIn("PlateB", self._upgradeRecord(doc)[0], "the record names every object")
+        self.assertEqual((entry["objects"], entry["folded"]), (["PlateA"], ["PlateB"]))
+        self.assertNotIn("quiet", entry)
+
+    def testAMovedShapeWithEqualValuesIsReported(self):
+        """Four holes turned by 45 degrees keep the counts, volume, area, centre and box: reported,
+        with the old file kept, not called "same" (ops#1543). Holes 0.00002 mm further out, as a
+        recompute alone moves real models, stay "same"."""
+        for how, verdict in (("moved", "differ"), ("noise", "same")):
+            with self.subTest(how):
+                # Arrange
+                folder = os.path.join(self.dir, how)
+                os.makedirs(folder)
+                path = self._savedPlates("CompatCheckPlates" + how, folder)
+                self._change(PlateA=how)
+
+                # Act
+                doc, _ = self._open(path)
+                report = CompatCheck.reports[doc.Name]
+
+                # Assert
+                self.assertEqual(report["verdict"], verdict)
+                self.assertGreater(report["measured"], 0, "the shape did change")
+                self.assertEqual(os.path.isdir(self._legacyFolder(path)), verdict == "differ")
+                if verdict == "differ":
+                    self.assertEqual(list(report["objects"]), ["PlateA"])
+                    self.assertRegex(report["objects"]["PlateA"], r"^shape changed, at least 0\.\d+ mm")
+
+    def testOutOfTimeIsListedAsNotExamined(self):
+        """An object the time limit leaves unsettled is listed, never called changed."""
+        path = self._savedPlates()
+        self._change(PlateA="divided")
+        with mock.patch.object(CompatCheck, "SAME_BODY_SECONDS", 0.0):
+            doc, _ = self._open(path)
+        self.assertEqual(
+            CompatCheck.reports[doc.Name]["objects"],
+            {"PlateA": "counts differ, not examined further"},
+        )
+
+    def testAMovedShapeOutOfTimeKeepsTheFile(self):
+        """A changed shape whose values agree, which the time limit leaves unexamined: no window, but
+        the save keeps the old file, at the next open too, and beside a plate only divided."""
+        for name, how in (("Alone", {}), ("Beside", {"PlateB": "divided"})):
+            with self.subTest(name):
+                # Arrange
+                folder = os.path.join(self.dir, name)
+                os.makedirs(folder)
+                path = self._savedPlates("CompatCheckPlates" + name, folder)
+                self._change(PlateA="moved", **how)
+                compare = Part.sameBodies
+
+                def late(pairs, seconds, absolute, relative):
+                    late = absolute > CompatRecord.CROSS_PLATFORM_TOLERANCE[1]
+                    return compare(pairs, 0.0 if late else seconds, absolute, relative)
+
+                # Act
+                with mock.patch.object(Part, "sameBodies", late):
+                    doc, _ = self._open(path)
+                report = CompatCheck.reports[doc.Name]
+                App.closeDocument(doc.Name)
+                again, _ = self._open(path)
+
+                # Assert
+                self.assertFalse(report.get("objects"))
+                self.assertIn("PlateA", report["notCompared"])
+                self.assertFalse(self._cacheEntry(path).get("complete"))
+                self.assertFalse(os.path.exists(self._legacyFolder(path)))
+                self._assertSaveKeepsTheFile(again, path)
+
+    def testACopyOfAnotherVersionIsNotNoted(self):
+        """The copy made of the file's second version is not taken for a copy of the first, which the
+        cache holds as quiet: put back, the first is kept at its save (ops#1530)."""
+        # Arrange
+        path = self._savedPlates()
+        self._change(PlateA="divided")
+        doc, _ = self._open(path)
+        App.closeDocument(doc.Name)
+        other = os.path.join(self.dir, "other.FCStd")
+        with open(path, "rb") as fh, open(other, "wb") as out:
+            out.write(fh.read())
+
+        # Act, Assert
+        CompatCheck._noteCopies({path: self.cache})
+        self.assertNotIn("copy", self._cacheEntry(path))
+        CompatCheck._noteCopies({path: other})
+        self.assertEqual(self._cacheEntry(path)["copy"], other)
+
+    def testWhatIsNeverFolded(self):
+        """A sketch, a changed solid count, a moved reference, an unbounded face, and an object with
+        any difference beside its counts are never "only divided"."""
+        # Arrange
+        doc = App.newDocument("CompatCheckNever")
+        whole, divided = _plate(_ring(4, 6, 0)), _divided(_plate(_ring(4, 6, 0)))
+        endless = Part.Plane().toShape()
+        sketch = doc.addObject("Sketcher::SketchObject", "Sketch").Name
+        solid = doc.addObject("Part::Feature", "Solid").Name
+        faces = "{0}.shape.counts[1]: 10 -> 14"
+        others = ("{0}.shape.counts[0]: 1 -> 2", "{0}.refs[0].key: a -> b", "{0}.shape.volume: 1 -> 2")
+        cases = [
+            ("a sketch", sketch, [faces], whole, divided, False),
+            ("counts alone", solid, [faces], whole, divided, True),
+            ("an unbounded face", solid, [faces], endless, endless, False),
+        ] + [(line, solid, [faces, line], whole, divided, False) for line in others]
+
+        for name, objName, lines, before, after, expected in cases:
+            with self.subTest(name):
+                # Act
+                folded, _known = CompatCheck._onlyDivided(
+                    doc,
+                    {objName: [line.format(objName) for line in lines]},
+                    {objName: before},
+                    {objName: after},
+                )
+
+                # Assert
+                self.assertEqual(bool(folded), expected)
+
+    def testAFeatureStoredAtAnotherPlacementIsTheSameShape(self):
+        """A PartDesign feature takes its Placement from its sketch or base: when that alone changes
+        and the shape stays where it is, it is folded (a real part's 22 features were listed after
+        their sketch planes got another origin). Not when the shape moved, nor for an object whose
+        Placement is the user's."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        doc = App.newDocument("CompatCheckStored")
+        body = doc.addObject("PartDesign::Body", "Body")
+        pad = body.newObject("PartDesign::Pad", "Pad").Name
+        shown = body.newObject("PartDesign::Pad", "Shown")
+        doc.addObject("App::Link", "Link").LinkedObject = shown
+        box = body.newObject("PartDesign::AdditiveBox", "Box").Name
+        solid = doc.addObject("Part::Feature", "Solid").Name
+        group = doc.addObject("App::Part", "Group").Name
+        here = _plate(_ring(4, 6, 0))
+        up = App.Placement(App.Vector(0, 0, 40), App.Rotation())
+        above = here.copy()
+        above.Placement = up
+        # the same place, reached through another Placement
+        stored = here.transformGeometry(up.inverse().toMatrix())
+        stored.Placement = up
+        row = "{0}.Placement.base[2]: expected 40.0, got 0.0"
+        cases = [
+            ("a pad", pad, [row], stored, True),
+            ("a pad, divided", pad, [row, "{0}.shape.counts[1]: 10 -> 14"], _divided(here), True),
+            ("a pad that moved", pad, [row], above, False),
+            ("a pad with another property", pad, [row, "{0}.Length: 1 -> 2"], stored, False),
+            ("a pad a Link shows", shown.Name, [row], stored, False),
+            ("a primitive", box, [row], stored, False),
+            ("a Part object", solid, [row], stored, False),
+            ("a Body", body.Name, [row], stored, False),
+            ("a Link", "Link", [row], stored, False),
+            ("an App::Part", group, [row], stored, False),
+        ]
+
+        for name, objName, lines, after, expected in cases:
+            with self.subTest(name):
+                # Act
+                folded, _known = CompatCheck._onlyDivided(
+                    doc,
+                    {objName: [line.format(objName) for line in lines]},
+                    {objName: here},
+                    {objName: after},
+                )
+
+                # Assert
+                self.assertEqual(bool(folded), expected)
+
+    def testWhoeverReadsAFeaturesPlacementIsListed(self):
+        """A pad saved at another Placement with its shape in the same place, as the frozen sketches'
+        repair leaves them: silent alone. With something outside that reads that Placement, the
+        reader or the pad is listed, since the reader's result changes."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+            import Sketcher  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign or Sketcher is not available")
+        V = App.Vector
+
+        def nobody(doc, pad):
+            pass
+
+        def expression(doc, pad):
+            doc.addObject("Part::Box", "Reader").setExpression("Height", "Pad.Placement.Base.z + 1 mm")
+
+        def cell(doc, pad):
+            doc.addObject("Spreadsheet::Sheet", "Reader").set("A1", "=Pad.Placement.Base.z")
+
+        def origin(doc, pad):
+            sketch = doc.addObject("Sketcher::SketchObject", "Reader")
+            sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(5, 0, 0)))
+            sketch.AttachmentSupport = [(pad, "")]
+            sketch.MapMode = "ObjectXY"
+
+        def link(doc, pad):
+            doc.addObject("App::Link", "Reader").LinkedObject = pad
+
+        for read in (nobody, expression, cell, origin, link):
+            with self.subTest(read.__name__):
+                doc = App.newDocument("CompatCheckReads" + read.__name__)
+                body = doc.addObject("PartDesign::Body", "Body")
+                sketch = body.newObject("Sketcher::SketchObject", "Sketch")
+                corners = [V(0, 0, 0), V(10, 0, 0), V(10, 6, 0), V(0, 6, 0)]
+                for i, corner in enumerate(corners):
+                    sketch.addGeometry(Part.LineSegment(corner, corners[(i + 1) % 4]))
+                pad = body.newObject("PartDesign::Pad", "Pad")
+                pad.Profile, pad.Length = sketch, 4
+                doc.recompute()
+                self.assertAlmostEqual(pad.Shape.Volume, 240, places=6)
+                up = App.Placement(V(0, 0, 40), App.Rotation())
+                stored = pad.Shape.transformGeometry(up.inverse().toMatrix())
+                stored.Placement = up
+                pad.Shape = stored
+                pad.purgeTouched()
+                read(doc, pad)
+                doc.recompute()
+                self.assertEqual(pad.Placement.Base.z, 40)
+                self.assertAlmostEqual(pad.Shape.BoundBox.ZMin, 0, places=6)
+                self.assertFalse([o.Name for o in doc.Objects if "Touched" in o.State])
+                path = os.path.join(self.dir, doc.Name + ".FCStd")
+                doc.saveAs(path)
+                App.closeDocument(doc.Name)
+                _setRelease(path, App.getForkRelease() - 1)
+
+                # Act
+                doc, log = self._open(path)
+                report = CompatCheck.reports[doc.Name]
+
+                # Assert
+                self.assertEqual(report["verdict"], "differ", log)
+                self.assertAlmostEqual(doc.Pad.Placement.Base.z, 0, places=6)
+                if read is nobody:
+                    self.assertEqual((report["quiet"], report["folded"]), (True, ["Pad"]))
+                else:
+                    self.assertTrue({"Pad", "Reader"} & set(report["objects"]), log)
+
+    def testTheSummaryLeavesOutRounding(self):
+        """Volume, area and references within the check's tolerance are not why an object is listed:
+        its line names what is."""
+
+        # Arrange
+        def record(volume, x, height):
+            return {
+                "objects": {
+                    "Pad": {
+                        "shape": {"volume": volume, "area": 100.0},
+                        "refs": {"Profile[0]": {"sub": "Face1", "key": {"center": [x, 0.0, 0.0]}}},
+                        "props": {"Length": ["App::PropertyLength", height]},
+                    }
+                }
+            }
+
+        old = record(1000.0, 5.0, 10.0)
+        cases = (
+            ("rounding", record(1000.0 + 1e-10, 5.0 + 1e-13, 12.0), "properties changed: Length"),
+            ("a change", record(1010.0, 6.0, 12.0), "volume +1 %; references moved: Profile[0] (Face1)"),
+        )
+        for name, new, expected in cases:
+            with self.subTest(name):
+                # Act, Assert
+                self.assertEqual(CompatCheck.summary("Pad", old, new), expected)
+
+    def testQuietNeedsEveryObjectRead(self):
+        """The plates are only divided, but the box could not be read: not quiet, no window (no
+        object is listed), no cache entry; a save keeps the file."""
+        # Arrange
+        path = self._savedPlates()
+        self._change(PlateA="divided")
+        record = CompatRecord._object
+
+        def read(obj, *args, **kwargs):
+            if obj.Name == "Box":
+                raise ValueError("by the test")
+            return record(obj, *args, **kwargs)
+
+        # Act
+        with mock.patch.object(CompatRecord, "_object", read):
+            doc, log = self._open(path)
+        report = CompatCheck.reports[doc.Name]
+
+        # Assert
+        self.assertEqual((report["verdict"], report["quiet"]), ("differ", False))
+        self.assertEqual((report["objects"], report["folded"]), ({}, ["PlateA"]))
+        self.assertIn("1 objects not checked", report["lines"][-1])
+        self.assertFalse(os.path.exists(self.cache))
+        self._assertSaveKeepsTheFile(doc, path)
+
+    def testAQuietFileThatCantBeKeptIsRefusedOnce(self):
+        """No copy can be made at the first save: refused once, with its own words."""
+        # Arrange
+        path = self._savedPlates()
+        self._change(PlateA="divided")
+        doc, _ = self._open(path)
+        with open(path, "rb") as fh:
+            before = fh.read()
+
+        # Act
+        with mock.patch.object(CompatCheck, "_copySet", side_effect=OSError("by the test")):
+            with self.assertRaisesRegex(Exception, "divides or stores its shapes differently"):
+                doc.save()
+            with open(path, "rb") as fh:
+                refused = fh.read()
+            doc.save()
+
+        # Assert
+        self.assertEqual(refused, before)
+        with open(path, "rb") as fh:
+            self.assertNotEqual(fh.read(), before)
+
+    def testAQuietFileCopiedWithAnotherIsCopiedOnce(self):
+        """A quiet file opened together with one that matters is copied at the open with it, whichever
+        is judged first: its cache entry names the copy, and its save makes no second one."""
+        for order in (("Quiet", "Matters"), ("Matters", "Quiet")):
+            with self.subTest(order=order):
+                # Arrange
+                folder = os.path.join(self.dir, "".join(order))
+                os.makedirs(folder)
+                paths = {
+                    "Quiet": self._savedPlates("CompatCheckQuiet" + order[0], folder),
+                    "Matters": self._saved("CompatCheckMatters" + order[0], folder),
+                }
+                self._change(PlateA="divided")
+
+                def moveTool(doc):
+                    if doc.getObject("Tool"):
+                        doc.getObject("Tool").Height = 1.5
+
+                CompatCheck.beforeRecompute = moveTool
+
+                # Act
+                finish = CompatCheck.finish
+                names = []
+                CompatCheck.finish = lambda checked, *args: names.extend(checked)
+                try:  # the two opens count as one
+                    docs = [App.openDocument(paths[o]) for o in order]
+                finally:
+                    CompatCheck.finish = finish
+                finish(names, [])
+                quiet = docs[order.index("Quiet")]
+                report = CompatCheck.reports[quiet.Name]
+                entry = self._cacheEntry(paths["Quiet"])
+                quiet.save()
+
+                # Assert
+                self.assertTrue(report["quiet"])
+                self.assertTrue(os.path.isfile(report["copy"]))
+                self.assertEqual(entry["copy"], report["copy"])
+                kept = sorted([os.path.basename(p) for p in paths.values()] + [CompatCheck.LEGACY_RECORD])
+                self.assertEqual(sorted(os.listdir(self._legacyFolder(paths["Quiet"]))), kept)
 
     def testARecoveredDocumentKeepsTheOlderFile(self):
         """After a crash the recovered document stands at the path of a file no check vouches for:
