@@ -454,6 +454,81 @@ class TestSketchHeldAsSaved(unittest.TestCase):
         self.isApplied(up=0, wider=R)
         self.assertAlmostEqual(self.doc.Solid.Shape.Volume, VOLUME, 6)
 
+    def testALineOnATurnedEdge(self):
+        """A line held along a used edge that then turned a right angle, its end at 5 from another used
+        point that moved: no solution has both. The release before left both out, so the line was saved as
+        drawn. The way found since leaves only the pair out and moves the line's end (ops#1486): not
+        for a line nothing was changed for; and it still does once something is."""
+        for kind in ("Parallel", "Perpendicular"):
+            for touched in ((), ("Line",)):
+                with self.subTest(kind=kind, saved_touched=bool(touched)):
+                    self.lineOnATurnedEdge(kind, *touched)
+                    sk = self.doc.Line
+                    for _ in range(3):
+                        self.recompute()
+                        self.lineEndsAt(12 if touched else 10)
+                        self.assertEqual(KEPT in sk.getStatusString(), not touched)
+                    self.doc.Beside.setDatum(3, 9.0)
+                    self.doc.recompute()
+                    self.lineEndsAt(14)
+                    self.assertNotIn(KEPT, sk.getStatusString())
+                    self.close()
+
+    def lineEndsAt(self, x):
+        sk = self.doc.Line
+        self.assertIn("Warning", sk.State)
+        self.assertNotEqual(sk.ConflictingConstraints, [])
+        self.assertLess(sk.Geometry[0].StartPoint.Length, 1e-9)
+        self.assertLess((sk.Geometry[0].EndPoint - V(x, 0, 0)).Length, 1e-9 if x == 10 else 1e-6)
+
+    def lineOnATurnedEdge(self, kind, *left_touched):
+        """saved as the release before did: the line from the origin to (10, 0) as drawn, the edge turned
+        by 90 degrees and the point gone from x = 5 to 7"""
+        self.doc = App.newDocument("HeldAsSaved")
+        along = kind == "Parallel"
+        edge = self.doc.addObject("Sketcher::SketchObject", "Edge")
+        edge.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0) if along else V(0, 10, 0)))
+        edge.addConstraint(
+            [
+                C("Coincident", 0, 1, -1, 1),
+                C("Horizontal" if along else "Vertical", 0),
+                C("Distance", 0, 10.0),
+            ]
+        )
+        beside = self.doc.addObject("Sketcher::SketchObject", "Beside")
+        beside.addGeometry(Part.LineSegment(V(5, 20, 0), V(5, 30, 0)))
+        beside.addConstraint(
+            [
+                C("Vertical", 0),
+                C("Distance", 0, 10.0),
+                C("DistanceY", -1, 1, 0, 1, 20.0),
+                C("DistanceX", -1, 1, 0, 1, 5.0),
+            ]
+        )
+        sk = self.doc.addObject("Sketcher::SketchObject", "Line")
+        self.doc.recompute()
+        sk.addExternal("Edge", "Edge1")
+        sk.addExternal("Beside", "Edge1")
+        sk.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)))
+        sk.addConstraint(
+            [
+                C("Coincident", 0, 1, -3, 1),
+                C(kind, 0, -3),
+                C("DistanceX", -4, 1, 0, 2, 5.0),
+            ]
+        )
+        self.doc.recompute()
+        self.assertNotIn("Warning", sk.State)
+        self.assertEqual(sk.DoF, 0)
+        drawn = sk.Geometry
+        edge.Placement = App.Placement(V(), App.Rotation(V(0, 0, 1), 90))
+        beside.setDatum(3, 7.0)
+        self.doc.recompute()
+        sk.Geometry = drawn
+        if left_touched:
+            sk.touch()
+        self.reopen(*left_touched)
+
 
 if __name__ == "__main__":
     unittest.main()
