@@ -35,7 +35,7 @@ class TestFlushPocketCorner(unittest.TestCase):
     # the models -----------------------------------------------------------------------------------
     def plate(self, *rects, width=40):
         self.base = M.sketch(self.doc, "Base", M.rectangle(0, 0, width, 40), self.body)
-        M.pad(self.body, self.base, 10)
+        self.pad = M.pad(self.body, self.base, 10)
         self.cut(*rects)
 
     def cut(self, *rects):
@@ -285,10 +285,27 @@ class TestFlushPocketCorner(unittest.TestCase):
         """The same tool edge, at the same point, but the corner faces up instead of down."""
         self.plate(ONE)
         self.read([ONE])
+        self.pad.Reversed = True
+        self.last.Length = 20.5
+        self.doc.recompute()
+        self.assertAlmostEqual(self.last.Shape.BoundBox.ZMax, 0, 6)
+        self.assertAllBroken("Corners")
+
+    def testThePlateMovedDownByItsThickness(self):
+        """The part's own frame moves along, so the far corner is where it was in it: held, marked.
+
+        Never the corner of the plate's top, which is now at the old point.
+        """
+        self.plate(ONE)
+        self.read([ONE])
         self.base.Placement.Base.z = -10
         self.last.Length = 20.5
         self.doc.recompute()
-        self.assertAllBroken("Corners")
+        reader = self.readers["Corners"]
+        self.assertNotIn("broken", self.states("Corners").values())
+        self.assertIn("Warning", reader.State)
+        for now, was in zip(self.points(reader), self.was["Corners"], strict=True):
+            self.assertLess((now - was - V(0, 0, -10)).Length, 1e-6)
 
     def testPiecesOfOneLine(self):
         """Slots cut the far edge into like pieces; one pitch further a neighbour takes each place."""
