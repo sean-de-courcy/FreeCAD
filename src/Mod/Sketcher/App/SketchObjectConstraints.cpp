@@ -3448,10 +3448,14 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         return solveAsDrawn(updateGeoAfterSolving);
     }
     Base::StateLocker pausing(figuresPaused, true);
-    if (!executing) {
-        forgetFiguresIfEdited();  // execute() asked before it rebuilt the used geometry
+    FigureState now;
+    if (standing) {
+        readDrawing(now);
     }
-    if (returnToFigure()) {
+    if (!executing) {
+        forgetFiguresIfEdited(now);  // execute() asked before it rebuilt the used geometry
+    }
+    if (returnToFigure(std::move(now))) {
         figureReturned = true;
         noteSolvedFigure();
         return 0;
