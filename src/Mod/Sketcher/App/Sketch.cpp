@@ -372,6 +372,7 @@ int Sketch::setUpSketch(
     GCSsys.declareUnknowns(Parameters);
     GCSsys.declareDrivenParams(DrivenParameters);
     GCSsys.setRedundancyByEquation(redundancyByEquation);  // FreeCAD-CH (ops#1455, B2)
+    GCSsys.setDependentTogether(dependentTogether);
     GCSsys.initSolution(defaultSolverRedundant);
 
     // Post-analysis

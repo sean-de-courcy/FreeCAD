@@ -205,6 +205,22 @@ public:
     {
         return skippedConstraints;
     }
+    /// FreeCAD-CH (ops#1455): see GCS::System::setDependentTogether; lasts until set again
+    void setDependentTogether(bool together)
+    {
+        dependentTogether = together;
+        GCSsys.setDependentTogether(together);
+    }
+    /// FreeCAD-CH (ops#1455): the parameters as the last setUpSketch read them, from which
+    /// followExternals starts; set back when a sketch was set up again at its own solution
+    const std::vector<double>& getParametersAsSetUp() const
+    {
+        return parametersAsSetUp;
+    }
+    void setParametersAsSetUp(std::vector<double> parameters)
+    {
+        parametersAsSetUp = std::move(parameters);
+    }
     /// FreeCAD-CH (ops#1455, B2): the next setUpSketch diagnoses with at most one equation left
     /// out per dependent group (SketchObject::solve's retry only, cleared before it returns)
     void setRedundancyByEquation(bool byEquation)
@@ -739,6 +755,7 @@ private:
     std::vector<int> Conflicting;
     std::set<int> skippedConstraints;
     bool redundancyByEquation = false;
+    bool dependentTogether = false;
     /// FreeCAD-CH (ops#1453): the edge-to-edge Tangents whose curves already share a held point,
     /// with the solver point their tangency is given at. Built once per setUpSketch.
     std::map<const Constraint*, int> tangentContactPoints;

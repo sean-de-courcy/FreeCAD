@@ -778,6 +778,7 @@ names it.
 | `infra/1512-quiet-flip-cases` | test | ops#1510, ops#1512 | - | `cand/train10` `6968c97033` | (fork PR 845) | never (fork tests: ten cases of figures that may flip quietly) |
 | `cand/train11` | infra | ops#1455 | - | `cand/train10` `6968c97033` (fork PR 844) | (fork PR 848) | never (train 11: 828, 845, 846, 847, and the parts without a PR of their own: ops#1471, ops#1455, ops#1506) |
 | `fix/i1527-check-in-place` | fix | ops#1527 | - | `cand/train10` `6968c97033` | (fork PR 849) | never (fork fix; the upgrade check compares a shape first drawn while its file opens, and never says "same" of one it could not compare) |
+| `fix/i1455-dependent-together` | fix | ops#1455 | - | `cand/train11` `553238fb2b` (fork PR 848) | - | never (fork fix; equations that are dependent only as drawn are solved together before the sketch is called a conflict) |
 
 ## Fork-only commits in carried topics
 

@@ -628,6 +628,15 @@ RESULT_CHANGES = [
         "across it with a warning; the tangency is no longer listed as redundant, and one that is met "
         "as saved, though not at the point, is solved as before (ops#1471)",
     },
+    {
+        "release": 21,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("WidestPoint",),
+        "text": "a sketch whose lines end where an arc or circle is widest follows that circle when it "
+        "moves along the lines, or grows past them, where the sketch was called a conflict and "
+        "solved around with a warning (ops#1455, train 12)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
