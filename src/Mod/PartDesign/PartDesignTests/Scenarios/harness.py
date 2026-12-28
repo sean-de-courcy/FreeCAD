@@ -998,7 +998,7 @@ def pickedWrongSet(stored, verdict, rows):
     to the whole face, and holds the same piece it would hold without the record; it is scored
     by geometry like any resolution (`equivalent` when the piece isn't the expected one)."""
     picks = [e for e in rows
-             if e.get("guess_kind") not in (None, "", "rejected", "equivalent")
+             if e.get("guess_kind") not in (None, "", "rejected", "equivalent", "source")
              and e.get("status") != "broken"]
     if stored == "wrong" and picks and verdict not in ("wrong", "guessed-wrong"):
         return "guessed-wrong"
