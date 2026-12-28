@@ -164,8 +164,12 @@ class CardFormCase(unittest.TestCase):
         """A check of widths needs the platform's fonts. Off screen without QT_QPA_FONTDIR, Qt
         has none and lays the text out about three times wider (the sketch dialog's conflict
         line 336 pixels instead of 104), and the forms end past the card at its widest (ops#1492)."""
-        if not QtGui.QFontDatabase.families():
+        if not self.hasFonts():
             self.skipTest("Qt has no fonts; off screen, set QT_QPA_FONTDIR")
+
+    def hasFonts(self):
+        """needFonts() for a test whose other checks need no fonts: only its width check waits on this."""
+        return bool(QtGui.QFontDatabase.families())
 
     def pick(self, plane):
         """A pick of one of the part's planes in the 3D view, as the view makes it."""
@@ -346,7 +350,8 @@ class TestCardFormSketchGui(CardFormCase):
                 self.assertEqual(link.text(), "1 repeated constraint")
                 self.assertEqual(self.status(), "3 degrees of freedom")
                 self.assertEqual(top(name), top("labelStatusLink"), "not on the status line")
-                self.assertEqual(cut("labelStatusLink", name, "sketchMoreButton"), [])
+                if self.hasFonts():
+                    self.assertEqual(cut("labelStatusLink", name, "sketchMoreButton"), [])
                 self.assertEqual(rows(), self.ORDER)
                 self.assertEqual(fc.problems(), [])
                 Gui.Selection.clearSelection()
@@ -734,7 +739,8 @@ class TestCardFormSketchGui(CardFormCase):
         fc.put("disableImprinting", True)
         self.assertTrue(self.sketch.DisableImprinting)
         fc.put("disableImprinting", False)
-        self.assertEqual(cut("labelStatus", "labelStatusLink", "manualUpdate"), [])
+        if self.hasFonts():
+            self.assertEqual(cut("labelStatus", "labelStatusLink", "manualUpdate"), [])
         self.assertTrue(fc.accept())
         self.assertEqual(len(forms._live), 0)
 
