@@ -59,6 +59,7 @@
 #include <Eigen/SparseCholesky>
 
 #include "GCS.h"
+#include "PivotSearch.h"
 #include "qp_eq.h"
 
 // NOTE: In CMakeList.txt -DEIGEN_NO_DEBUG is set (it does not work with a define here), to solve
