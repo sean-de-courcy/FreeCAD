@@ -232,6 +232,9 @@ public:
         std::pair<int, PointPos> from;
         std::pair<int, PointPos> to;
         double share = 0.0;
+        /// ops#1586: ends of arcs about one centre, held by their angles: where the point is now, which
+        /// must be its share up to whole turns
+        bool onArcs = false;
     };
     /// Until set again. The tags of these equations follow those of the sketch's constraints
     void setHeldShares(std::vector<HeldShare> shares)

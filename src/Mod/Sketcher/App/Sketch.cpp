@@ -457,7 +457,30 @@ int Sketch::setUpSketch(
 // FreeCAD-CH (ops#1455): linear equations, so that a chain of line pieces shrinks and grows as a whole
 void Sketch::addHeldShares()
 {
+    const auto angleAt = [this](const std::pair<int, PointPos>& end) -> double* {
+        const GCS::Arc& arc = Arcs[Geoms[end.first].index];
+        return end.second == PointPos::start ? arc.startAngle : arc.endAngle;
+    };
     for (const HeldShare& held : heldShares) {
+        if (held.onArcs) {  // FreeCAD-CH (ops#1586): the angles, which may be whole turns apart
+            if (Geoms[held.point.first].type != Arc || Geoms[held.from.first].type != Arc
+                || Geoms[held.to.first].type != Arc) {
+                continue;
+            }
+            double* point = angleAt(held.point);
+            double* from = angleAt(held.from);
+            double* to = angleAt(held.to);
+            auto* turns = new double(*point - (1.0 - held.share) * *from - held.share * *to);
+            FixParameters.push_back(turns);
+            auto* equation = new GCS::ConstraintCenterOfGravity(
+                {point, from, to, turns},
+                {1.0 - held.share, held.share, 1.0}
+            );
+            equation->setTag(++ConstraintsCounter);
+            equation->setDriving(true);
+            GCSsys.addConstraint(equation);
+            continue;
+        }
         const int point = getPointId(held.point.first, held.point.second);
         const int from = getPointId(held.from.first, held.from.second);
         const int to = getPointId(held.to.first, held.to.second);
