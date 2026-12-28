@@ -787,6 +787,7 @@ names it.
 | `fix/i1526-shapedigests-stack` | fix | ops#1526 | - | `cand/train11` `553238fb2b` | (fork PR 850) | never (fork fix; `shapeDigests` and `shapeMeasures` on threads with a worker's stack) |
 | `fix/i1455-trim-retry-state` | fix | ops#1455 | - | `cand/train11` `553238fb2b` | (fork PR 852) | never (fork fix; a refused solve leaves no values behind) |
 | `cand/train12` | infra | ops#1303 | - | `cand/train11` `553238fb2b` (fork PR 848) | (fork PR 857) | never (train 12: 840, 850, 851, 852, 853, and the parts without a PR of their own: ops#1455, ops#1471, ops#1528) |
+| `fix/i1509-carried-start` | fix | ops#1509 | - | `cand/train12` `61ec279c1d` | (fork PR 819) | never (fork fix; a sketch whose references all turn by 60 degrees or more turns with them, except one with a figure at a distance straight from a reference's point) |
 
 ## Fork-only commits in carried topics
 

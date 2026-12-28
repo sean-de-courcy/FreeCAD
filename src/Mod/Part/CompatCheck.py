@@ -614,9 +614,11 @@ RESULT_CHANGES = [
         "release": 21,
         "issue": "ops#1509",
         "types": ("Sketcher::SketchObject",),
-        "text": "a fully constrained sketch whose references all turn together, by more than about "
-        "80 degrees in one edit, turns with them; an arc or a line could land on the mirrored side "
-        "of its reference with no message, or the solve failed (fork PR 819)",
+        "text": "a fully constrained sketch whose references all turn together, by 60 degrees or more "
+        "in one edit, turns with them; an arc or a line could land on the mirrored side of its "
+        "reference with no message. One whose solve failed after any common turn or shift is carried "
+        "too. Not carried: a sketch with a figure at a distance straight from a reference's point "
+        "(ops#1509, fork PR 819)",
     },
     {
         "release": 21,

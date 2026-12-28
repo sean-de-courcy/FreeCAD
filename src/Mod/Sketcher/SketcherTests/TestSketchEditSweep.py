@@ -646,31 +646,47 @@ class TestSketchCarriedStart(unittest.TestCase):
         C = Sketcher.Constraint
         self._follows(self._arc(C("Tangent", 0, -4), C("PointOnObject", 0, 2, -4)))
 
+    def _circleBesideALine(self, circle, tied):
+        """a line on the edge's ends and a circle at two distances from them: of the edge's own points,
+        or of two points of the sketch that lie on those"""
+        sk = self._sketch(((0, 0), (60, 0)))
+        x, y = circle
+        C = Sketcher.Constraint
+        sk.addGeometry(Part.LineSegment(V(0, 0, 0), V(60, 0, 0)))
+        sk.addGeometry(Part.Circle(V(x, y, 0), V(0, 0, 1), 1))
+        a, b = ((0, 1), (0, 2)) if tied == "line" else ((-3, 1), (-3, 2))
+        sk.addConstraint(
+            [
+                C("Coincident", 0, 1, -3, 1),
+                C("Coincident", 0, 2, -3, 2),
+                C("Radius", 1, 1.0),
+                C("Distance", 1, 3, *a, math.hypot(x, y)),
+                C("Distance", 1, 3, *b, math.hypot(60 - x, y)),
+            ]
+        )
+        self._solved(sk)
+        return sk
+
     def testHeldAtDistancesFromAnEdgeIsNotCarried(self):
-        """A circle at two distances from the edge's ends takes the place nearest its drawing, as in
-        Onshape (ops#1512, rows xl1-6 and xl2-6), also when the edge only shifts"""
-        for circle, move, place in (
-            ((20, 15), App.Placement(V(0, 2, 0), App.Rotation()), (20, 17)),
-            ((20, 9), App.Placement(V(0, 10, 0), App.Rotation()), (20, 1)),
-            ((20, 15), App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 45)), (24.7487, 3.5356)),
-            ((20, 15), App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 135)), (-3.5356, 24.7487)),
-        ):
-            with self.subTest(circle=circle, move=str(move)):
-                sk = self._sketch(((0, 0), (60, 0)))
-                x, y = circle
-                sk.addGeometry(Part.Circle(V(x, y, 0), V(0, 0, 1), 1))
-                C = Sketcher.Constraint
-                sk.addConstraint(
-                    [
-                        C("Radius", 0, 1.0),
-                        C("Distance", 0, 3, -3, 1, math.hypot(x, y)),
-                        C("Distance", 0, 3, -3, 2, math.hypot(60 - x, y)),
-                    ]
-                )
+        """A circle at two distances from the edge's ends takes the place nearest its drawing however
+        far the edge turns, as in Onshape (ops#1512, row xl2-6)"""
+        for deg, place in ((60, (22.990, 9.821)), (89, (15.347, 19.735)), (135, (-3.536, 24.749))):
+            with self.subTest(turn=deg):
+                sk = self._circleBesideALine((20, 15), "edge")
+                self._place(App.Placement(V(), App.Rotation(V(0, 0, 1), deg)))
                 self._solved(sk)
-                self._place(move)
-                self._solved(sk)
-                self.assertLess((sk.Geometry[0].Center - V(*place, 0)).Length, 1e-3)
+                self.assertLess((sk.Geometry[1].Center - V(*place, 0)).Length, 1e-3)
+
+    def testShiftAndSmallTurnStayAsSolved(self):
+        """Below 60 degrees the plain solve's place stays, as in the releases. Held by the sketch's own
+        line it is not read in Onshape; there a shift takes the circle along already"""
+        for tied, shifted in (("edge", (20, 1)), ("line", (20, 19))):
+            for deg, up, place in ((0, 10, shifted), (45, 0, (20.506, 7.778))):
+                with self.subTest(tied=tied, turn=deg, up=up):
+                    sk = self._circleBesideALine((20, 9), tied)
+                    self._place(App.Placement(V(0, up, 0), App.Rotation(V(0, 0, 1), deg)))
+                    self._solved(sk)
+                    self.assertLess((sk.Geometry[1].Center - V(*place, 0)).Length, 1e-3)
 
     def testTurnThenTurnOn(self):
         """Each turn from the last one's result: the drawing is the one last solved"""

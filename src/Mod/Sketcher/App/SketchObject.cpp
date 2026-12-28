@@ -894,9 +894,14 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         }
         // (a solution that is the drawn sketch turned as a whole stays: a slot whose second centre is
         // on the turned edge keeps its place at 180 degrees, as in Onshape, T5)
+        // A clean result is replaced from a turn of 60 degrees on: there the plain solve was seen to
+        // take the mirrored place where Onshape carries the figure (T1 to T3 at -60, -89, -90). For a
+        // shift and the smaller turns read (30, 45, -45) both agree; whatever else moves less was
+        // not read and stays as the releases have it
         const bool failed = err != 0 || lastSolvedAroundConflict;
+        const bool turnedFar = std::abs(turnOf(*motion)) > std::numbers::pi / 3 - 1e-6;
         if ((failed
-             || (!samePlaces(Geometry.getValues(), image, 1e-5)
+             || (turnedFar && !samePlaces(Geometry.getValues(), image, 1e-5)
                  && !isRigidCopy(Geometry.getValues(), drawn)))
             && isSolvedAt(*this, image)) {
             auto solveFrom = [this](const GeometryCopies& start) {

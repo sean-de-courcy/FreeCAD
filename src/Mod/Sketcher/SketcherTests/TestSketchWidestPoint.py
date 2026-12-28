@@ -218,6 +218,22 @@ class TestSketchWidestPoint(unittest.TestCase):
         self.follows(sk, 5, 11)
         self.assertLess((sk.Geometry[hole].Center - V(0, 8, 0)).Length, 1e-6)
 
+    def testAHoleBesideThatWouldChangeSides(self):
+        """the same edit is not solved together, which would take the hole below the centre in silence:
+        the sketch keeps the conflict's warning"""
+        sk = self.slot(True)
+        hole = sk.addGeometry(Part.Circle(V(0, 3, 0), V(0, 0, 1), 1))
+        sk.addConstraint(
+            [
+                C("Radius", hole, 1),
+                C("PointOnObject", hole, 3, -2),
+                C("Distance", hole, 3, -3, 3, 3),
+            ]
+        )
+        self.doc.recompute()
+        self.move(5, 11, 11)
+        self.refused(sk)
+
     def testTwoSolutionsTakeTheOneNextToTheDrawing(self):
         """the circle grown past the sides cuts each twice: at 5 +- sqrt(11^2 - 10^2)"""
         sk = self.slot(True)
