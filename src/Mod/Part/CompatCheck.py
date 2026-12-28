@@ -460,29 +460,6 @@ RESULT_CHANGES = [
         "and follows the edit (fork PR 818)",
     },
     {
-        "release": 21,
-        "issue": "ops#1506",
-        "types": (
-            "Part::Chamfer",
-            "Part::Fillet",
-            "PartDesign::Chamfer",
-            "PartDesign::CoordinateSystem",
-            "PartDesign::Fillet",
-            "PartDesign::Groove",
-            "PartDesign::Line",
-            "PartDesign::Pad",
-            "PartDesign::Plane",
-            "PartDesign::Pocket",
-            "PartDesign::Point",
-            "PartDesign::Revolution",
-            "Sketcher::SketchObject",
-        ),
-        "records": ("OrphanSourceName",),
-        "text": "a reference to a face, or to an edge of it, that a cut or join gave a new name "
-        "although it is still the source's face (or a piece of it) finds it by the source's "
-        "name, where it broke or was guessed; saved names stay as they are (fork PR 848)",
-    },
-    {
         "release": 20,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),

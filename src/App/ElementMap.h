@@ -188,23 +188,6 @@ public:
     /// Remove @p idx and all the MappedNames associated with it.
     void erase(const IndexedName& idx);
 
-    /** Give \a element the second name \a alias (ops#1506, `notes/orphan-alias-1506.md` A1-A3).
-     *
-     * An alias says which source element an element comes from where its own names don't: a
-     * boolean's face without history keeps its edge-built name, and its source face's name is its
-     * alias. Aliases are kept beside the names, never among them: no lookup by name, no list of
-     * names, no count and no duplicate check sees one, so no name of a map with aliases differs
-     * from the same map's without. Only findAliases() and aliasedElements() give them. Kept in the
-     * map's form, copied, retagged and saved with it.
-     */
-    void addAlias(const IndexedName& element, const MappedName& alias);
-
-    /// The aliases of \a element, in the order they were given; a child map's with its postfix.
-    std::vector<MappedName> findAliases(const IndexedName& element) const;
-
-    /// The elements with an alias, in order.
-    std::vector<IndexedName> aliasedElements() const;
-
     /// Get the size of the map.
     unsigned long size() const;
 
@@ -439,12 +422,6 @@ private:
 
     MappedNameRef& mappedRef(const IndexedName& idx);
 
-    /// The aliases of \a maps, as the text after a map's own (nothing without any)
-    static void saveAliases(std::ostream& stream, const std::vector<const ElementMap*>& maps);
-
-    /// Reads what saveAliases() wrote, if the stream goes on with it, into \a maps
-    static void restoreAliases(std::istream& stream, const std::vector<ElementMap*>& maps);
-
     void collectChildMaps(std::map<const ElementMap*, int>& childMapSet,
                           std::vector<const ElementMap*>& childMaps,
                           std::map<QByteArray, int>& postfixMap,
@@ -468,9 +445,6 @@ private:
     std::map<const char*, IndexedElements, CStringComp> indexedNames;
 
     std::map<MappedName, IndexedName, std::less<>> mappedNames;
-
-    /// The elements' second names (addAlias())
-    std::map<IndexedName, std::vector<MappedName>> aliasNames;
 
     /// For a colliding V2 name (its text around the duplicate count, and the count it came with):
     /// how many counts from its first one are known to be taken. setElementName() starts its
