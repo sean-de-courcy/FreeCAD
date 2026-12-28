@@ -489,6 +489,9 @@ struct DocumentForkRelease
 };
 std::map<const Document*, DocumentForkRelease> documentForkReleases;
 
+// The older release whose results a document holds, not compared yet (ops#1556, ForkRelease.h)
+std::map<const Document*, App::OlderResults> olderResults;
+
 // The saved names and IDs of the objects each document's running import read (importedSource,
 // ops#158)
 std::map<const Document*, std::map<const DocumentObject*, ImportedSource>> importedSources;
@@ -1019,6 +1022,21 @@ int App::forkReleaseOf(const Document* doc)
     return it == documentForkReleases.end() ? ForkRelease : it->second.release;
 }
 
+App::OlderResults App::olderResultsOf(const Document* doc)
+{
+    auto it = olderResults.find(doc);
+    return it == olderResults.end() ? OlderResults {} : it->second;
+}
+
+void App::setOlderResults(const Document* doc, const OlderResults& results)
+{
+    if (!doc || results.release <= 0) {
+        olderResults.erase(doc);
+        return;
+    }
+    olderResults[doc] = results;
+}
+
 namespace
 {
 // The objects touched at each document's restore for a reason other than a naming migration
@@ -1489,6 +1507,30 @@ IntAttribute intAttribute(Base::XMLReader& reader, const char* name)
 std::string unreadableMarker(const char* name, const IntAttribute& attribute)
 {
     return std::string(name) + " \"" + attribute.raw + "\" (unreadable)";
+}
+
+/// The older results the `Document` element \a reader is at tells of (ops#1556)
+App::OlderResults readOlderResults(Base::XMLReader& reader)
+{
+    App::OlderResults results;
+    results.release = std::max(0, intAttribute(reader, "ResultsRelease").value);
+    if (results.release > 0 && reader.hasAttribute("ResultsFile")) {
+        results.file = reader.getAttribute<const char*>("ResultsFile");
+    }
+    return results;
+}
+
+/// The attributes readOlderResults() reads; "" when there are none
+std::string olderResultsAttributes(const App::OlderResults& results)
+{
+    if (results.release <= 0) {
+        return {};
+    }
+    std::string text = " ResultsRelease=\"" + std::to_string(results.release) + '"';
+    if (!results.file.empty()) {
+        text += " ResultsFile=\"" + Property::encodeAttribute(results.file) + '"';
+    }
+    return text;
 }
 
 /// What the recovery snapshot of a newer document writes (ops#323): its markers, joined by this,
@@ -3045,6 +3087,7 @@ Document::~Document()
     App::forgetEditsSinceOpen(this);
     App::forgetRestoreTouches(this);
     App::forgetCompatFlags(this);
+    olderResults.erase(this);
     formerUids.erase(this);
     fileStamps.erase(this);
     copyUids.erase(this);
@@ -3140,6 +3183,7 @@ void Document::Save(Base::Writer& writer) const
     else {
         startTag << " ForkRelease=\"" << forkReleaseToSave(this) << '"';
     }
+    startTag << olderResultsAttributes(olderResultsOf(this));  // ops#1556
     // The naming revision of the names its references hold (ops#116)
     const int namingRevision = namingRevisionToSave(this);
     startTag << " NamingRevision=\"" << namingRevision << '"';
@@ -3248,6 +3292,16 @@ void Document::Restore(Base::XMLReader& reader)
     documentForkReleases[this].release = intAttribute(reader, "ForkRelease").value;
     documentForkReleases[this].noticed = noticed;
     noteNewerMarkers(reader, this);
+    {
+        // ops#1556: the file tells whose results it holds. One without the mark that an older
+        // release saved is such a release's own file: read again (Revert), the document shows the
+        // same results, still not compared
+        const OlderResults saved = readOlderResults(reader);
+        const int release = documentForkReleases[this].release;
+        if (saved.release > 0 || olderResultsOf(this).release != release || release >= ForkRelease) {
+            setOlderResults(this, saved);
+        }
+    }
 
     // The file's name table comes first (ops#6): it tells how to read the interned names in
     // everything that follows. Document::restore() keeps the remap until the maps are read.
@@ -3486,6 +3540,16 @@ void Document::exportObjects(const std::vector<DocumentObject*>& obj, std::ostre
              // L2): an import doesn't read it from a copy today
              << " NamingRevision=\"" << namingRevisionToSave(this) << '"'
              << " ForkRelease=\"" << ForkRelease << '"';  // ops#323
+    // ops#1556: the oldest results among the objects' documents. Without the file: it is not one
+    // the target could be compared with
+    OlderResults oldest;
+    for (const Document* source : sources) {
+        const int release = olderResultsOf(source).release;
+        if (release > 0 && (oldest.release == 0 || release < oldest.release)) {
+            oldest.release = release;
+        }
+    }
+    startTag << olderResultsAttributes(oldest);
     // The highest ID the objects' documents gave (ops#1002): their own IDs, which their names and
     // references carry and the importing document's new IDs then stay above (importObjects())
     long lastId = 0;
@@ -4092,6 +4156,7 @@ std::vector<DocumentObject*> Document::importObjects(Base::XMLReader& reader)
             }
         }
     } keepForkRelease {this, {}};
+    const OlderResults imported = readOlderResults(reader);  // ops#1556
     if (auto it = documentForkReleases.find(this); it != documentForkReleases.end()) {
         keepForkRelease.before = it->second;
     }
@@ -4136,6 +4201,11 @@ std::vector<DocumentObject*> Document::importObjects(Base::XMLReader& reader)
     signalImportObjects(objs, reader);  // reads the files (MergeDocuments::importObject())
     reportNameRemap(*remap, getName());
     keepForkRelease.done = true;
+    // ops#1556: the document holds these results now too. One that has its own mark keeps it, with
+    // the file it is compared with
+    if (imported.release > 0 && olderResultsOf(this).release == 0) {
+        setOlderResults(this, {imported.release, {}});
+    }
     if (auto it = documentForkReleases.find(this); it != documentForkReleases.end()) {
         const std::size_t before = keepForkRelease.before ? keepForkRelease.before->newer.size() : 0;
         if (it->second.newer.size() > before) {
@@ -6695,6 +6765,9 @@ const char* Document::getWarningDescription(const DocumentObject* Obj) const
 
 bool Document::fileResultsCurrent() const
 {
+    if (olderResultsOf(this).release > 0) {
+        return false;  // ops#1556: an older release's, whichever build saved the file
+    }
     return d->fileResultsCurrent || !compatFlag(this, "ResultsCurrent").empty();
 }
 

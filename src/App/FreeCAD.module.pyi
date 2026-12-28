@@ -508,6 +508,19 @@ def getCompatFlag(doc: Document, name: str, /) -> str:
     """
     ...
 
+def setOlderResults(doc: Document, release: int, file: str = "", /) -> None:
+    """Notes that `doc` holds the results fork release `release` computed, not compared with this
+    build's (ops#1556); release 0 clears the note. `file`: "<SHA-256>:<size>" of that release's
+    file. Saved in the file (`ResultsRelease`, `ResultsFile`), beside `ForkRelease`.
+    """
+    ...
+
+def getOlderResults(doc: Document, /) -> tuple[int, str] | None:
+    """What setOlderResults() noted or the file told: (release, file), or None when `doc`'s results
+    are its saving build's own. `file` is "" when the note came with pasted objects.
+    """
+    ...
+
 def getEditsSinceOpen(doc: Document, /) -> list[str]:
     """The names of `doc`'s objects edited since it was opened, recomputed or not (ops#475's
     record): saved touched, and properties changed after the restore other than by a recompute

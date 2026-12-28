@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # SPDX-FileCopyrightText: 2026 Crawlspace Habitats LLC
-"""Tests of CompatLater (ops#1556 b): plain files, no document."""
+"""Tests of CompatLater, plain files, and of the older release a document's results come from
+(App.setOlderResults), both ops#1556 b."""
 
 import hashlib
 import os
+import re
 import tempfile
 import unittest
 import zipfile
+
+import FreeCAD as App
 
 import CompatLater
 
@@ -102,6 +106,88 @@ class CompatLaterTest(unittest.TestCase):
         """No file at the place at all, and none kept."""
         path = os.path.join(self.dir, "gone", "X.FCStd")
         self.assertIsNone(CompatLater.findOldFile(path, self._sha(), original=path))
+
+
+class OlderResultsTest(unittest.TestCase):
+    """The mark lives as long as the results do: in every file written, and not one save less."""
+
+    MARK = (3, "0123abcd:42")
+
+    def setUp(self):
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="olderresults-"))
+        self.addCleanup(self._close)
+
+    @staticmethod
+    def _close():
+        for name in list(App.listDocuments()):
+            if name.startswith("OlderResults"):
+                App.closeDocument(name)
+
+    def _path(self, name):
+        return os.path.join(self.dir, name + ".FCStd")
+
+    def _saved(self, name="OlderResultsModel", mark=MARK):
+        doc = App.newDocument(name)
+        doc.addObject("Part::Box", "Box")
+        doc.recompute()
+        if mark:
+            App.setOlderResults(doc, *mark)
+        doc.saveAs(self._path(name))
+        return doc
+
+    @staticmethod
+    def _head(path):
+        """The attributes of the file's Document element"""
+        with zipfile.ZipFile(path) as archive:
+            text = archive.read("Document.xml").decode("utf-8")
+        return dict(re.findall(r'(\w+)="([^"]*)"', re.search(r"<Document\b[^>]*>", text)[0]))
+
+    def _reopened(self, doc):
+        path = doc.FileName
+        App.closeDocument(doc.Name)
+        return App.openDocument(path)
+
+    def testNoneByDefault(self):
+        doc = self._saved(mark=None)
+        self.assertIsNone(App.getOlderResults(doc))
+        self.assertNotIn("ResultsRelease", self._head(doc.FileName))
+        self.assertIsNone(App.getOlderResults(self._reopened(doc)))
+
+    def testKeptByEverySave(self):
+        """Saved, opened, saved again, saved elsewhere and copied; ForkRelease stays this
+        build's, so that an older release still sees a newer file."""
+        doc = self._saved()
+        head = self._head(doc.FileName)
+        self.assertEqual((int(head["ResultsRelease"]), head["ResultsFile"]), self.MARK)
+        self.assertEqual(int(head["ForkRelease"]), App.getForkRelease())
+        doc = self._reopened(doc)
+        self.assertEqual(App.getOlderResults(doc), self.MARK)
+        doc.getObject("Box").Length = 20
+        doc.recompute()
+        doc.save()
+        doc.saveCopy(self._path("OlderResultsCopy"))
+        self.assertEqual(self._head(self._path("OlderResultsCopy"))["ResultsRelease"], "3")
+        doc.saveAs(self._path("OlderResultsElsewhere"))
+        self.assertEqual(App.getOlderResults(self._reopened(doc)), self.MARK)
+
+    def testCleared(self):
+        doc = self._saved()
+        App.setOlderResults(doc, 0)
+        self.assertIsNone(App.getOlderResults(doc))
+        doc.save()
+        self.assertIsNone(App.getOlderResults(self._reopened(doc)))
+
+    def testPastedObjectsBringTheRelease(self):
+        """Without the file, which the target can't be compared with; a target's own mark stays."""
+        source = self._saved("OlderResultsSource")
+        plain = App.newDocument("OlderResultsPlain")
+        plain.copyObject(source.getObject("Box"))
+        self.assertEqual(App.getOlderResults(plain), (3, ""))
+        marked = App.newDocument("OlderResultsMarked")
+        App.setOlderResults(marked, 5, "ffff:1")
+        marked.copyObject(source.getObject("Box"))
+        self.assertEqual(App.getOlderResults(marked), (5, "ffff:1"))
+        self.assertEqual(App.getOlderResults(source), self.MARK)
 
 
 if __name__ == "__main__":
