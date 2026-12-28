@@ -59,9 +59,9 @@
  "label": "compat-change",
  "registry": {
   "issue": "ops#1576",
-  "objectTypes": "Sketcher::SketchObject; for the half at another size every type with an edge reference; to be listed before approval",
-  "release": "to be set by the train",
-  "text": "When an edit joins the pieces of a cut edge and a later one parts them, references to the pieces return to them, also at another size, and a sketch that uses several of them keeps the geometry and constraints of each (ops#1576)."
+  "objectTypes": "Part::Chamfer, Part::Fillet, Part::Sweep, PartDesign::AdditivePipe, PartDesign::Chamfer, PartDesign::CoordinateSystem, PartDesign::Fillet, PartDesign::Line, PartDesign::Plane, PartDesign::Point, PartDesign::SubShapeBinder, PartDesign::SubtractivePipe, Sketcher::SketchObject",
+  "release": 25,
+  "text": "a reference to one piece of a cut edge comes back to its piece when an edit joins the pieces and a later one parts them, also at another size, where it broke. A sketch that uses several of the pieces keeps the lines and constraints of each; before, they were lost for good. Opening or recomputing a file changes nothing, and lines saved as lost stay lost (ops#1576)"
  },
  "releaseNote": "A sketch that uses both halves of a cut edge keeps its lines when an edit joins the halves and a later one parts them.",
  "why": "ops#1576. Two links on halves that join hold one element, and the sketch kept its geometry by the element's name: both lines were lost for good. Each link's saved record names its own half, and the geometry now goes by that. The half returns by its exact name at any size where the name lists the edge's own corner or faces of two makers. Accepting the guess while two links share the edge keeps a silent record. No new file data. A file saved with the lines already lost stays as it is. Draft: the code is not built and the tests have not run on it."

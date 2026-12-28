@@ -967,6 +967,31 @@ RESULT_CHANGES = [
         "reference to a corner or edge of its far end stays on it; before, it broke "
         "(ops#1563)",
     },
+    {
+        "release": 25,
+        "issue": "ops#1576",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "Part::Sweep",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("JoinedHalvesInSketch",),
+        "text": "a reference to one piece of a cut edge comes back to its piece when an edit joins "
+        "the pieces and a later one parts them, also at another size, where it broke. A "
+        "sketch that uses several of the pieces keeps the lines and constraints of each; "
+        "before, they were lost for good. Opening or recomputing a file changes nothing, "
+        "and lines saved as lost stay lost (ops#1576)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
