@@ -1066,6 +1066,11 @@ struct AppExport SolveInput
         /// The bare mapped name the reference named before it was expanded (Task 2 PR 7), or
         /// empty. References with the same scope and `from` are one group.
         std::string from;
+        /// Of a piece of an expanded reference, the saved fingerprint of the element named `from`
+        /// (its record's); invalid when that can't be told, or its place can't be compared. A piece
+        /// another maker made can be longer than that element: missing, it is merged back when
+        /// `from` gives the element as it was saved (ops#1584).
+        ElementFingerprint fromFingerprint;
         /// An opaque key of the reference's property and sub-object prefix.
         std::string scope;
         /// The reference's position in its property; a collapsing group keeps its lowest.

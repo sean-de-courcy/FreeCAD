@@ -1023,6 +1023,17 @@ RESULT_CHANGES = [
         "now moves that point along the line; the dimension was left out with a warning and "
         "the figure stayed as it was (ops#1455)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1584",
+        "types": ("PartDesign::Chamfer", "PartDesign::Fillet"),
+        "records": ("PickComesBack",),
+        "text": "a fillet or chamfer has a straight or arc edge again that another feature made a little "
+        "longer at an edit, when the value is set back; the edge was lost (Missing edge "
+        "reference). It stays lost where another edge now lies wholly in the longer edge's place. In a "
+        "file saved with such an edge lost, the feature has it again once it is recomputed "
+        "(ops#1584)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

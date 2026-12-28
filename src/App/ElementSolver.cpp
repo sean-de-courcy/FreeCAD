@@ -5498,8 +5498,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
     // Moved (ops#105): an exact element that no longer sits where its saved fingerprint was,
     // while another element of its type sits there now. The name says one, the geometry the
     // other: never a pick. Moved alone (nothing at the old place), the name stands.
+    std::map<std::string, std::set<std::string>> reserved;  // by type: the places taken
     {
-        std::map<std::string, std::set<std::string>> reserved;  // by type: the places taken
         for (std::size_t i = 0; i < input.entries.size(); ++i) {
             const auto& entry = input.entries[i];
             const ElementFingerprint& saved = entry.fingerprint;
@@ -6240,18 +6240,61 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         const auto& element = pool.elements[found->second];
         // A missing member merged back only if it is a structural piece of the `from` element,
         // or its saved geometry lies on that element as it is now (a continuation that the
-        // element covers again). A member gone elsewhere (its line redrawn with a new ID) is
-        // solved on its own.
+        // element covers again). Or the `from` element is back as it was saved (below). A member
+        // gone elsewhere (its line redrawn with a new ID) is solved on its own.
         const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
         const ElementFingerprint& now = fingerprintOfIndex(element.index);
         auto extent = OldExtent::of(now, eps, input.tolerances);
+        // The line or arc the member came from is back by its name, in its place and whole
+        // (ops#1584): a member that another maker made longer is no piece of it and not within it.
+        // Not where a second edge could be meant: the element is an old place of a moved entry,
+        // another edge lies within the member's place (what the member had beyond the element), or
+        // covers as much of it as the element does (the member had moved on along the line).
+        auto cameBack = [&](const SolveInput::Entry& entry) {
+            const ElementFingerprint& first = entry.fromFingerprint;
+            if (!input.guess || input.targetFailed || !first.isValid() || first.type != 'E'
+                || std::find(entry.excluded.begin(), entry.excluded.end(), element.index)
+                    != entry.excluded.end()
+                || reserved[type].contains(element.index)
+                || !holdsCentre(first, now, input.diagonal, input.continuationDistance)
+                || !coversExtent(first, now, input.diagonal, input.continuationDistance)) {
+                return false;
+            }
+            const auto place = OldExtent::of(entry.fingerprint, eps, input.tolerances, &now);
+            const auto range = place ? place->interval(now) : std::nullopt;
+            // The length an edge shares with the member's place; an arc can reach into it from
+            // both of its ends
+            auto share = [&](const std::pair<double, double>& along) {
+                if (!place->circle || place->cyclic) {
+                    return place->overlap(along);
+                }
+                const double full = 2.0 * Pi * place->radius;
+                double sum = 0.0;
+                for (double shift : {-full, 0.0, full}) {
+                    const std::pair<double, double> turned {along.first + shift,
+                                                            along.second + shift};
+                    sum += std::max(0.0, place->overlap(turned));
+                }
+                return sum;
+            };
+            const double shared = range ? share(*range) : 0.0;
+            return shared > eps
+                && std::none_of(pool.elements.begin(), pool.elements.end(), [&](const auto& other) {
+                       if (other.index == element.index) {
+                           return false;
+                       }
+                       const auto beside = place->interval(fingerprintOf(other));
+                       return beside
+                           && (place->within(*beside) || share(*beside) > shared - eps);
+                   });
+        };
         auto mergedBack = [&](const SolveInput::Entry& entry) {
             if (NameAncestry::isPieceOf(entry.oldName, key.second)
                 || NameAncestry::isIndexPieceOf(entry.oldName, key.second)) {
                 return true;
             }
             auto range = extent ? extent->interval(entry.fingerprint) : std::nullopt;
-            return range && extent->within(*range);
+            return (range && extent->within(*range)) || cameBack(entry);
         };
         bool merged = std::all_of(members.begin(), members.end(), [&](int i) {
             const auto& entry = input.entries[i];
