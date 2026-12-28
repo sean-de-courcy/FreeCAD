@@ -130,6 +130,41 @@ class TestNamingSolver(unittest.TestCase):
             self.assertTrue(fillet.Shape.Solids[0].CenterOfMass.isEqual(centre, 1e-6))
             self.assertEqual(fillet.getStatusString(), "Valid")
 
+    def testPickOnAnotherMakersEdgeComesBackAfterReopening(self):
+        """The same (ops#1584) with the model saved and opened at 5.25: what the pick was is in
+        the file."""
+        # Arrange
+        fillet, become = self.wallWithSlot(5)
+        picked, volume = fillet.Base[1], fillet.Shape.Volume
+        become(5.25)
+        doc = fillet.Document
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "wall.FCStd")
+            doc.saveAs(path)
+            App.closeDocument(doc.Name)
+            doc = App.openDocument(path)
+            self.documents.append(doc.Name)
+
+            # Act
+            doc.Pad.Length = 6
+            doc.SlotSketch.Placement.Base = App.Vector(0, 5, 0)
+            doc.Slot.Length = 5
+            doc.recompute()
+
+            # Assert
+            self.assertTrue(doc.Fillet.isValid(), doc.Fillet.getStatusString())
+            self.assertEqual(doc.Fillet.Base[1], picked)
+            self.assertAlmostEqual(doc.Fillet.Shape.Volume, volume, 6)
+
+    def testPickOnAnotherMakersEdgeStaysLostOnAShorterOne(self):
+        """ops#1584: 5, 5.25, 4.9: the slot's own edge is back, but shorter than the one picked,
+        so it could be a piece of it: the pick stays missing, and says so."""
+        fillet, become = self.wallWithSlot(5)
+        become(5.25)
+        become(4.9)
+        self.assertFalse(fillet.isValid())
+        self.assertIn("Missing edge reference", fillet.getStatusString())
+
     def testReportListsCandidatesAndRepairUsesOne(self):
         """AmbiguousHalves' model: a datum point at the centre of mass of a pad's top face, which
         a groove across the middle then splits into two halves. The point has no element to go

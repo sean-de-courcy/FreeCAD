@@ -3669,6 +3669,7 @@ TEST(SolveOwner, collapseWhenTheElementItCameFromIsBack)
                      std::vector<SolveInput::Entry> members) {
         SolveInput input;
         input.diagonal = 24.5;
+        input.guess = true;
         input.pool["Edge"] = {element("Edge1", {f})};
         if (now.contains("Edge2")) {
             input.pool["Edge"].push_back(element("Edge2", {q}));
@@ -3713,6 +3714,87 @@ TEST(SolveOwner, collapseWhenTheElementItCameFromIsBack)
                      {grown(5.25, lineX(0, 5)), member(other, f, "a", 1)});
     EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
     EXPECT_EQ(outcomes[1].status, SolveStatus::Exact);
+    //   what P had beyond F is an edge of its own (5..5.25); one that only goes on from there
+    //   (5..6) is no part of P's place
+    outcomes = solve({{"Edge1", lineX(0, 5)}, {"Edge2", lineX(5, 5.25)}},
+                     {grown(5.25, lineX(0, 5))});
+    EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    outcomes = solve({{"Edge1", lineX(0, 5)}, {"Edge2", lineX(5, 6)}},
+                     {grown(5.25, lineX(0, 5))});
+    EXPECT_TRUE(outcomes[0].collapsed) << describe(outcomes[0]);
+    //   F sits where another reference's moved edge was: as ambiguous as that one
+    auto moved = exact("Edge2", "Edge");
+    moved.exactName = q;
+    moved.fingerprint = lineX(0, 5);
+    moved.scope = "b";
+    outcomes = solve({{"Edge1", lineX(0, 5)}, {"Edge2", lineX(0, 5, 3)}},
+                     {grown(5.25, lineX(0, 5)), moved});
+    EXPECT_EQ(outcomes[1].status, SolveStatus::Broken) << describe(outcomes[1]);
+    EXPECT_FALSE(outcomes[0].collapsed) << describe(outcomes[0]);
+    //   two pieces, both gone: one keeps the pick
+    auto second = grown(2, lineX(0, 5));
+    second.oldName = q;
+    outcomes = solve({{"Edge1", lineX(0, 5)}},
+                     {grown(5.25, lineX(0, 5)), member(second, f, "a", 1)});
+    EXPECT_TRUE(outcomes[0].collapsed) << describe(outcomes[0]);
+    EXPECT_EQ(outcomes[1].status, SolveStatus::Removed);
+}
+
+TEST(SolveOwner, collapseToTheElementItCameFromOnlyForALineOrAnArc)
+{
+    // The same for the other kinds (ops#1584). An arc is told as a line is. A full circle's centre
+    // isn't on it, and a face grown elsewhere can cover the box and the area of the saved one, so
+    // neither merges back this way.
+    auto collapsed = [](const std::string& type,
+                        const ElementFingerprint& first,
+                        const ElementFingerprint& grown,
+                        const ElementFingerprint& now) {
+        const char kind = type == "Face" ? 'F' : 'E';
+        const auto f = generated({sketchEdge(1)}, 7, "Extrude", kind);
+        SolveInput input;
+        input.diagonal = 24.5;
+        input.guess = true;
+        input.pool[type] = {element(type + "1", {f})};
+        measure(input, {{type + "1", now}}, nullptr);
+        auto entry = missing(generated({sketchEdge(9)}, 8, "CUT", kind), type.c_str());
+        entry.fingerprint = grown;
+        entry.fromFingerprint = first;
+        input.entries = {member(entry, f, "a", 0)};
+        return Data::solveOwner(input)[0].collapsed;
+    };
+    const Base::Vector3d centre(10, 5, 10);
+    auto arc = [&](double to) {
+        const double half = to / 2;
+        auto fp = fingerprint('E',
+                              "Circle",
+                              5 * to,
+                              centre
+                                  + Base::Vector3d(std::cos(half), std::sin(half), 0)
+                                      * (5 * std::sin(half) / half),
+                              Base::Vector3d(0, 0, 1),
+                              {5});
+        fp.location = centre;
+        return fp;
+    };
+    EXPECT_TRUE(collapsed("Edge", arc(1.0), arc(1.1), arc(1.0)));
+    EXPECT_FALSE(collapsed("Edge", arc(1.0), arc(1.1), arc(0.8)));
+
+    auto circle = fingerprint('E', "Circle", 10 * 3.14159265358979323846, centre,
+                              Base::Vector3d(0, 0, 1), {5});
+    circle.location = centre;
+    auto wider = circle;
+    wider.radii = {5.25};
+    wider.size = 10.5 * 3.14159265358979323846;
+    EXPECT_FALSE(collapsed("Edge", circle, wider, circle));
+
+    auto plane = [](double to) {
+        auto fp = fingerprint('F', "Plane", to * 10, Base::Vector3d(to / 2, 0, 5),
+                              Base::Vector3d(0, -1, 0), {});
+        fp.extentMin = Base::Vector3d(0, 0, 0);
+        fp.extentMax = Base::Vector3d(to, 0, 10);
+        return fp;
+    };
+    EXPECT_FALSE(collapsed("Face", plane(5), plane(5.25), plane(5)));
 }
 
 TEST(SolveOwner, noCollapseWhenAMissingMemberLiesElsewhere)
@@ -3730,6 +3812,8 @@ TEST(SolveOwner, noCollapseWhenAMissingMemberLiesElsewhere)
     measure(input, {{"Edge1", lineX(0, 8)}, {"Edge5", lineX(12, 20)}}, nullptr);
     auto rest = missing(y, "Edge");
     rest.fingerprint = lineX(12, 20);
+    rest.fromFingerprint = lineX(0, 20);  // X's name gives a piece of it (ops#1584)
+    input.guess = true;
     input.entries = {member(exact("Edge1", "Edge"), x, "a", 0), member(rest, x, "a", 1)};
 
     auto outcomes = Data::solveOwner(input);

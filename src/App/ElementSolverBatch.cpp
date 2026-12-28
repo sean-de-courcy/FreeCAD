@@ -1458,6 +1458,24 @@ bool heldBeforeSplit(const SolverEntry& entry)
         && !entry.from.empty() && plainName(guess.held.front().name) == plainName(entry.from);
 }
 
+// The saved fingerprint of the element that \a entry, a piece of a split pick, was expanded from
+// (its `from`), as stored (ops#1584): the newest element held before the split, or the original.
+// Empty when the record is of another element or another kind, or when the target's frame moved
+// since, so that the place saved can't be compared.
+std::string fingerprintBeforeSplit(const SolverEntry& entry)
+{
+    const GuessRecord& guess = entry.guess;
+    if ((guess.kind != "expanded" && guess.kind != "continued") || entry.from.empty()
+        || entry.frame || entry.turned || entry.rigid) {
+        return {};
+    }
+    if (heldBeforeSplit(entry)) {
+        return guess.held.front().fingerprint;
+    }
+    return plainName(guess.origName) == plainName(entry.from) ? guess.origFingerprint
+                                                              : std::string();
+}
+
 // The record of a provisional resolution of \a entry (ops#127): the original is the entry's, with
 // its saved fingerprint (ops#133), or the record's when the reference holds one already.
 GuessRecord guessRecordFor(const SolverEntry& entry, const char* kind)
@@ -3967,6 +3985,12 @@ bool solveElementReferences(DocumentObject* feature,
                 return plain;
             };
             item.from = plainOld(entry->from);
+            if (!reverse) {  // a reverse update leaves the merge to the next one
+                if (const std::string first = fingerprintBeforeSplit(*entry); !first.empty()) {
+                    item.fromFingerprint = recordOf(
+                        *entry, Data::ElementFingerprint::fromString(first), tolerances.angle);
+                }
+            }
             item.scope = std::to_string(reinterpret_cast<std::uintptr_t>(entry->prop)) + "|"
                 + entry->prefix;
             item.position = entry->index;
