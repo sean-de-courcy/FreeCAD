@@ -542,6 +542,17 @@ class TestLoneCrossingMoved(unittest.TestCase):
         [entry] = App.getReferenceReport(sketch or self.s2)
         self.assertIn("its corner kept", entry["evidence"])
 
+    def assertCarriedCorner(self, x, y):
+        """The same through a binder. A binder sets its shape twice in one recompute; the second solve finds
+        the reference exact and drops the entry of the first, so the evidence is the record's: its kind,
+        "moved", which a vertex gets from this rule alone, on a target without edges, so without sides."""
+        [(target, _)] = self.s2.ExternalGeometry
+        self.assertEqual((len(target.Shape.Vertexes), len(target.Shape.Edges)), (1, 0))
+        self.assertWarned(x, y, fresh=False)
+        [entry] = App.getReferenceReport(self.s2)
+        self.assertNotEqual(entry["status"], "broken", entry)
+        self.assertEqual((entry["tier"], entry["guess_kind"]), (4, KEPT), entry)
+
     def testSlideAlongACylinder(self):
         """P12: Pad1 y -6..-2 -> -7..-3: the crossing slides along the cylinder to (7.141, -7, 5) and
         the section arc turns: other sides, the same corner."""
@@ -762,7 +773,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
                 self.carried(self.doc.addObject("PartDesign::Body", "Body2") if other else None)
                 self.assertClean(20, 15)
                 self.edit((9, 16))
-                self.assertCorner(20, 16)
+                self.assertCarriedCorner(20, 16)
                 self.edit((9, 15))
                 self.assertClean(20, 15)
 
@@ -775,13 +786,13 @@ class TestLoneCrossingMoved(unittest.TestCase):
                 self.carriedBar(**more)
                 self.assertClean(8, -6)
                 self.edit((9, -5))
-                self.assertCorner(math.sqrt(75), -5)
+                self.assertCarriedCorner(math.sqrt(75), -5)
 
     def testCarriedPairSlides(self):
         """Pad1 through the whole disc: the edge has two crossings, the binder carries one."""
         self.carriedBar(r=(-15, -6, 15, -2))
         self.edit((9, -5))
-        self.assertCorner(math.sqrt(75), -5)
+        self.assertCarriedCorner(math.sqrt(75), -5)
 
     def testCarriedIntoATurnedBody(self):
         """The binder in a second body, moved and turned by 90 degrees about z: the point there."""
@@ -798,7 +809,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
                 self.assertClean(was.x, was.y)
                 self.edit((9, -5))
                 now = other.Placement.inverse().multVec(V(math.sqrt(75), -5, 0))
-                self.assertCorner(now.x, now.y)
+                self.assertCarriedCorner(now.x, now.y)
 
     def testCarriedOtherCrossingStillBreaks(self):
         """testMirroredThroughADiscBreaks through a binder: no reference to (-8, -6) without a word."""
@@ -811,10 +822,9 @@ class TestLoneCrossingMoved(unittest.TestCase):
         """The records on a binder of (8, -6, 5) and, the bar drawn to the other side, of (-8, -6, 5): the
         same name and edges, the other hand. The sign alone tells the two apart."""
         found = []
-        for x1 in (15, -15):
-            self.tearDown()
-            self.setUp()
-            self.build(base="disc", r=(0, -6, x1, -2))
+        self.build(base="disc", r=(0, -6, 15, -2))
+        for x1 in (15, -15):  # in one document: a name holds its features' ids
+            self.edit((10, x1))
             self.at = V(math.copysign(8, x1), -6, 5)
             self.carried()
             fields = self.savedLink()["fp"].split("|")
@@ -842,7 +852,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertAt(8, -6)
         self.assertTrue(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
         self.doc.recompute()
-        self.assertCorner(math.sqrt(75), -5)
+        self.assertCarriedCorner(math.sqrt(75), -5)
 
     def testFrozenBinderStaysClean(self):
         """A frozen binder holds the old vertex: nothing moved, nothing to say."""
@@ -857,7 +867,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertTrue(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
         self.reopen("OlderCarried", self.withoutCorners)
         self.edit((9, -5))
-        self.assertCorner(math.sqrt(75), -5)
+        self.assertCarriedCorner(math.sqrt(75), -5)
 
     def testCrossingGoneAfterAWarnedMove(self):
         """P13: P1, then Pad1's x1 25 -> 19 (Pad1 inside the plate's x: no edge through the face
