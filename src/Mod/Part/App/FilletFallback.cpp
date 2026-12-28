@@ -39984,6 +39984,7 @@ bool buildAcrossRecess(
     // makeElementFillet()'s (ops#345)
     std::vector<TopoShape> inputEdges = edges;
     const TopoShape input = makerInput(base, inputEdges);
+    contractNoteCopy(input.getShape());
     Request request;
     request.faceTolerances = faceTolerances(input.getShape());
     request.kind = Kind::Fillet;
