@@ -7,6 +7,11 @@ at its old place, it broke ("a twin, 1 saved, 1 now", the literal stop of PR 390
 resolves to the vertex its name gives, with a warning, when the vertex's sides (the directions of
 its edges away from it) are the saved ones; with other sides it still breaks.
 
+ops#1455: on a round wall every move turns the edges at the crossing. The record also names the
+three edges and says which way round they stand, so a crossing that slid along the wall is kept,
+warned, and the edge's other crossing, the mirror image, still breaks. A binder that carries the
+vertex alone hands its support's corner on.
+
 Quiet where geometry allows one crossing: a straight edge meets a plane once, so when every face
 at the vertex is a plane and every edge a line, and the move is shorter than each of those edges,
 the reference follows its vertex without a record or a warning, as in Onshape. A longer move, a
@@ -19,7 +24,9 @@ its face y = Y0 at B = (20, Y0, 10) (`in`). A sketch S2 on XY takes a crossing a
 geometry, with a point on it.
 """
 
+import math
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -390,7 +397,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertTrue(n.isValid())
 
     def testMirroredThroughADiscBreaks(self):
-        """P6: the 1 -> 1 case the stop still guards. A disc of radius 10; Pad1 x 0..15, y -6..-2
+        """P6: the 1 -> 1 case the stop still guards, and the corner with it. A disc of radius 10; Pad1 x 0..15, y -6..-2
         at z = 5: its low edge leaves the cylinder at (8, -6, 5), `out`, lone. x1 15 -> -15: the
         same edge leaves at (-8, -6, 5) under the same name, 16 mm away. Its sides differ, so it
         breaks. Printed on integration 750f2eab58 (ops#1497): the record's sides `0.6,0.8,0/0,0,1/
@@ -522,13 +529,279 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.assertWarned(20, 15, fresh=False, kind="tier3")
         self.assertTrue(self.vertexAt(V(20, 15, 5))[1].rstrip(";_").endswith(";in;V;0;GEN,ORD"))
 
-    def testSlideAlongACylinderStillBreaks(self):
-        """P12: the disc of P6, Pad1 y -6..-2 -> -7..-3: the crossing slides along the cylinder to
-        (7.141, -7, 5) and the section arc turns: other sides, so it breaks (the cost that stays)."""
+    # -- the corner on a round wall (ops#1455): the disc of P6, radius 10, and Pad1 x 0..15, y -6..-2,
+    # whose low edge leaves the wall at (8, -6, 5)
+
+    def bar(self):
         self.build(base="disc", r=(0, -6, 15, -2))
         self.external(V(8, -6, 5))
+
+    def assertCorner(self, x, y, sketch=None):
+        """Kept with today's warning, by the corner."""
+        self.assertWarned(x, y, sketch=sketch)
+        [entry] = App.getReferenceReport(sketch or self.s2)
+        self.assertIn("its corner kept", entry["evidence"])
+
+    def testSlideAlongACylinder(self):
+        """P12: Pad1 y -6..-2 -> -7..-3: the crossing slides along the cylinder to (7.141, -7, 5) and
+        the section arc turns: other sides, the same corner."""
+        self.bar()
         self.edit((9, -7), (11, -3))
-        self.assertBroken("1 saved, 1 now", "its sides differ")
+        self.assertCorner(math.sqrt(51), -7)
+
+    def testFarSlidesAlongACylinder(self):
+        """The low edge to y = -5, then in one step to y = -9.5, where it runs 18 degrees off the
+        wall, and back to -6: exact again, no record."""
+        self.bar()
+        self.edit((9, -5))
+        self.assertCorner(math.sqrt(75), -5)
+        self.edit((9, -9.5))
+        self.assertCorner(math.sqrt(9.75), -9.5)
+        self.edit((9, -6))
+        self.assertClean(8, -6)
+
+    def testDiscGrows(self):
+        """The disc's radius 10 -> 10.5: the wall itself changes."""
+        self.bar()
+        self.setDatum(1, 10.5, sketch=self.doc.getObject("S0"))
+        self.doc.recompute()
+        self.assertCorner(math.sqrt(10.5**2 - 36), -6)
+
+    def testBarTurnedHalfRound(self):
+        """Pad1's rectangle turned by 180 degrees about the disc's axis, x 0..-15 and y 6..2: the
+        same crossing, at (-8, 6), not the mirror image of testMirroredThroughADiscBreaks."""
+        self.bar()
+        self.edit((10, -15), (9, 6), (11, 2))
+        self.assertCorner(-8, 6)
+
+    def testOtherCrossingStillBreaks(self):
+        """The edge's other crossing under the same name, with the wall or the line moved in the same
+        edit; and the bar's two sides exchanged, so that the edge is the upper one."""
+        alone = ("1 saved, 1 now", "its sides differ")
+        for edits, radius, words in (
+            (((10, -15),), 10.5, alone),
+            (((10, -15), (9, -9)), 10, alone),
+            (((9, -2), (11, -6)), 10, ("sits where it was",)),
+        ):
+            with self.subTest(edits=edits, radius=radius):
+                self.tearDown()
+                self.setUp()
+                self.bar()
+                for k, value in edits:
+                    self.setDatum(k, value)
+                self.setDatum(1, radius, sketch=self.doc.getObject("S0"))
+                self.doc.recompute()
+                self.assertBroken(*words)
+
+    def testLineTouchesTheWallAndLeavesIt(self):
+        """The low edge to y = -10, where it touches the wall: no crossing, the reference breaks."""
+        self.bar()
+        self.edit((9, -10))
+        self.assertTrue(self.link().startswith("?"), self.link())
+
+    def testCornerUndoAndReopen(self):
+        """The kept corner: undone it is clean, redone warned; saved and opened again still warned at
+        the same point, and the next move is judged from there."""
+        self.bar()
+        self.doc.openTransaction("slide")
+        self.edit((9, -5))
+        self.doc.commitTransaction()
+        self.assertCorner(math.sqrt(75), -5)
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertClean(8, -6)
+        self.doc.redo()
+        self.doc.recompute()
+        self.assertWarned(math.sqrt(75), -5, fresh=False)
+        self.reopen("Corner")
+        self.assertWarned(math.sqrt(75), -5, fresh=False)
+        self.edit((9, -4))
+        self.assertCorner(math.sqrt(84), -4)
+
+    # -- files saved without a corner
+
+    def reopen(self, name, change=None):
+        """Saves the document, changes its Document.xml, and opens it."""
+        path = os.path.join(self.folder, name + ".FCStd")
+        self.doc.saveAs(path)
+        App.closeDocument(self.doc.Name)
+        if change:
+            with zipfile.ZipFile(path) as archive:
+                parts = [(i, archive.read(i)) for i in archive.infolist()]
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+                for info, data in parts:
+                    if info.filename == "Document.xml":
+                        data = change(data.decode("utf-8")).encode("utf-8")
+                    archive.writestr(info, data)
+        self.doc = App.openDocument(path)
+        self.s1, self.s2 = self.doc.getObject("S1"), self.doc.getObject("S2")
+        self.body, self.tip = self.doc.getObject("Body"), self.doc.getObject("Pad1")
+
+    @staticmethod
+    def withoutCorners(xml):
+        """The records as the build before the corner wrote them: version 8 to 11."""
+        def older(match):
+            fields = match.group(1).split("|")[:-1]
+            version = 11
+            while version > 8 and fields[-1] == "_":
+                fields.pop()
+                version -= 1
+            return 'fp="%d|%s"' % (version, "|".join(fields[1:]))
+
+        text, count = re.subn(r'fp="(12\|[^"]*)"', older, xml)
+        assert count, "no record with a corner"
+        return text
+
+    def testOlderFilesFirstEdit(self):
+        """A file whose records have no corner: opening it writes them, without marking the document
+        changed, so its first edit is judged by them."""
+        self.bar()
+        self.assertTrue(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
+        self.reopen("Older", self.withoutCorners)
+        self.assertEqual(self.doc.getObject("S2").State, ["Up-to-date"])
+        self.assertTrue(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
+        self.edit((9, -5))
+        self.assertCorner(math.sqrt(75), -5)
+
+    def testOlderFileSavedBeforeItsRecompute(self):
+        """The same file saved with the edit made and not recomputed: its record can't be taken from
+        the model the edit left behind, so the reference breaks as it did, never on another vertex;
+        with the corner in the file it is kept."""
+        for change in (self.withoutCorners, None):
+            with self.subTest(older=bool(change)):
+                self.tearDown()
+                self.setUp()
+                self.bar()
+                self.setDatum(9, -5)
+                self.reopen("Pending", change)
+                self.doc.recompute()
+                if change is None:
+                    self.assertWarned(math.sqrt(75), -5)
+                elif self.link().startswith("?"):
+                    self.assertBroken("1 saved, 1 now")
+                else:
+                    self.assertWarned(math.sqrt(75), -5)
+
+    # -- through a binder of the vertex alone
+
+    def carried(self, body=None, relative=True, chain=1):
+        """S2 on a SubShapeBinder of the vertex that external() would take, in `body`."""
+        vertex, self.mapped = self.vertexAt(self.at)
+        body = body or self.body
+        target, name = self.tip, vertex
+        for _ in range(chain):
+            binder = body.newObject("PartDesign::SubShapeBinder", "Binder")
+            binder.Relative = relative
+            binder.Support = [(target, (name,))]
+            self.doc.recompute()
+            target, name = binder, "Vertex1"
+        self.assertEqual((len(binder.Shape.Vertexes), len(binder.Shape.Edges)), (1, 0))
+        s2 = body.newObject("Sketcher::SketchObject", "S2")
+        s2.AttachmentSupport = (body.Origin.OriginFeatures[3], [""])
+        s2.MapMode = "FlatFace"
+        s2.addExternal(binder.Name, "Vertex1")
+        s2.addGeometry(Part.Point(V(1, 1, 0)))
+        s2.addConstraint(C("Coincident", 0, 1, -3, 1))
+        self.doc.recompute()
+        self.s2, self.binder = s2, binder
+        return s2
+
+    def carriedBar(self, r=(0, -6, 15, -2), **more):
+        self.build(base="disc", r=r)
+        self.at = V(8, -6, 5)
+        self.carried(**more)
+
+    def testCarriedPlainCrossing(self):
+        """The plate's crossing A through a binder, in the same body and in another: Y0 15 -> 16.
+        And back: exact, no warning."""
+        for other in (False, True):
+            with self.subTest(other=other):
+                self.tearDown()
+                self.setUp()
+                self.build()
+                self.at = V(20, 15, 5)
+                self.carried(self.doc.addObject("PartDesign::Body", "Body2") if other else None)
+                self.assertClean(20, 15)
+                self.edit((9, 16))
+                self.assertCorner(20, 16)
+                self.edit((9, 15))
+                self.assertClean(20, 15)
+
+    def testCarriedAlongACylinder(self):
+        """The disc's crossing through a binder, a binder of a binder, and one with Relative off."""
+        for more in ({}, {"chain": 2}, {"relative": False}):
+            with self.subTest(**more):
+                self.tearDown()
+                self.setUp()
+                self.carriedBar(**more)
+                self.assertClean(8, -6)
+                self.edit((9, -5))
+                self.assertCorner(math.sqrt(75), -5)
+
+    def testCarriedPairSlides(self):
+        """Pad1 through the whole disc: the edge has two crossings, the binder carries one."""
+        self.carriedBar(r=(-15, -6, 15, -2))
+        self.edit((9, -5))
+        self.assertCorner(math.sqrt(75), -5)
+
+    def testCarriedIntoATurnedBody(self):
+        """The binder in a second body, moved and turned by 90 degrees about z: the point there."""
+        for relative in (True, False):
+            with self.subTest(relative=relative):
+                self.tearDown()
+                self.setUp()
+                self.build(base="disc", r=(0, -6, 15, -2))
+                self.at = V(8, -6, 5)
+                other = self.doc.addObject("PartDesign::Body", "Body2")
+                other.Placement = App.Placement(V(30, 40, 0), App.Rotation(V(0, 0, 1), 90))
+                self.carried(other, relative=relative)
+                was = other.Placement.inverse().multVec(V(8, -6, 0))
+                self.assertClean(was.x, was.y)
+                self.edit((9, -5))
+                now = other.Placement.inverse().multVec(V(math.sqrt(75), -5, 0))
+                self.assertCorner(now.x, now.y)
+
+    def testCarriedOtherCrossingStillBreaks(self):
+        """testMirroredThroughADiscBreaks through a binder: no reference to (-8, -6) without a word."""
+        self.carriedBar()
+        self.edit((10, -15))
+        lost = [s for _, subs in self.binder.Support for s in subs if s.startswith("?")]
+        self.assertTrue(lost or self.link().startswith("?"), (self.binder.Support, self.link()))
+
+    def testCarriedPairDrawnTheOtherWay(self):
+        """ops#1510's edit through a binder: the rectangle drawn the other way and moved, so that each
+        role sits on the other crossing. The binder follows there quietly (ops#1510's own defect); the
+        sketch on it still breaks."""
+        self.carriedBar(r=(-15, -6, 15, -2))
+        self.edit((8, 20), (10, -15), (8, 15), (9, -5))
+        self.assertBroken("1 saved, 1 now")
+
+    def testSupportRecomputedAlone(self):
+        """The support made again by itself, the binder not: the record keeps the corner it was saved
+        with, and the recompute that follows keeps the reference."""
+        self.carriedBar()
+        self.setDatum(9, -5)
+        self.s1.recompute()
+        self.tip.recompute()
+        self.assertAt(8, -6)
+        self.assertTrue(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
+        self.doc.recompute()
+        self.assertCorner(math.sqrt(75), -5)
+
+    def testFrozenBinderStaysClean(self):
+        """A frozen binder holds the old vertex: nothing moved, nothing to say."""
+        self.carriedBar()
+        self.binder.BindMode = "Frozen"
+        self.edit((9, -5))
+        self.assertClean(8, -6)
+
+    def testCarriedSavedAndOpened(self):
+        """A binder's file without corners in its records: its first edit after opening."""
+        self.carriedBar()
+        self.assertTrue(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
+        self.reopen("OlderCarried", self.withoutCorners)
+        self.edit((9, -5))
+        self.assertCorner(math.sqrt(75), -5)
 
     def testCrossingGoneAfterAWarnedMove(self):
         """P13: P1, then Pad1's x1 25 -> 19 (Pad1 inside the plate's x: no edge through the face
