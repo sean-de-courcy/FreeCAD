@@ -60,6 +60,8 @@
 #include "ExternalGeometryFacade.h"
 #include "GeoEnum.h"
 #include "SketchObject.h"
+#include "SketchTouchingEnds.h"
+#include "SolverGeometryExtension.h"
 
 
 #undef DEBUG
@@ -2696,6 +2698,297 @@ bool SketchObject::closeTwinCorners(
     return true;
 }
 
+static std::vector<Part::Geometry*> pointersTo(const std::vector<std::unique_ptr<Part::Geometry>>& geometry)
+{
+    std::vector<Part::Geometry*> list;
+    list.reserve(geometry.size());
+    for (const auto& geo : geometry) {
+        list.push_back(geo.get());
+    }
+    return list;
+}
+
+// FreeCAD-CH (ops#1557): \a solver answers what is free as \a figure has it noted, not as it finds it
+// where it is set up: with ends on their touching point that is not reliable
+static void tellWhatIsFree(const Sketch& solver, const std::vector<Part::Geometry*>& figure)
+{
+    const auto type = SolverGeometryExtension::getClassTypeId();
+    for (std::size_t i = 0; i < figure.size(); ++i) {
+        const auto told = solver.getSolverExtension(static_cast<int>(i));
+        if (told && figure[i]->hasExtension(type)) {
+            *told = *std::static_pointer_cast<const SolverGeometryExtension>(
+                figure[i]->getExtension(type).lock());
+        }
+    }
+}
+
+// FreeCAD-CH (ops#1557 case 1, ops#1561; notes/sketcher-touching-corner-1557.md): ends that lie where
+// two curves only touch are found by the solver to sqrt(8 r * 1e-10) along them, some 1e-5: two of
+// them that met part, and tied ones slide. Those this solve moved are put on the touching point, the
+// exact solution, if the sketch's own constraints then hold as well as they did. Nothing is
+// placed where the end is free: the place is the user's. Asked beside it, since on it
+// the equations repeat to first order and call an end free that has no other place.
+bool SketchObject::placeTouchingEnds(
+    std::vector<std::unique_ptr<Part::Geometry>>& kept,
+    bool byEquation
+)
+{
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    const int externals = getExternalGeometryCount();
+    const auto solution = [this]() {
+        std::vector<std::unique_ptr<Part::Geometry>> geometry;
+        for (Part::Geometry* geo : solvedSketch.extractGeometry(true, true)) {
+            geometry.emplace_back(geo);
+        }
+        return geometry;
+    };
+    std::vector<std::unique_ptr<Part::Geometry>> found;  // the solution, when not in `kept` already
+    if (kept.empty()) {
+        found = solution();
+    }
+    const auto& solved = kept.empty() ? found : kept;
+    const std::vector<Part::Geometry*> list = pointersTo(solved);
+    // how far the worst of the constraints is off
+    const auto worst = [&]() {
+        double most = 0.0;
+        const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
+        for (std::size_t i = 0; i < constraints.size(); ++i) {
+            const auto error = errors.find(static_cast<int>(i) + 1);
+            if (constraints[i]->isDriving && constraints[i]->isActive && error != errors.end()) {
+                most = std::isnan(error->second) ? std::numeric_limits<double>::infinity()
+                                                 : std::max(most, std::abs(error->second));
+            }
+            if (std::isinf(most)) {
+                break;
+            }
+        }
+        return most;
+    };
+    // What the solution was met to: a solve all together is accepted to 1e-7, which leaves an end some
+    // 5e-4 off. The repeats that the B2 retry left out are held to no more
+    const double allowed = byEquation ? 1e-7 : std::clamp(worst(), solverBar, 1e-7);
+    std::vector<TouchingEnds> groups = touchingEnds(list, externals, constraints, allowed);
+    const std::vector<Part::Geometry*> drawn = getCompleteGeometry();
+    if (drawn.size() != list.size()) {
+        return false;
+    }
+    std::erase_if(groups, [&](const TouchingEnds& group) {
+        const auto stays = [&](int curve) { return list[curve]->isSame(*drawn[curve], 1e-9, 1e-9); };
+        return group.off <= 1e-9
+            || (stays(group.round) && stays(group.other)
+                && std::all_of(group.ends.begin(), group.ends.end(), [&](const auto& end) {
+                       // isSame() takes an arc's ends by their angles, which say little at 1 m
+                       return stays(end.first)
+                           && (getPoint(list[end.first], end.second)
+                               - getPoint(drawn[end.first], end.second)).Length() <= 1e-9;
+                   }));
+    });
+    // An end that nothing ties to a group, and that lies with it, would be left behind: the profile
+    // would open where it is closed. Dropped until none is left, since a group can be the other's end
+    const auto leavesAnEndBehind = [&](const TouchingEnds& group) {
+        const Base::Vector3d at = getPoint(list[group.ends.front().first], group.ends.front().second);
+        for (int geoId = 0; geoId <= getHighestCurveIndex(); ++geoId) {
+            const Part::Geometry* geo = list[geoId];
+            if (GeometryFacade::getConstruction(geo)
+                || !(geo->is<Part::GeomLineSegment>() || geo->is<Part::GeomArcOfCircle>())) {
+                continue;
+            }
+            for (const PointPos pos : {PointPos::start, PointPos::end}) {
+                const auto isIt = [&](const TouchingEnds& other) {
+                    return (other.place - group.place).Length() <= cornerBar
+                        && std::ranges::find(other.ends, std::pair(geoId, pos)) != other.ends.end();
+                };
+                if ((getPoint(geo, pos) - at).Length() <= cornerBar
+                    && std::none_of(groups.begin(), groups.end(), isIt)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    for (auto left = groups.begin(); left != groups.end();) {
+        left = std::find_if(groups.begin(), groups.end(), leavesAnEndBehind);
+        if (left != groups.end()) {
+            groups.erase(left);
+            left = groups.begin();
+        }
+    }
+    if (groups.empty() || collapsesACurve(*this, solvedSketch)) {
+        return false;
+    }
+
+    // held along the curves for one solve, or the solver slides an end back to where something that
+    // follows it (an Equal line, a mirrored point) still is; these outlive the solver's use of them
+    std::vector<std::unique_ptr<Constraint>> holds;
+    const auto withHolds = [&](const std::vector<TouchingEnds>& at) {
+        std::vector<Constraint*> imposed = constraints;
+        for (const TouchingEnds& group : at) {
+            const bool up = std::abs(group.along.y) > std::abs(group.along.x);
+            auto hold = std::make_unique<Constraint>();
+            hold->Type = up ? DistanceY : DistanceX;
+            hold->First = GeoEnum::RtPnt;
+            hold->FirstPos = PointPos::start;
+            hold->Second = group.ends.front().first;
+            hold->SecondPos = group.ends.front().second;
+            hold->setValue(up ? group.place.y : group.place.x);
+            imposed.push_back(hold.get());
+            holds.push_back(std::move(hold));
+        }
+        return imposed;
+    };
+
+    // What a refusal, or an exception, goes back to, as in closeTwinCorners(): the solution, and the
+    // values that a solve writes into the reference dimensions
+    std::vector<std::pair<Constraint*, double>> driven;
+    for (Constraint* c : constraints) {
+        if (!c->isDriving) {
+            driven.emplace_back(c, c->getValue());
+        }
+    }
+    if (kept.empty()) {
+        kept = std::move(found);
+    }
+    struct Restore
+    {
+        std::function<void()> undo;
+        std::function<void()> always;
+        ~Restore()
+        {
+            if (undo) {
+                undo();
+            }
+            always();
+        }
+    } restore;
+    restore.always = [this]() { solvedSketch.setRedundancyByEquation(false); };
+    restore.undo = [&]() {
+        for (const auto& [constraint, value] : driven) {
+            constraint->setValue(value);
+        }
+        try {
+            solvedSketch.setUpSketch(list, constraints, externals);
+            tellWhatIsFree(solvedSketch, list);
+        }
+        catch (...) {  // from a destructor: the next solve sets up again
+            solverNeedsUpdate = true;
+        }
+    };
+    solvedSketch.setRedundancyByEquation(byEquation);  // as the solve that found it
+    const auto setsUp = [&](const std::vector<std::unique_ptr<Part::Geometry>>& at,
+                            const std::vector<Constraint*>& imposed) {
+        return solvedSketch.setUpSketch(pointersTo(at), imposed, externals) >= 0
+            && !solvedSketch.hasConflicts() && !solvedSketch.hasMalformedConstraints();
+    };
+
+    // nothing free, a little to either side of the place
+    for (const double shift : {1.0, -1.0}) {
+        if (!setsUp(besideTheirPlace(list, groups, shift), constraints)) {
+            return false;
+        }
+        const auto there = solution();
+        for (const TouchingEnds& group : groups) {
+            for (const auto& [curve, pos] : group.ends) {
+                const auto state = std::static_pointer_cast<const SolverGeometryExtension>(
+                    there[curve]->getExtension(SolverGeometryExtension::getClassTypeId()).lock());
+                if (!state || state->getPoint(pos).getStatus() == SolverGeometryExtension::Dependent) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    // The place is that of the curves as found. A long lever, or a centre that follows the end, takes
+    // it along when the solver settles them, so it is asked of the placed figure again
+    auto placed = besideTheirPlace(list, groups, 0.0);
+    for (int round = 0;; ++round) {
+        if (setsUp(placed, withHolds(groups)) && solvedSketch.solve() == GCS::Success) {
+            placed = solution();
+        }
+        if (!setsUp(placed, constraints) || solvedSketch.solve() != GCS::Success
+            || !(worst() <= allowed) || collapsesACurve(*this, solvedSketch)
+            || !blockedCurvesStay(*this, solvedSketch, [&](int geoId) { return list[geoId]; })) {
+            return false;
+        }
+        placed = solution();
+        const std::vector<TouchingEnds> now =
+            touchingEnds(pointersTo(placed), externals, constraints, allowed);
+        bool there = true;
+        for (TouchingEnds& group : groups) {
+            const auto same = std::ranges::find(now, group.ends, &TouchingEnds::ends);
+            if (same == now.end()) {
+                return false;
+            }
+            there = there && same->off <= 1e-9;
+            group.place = same->place;
+            group.along = same->along;
+        }
+        if (there) {
+            break;
+        }
+        if (round == 2) {
+            return false;
+        }
+        placed = besideTheirPlace(pointersTo(placed), groups, 0.0);
+    }
+    // and nothing went farther than the ends had to, or than a joint is wide
+    double most = 1e-7;
+    for (const TouchingEnds& group : groups) {
+        most = std::max(most, 2.0 * group.off);
+    }
+    for (int geoId = 0; geoId <= getHighestCurveIndex(); ++geoId) {
+        const Part::Geometry* was = list[geoId];
+        if (!was->is<Part::GeomLineSegment>() && !was->is<Part::GeomArcOfCircle>()
+            && !was->is<Part::GeomCircle>() && !was->is<Part::GeomPoint>()) {
+            continue;
+        }
+        for (const PointPos pos : {PointPos::start, PointPos::end, PointPos::mid}) {
+            const bool isThere = pos == PointPos::mid
+                ? was->is<Part::GeomArcOfCircle>() || was->is<Part::GeomCircle>()
+                : !was->is<Part::GeomCircle>()
+                    && (pos == PointPos::start || !was->is<Part::GeomPoint>());
+            if (isThere
+                && !((getPoint(placed[geoId].get(), pos) - getPoint(was, pos)).Length()
+                     <= most)) {
+                return false;
+            }
+        }
+    }
+
+    // nor does another corner open that was closed: the solves above can slide an end that isn't placed
+    std::vector<std::pair<Base::Vector3d, Base::Vector3d>> joints;  // each end as found and as placed
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        // lines, arcs of any kind and splines: whatever has ends
+        if (list[i]->isDerivedFrom<Part::GeomTrimmedCurve>() || list[i]->is<Part::GeomBSplineCurve>()) {
+            for (const PointPos pos : {PointPos::start, PointPos::end}) {
+                joints.emplace_back(getPoint(list[i], pos), getPoint(placed[i].get(), pos));
+            }
+        }
+    }
+    std::ranges::sort(joints, {}, [](const auto& joint) { return joint.first.x; });
+    for (auto one = joints.begin(); one != joints.end(); ++one) {
+        for (auto two = std::next(one);
+             two != joints.end() && two->first.x - one->first.x <= cornerBar;
+             ++two) {
+            if ((two->first - one->first).Length() <= cornerBar
+                && !((two->second - one->second).Length() <= cornerBar)) {
+                return false;
+            }
+        }
+    }
+
+    // what was found free, and the diagnosis, stay as reported: on the place they are not reliable
+    const auto type = SolverGeometryExtension::getClassTypeId();
+    for (std::size_t i = 0; i < placed.size(); ++i) {
+        if (list[i]->hasExtension(type)) {
+            placed[i]->setExtension(list[i]->getExtension(type).lock()->copy());
+        }
+    }
+    tellWhatIsFree(solvedSketch, list);
+    restore.undo = nullptr;
+    kept = std::move(placed);
+    return true;
+}
+
 // FreeCAD-CH (ops#1455): a point that Trim left for a dimension of a cut-away end can stop a solve that
 // works without it: a corner's edge that a wider step takes through zero length, with a point on its
 // line, has no way round in the least squares nor in the ramp, though a solution is there. So, only after
@@ -3246,6 +3539,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // line, the rest is met by the radius and not by the line's end, and the miss is second order,
     // though the whole has a solution. Accepted only if every driving constraint holds to 1e-7 and
     // the figure is the drawn one (no curve collapsed, no angle met by shrinking, no side changed)
+    bool together = false;  // solved so: a plain solve from there repeats it, not from the drawing
     auto trySolveTogether = [&]() {
         struct FlagOff
         {
@@ -3341,6 +3635,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         lastDoF = dofThere;
         retrieveSolverDiagnostics();
         byEquation = true;  // as the B2 retry: accepted with its own diagnosis
+        together = true;
         byContinuation = false;
         return true;
     };
@@ -3365,7 +3660,15 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         // ops#1557: nor the ways that go on from a plain solution, which ask this below
         byContinuation = true;
     }
-    bool solvedAsIs = err == 0 && !byContinuation && !byEquation;
+    enum class Found
+    {
+        AsIs,        // by a plain solve
+        ByEquation,  // by the B2 retry
+        OtherWay     // a plain solve from the drawing does not repeat it
+    };
+    Found way = err != 0 || byContinuation ? Found::OtherWay
+        : byEquation                       ? Found::ByEquation
+                                           : Found::AsIs;
     // ops#1471: the solution at the held point that was put aside, before anything is left out
     bool backToThePoint = false;
     auto solvesAtThePoint = [&]() {
@@ -3387,7 +3690,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             return false;
         }
         lastSolverStatus = 0;
-        solvedAsIs = false;  // a plain solve does not repeat it
+        way = Found::OtherWay;  // a plain solve does not repeat it
         return true;
     };
     if (!lastHasMalformedConstraints) {
@@ -3436,7 +3739,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                  }()) {
             // turned: retryFromTurnedStart set the solver's state. Not a plain solution for the
             // corner closing below, as a pair turned out of a conflict isn't (ops#1455 group D)
-            solvedAsIs = false;
+            way = Found::OtherWay;
         }
         else if (err == 0 && !byContinuation && !byEquation && [&] {
                      // FreeCAD-CH (ops#1486; Onshape O2a): a line held to a used edge that turned a
@@ -3472,7 +3775,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                      }
                      return false;
                  }()) {
-            solvedAsIs = false;  // turned, as above
+            way = Found::OtherWay;  // turned, as above
         }
         else if (const ShrinkFind shrunk =
                      err == 0 ? meetsAnAngleByShrinking(*this, solvedSketch) : ShrinkFind();
@@ -3509,7 +3812,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 lastDoF = *dof;
                 retrieveSolverDiagnostics();
                 lastSolverStatus = 0;
-                solvedAsIs = false;  // a plain solve does not repeat it
+                way = Found::OtherWay;  // a plain solve does not repeat it
             }
             else if (!turnsWithNothingFree() && !solveAroundConflict({})) {
                 solvedSketch.setSkippedConstraints({});
@@ -3522,7 +3825,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                  && keepsShrunkCircles(*this, solvedSketch, externalsBefore, dofs)) {
             lastDoF = dofs;
             retrieveSolverDiagnostics();
-            solvedAsIs = false;  // a plain solve does not repeat it
+            way = Found::OtherWay;  // a plain solve does not repeat it
         }
     }
 
@@ -3546,12 +3849,25 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // solution allows it. Only over a plain solution: not one solved around a conflict, continued,
     // retried or turned. A drag does not come here.
     std::vector<std::unique_ptr<Part::Geometry>> keptGeometry;
-    if (solvedAsIs && updateGeoAfterSolving && lastSolverStatus == 0 && lastDoF > 0
+    if (way == Found::AsIs && updateGeoAfterSolving && lastSolverStatus == 0 && lastDoF > 0
         && !lastSolvedAroundConflict && solvedSketch.getSkippedConstraints().empty()) {
         try {
             closeTwinCorners(keptGeometry, newcomer);
         }
         catch (const Base::Exception&) {  // refused: the first solution stands
+        }
+        catch (const Standard_Failure&) {
+        }
+    }
+    // FreeCAD-CH (ops#1557, ops#1561): then the ends that lie where two curves only touch
+    const bool mayTouch = err == 0 && lastSolverStatus == 0 && !lastSolvedAroundConflict
+        && solvedSketch.getSkippedConstraints().empty()
+        && mayHaveTouchingEnds(getCompleteGeometry(), getExternalGeometryCount(), Constraints.getValues());
+    if (mayTouch && (way != Found::OtherWay || together) && updateGeoAfterSolving) {
+        try {
+            placeTouchingEnds(keptGeometry, way == Found::ByEquation);
+        }
+        catch (const Base::Exception&) {  // refused: the solution stands
         }
         catch (const Standard_Failure&) {
         }
@@ -3606,7 +3922,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 geomlist = solvedSketch.extractGeometry();
             }
             else {
-                // a refused closeTwinCorners(): the solution as it was found
+                // the solution as it was found, or with its touching ends placed
                 keptGeometry.resize(keptGeometry.size() - getExternalGeometryCount());
                 for (auto& geo : keptGeometry) {
                     geomlist.push_back(geo.release());

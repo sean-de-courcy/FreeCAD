@@ -73,6 +73,8 @@ SET(Features_SRCS
     SketchObjectConstraints.cpp
     SketchObjectOperations.cpp
     SketchObjectPattern.cpp
+    SketchTouchingEnds.cpp
+    SketchTouchingEnds.h
     SketchAnalysis.h
     SketchAnalysis.cpp
     Analyse.h

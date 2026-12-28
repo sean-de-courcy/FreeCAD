@@ -1480,6 +1480,13 @@ protected:
     /// then external geometry, for the caller to write; the solver is set up at it)
     /// \a newcomer as for solveLadder()
     bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept, int newcomer);
+    /// FreeCAD-CH (ops#1557, ops#1561): puts the ends that this solve moved and that lie where two
+    /// curves only touch on the touching point, which the solver finds to some 1e-5 only. \a kept as
+    /// for closeTwinCorners(), which comes first: the solution if not empty. True: `kept` is the figure
+    /// with the ends placed, and the solver holds it. False: nothing to place (`kept` as it was), or
+    /// refused (`kept`: the solution, with the solver set up at it). \a byEquation: the solution was
+    /// found by the retry that leaves out one equation of a repeat, not the whole constraint
+    bool placeTouchingEnds(std::vector<std::unique_ptr<Part::Geometry>>& kept, bool byEquation);
 
     // retrieves whether a geometry blocked state corresponds to this constraint
     // returns true of the constraint is of Block type, false otherwise
