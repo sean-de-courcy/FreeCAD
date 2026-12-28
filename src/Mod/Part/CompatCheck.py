@@ -671,6 +671,17 @@ beforeRecompute = None
 # cached
 OWN_REASONS = ("saved touched",)
 
+# The reasons for leaving an object out after which the check's recompute still ran it on inputs this
+# file and this build give it, so that its result says something: the saved one again, it counts as
+# compared; another one, it is named (ops#1528). Document.cpp records them. Not a missing link target
+LOOKED_AT_REASONS = OWN_REASONS + (
+    "an expression run at the restore changed a value",
+    "a link's target changed",
+)
+
+# How many of those with another result the report names
+CHANGED_SHOWN = 8
+
 # Why a frozen object is not compared: it keeps its saved result, so nothing is known of this
 # build's. Unlike the reasons above it says nothing against what depends on the object, which is
 # recomputed from the same input as in the older release (ops#1528)
@@ -1272,17 +1283,25 @@ def restored(checked, migrated):
         try:
             reasons = dict(App.getRestoreTouches(doc))
             frozen = [obj.Name for obj in doc.Objects if _isFrozen(obj)]
-            for obj in doc.Objects:
-                if obj.Name in reasons or obj.Name in frozen:
-                    continue
-                for dep in obj.OutListRecursive:
+
+            def readsOutside(objName):
+                """Why what the object reads in another document leaves it out, or None"""
+                obj = doc.getObject(objName)
+                for dep in obj.OutListRecursive if obj is not None else ():
                     other = dep.Document
                     if other is None or other.Name == name:
                         continue
                     why = outside(other).get(dep.Name)
                     if why:
-                        reasons[obj.Name] = why
-                        break
+                        return why
+                return None
+
+            for obj in doc.Objects:
+                if obj.Name in reasons or obj.Name in frozen:
+                    continue
+                why = readsOutside(obj.Name)
+                if why:
+                    reasons[obj.Name] = why
             notCompared = dict(reasons)
             for objName, why in reasons.items():
                 obj = doc.getObject(objName)
@@ -1294,6 +1313,11 @@ def restored(checked, migrated):
             for objName in frozen:
                 notCompared.setdefault(objName, FROZEN)
             state["notCompared"] = notCompared
+            own = {n for n, why in reasons.items() if why in LOOKED_AT_REASONS and not readsOutside(n)}
+            state["lookedAt"] = _withDependants(doc, own, {}, "")
+            state["lookedAt"] -= _withDependants(doc, set(reasons) - own, {}, "")
+            state["lookedAt"] -= set(frozen)  # never run; what depends on them is
+            state["inputsChanged"] = own
             state["invalidBefore"] = invalidNow(doc)
             # "same" is cached only when every exclusion is the file's own: one that comes from
             # another file, or that the next open may not repeat, leaves the file checked again
@@ -1456,6 +1480,9 @@ def compareRecords(before, after, notCompared=()):
     return found
 
 
+# How the text on an object ends that Part.sameBodies didn't settle in time
+NOT_EXAMINED = "not examined further"
+
 _PLACEMENT_ROW = re.compile(r"[^.\s]+\.Placement\.(base|rotation)\[\d\]")
 
 
@@ -1481,7 +1508,7 @@ def _storedOnly(obj, lines):
     return bool(lines) and all(CompatRecord.COUNTS_ROW.fullmatch(row) for row in rows)
 
 
-def _onlyDivided(doc, found, beforeShapes, afterShapes):
+def _onlyDivided(doc, found, beforeShapes, afterShapes, seconds=None):
     """Of the objects that differ (`found`) those that are the same shape in the same place, only
     divided into other faces, edges or vertices or stored at another Placement, and what is known of
     the others `_storedOnly` picks: (set of names, {name: text}). Equal counts, volume, area, centre
@@ -1490,14 +1517,15 @@ def _onlyDivided(doc, found, beforeShapes, afterShapes):
     divided = set()
     known = {}
     names = [n for n, lines in found.items() if _storedOnly(doc.getObject(n), lines)]
-    results = _sameBodies(doc, names, beforeShapes, afterShapes, SAME_BODY_SECONDS)
+    seconds = SAME_BODY_SECONDS if seconds is None else seconds
+    results = _sameBodies(doc, names, beforeShapes, afterShapes, seconds)
     for name, (same, why, distance) in results.items():
         if same:
             divided.add(name)
             continue
         if same is None:
             counts = any(".shape.counts[" in line for line in found[name])
-            text = f"{'counts differ' if counts else 'Placement changed'}, not examined further"
+            text = f"{'counts differ' if counts else 'Placement changed'}, {NOT_EXAMINED}"
         elif distance is not None and distance > CompatRecord.CROSS_PLATFORM_TOLERANCE[1]:
             text = f"shape changed, at least {distance:.2g} mm off; volume and area equal"
         else:
@@ -1522,6 +1550,48 @@ def _movedUnseen(doc, names, beforeShapes, afterShapes, seconds):
             unknown.add(name)
             App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {name}: shape not examined ({why})\n")
     return moved, unknown
+
+
+def _lookAt(doc, state, before, after, shapes, seconds, unread):
+    """Of the objects left out because their inputs changed since the file was saved (`lookedAt`),
+    those the recompute gave their saved result again, and those it gave another: (same, changed).
+    In neither: one it did not carry through (behind a roll-back bar, stopped, time limited), one
+    that was invalid, could not be read, is only divided differently or took too long, and one with
+    nothing recorded that would show a change, such as a Link (ops#1528)."""
+    leftOut = state.get("notCompared", {})
+    invalid = state.get("invalidBefore", ())
+    recorded = set(before.get("objects", {})) | set(after.get("objects", {}))
+    names = state.get("lookedAt", set()) & set(before.get("objects", {})) & set(after.get("objects", {}))
+    names = names - state.get("barClosure", set()) - set(invalid) - set(unread)
+    # finish() asked these three only of the objects the check compares
+    others = set(leftOut) - names
+    if not names or stopped(doc, others):
+        return set(), set()
+    names -= set(stillTouched(doc, others, invalid))
+    limited = set(timeLimited(doc, others, invalid))
+    limited |= set(_readsLimited(doc, state.get("limitedAll", ()), others))
+    names -= _withDependants(doc, limited, {}, "")
+    start = time.monotonic()
+    found = compareRecords(before, after, recorded - names)
+    divided, known = _onlyDivided(doc, found, *shapes, seconds)
+    unsettled = {n for n, text in known.items() if text.endswith(NOT_EXAMINED)}
+    unseen = [n for n in state["measured"] if n in names and n not in found]
+    moved, unknown = _movedUnseen(doc, unseen, *shapes, seconds - (time.monotonic() - start))
+    changed = (set(found) & names) - divided - unsettled | set(moved)
+    same = names - changed - divided - unsettled - unknown
+    # The record of an object without a shape (a Link, a spreadsheet, a group) doesn't show that what
+    # it reads changed: the same only if its own inputs didn't, nor any left out object it reads
+    shapeless = {n for n in same if not after["objects"][n].get("shape")}
+    same -= shapeless & state.get("inputsChanged", set())
+    while True:
+        misled = {
+            n
+            for n in shapeless & same
+            if any(dep.Document is doc and dep.Name in set(leftOut) - same for dep in doc.getObject(n).OutList)
+        }
+        if not misled:
+            return same, changed
+        same -= misled
 
 
 def _sameBodies(doc, names, beforeShapes, afterShapes, seconds, tolerance=None):
@@ -1795,6 +1865,7 @@ def _finishOne(doc, state):
         notCompared.update(held)
         state["cacheable"] = False
     unread.update(lost)
+    notRead = set(unread) | set(changedInPlace)
     # An object that couldn't be read costs its own comparison, not the document's; what depends on
     # it has results of its own, which are compared (ops#1520)
     unread = {n: why for n, why in unread.items() if n not in notCompared}
@@ -1814,6 +1885,14 @@ def _finishOne(doc, state):
     notCompared.update({n: "its shape changed, and could not be examined in time" for n in unknown})
     known.update(moved)
     found.update({n: [f"{n}.shape: {text}"] for n, text in moved.items()})
+    # Those left out for their changed inputs: one with its saved result again counts as compared,
+    # and those with another are named, since nobody can tell the edit from the build (ops#1528)
+    left = SAME_BODY_SECONDS - (time.monotonic() - start)
+    again, otherwise = _lookAt(doc, state, before, after, shapes, left, notRead)
+    leftOut = set(notCompared)  # what the next open checks again when nothing vouches for the file
+    for objName in again:
+        notCompared.pop(objName, None)
+    _report(doc.Name, changedLeftOut=sorted(otherwise))
     if limitedClosure:
         _showSavedResults(doc, state, limited, limitedClosure, foreign)
     if not found:
@@ -1841,7 +1920,15 @@ def _finishOne(doc, state):
             f"'{doc.Label}': {len(notCompared) - len(unread)} objects not compared (inputs changed since saved, "
             f"not recomputed, or not examined in time)"
         )
-        if quiet:
+        if otherwise:
+            objs = [doc.getObject(n) for n in sorted(otherwise)]
+            names = ", ".join(obj.Label for obj in objs[:CHANGED_SHOWN] if obj is not None)
+            more = len(objs) - CHANGED_SHOWN
+            text += (
+                f"; {len(objs)} of them came out differently, by those inputs or by {new}: {names}"
+                + (f" and {more} more" if more > 0 else "")
+            )
+        if quiet and not otherwise:
             _tell(text, doc.Name, quiet=True)
         else:
             _say(text, doc.Name)
@@ -1889,7 +1976,7 @@ def _finishOne(doc, state):
             # Not "same" for every object: the ones neither this check nor the last (a check of
             # the objects in "partial") compared are checked at the next open (ops#1449)
             partial = state.get("partial")
-            uncovered = {n for n in notCompared if partial is None or n in partial}
+            uncovered = {n for n in leftOut if partial is None or n in partial}
             # What the time limit stopped is checked at the next open even outside "partial"
             uncovered |= unchecked
             if uncovered:
