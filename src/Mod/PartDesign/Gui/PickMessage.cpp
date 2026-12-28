@@ -22,10 +22,10 @@
  *                                                                         *
  ***************************************************************************/
 
-#include <QLabel>
 #include <QMessageBox>
 #include <QStatusBar>
 
+#include <App/Application.h>
 #include <Gui/ForkKeymap.h>
 #include <Gui/MainWindow.h>
 
@@ -34,10 +34,15 @@
 void PartDesignGui::wrongPick(const QString& title, const QString& text)
 {
     auto* window = Gui::getMainWindow();
-    // the label showMessage() writes to: the status bar's menu can hide it alone
-    const auto* line = window ? window->statusBar()->findChild<QLabel*>(QStringLiteral("actionLabel"))
-                              : nullptr;
-    if (Gui::ForkKeymap::isOnshape() && line && line->isVisibleTo(window)) {
+    // The line showMessage() writes to can be hidden alone, by the status bar's menu. Asked of
+    // that choice, not of the label: Qt hides the label while a temporary message (a button's
+    // tip, under the mouse at the click) is up
+    const bool shown = window && window->statusBar()->isVisibleTo(window)
+        && App::GetApplication()
+               .GetParameterGroupByPath("User parameter:BaseApp/Preferences/StatusBar")
+               ->GetBool("actionLabel", true);
+    if (Gui::ForkKeymap::isOnshape() && shown) {
+        window->statusBar()->clearMessage();
         window->showMessage(text.simplified(), 10000);
         return;
     }

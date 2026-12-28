@@ -5772,20 +5772,22 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     bool typesRepaired = false;  // a full rebuild decided an undecided link's type
     // A projection that failed. Where the sketch says so itself (its warning or error names the
     // reference), the line goes to the log (ops#1455)
-    const auto reportFailedProjection = [this](const std::string& ref, const std::string& sub, const char* why) {
+    const auto reportFailedProjection = [this](const std::string& ref, const std::string& sub, int link, const char* why) {
         const auto* doc = getDocument();
         // as the texts name it: `Edge3`, not the mapped name the key holds
         std::string element = sub.substr(sub.find_last_of(".;?") + 1);
-        const auto names = [&element](const char* text, const std::string& before) {
+        const auto names = [&element](const char* text, const std::string& before, const std::string& after) {
             return text && !element.empty()
-                && boost::regex_search(text, boost::regex(before + element + "\\b"));
+                && boost::regex_search(text, boost::regex(before + element + "\\b" + after));
         };
+        // the warning's reference is this link's, not the same element of another object
+        const std::string slot = "[^;\n]*\\(ExternalGeometry\\[" + std::to_string(link) + "\\]";
         if (!std::ranges::all_of(element, [](unsigned char c) { return std::isalnum(c); })) {
             element.clear();
         }
         if (doc
-            && ((isError() && names(doc->getErrorDescription(this), "\\b"))
-                || names(doc->getWarningDescription(this), "Missing \\w+ reference: "))) {
+            && ((isError() && names(doc->getErrorDescription(this), "\\b", ""))
+                || names(doc->getWarningDescription(this), "Missing \\w+ reference: ", slot))) {
             FC_LOG("Failed to project external geometry in " << getFullName() << ": " << ref
                                                              << std::endl << why);
         }
@@ -6487,16 +6489,16 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         try {
             build();
         } catch (Base::Exception &e) {
-            reportFailedProjection(key, SubElement, e.what());
+            reportFailedProjection(key, SubElement, i, e.what());
             continue;
         } catch (Standard_Failure &e) {
-            reportFailedProjection(key, SubElement, e.GetMessageString());
+            reportFailedProjection(key, SubElement, i, e.GetMessageString());
             continue;
         } catch (std::exception &e) {
-            reportFailedProjection(key, SubElement, e.what());
+            reportFailedProjection(key, SubElement, i, e.what());
             continue;
         } catch (...) {
-            reportFailedProjection(key, SubElement, "Unknown exception");
+            reportFailedProjection(key, SubElement, i, "Unknown exception");
             continue;
         }
         if (geos.empty()) {
