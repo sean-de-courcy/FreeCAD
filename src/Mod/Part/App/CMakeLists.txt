@@ -577,6 +577,8 @@ SET(Part_SRCS
     GizmoHelper.h
     MassProperties.cpp
     MassProperties.h
+    SameBody.cpp
+    SameBody.h
     ImportIges.cpp
     ImportIges.h
     ImportStep.cpp

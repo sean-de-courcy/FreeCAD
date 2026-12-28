@@ -119,6 +119,7 @@
 #include "TopoShapeCompoundPy.h"
 #include "TopoShapePy.h"
 #include "MassProperties.h"
+#include "SameBody.h"
 #include "FCBRepAlgoAPI_Cut.h"
 #include "TopoShapeEdgePy.h"
 #include "TopoShapeFacePy.h"
@@ -922,6 +923,19 @@ public:
             "Face's), 3 (an Edge's or Wire's), 0 (CenterOfGravity, None where it has none) or -1\n"
             "(not computed). None for an item that failed: CompatRecord then measures it in\n"
             "Python."
+        );
+        add_varargs_method(
+            "sameBodies",
+            &Module::sameBodies,
+            "sameBodies(pairs, seconds, absolute=1e-5, relative=1e-8) -> list of tuple\n"
+            "FreeCAD-CH ops#1530: per pair (before, after) of shapes, whether they are the same\n"
+            "body, only divided into other faces, edges or vertices: (True, False or None,\n"
+            "why not, distance, faces left of the first, faces left of the second). None: not\n"
+            "settled, the time ran out or the test failed. distance: with True the farthest a\n"
+            "sample point lay off the other shape, with False how far the point that decided it\n"
+            "lies off, or None where no distance decided it. A point is on the other shape within\n"
+            "the larger of absolute and relative times the shape's size. All pairs together take\n"
+            "at most about seconds, the small ones first, in parallel."
         );
         add_varargs_method(
             "__cylinderWrapCounts__",
@@ -3354,6 +3368,70 @@ private:
             else {
                 out.append(Py::String(digests[i]));
             }
+        }
+        return out;
+    }
+
+    Py::Object sameBodies(const Py::Tuple& args)
+    {
+        PyObject* seq = nullptr;
+        double seconds = 0.0;
+        double absolute = 1e-5;
+        double relative = 1e-8;
+        if (!PyArg_ParseTuple(args.ptr(), "Od|dd", &seq, &seconds, &absolute, &relative)) {
+            throw Py::Exception();
+        }
+        Py::Sequence items(seq);
+        std::vector<std::pair<TopoDS_Shape, TopoDS_Shape>> pairs;
+        pairs.reserve(items.size());
+        for (Py::Sequence::size_type i = 0; i < items.size(); ++i) {
+            PyObject* before = nullptr;
+            PyObject* after = nullptr;
+            Py::Object item(items[i]);
+            if (!PyTuple_Check(item.ptr())
+                || !PyArg_ParseTuple(
+                    item.ptr(),
+                    "O!O!",
+                    &TopoShapePy::Type,
+                    &before,
+                    &TopoShapePy::Type,
+                    &after
+                )) {
+                PyErr_Clear();
+                throw Py::TypeError("sameBodies: a list of (shape, shape) expected");
+            }
+            pairs.emplace_back(
+                static_cast<TopoShapePy*>(before)->getTopoShapePtr()->getShape(),
+                static_cast<TopoShapePy*>(after)->getTopoShapePtr()->getShape()
+            );
+        }
+        std::vector<SameBodyResult> results;
+        std::string error;
+        Py_BEGIN_ALLOW_THREADS;
+        try {
+            results = Part::sameBodies(pairs, seconds, absolute, relative);
+        }
+        catch (const std::exception& e) {
+            error = e.what();
+        }
+        Py_END_ALLOW_THREADS;
+        if (results.size() != pairs.size()) {
+            throw Py::RuntimeError("sameBodies: " + error);
+        }
+        Py::List out;
+        for (const auto& result : results) {
+            Py::Tuple entry(5);
+            entry.setItem(
+                0,
+                result.state == SameBodyResult::State::Unsettled
+                    ? Py::None()
+                    : Py::Object(Py::Boolean(result.state == SameBodyResult::State::Same))
+            );
+            entry.setItem(1, Py::String(result.why));
+            entry.setItem(2, result.distance < 0.0 ? Py::None() : Py::Object(Py::Float(result.distance)));
+            entry.setItem(3, Py::Long(result.before));
+            entry.setItem(4, Py::Long(result.after));
+            out.append(entry);
         }
         return out;
     }

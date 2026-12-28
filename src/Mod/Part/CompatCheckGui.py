@@ -30,6 +30,7 @@
   entry for a document edited since its check (a macro's open, shown at the next GUI open);
 - "differ, warned before": a notification entry;
 - "legacy" (a legacy copy, or reopened as saved): a notification entry;
+- a quiet report (the shapes are only divided differently, ops#1530): nothing;
 - a check not carried through (stopped, failed, or the time limit; ops#1517): a notification entry.
 FreeCADCmd shows CompatCheck's report lines only."""
 
@@ -104,7 +105,12 @@ def afterOpen():
         report["shown"] = True
         verdict = report.get("verdict")
         lines = report.get("lines") or []
-        if verdict == "differ":
+        if report.get("quiet"):
+            continue
+        if verdict == "differ" and not report.get("objects"):
+            # Only divided differently, but some objects could not be read or checked
+            _notify(doc, lines[-1] if lines else _translate("not checked against this build"))
+        elif verdict == "differ":
             _notify(doc, _headline(report) or _translate("computes differently in this build"))
             if not _late(doc, report):
                 differ.append((doc, report))
@@ -178,6 +184,17 @@ def _rows(doc, report):
     return sorted(rows)
 
 
+def _foldedText(doc, report):
+    """(the line on the objects that are only divided differently, their labels), or ("", "")"""
+    names = report.get("folded") or []
+    if not names:
+        return "", ""
+    objects = [doc.getObject(n) for n in names]
+    labels = sorted(o.Label if o is not None else n for n, o in zip(names, objects))
+    line = _translate("%n more are the same shape, divided into other faces, edges or vertices")
+    return line.replace("%n", str(len(names))), "\n".join(labels)
+
+
 def _notComparedText(doc, report):
     notCompared = report.get("notCompared") or {}
     if not notCompared:
@@ -196,7 +213,7 @@ class UpgradeDialog:
     document to reopen as saved after the dialog, or None."""
 
     def __init__(self, items, parent=None):
-        from PySide import QtWidgets
+        from PySide import QtCore, QtWidgets
 
         self.items = list(items)
         self.reopen = None
@@ -218,6 +235,18 @@ class UpgradeDialog:
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table)
+
+        # What doesn't matter, folded away: a click opens the names (ops#1530)
+        self.folded = QtWidgets.QToolButton()
+        self.folded.setCheckable(True)
+        self.folded.setAutoRaise(True)
+        self.folded.setToolButtonStyle(QtCore.Qt.ToolButtonTextBesideIcon)
+        self.folded.toggled.connect(self._unfold)
+        layout.addWidget(self.folded)
+        self.foldedNames = QtWidgets.QPlainTextEdit()
+        self.foldedNames.setReadOnly(True)
+        self.foldedNames.setMaximumHeight(120)
+        layout.addWidget(self.foldedNames)
 
         self.note = QtWidgets.QLabel()
         self.note.setWordWrap(True)
@@ -257,9 +286,21 @@ class UpgradeDialog:
             self.table.setItem(row, 0, QtWidgets.QTableWidgetItem(label))
             self.table.setItem(row, 1, QtWidgets.QTableWidgetItem(what))
         self.table.resizeColumnToContents(0)
+        line, names = _foldedText(self.doc, self.report)
+        self.folded.setText(line)
+        self.folded.setVisible(bool(line))
+        self.foldedNames.setPlainText(names)
+        self.folded.setChecked(False)
+        self._unfold(False)
         notCompared = _notComparedText(self.doc, self.report)
         self.note.setText(notCompared)
         self.note.setVisible(bool(notCompared))
+
+    def _unfold(self, unfolded):
+        from PySide import QtCore
+
+        self.folded.setArrowType(QtCore.Qt.DownArrow if unfolded else QtCore.Qt.RightArrow)
+        self.foldedNames.setVisible(unfolded)
 
     def select(self):
         """Selects the shown document's changed features in the tree (the dialog stays open)."""

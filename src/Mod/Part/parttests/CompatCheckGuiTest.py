@@ -99,6 +99,8 @@ class EscAndFail(SlowCopy):
 class CompatCheckGuiTest(unittest.TestCase):
     # The model and the modal-box answerer of the App and newer-file tests
     _saved = compatTests.CompatCheckTest._saved
+    _savedPlates = compatTests.CompatCheckTest._savedPlates
+    _change = compatTests.CompatCheckTest._change
     answering = forkReleaseGuiTests.ForkReleaseGuiTest.answering
 
     def setUp(self):
@@ -343,6 +345,75 @@ class CompatCheckGuiTest(unittest.TestCase):
         # Assert
         self.assertTrue(dialog.text.text().startswith(report["headline"]), dialog.text.text())
         notify.assert_called_once_with(doc, report["headline"])
+
+    def testOnlyDividedShowsNothing(self):
+        """A file whose shapes are only divided differently (ops#1530): no window, no notification
+        and nothing to save, at its first open and at the second, which the cache answers."""
+        # Arrange
+        path = self._savedPlates()
+        self._change(PlateA="divided", PlateB="divided")
+
+        for verdict in ("differ", "differ, warned before"):
+            with self.subTest(verdict):
+                # Act
+                with mock.patch.object(CompatCheckGui, "_notify") as notify:
+                    doc, seen = self._loaded(path)
+                report = CompatCheck.reports[doc.Name]
+
+                # Assert
+                self.assertEqual((report["verdict"], report["quiet"]), (verdict, True))
+                self.assertTrue(report["shown"])
+                self.assertEqual(seen, [])
+                notify.assert_not_called()
+                self.assertFalse(Gui.getDocument(doc.Name).Modified)
+                App.closeDocument(doc.Name)
+
+    def testTheDialogFoldsWhatIsOnlyDivided(self):
+        """One plate changed, one only divided: the window lists and selects the first; the second is
+        in the folded line, which a click opens."""
+        # Arrange
+        path = self._savedPlates()
+        self._change(PlateA="turned", PlateB="divided")
+        doc = App.openDocument(path)
+
+        # Act
+        dialog = CompatCheckGui.UpgradeDialog([(doc, CompatCheck.reports[doc.Name])])
+        hidden = not dialog.foldedNames.isVisibleTo(dialog.dialog)
+        dialog.folded.click()
+        dialog.selectButton.click()
+
+        # Assert
+        self.assertIn("1 objects", dialog.text.text())
+        self.assertEqual(dialog.table.rowCount(), 1)
+        self.assertEqual(dialog.table.item(0, 0).text(), "PlateA")
+        self.assertTrue(dialog.folded.isVisibleTo(dialog.dialog))
+        self.assertTrue(dialog.folded.text().startswith("1 more"), dialog.folded.text())
+        self.assertTrue(hidden)
+        self.assertTrue(dialog.foldedNames.isVisibleTo(dialog.dialog))
+        self.assertEqual(dialog.foldedNames.toPlainText(), "PlateB")
+        self.assertEqual([o.Name for o in Gui.Selection.getSelection(doc.Name)], ["PlateA"])
+        Gui.Selection.clearSelection()
+
+    def testOnlyDividedButNotAllReadIsNotified(self):
+        """The shapes are only divided, but an object could not be read: a notification, no window."""
+        # Arrange
+        path = self._savedPlates()
+        self._change(PlateA="divided")
+        record = CompatRecord._object
+
+        def read(obj, *args, **kwargs):
+            if obj.Name == "Box":
+                raise ValueError("by the test")
+            return record(obj, *args, **kwargs)
+
+        # Act
+        with mock.patch.object(CompatRecord, "_object", read):
+            with mock.patch.object(CompatCheckGui, "_notify") as notify:
+                doc, seen = self._loaded(path)
+
+        # Assert
+        self.assertEqual(seen, [])
+        notify.assert_called_once_with(doc, CompatCheck.reports[doc.Name]["lines"][-1])
 
     def testOneDialogForTheDocumentsOfAnOpen(self):
         """Two documents that compute differently: one dialog with a list of both; picking the
