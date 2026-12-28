@@ -1488,6 +1488,14 @@ bool isEdgeMadeFaceName(const std::string& name)
         && !decoded.back().hasMapperFlag(Data::MAPPER_FLAG_NON_DUPLICATE);
 }
 
+// Whether such a name lists several edges: two flat faces share no two edges but pieces of one line,
+// so the face across an edge doesn't get it.
+bool listsSeveralEdges(const std::string& name)
+{
+    const auto& decoded = Data::MappedName::getDecodedMappedName(Data::ownSectionsOf(name));
+    return !decoded.empty() && decoded.back().linkedNames.size() > 1;
+}
+
 // Whether \a now is another surface than \a saved, or the same kind turned (a plane's normal with
 // its side, an axis without sense). What either doesn't record says nothing.
 bool turnedOrOtherKind(const Data::ElementFingerprint& saved,
@@ -3103,7 +3111,9 @@ bool solveElementReferences(DocumentObject* feature,
         // An exact hit on an edge-made face name that left its place for another kind of surface or
         // another direction (ops#1546): the face across an edge may have got the name. The one flat
         // face on the saved plane that covers the old face is the old one: the reference goes there.
-        // Otherwise it stays, a face can turn in an edit. Warned both ways, never broken. A pass of
+        // Otherwise it stays, a face can turn in an edit. Warned both ways, never broken; but a flat
+        // face whose name lists several edges stays without a warning when no face is left at the
+        // old place: nothing speaks against it (a pipe's far end at another corner angle). A pass of
         // its own after the solver's: an owner isn't solved for it, so its other references are
         // left as they are, and what they took is known here. Nothing on a target that failed, as
         // for the solver's guesses.
@@ -3157,11 +3167,15 @@ bool solveElementReferences(DocumentObject* feature,
                 ReferenceReport::Entry item;
                 item.status = ReferenceReport::Status::Resolved;
                 std::vector<std::string> old;
+                // A face on the saved plane, all or a part of it where the old face was
+                bool leftThere = false;
+                bool searched = false;
                 const auto* data = geo->getPropertyOfGeometry()
                     ? geo->getPropertyOfGeometry()->getComplexData()
                     : nullptr;
                 const double eps = continuationDistance * std::max(1.0, diagonal);
                 if (data && saved.kind == "Plane" && saved.center && elementHoldsPointFunction) {
+                    searched = true;
                     const Base::Vector3d point = saved.inside ? *saved.inside : *saved.center;
                     const unsigned long count = data->countSubElements("Face");
                     for (unsigned long k = 1; k <= count; ++k) {
@@ -3169,17 +3183,29 @@ bool solveElementReferences(DocumentObject* feature,
                         Data::ElementFingerprint intrinsic;
                         std::optional<Base::Vector3d> anchor;
                         if (index == hit
-                            || (hintOf && hintOf(index, intrinsic, anchor)
+                            || (hintOf && hintOf(index, intrinsic, anchor) && intrinsic.isValid()
                                 && !Data::intrinsicAgrees(saved, intrinsic, tolerances))) {
                             continue;
                         }
                         const auto face = fingerprintOf(index);
-                        if (Data::planeAgrees(saved, face, diagonal, tolerances, continuationDistance)
-                            && Data::coversExtent(saved, face, diagonal, continuationDistance)
+                        if (!Data::planeAgrees(saved, face, diagonal, tolerances, continuationDistance)) {
+                            continue;
+                        }
+                        leftThere = leftThere
+                            || Data::faceExtentRelation(saved, face, diagonal, continuationDistance)
+                                != Data::ExtentRelation::Outside;
+                        if (Data::coversExtent(saved, face, diagonal, continuationDistance)
                             && elementHoldsPointFunction(geo, index.c_str(), point, eps)) {
                             old.push_back(index);
                         }
                     }
+                }
+                if (!kept && searched && !leftThere && now.kind == "Plane"
+                    && listsSeveralEdges(entry->exactName)) {
+                    FC_LOG(referenceName(entry->prop)
+                           << "[" << entry->index << "]: " << hit
+                           << " turned, kept by its name, made from several edges");
+                    continue;
                 }
                 // Held by another reference of the same list: no second one there
                 const bool taken = old.size() == 1
