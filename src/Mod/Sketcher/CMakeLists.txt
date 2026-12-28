@@ -27,6 +27,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketcherEllipse.py
     SketcherTests/TestSketchMissingExternal.py
     SketcherTests/TestSketchWithheldConstraints.py
+    SketcherTests/TestSketchHeldAsSaved.py
     SketcherTests/TestSketchAbortedStep.py
     SketcherTests/TestSketchD4Solve.py
     SketcherTests/TestSketchExternalTypes.py

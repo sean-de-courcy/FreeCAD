@@ -1,0 +1,120 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchHeldAsSaved.testOpenAndRecompute",
+   "here": "right: stays as saved, with the warning, and the solid stands",
+   "integration": "wrong: the edit left out is applied though nothing was changed, the outline opens and the solid fails"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testSavedAgain",
+   "here": "right: stays as saved",
+   "integration": "wrong: the edit left out is applied though nothing was changed, the outline opens and the solid fails"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testAFreeLineAndADrag",
+   "here": "right: stays as saved",
+   "integration": "wrong: the edit left out is applied though nothing was changed, the outline opens and the solid fails"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testTheSameValueWrittenAnotherWay",
+   "here": "right: stays as saved",
+   "integration": "wrong: the edit left out is applied though nothing was changed, the outline opens and the solid fails"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testSolvedAgain",
+   "here": "right: stays as saved",
+   "integration": "wrong: the edit left out is applied though nothing was changed, the outline opens and the solid fails"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testAValueRefused",
+   "here": "right: stays as saved",
+   "integration": "wrong: the edit left out is applied though nothing was changed, the outline opens and the solid fails"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testTheUsedSketchRebuilt",
+   "here": "right: stays as saved",
+   "integration": "wrong: the edit left out is applied though nothing was changed, the outline opens and the solid fails"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testATangencyAtAPoint",
+   "here": "right: stays as saved",
+   "integration": "wrong: the edit left out is applied though nothing was changed, the outline opens and the solid fails"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testTypedAndGivenUp",
+   "here": "right: as before the step that was aborted",
+   "integration": "wrong: the edit left out is applied though nothing was changed, the outline opens and the solid fails"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testUndoAndRedo",
+   "here": "right: the undo brings the drawing back and it stays; the redo applies the edit",
+   "integration": "wrong: the edit left out is applied though nothing was changed, the outline opens and the solid fails"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testAConflictOfItsOwn",
+   "here": "the same figure; the warning says that nothing changed and how to apply the constraints",
+   "integration": "as before, with a warning"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testTheSameValueTypedAgain",
+   "here": "unchanged",
+   "integration": "the edit left out is applied"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testAnotherValue",
+   "here": "unchanged",
+   "integration": "the edit left out is applied"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testAnotherConstraint",
+   "here": "unchanged",
+   "integration": "the edit left out is applied"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testAConstraintOffAndOn",
+   "here": "unchanged",
+   "integration": "the edit left out is applied"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testAReferenceMoved",
+   "here": "unchanged",
+   "integration": "the edit left out is applied"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testAnExpressionWithAnotherValue",
+   "here": "unchanged",
+   "integration": "the edit left out is applied"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testSavedTouched",
+   "here": "unchanged",
+   "integration": "the edit left out is applied"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testWithoutTheHold",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchHeldAsSaved.testNothingMissing",
+   "here": "unchanged",
+   "integration": "right"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1557",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1557",
+  "objectTypes": [
+   "Sketcher::SketchObject (saved with some of its constraints not met by the drawing, which fork-2.4.1 or earlier left out with a warning)"
+  ],
+  "release": "the first release after the fix/i1557-held-as-saved PR merges",
+  "text": "Such a sketch is solved as fork-2.4.1 solved it, which left those constraints out, for as long as nothing it depends on has changed since the file was opened, or since an undo, a redo or an aborted step brought the state back: the constraints in force with their values (to 1e-9 of the value) and texts, and the place of the outside geometry they name (to 1e-7 mm). A changed or retyped dimension, a constraint added, deleted, switched off or on, or outside geometry that lies elsewhere ends it, and the sketch solves with every way this release has. A sketch saved touched or failed is not held. Nothing is written to the file."
+ },
+ "releaseNote": "A sketch that was saved with an edit left out no longer changes just because the file is opened or recomputed. Its warning says how to apply the edit.",
+ "why": "ops#1557, ops#1455 (notes/sketcher-held-as-saved-1557.md in the ops repo). MANDATE R3: a later release never changes a result silently. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}

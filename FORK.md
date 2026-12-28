@@ -779,6 +779,7 @@ names it.
 | `cand/train11` | infra | ops#1455 | - | `cand/train10` `6968c97033` (fork PR 844) | (fork PR 848) | never (train 11: 828, 845, 846, 847, and the parts without a PR of their own: ops#1471, ops#1455) |
 | `fix/i1527-check-in-place` | fix | ops#1527 | - | `cand/train10` `6968c97033` | (fork PR 849) | never (fork fix; the upgrade check compares a shape first drawn while its file opens, and never says "same" of one it could not compare) |
 | `fix/i1455-dependent-together` | fix | ops#1455 | - | `cand/train11` `553238fb2b` (fork PR 848) | - | never (fork fix; equations that are dependent only as drawn are solved together before the sketch is called a conflict) |
+| `fix/i1557-held-as-saved` | fix | ops#1557, ops#1555 | - | `cand/train13` `000dd0e034` | - | never (fork fix; a sketch saved with constraints left out stays as saved until something it depends on changes, and an aborted step leaves a sketch as an undo does) |
 | `fix/i1303-restore-one-setup` | fix | ops#1303 | - | `cand/train11` `553238fb2b` | (fork PR 853) | never (fork fix; an open sets a sketch's solver up once) |
 | `fix/i1471-tangent-at-held-point` | fix | ops#1471 | - | `cand/train11` `553238fb2b` | (fork PR 857) | never (fork fix; a tangency held at an outside point is solved at that point) |
 | `fix/i1524-pivot-search` | fix | ops#1524 | - | `cand/train11` `553238fb2b` | (fork PR 840) | never (fork fix; the solver's pivot search without a branch in its inner loop, the same numbers) |
