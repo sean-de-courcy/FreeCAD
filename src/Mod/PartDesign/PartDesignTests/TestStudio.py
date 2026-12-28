@@ -842,9 +842,10 @@ class TestStudio(unittest.TestCase):
                         sorted((round(p.x, 6), round(p.y, 6)) for p in ends),
                         [(at.x, at.y), (at.x + 40, at.y)],
                     )
-                    for obj in list(self.doc.Objects):
-                        if self.doc.getObject(obj.Name):
-                            self.doc.removeObject(obj.Name)
+                    # by name: a Body takes its origin along when it goes
+                    for gone in [obj.Name for obj in self.doc.Objects]:
+                        if self.doc.getObject(gone):
+                            self.doc.removeObject(gone)
 
     def testTheMarkLeavesOtherWarnings(self):
         """A pocket that misses its part has a warning of its own: it is printed as before and
