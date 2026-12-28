@@ -12305,10 +12305,17 @@ struct RenamedTop
         edgeNow(input, along(5, 40));
         return input;
     }
-    static void edgeNow(SolveInput& input, const ElementFingerprint& now)
+    // \a top is the kind of the renamed face
+    static void edgeNow(SolveInput& input, const ElementFingerprint& now, const char* top = "Plane")
     {
+        const Base::Vector3d middle(22, 15, 5);
+        const Base::Vector3d up(0, 0, 1);
         measure(input,
-                {{"Edge1", along(5, 40, 0)},
+                {{"Face1", fingerprint('F', "Plane", 175, Base::Vector3d(22, 0, 2.5), Base::Vector3d(0, -1, 0))},
+                 {"Face4", fingerprint('F', top, 1000, middle, up)},
+                 {"Face9", fingerprint('F', "Plane", 1000, middle, up)},
+                 {"Face20", fingerprint('F', "Plane", 1000, middle, up)},
+                 {"Edge1", along(5, 40, 0)},
                  {"Edge3", now},
                  {"Edge14",
                   fingerprint('E', "Line", 25, Base::Vector3d(0, 17.5, 5), Base::Vector3d(0, 1, 0))}},
@@ -12395,6 +12402,26 @@ TEST(SolveOwner, renamedNeighbourNeedsTheSameSides)
     edge.sides.clear();
     RenamedTop::edgeNow(input, edge);
     expectBroken(input, "an edge without sides");
+}
+
+TEST(SolveOwner, renamedNeighbourSharesNoSecondEdge)
+{
+    // Half a cylinder turned by 180 degrees about its flat's normal has its other straight edge at the old one's
+    // place, on the same sides: nothing measured tells them apart
+    RenamedTop slab;
+    auto input = slab.input();
+    auto edge = RenamedTop::along(5, 40);
+    RenamedTop::edgeNow(input, edge, "Cylinder");
+    expectBroken(input, "a plane across a cylinder");
+
+    //   a plane tangent to the cylinder touches it along one line
+    edge.sides = {{0, Base::Vector3d(0, 0, 1)}, {0, Base::Vector3d(0, 0, 1)}};
+    input.entries[0].fingerprint.sides = edge.sides;
+    RenamedTop::edgeNow(input, edge, "Cylinder");
+    const auto outcome = Data::solveOwner(input)[0];
+    EXPECT_EQ(outcome.status, SolveStatus::Resolved) << outcome.evidence;
+    EXPECT_EQ(outcome.element, "Edge3");
+    EXPECT_EQ(outcome.tier, 1);
 }
 
 TEST(SolveOwner, renamedNeighbourNeedsBothFaces)

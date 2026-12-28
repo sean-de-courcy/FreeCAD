@@ -7309,8 +7309,10 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
     // others, or from all of them and more. The edge lies on both, and on the saved line holding all
     // of the saved edge, with its faces on the same sides: its faces and its place agree. Anything
     // less is no answer, nor is a record without both faces' sides: a face that is no plane, cylinder
-    // or cone has none. An ordered twin isn't asked for: its counter says nothing about which of the
-    // group this is.
+    // or cone has none. The faces must be two planes, or tangent along the edge: any other two can share
+    // a second straight edge (half a cylinder and its flat), which a turn of the part or a redrawn sketch
+    // brings to the old one's place and sides. An ordered twin isn't asked for: its counter says nothing
+    // about which of the group this is.
     auto betweenRenamedFaces = [&](const Pool& pool,
                                    const std::set<int>& dropped,
                                    const std::vector<int>& members,
@@ -7382,6 +7384,12 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         if (renamed.empty()) {
             return -1;
         }
+        const bool tangent = (saved->sides[0].direction % saved->sides[1].direction).Length()
+            <= input.tolerances.angle;
+        if (!tangent
+            && (fingerprintOfIndex(kept).kind != "Plane" || fingerprintOfIndex(renamed).kind != "Plane")) {
+            return -1;
+        }
         int found = -1;
         for (int k : dropped) {
             const auto on = input.facesOf(pool.elements[k].index);
@@ -7400,7 +7408,6 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                               input.diagonal,
                               input.tolerances,
                               input.continuationDistance)
-                // The other straight edge of a half cylinder and its flat, moved to the old one's place
                 || !sidesAgree(saved->sides, now.sides, input.tolerances.angle)) {
                 continue;
             }
