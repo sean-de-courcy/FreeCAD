@@ -556,6 +556,11 @@ public:
      * returns the DoF of such a geometry.
      */
     int setUpSketch();
+    /// FreeCAD-CH (ops#1303): how often this sketch set its solver up without a solve
+    int solverSetUpCountForTesting() const
+    {
+        return solverSetUpCount;
+    }
 
     /** Performs a full analysis of the addition of additional constraints without adding them to
      * the sketch object */
@@ -1385,7 +1390,9 @@ protected:
     // migration functions
     void migrateSketch();
     /// Derive the signed-constraint orientations of a legacy sketch from its stored geometry.
-    /// Must be called once the external geometry of the sketch is available.
+    /// Must be called once the external geometry of the sketch is available. Writes the
+    /// constraints only when an orientation changed or the solver is not set up on them yet
+    /// (FreeCAD-CH, ops#1303: the write sets the solver up a second time at every open).
     void migrateConstraintOrientations();
 
     /// FreeCAD-CH (ops#1525): true, with a message, when the constraints are withheld (one of them
@@ -1654,6 +1661,12 @@ private:
     /// FreeCAD-CH (ops#1512): the external geometry from before its rebuild, lent to the next solve()
     std::vector<std::unique_ptr<Part::Geometry>> externalsBeforeRebuild;
     void keepSolveVerdictHonest();     // FreeCAD-CH (ops#1455 PR 4)
+    /// FreeCAD-CH (ops#1303): set by setUpSketch(), unless the constraints are withheld; cleared by
+    /// a solve and by every write of the geometry, the external geometry or the constraints. Only
+    /// for the restore: the trial set-ups of diagnoseAdditionalConstraints() and of a drag don't
+    /// clear it
+    bool solverSetUpIsCurrent {false};
+    int solverSetUpCount {0};
     /// FreeCAD-CH (ops#658): the driving datums the written geometry was last solved with, by
     /// constraint index, each with what it constrains (type, then geometry and position of its
     /// three elements; another constraint at that index has no entry): where a continuation
