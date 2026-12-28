@@ -748,8 +748,8 @@ public:
     static bool showErrorsPreference();
     /// FreeCAD-CH (ops#1455 PR 4): the last solve's marks (see SolverMarks)
     SolverMarks solverMarks() const;
-    /// FreeCAD-CH (ops#1455): the constraints whose turned lines the status line names and offers to
-    /// accept; none while it shows something else (a missing reference, a conflict)
+    /// FreeCAD-CH (ops#1455, ops#1486): the constraints whose turned lines the status line names and
+    /// offers to accept, all of them; none while it shows something else (a missing reference, a conflict)
     std::vector<int> turnedToAccept() const;
     /** FreeCAD-CH (ops#1455 PR 4, 3a): when part of the geometry of these constraints (0-based)
      * lies outside the 3D view, fits the camera to that geometry's box, its orientation kept.

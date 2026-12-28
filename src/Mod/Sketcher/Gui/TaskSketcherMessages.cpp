@@ -31,7 +31,6 @@
 #include <QLayout>
 #include <QToolButton>
 
-#include <App/ReferenceRepair.h>
 #include <Gui/Application.h>
 #include <Gui/BitmapFactory.h>
 #include <Gui/ForkKeymap.h>
@@ -58,6 +57,8 @@ TaskSketcherMessages::TaskSketcherMessages(ViewProviderSketch* sketchView)
 {
     createSettingsButtonActions();
     createRepeatedLink();
+    offerTimer.setSingleShot(true);
+    connect(&offerTimer, &QTimer::timeout, this, [this]() { offerShown = true; });
 
     // FreeCAD-CH (ops#640 polish P4): Onshape's sketch dialog checkboxes, under the solver's
     // message and in Onshape's order. Disable imprinting is the sketch's own (a property, one undo
@@ -250,8 +251,53 @@ void TaskSketcherMessages::useMoreMenu(QMenu* lists)
     row->addWidget(more);
 }
 
+void TaskSketcherMessages::offerTurnedLines(const std::vector<int>& constraints)
+{
+    if (constraints == offered) {
+        return;
+    }
+    offered = constraints;
+    offerShown = false;
+    offerTimer.stop();
+    // Counted from when the event loop runs again, so that a click made while the line read something
+    // else (the second of a double click, one during a long recompute) comes too early
+    QTimer::singleShot(0, this, [this]() { offerTimer.start(QApplication::doubleClickInterval()); });
+}
+
+void TaskSketcherMessages::acceptTurnedLines()
+{
+    // a change since the line was written would have renewed it
+    if (!offerShown || offered.empty() || offered != sketchView->turnedToAccept()) {
+        return;
+    }
+    std::string indices;
+    for (int index : offered) {
+        indices += (indices.empty() ? "" : ", ") + std::to_string(index);
+    }
+    Sketcher::SketchObject* sketch = sketchView->getSketchObject();
+    const int step = Gui::Command::openActiveDocumentCommand(
+        std::string(QT_TRANSLATE_NOOP("Command", "Accept turned lines")));
+    try {
+        Gui::cmdAppObjectArgs(sketch, "acceptTurnedConstraints([%s])", indices);
+    }
+    catch (const Base::Exception& e) {
+        Gui::Command::abortCommand(step);
+        e.reportException();
+        return;
+    }
+    try {
+        Gui::cmdAppDocument(sketch->getDocument(), "recompute()");
+    }
+    catch (const Base::Exception& e) {
+        e.reportException();
+    }
+    Gui::Command::commitCommand(step);
+}
+
 void TaskSketcherMessages::updateToolTip(const QString& link)
 {
+    const bool turned = link == QStringLiteral("#turnedlines");
+    offerTurnedLines(turned ? sketchView->turnedToAccept() : std::vector<int>());
     if (link == QStringLiteral("#conflicting")) {
         setLinkTooltip(tr("Selects these conflicting constraints"));
     }
@@ -265,16 +311,9 @@ void TaskSketcherMessages::updateToolTip(const QString& link)
     else if (link == QStringLiteral("#malformed")) {
         setLinkTooltip(tr("Selects these malformed constraints"));
     }
-    else if (link == QStringLiteral("#closestmatches")
-             && SketcherGui::referencesToMatch(sketchView->getSketchObject()).empty()) {
-        // FreeCAD-CH (ops#1455)
-        QStringList numbers;  // the line itself names no more than a few
-        for (int index : sketchView->turnedToAccept()) {
-            numbers.append(QString::number(index + 1));
-        }
+    else if (turned) {  // FreeCAD-CH (ops#1455)
         setLinkTooltip(tr("A recompute turned these lines, and they could have turned the other way. "
-                          "Accepts them as they run, in one undo step. Constraints: %1")
-                           .arg(numbers.join(QStringLiteral(", "))));
+                          "Accepts them as they run, in one undo step."));
     }
     else if (link == QStringLiteral("#closestmatches")) {  // FreeCAD-CH (ops#644)
         setLinkTooltip(tr("Each missing reference takes its closest match, in one undo step. "
@@ -333,13 +372,10 @@ void TaskSketcherMessages::onLabelStatusLinkClicked(const QString& str)
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_SelectMalformedConstraints");
     }
     else if (str == QStringLiteral("#closestmatches")) {  // FreeCAD-CH (ops#644)
-        // FreeCAD-CH (ops#1455): once the matches are taken the link can offer to accept turned lines,
-        // which the second click of a double click must not do unread
-        if (sinceMatched.isValid() && !sinceMatched.hasExpired(QApplication::doubleClickInterval())) {
-            return;
-        }
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_UseClosestReferenceMatches");
-        sinceMatched.start();
+    }
+    else if (str == QStringLiteral("#turnedlines")) {  // FreeCAD-CH (ops#1455)
+        acceptTurnedLines();
     }
     else if (str == QStringLiteral("#partiallyredundant")) {
         Gui::Application::Instance->commandManager().runCommandByName("Sketcher_SelectPartiallyRedundantConstraints");

@@ -5342,14 +5342,21 @@ void ViewProviderSketch::UpdateSolverInformation()
                     QStringLiteral(""));
     }
     // FreeCAD-CH (ops#1455, ops#1486): lines a recompute turned to a side that is a guess: named by
-    // their constraints' numbers, as above, until they are accepted
+    // their constraints' numbers until they are accepted. All of them, on lines of their own where
+    // they are many: the link accepts them all
     else if (!turned.empty()) {
         turnedOffered = true;
-        std::ranges::for_each(turned, [](int& index) { ++index; });
+        constexpr std::size_t perLine = 8;
+        QString numbers = QLatin1String(turned.size() < perLine ? "" : "\n");
+        for (std::size_t i = 0; i < turned.size(); ++i) {
+            if (i > 0) {
+                numbers += QLatin1String(i % perLine == 0 ? ",\n" : ", ");
+            }
+            numbers += QString::number(turned[i] + 1);
+        }
         signalSetUp(QStringLiteral("partially_redundant_constraints"),
-                    tr("Lines turned, check constraints (%1):").arg(intListHelper(turned))
-                        + QLatin1String(" "),
-                    QStringLiteral("#closestmatches"),
+                    tr("Lines turned, check constraints (%1):").arg(numbers) + QLatin1String(" "),
+                    QStringLiteral("#turnedlines"),
                     tr("Accept"));
     }
     else if (dofs > 0) {
