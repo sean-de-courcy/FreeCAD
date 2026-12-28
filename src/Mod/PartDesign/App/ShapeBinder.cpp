@@ -1025,10 +1025,8 @@ const App::GeoFeature* SubShapeBinder::carriedElement(const char* element, std::
         carried = name.oldName;
         return geo;
     }
-    catch (const Base::Exception&) {
-        return nullptr;
-    }
-    catch (const Standard_Failure&) {
+    catch (...) {
+        // As mustExecute(): a support that can't be read carries nothing
         return nullptr;
     }
 }
