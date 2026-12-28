@@ -868,6 +868,20 @@ RESULT_CHANGES = [
         "or a line. Opening or recomputing a file changes nothing, and a sketch saved on the "
         "wrong side stays as it is (ops#1551)",
     },
+    {
+        "release": 24,
+        "issue": "ops#1584",
+        "types": (
+            "PartDesign::Fillet",
+            "PartDesign::Chamfer",
+            "Part::Fillet",
+            "Part::Chamfer",
+        ),
+        "records": ("PickComesBack",),
+        "text": "a fillet or chamfer keeps an edge that another feature made longer at an edit when "
+        "the value is set back, where the edge was lost (Missing edge reference). In a file saved "
+        "with such an edge lost, the feature has it again once it is recomputed (ops#1584)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
