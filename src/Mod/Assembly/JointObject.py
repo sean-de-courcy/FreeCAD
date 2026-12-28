@@ -1174,10 +1174,13 @@ class Joint:
         self.redrawJointPlacements(joint)
 
     def redrawJointPlacements(self, joint):
-        if joint.ViewObject:
-            proxy = joint.ViewObject.Proxy
-            if proxy:
-                proxy.redrawJointPlacements(joint)
+        # FreeCAD-CH (ops#1579): a file saved without a window has no joint view provider; its
+        # Proxy is then a plain int, and there is nothing to redraw
+        redraw = getattr(
+            getattr(joint.ViewObject, "Proxy", None), "redrawJointPlacements", None
+        )
+        if redraw:
+            redraw(joint)
 
     """
     So here we want to find a placement that corresponds to a local coordinate system that would be placed at the selected vertex.
@@ -1328,8 +1331,7 @@ class Joint:
                     part.Placement = plc
             self.partsMovedByPresolved = {}
 
-            if joint.ViewObject:
-                joint.ViewObject.Proxy.redrawJointPlacements(joint)
+            self.redrawJointPlacements(joint)
 
     def preventParallel(self, joint):
         # Angle and perpendicular joints in the solver cannot handle the situation where both JCS are Parallel
