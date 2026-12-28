@@ -101,10 +101,13 @@ class TestSketchCircleCollapse(unittest.TestCase):
                 self.build()
                 self.move(d)
                 self.assertCircle(d + RADIUS, RADIUS)
+                self.move(0)
+                self.assertGreater(self.s.Geometry[0].Radius, 0.1 * RADIUS)
+                self.assertNotIn("Warning", self.s.State)
 
     def testMovedAlongTheLineToo(self):
         """P slides along the line as well: the solver's least change is a small circle, not a point."""
-        for d, e in ((3, 0.01), (3, 0.1), (6, 0.01), (6, 0.1), (6, 0.3), (6, -0.1)):
+        for d, e in ((3, 0.01), (3, 0.1), (6, 0.01), (6, 0.1), (6, 0.4), (6, -0.1)):
             with self.subTest(d=d, e=e):
                 self.fresh()
                 self.build()
@@ -123,6 +126,39 @@ class TestSketchCircleCollapse(unittest.TestCase):
         self.move(3)
         self.assertCircle(3 + RADIUS, RADIUS)
         self.assertAlmostEqual(s.Geometry[1].Radius, 0.3, delta=1e-6)
+
+    def testACircleDimensionedSmallAtTheSameLine(self):
+        """The line passes the centre of both. The second one's radius goes from 5 to 0.3 by its
+        dimension and is not held; the first one keeps its size beside it."""
+        s = self.build()
+        s.addGeometry(Part.Circle(V(5, 20, 0), V(0, 0, 1), 5))
+        s.addConstraint(C("Tangent", 1, -3))
+        s.addConstraint(C("DistanceY", -1, 1, 1, 3, 20.0))
+        k = s.addConstraint(C("Radius", 1, 5.0))
+        self.a.renameConstraint(self.d, "shift")
+        s.setExpression("Constraints[%d]" % k, "5 mm - <<A>>.Constraints.shift * 4.7 / 6")
+        self.doc.recompute()
+        self.assertCircle(RADIUS, RADIUS)
+        self.assertAlmostEqual(s.Geometry[1].Radius, 5, delta=1e-6)
+        self.move(6)
+        self.assertCircle(6 + RADIUS, RADIUS)
+        self.assertAlmostEqual(s.Geometry[1].Radius, 0.3, delta=1e-6)
+        self.assertAlmostEqual(abs(s.Geometry[1].Center.x - 6), 0.3, delta=1e-6)
+
+    def testACircleBesideItComesBackWithIt(self):
+        """A second circle, radius 1, touches the line and the first circle. Shrinking to a point, the
+        first one takes it across the line; both keep their side instead."""
+        s = self.build()
+        y = (3.5**2 - 1.5**2) ** 0.5
+        s.addGeometry(Part.Circle(V(1, y, 0), V(0, 0, 1), 1))
+        s.addConstraint([C("Radius", 1, 1.0), C("Tangent", 1, -3), C("Tangent", 0, 1)])
+        self.doc.recompute()
+        self.assertCircle(RADIUS, RADIUS)
+        self.move(3)
+        self.assertCircle(3 + RADIUS, RADIUS)
+        self.assertAlmostEqual(s.Geometry[1].Radius, 1, delta=1e-6)
+        self.assertAlmostEqual(s.Geometry[1].Center.x, 4, delta=1e-6)
+        self.assertAlmostEqual(s.Geometry[1].Center.y, y, delta=1e-6)
 
     def testTwoEqualCircles(self):
         """The second circle touches no line and shrinks with the first."""
@@ -170,6 +206,15 @@ class TestSketchCircleCollapse(unittest.TestCase):
                 self.move(d)
                 self.assertCircle(d + RADIUS, RADIUS)
                 self.move(0)
+
+    def testShrunkToAThirdIsLeft(self):
+        """Above a tenth of its size the circle is what the solver gives: 0.83 here."""
+        self.build()
+        self.move(3, 0.5)
+        radius = self.s.Geometry[0].Radius
+        self.assertGreater(radius, 0.1 * RADIUS)
+        self.assertLess(radius, 0.5 * RADIUS)
+        self.assertNotIn("Warning", self.s.State)
 
     def testASmallRadiusIsLegal(self):
         """A radius set to 0.0005, and the circle that is Equal to it, are not collapsed. The first one

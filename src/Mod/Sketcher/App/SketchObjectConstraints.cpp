@@ -2182,8 +2182,9 @@ static bool everyConstraintHolds(const std::vector<Constraint*>& constraints, co
 // lines count from their place before the edit (\a before). False, with the solution as it was, where no
 // circle has shrunk or that is no solution. Moved a little along the line too, the circle ends small
 // rather than as a point, so what counts is a tenth of its size and a line past its centre as drawn. A
-// radius that something else decides is no shrinking: held, it conflicts, and the solution stands. Other
-// circles that got small are not looked at. Only a solution that the plain solve found.
+// radius that its own dimension decides is no shrinking, and one that something else decides conflicts
+// when held: the solution stands. Other circles that got small are not looked at. Only a solution that
+// the plain solve found.
 static bool keepsShrunkCircles(const SketchObject& sketch,
                                Sketch& solver,
                                const std::vector<std::unique_ptr<Part::Geometry>>& before,
@@ -2272,7 +2273,7 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
         }
         return found;
     };
-    const std::map<int, double> small = shrunkIn(kept);
+    const std::map<int, double> tiny = shrunkIn(kept);
     // how far each circle as drawn has to go to touch the line where that is now, from its side
     struct Way
     {
@@ -2282,8 +2283,8 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
     std::map<int, Way> ways;  // the longest one where a circle touches several lines
     std::map<int, double> shrunk;  // those whose line is past their centre
     for (const Side& side : sides) {
-        const auto size = small.find(side.circle);
-        if (size == small.end()) {
+        const auto size = tiny.find(side.circle);
+        if (size == tiny.end()) {
             continue;
         }
         const Base::Vector3d from = solver.getPoint(side.line, PointPos::start);
@@ -2293,8 +2294,9 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
         }
         const auto* circle = static_cast<const Part::GeomCircle*>(sketch.getGeometry(side.circle));
         const double off = normal * (circle->getCenter() - from);
-        if (off < 1e-5
-            || static_cast<const Part::GeomCircle*>(kept[side.circle].get())->getRadius() < 1e-7) {
+        if (!hasASizeDimension(constraints, side.circle)
+            && (off < 1e-5
+                || static_cast<const Part::GeomCircle*>(kept[side.circle].get())->getRadius() < 1e-7)) {
             shrunk.insert(*size);
         }
         const Way way {normal, size->second - off};
@@ -2306,6 +2308,23 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
     if (shrunk.empty()) {
         return false;
     }
+    // the normal of a side's line where the solver has it now, turned to that side
+    const auto normalNow = [&](const Side& side) {
+        const Base::Vector3d normal = normalOf(solver.getPoint(side.line, PointPos::start),
+                                               solver.getPoint(side.line, PointPos::end));
+        return normal * side.normal < 0.0 ? normal * -1.0 : normal;
+    };
+    const auto isOnItsSide = [&](const Side& side) {
+        return normalNow(side)
+            * (solver.getPoint(side.circle, PointPos::mid)
+               - solver.getPoint(side.line, PointPos::start))
+            > 0.0;
+    };
+    // any other circle stays on its side only where the solution has it there: one that a shrunk circle
+    // took across the line may come back with it
+    std::erase_if(sides, [&](const Side& side) {
+        return !shrunk.contains(side.circle) && !isOnItsSide(side);
+    });
 
     std::vector<std::pair<Constraint*, double>> references;  // every solve writes them
     for (Constraint* c : constraints) {
@@ -2352,28 +2371,31 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
             && solver.solve() == GCS::Success && everyConstraintHolds(constraints, solver);
     };
     const auto isSound = [&]() {
+        // none of them is small still, and none got small only here
         const auto now = solution();
-        const auto smallNow = shrunkIn(now);
-        if (std::any_of(shrunk.begin(),
-                        shrunk.end(),
-                        [&](const auto& circle) { return smallNow.contains(circle.first); })
-            || collapsesACurve(sketch, solver)
+        for (const auto& [id, size] : shrunkIn(now)) {
+            if (shrunk.contains(id) || !tiny.contains(id)) {
+                return false;
+            }
+        }
+        if (collapsesACurve(sketch, solver)
             || meetsAnAngleByShrinking(sketch, solver).level != Shrunk::No) {
             return false;
         }
-        // a Block has no error to read: the other blocked curves are where they were found
-        return blockedCurvesStay(sketch, solver, [&](int id) {
-                   return (small.contains(id) ? now : kept)[id].get();
-               })
-            && std::all_of(sides.begin(), sides.end(), [&](const Side& side) {
-                   const Base::Vector3d from = solver.getPoint(side.line, PointPos::start);
-                   Base::Vector3d normal = normalOf(from, solver.getPoint(side.line, PointPos::end));
-                   if (normal * side.normal < 0.0) {
-                       normal = normal * -1.0;
-                   }
-                   return !shrunk.contains(side.circle)
-                       || normal * (solver.getPoint(side.circle, PointPos::mid) - from) > 0.0;
-               });
+        // a Block has no error to read: the other blocked curves are where they were found. One that got
+        // its size back with them (Equal) and touches no line has its centre there still
+        const auto staysAt = [&](int id) -> const Part::Geometry* {
+            if (!tiny.contains(id)) {
+                return kept[id].get();
+            }
+            const auto centreIn = [id](const std::vector<std::unique_ptr<Part::Geometry>>& solved) {
+                return static_cast<const Part::GeomCircle*>(solved[id].get())->getCenter();
+            };
+            const bool moved = !ways.contains(id) && (centreIn(now) - centreIn(kept)).Length() > 1e-7;
+            return moved ? nullptr : now[id].get();
+        };
+        return blockedCurvesStay(sketch, solver, staysAt)
+            && std::all_of(sides.begin(), sides.end(), isOnItsSide);
     };
     try {
         if (solves(start, withSizes)) {
