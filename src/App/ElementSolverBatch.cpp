@@ -852,10 +852,11 @@ void placementSources(const GeoFeature* geo, std::vector<Data::ElementFingerprin
     if (!geo || !geo->isAttachedToDocument()) {
         return;
     }
-    // PartDesign's types by name: App can't name them
-    static const Base::Type bodyType = Base::Type::fromName("PartDesign::Body");
-    static const Base::Type featureType = Base::Type::fromName("PartDesign::Feature");
-    static const Base::Type primitiveType = Base::Type::fromName("PartDesign::FeaturePrimitive");
+    // PartDesign's types by name: App can't name them. Looked up each time: they are bad until
+    // PartDesign is loaded, which can be after the first record of a session (a Part shape's)
+    const Base::Type bodyType = Base::Type::fromName("PartDesign::Body");
+    const Base::Type featureType = Base::Type::fromName("PartDesign::Feature");
+    const Base::Type primitiveType = Base::Type::fromName("PartDesign::FeaturePrimitive");
     auto isA = [](const DocumentObject* object, const Base::Type& type) {
         return !type.isBad() && object->getTypeId().isDerivedFrom(type);
     };
