@@ -4759,6 +4759,21 @@ bool sameMakerTag(const std::string& a, const std::string& b)
     return !a.empty() && (x ? x == tagNumber(b) : a == b);
 }
 
+// True if \a name is an edge or a vertex an extrusion or a revolution made itself at its far end
+// (PRJ on top), whole: no piece of one (MOD, ORD, or marks of its neighbours) (ops#1563)
+bool isWholeFarEnd(std::string_view name)
+{
+    const std::string own = ownSectionsOf(name);
+    const auto sections = NameAncestry::splitSections(own);
+    if (sections.empty()) {
+        return false;
+    }
+    const auto& top = decodeSection(sections.back());
+    return (top.elementType == 'E' || top.elementType == 'V')
+        && top.hasMapperFlag(MAPPER_FLAG_PROJECTION) && !top.hasMapperFlag(MAPPER_FLAG_MODIFIED)
+        && !top.hasMapperFlag(orderedFlag) && top.connectedElements.empty();
+}
+
 // R1-R4 of ops#1374 (`notes\sides-guard-3e-1374.md` 10.4) for a pick whose sides disagree with
 // the record's: true if the pick is the old vertex, with the corner blend its fillet no longer
 // builds (the old name's dropped linked name, made from a vertex the map lists) swapped for at
@@ -10255,6 +10270,94 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 }
                 return true;
             };
+            // The far end of a tool that now runs on through the part (ops#1563,
+            // `notes\pocket-corner-at-its-place-1563.md`): a pocket exactly as deep as its plate
+            // makes its end corner itself (XTR;PRJ), 0.5 deeper the cut does (CUT;GEN, the tool's
+            // edge crossing the plate's face). The partner is the old element when it was made by
+            // the same feature from the same sketch corner or line, sits at the old place alone,
+            // and faces as the old one did. Source and place each tell what the other can't: a
+            // congruent neighbour moved onto the place has another source, another crossing of
+            // the same tool edge another place or other sides. Pieces of one line share the
+            // source, so any other edge of that source on the pick's curve is no evidence.
+            // Found by its place, so warned (tier 3), and the original's record is kept.
+            auto farEndAtPlace = [&](int position) {
+                const ElementFingerprint* saved = state.saved;
+                if (!saved || !saved->center || saved->sides.empty() || saved->twinCount > 1
+                    || !input.sameSource || input.check == Tier1Check::None
+                    || !state.expanded.empty() || !state.equivalent.empty()
+                    || !state.guessKind.empty() || !isWholeFarEnd(state.oldName)) {
+                    return false;
+                }
+                const auto sources = requiredSourcesOf(state.oldName);
+                // A corner is known by its sketch corner: a line crosses many others
+                // Nor by an element's number, which an edit deals out anew
+                if (sources.empty()
+                    || std::any_of(sources.begin(), sources.end(), [&](const auto& source) {
+                           return source.positional || (saved->type == 'V' && source.type != 'V');
+                       })) {
+                    return false;
+                }
+                const std::string maker = NameAncestry::makerTag(state.oldName);
+                const auto copies = copyContexts(state.oldName);
+                auto sameOrigin = [&](int e) {
+                    const auto& names = state.pool->elements[e].names;
+                    return std::any_of(names.begin(), names.end(), [&](const auto& n) {
+                        return sameMakerTag(NameAncestry::makerTag(n), maker)
+                            && copyContexts(n) == copies && !lostASource({n}, sources);
+                    });
+                };
+                auto placed = [&](int e) {
+                    return atSamePlace(*saved,
+                                       fingerprintOf(state.pool->elements[e]),
+                                       input.diagonal,
+                                       input.tolerances,
+                                       input.continuationDistance);
+                };
+                if (!sameOrigin(position) || !placed(position)) {
+                    return false;
+                }
+                const ElementFingerprint own = fingerprintOf(state.pool->elements[position]);
+                if (own.sides.empty() || !sidesAgree(saved->sides, own.sides, input.tolerances.angle)) {
+                    return false;
+                }
+                // Whether the edge \a now may be a piece of the pick's own line or circle: also
+                // where that can't be measured
+                auto mayBePiece = [&](const ElementFingerprint& now) {
+                    if (!now.isValid() || !own.center || !now.center) {
+                        return true;
+                    }
+                    if (now.kind != own.kind) {
+                        return false;
+                    }
+                    if (own.kind != "Line" || !own.direction || own.direction->Length() <= 0.0) {
+                        return own.kind != "Circle"
+                            || piecesOnOneCurve(own,
+                                                {&own, &now},
+                                                input.diagonal,
+                                                input.tolerances,
+                                                input.continuationDistance);
+                    }
+                    Base::Vector3d axis = *own.direction;
+                    axis.Normalize();
+                    const Base::Vector3d offset = *now.center - *own.center;
+                    return (offset - axis * (offset * axis)).Length()
+                        <= input.continuationDistance * std::max(1.0, input.diagonal);
+                };
+                for (std::size_t e = 0; e < state.pool->elements.size(); ++e) {
+                    const int other = static_cast<int>(e);
+                    if (other == position) {
+                        continue;
+                    }
+                    if (mayBeAtSavedPlace(*saved, state.pool->elements[e].index) && placed(other)) {
+                        return false;
+                    }
+                    if (saved->type == 'E' && sameOrigin(other)
+                        && mayBePiece(fingerprintOf(state.pool->elements[e]))) {
+                        return false;
+                    }
+                }
+                return true;
+            };
             bool evidenced = k >= 0
                 && (state.geometric || sameSource || state.rejoined || closedTwinAtPlace(k)
                     || (state.indexed && state.fromIndex.count(k) > 0)
@@ -10271,6 +10374,14 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                                 || related(n));
                                     }
                                 )));
+            // Asked last, of an entry that breaks otherwise: it looks at the whole pool
+            if (status == MatchStatus::Resolved && !evidenced && !sibling && !derivedPartner
+                && farEndAtPlace(k)) {
+                evidenced = true;
+                state.geometryTier = 3;
+                state.geometryEvidence = "tier 3, at the same place: the tool's end, now where it "
+                                         "runs through, its source and sides kept";
+            }
             // A partner that tier 1 alone found must not contradict the saved geometry (ops#87:
             // a thread's B-spline edge resolved to a circle with which it shares sources). The
             // geometric tiers, the IDX source and pieces checked or need no check.
