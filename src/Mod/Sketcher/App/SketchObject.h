@@ -1439,7 +1439,8 @@ protected:
     /// FreeCAD-CH (ops#1523): notes the dimensions as they are in the restored file
     void noteSavedDatums();
     /// FreeCAD-CH (ops#1523): when a changed dimension takes the ends of a line with an Angle past each
-    /// other, solves with that line turned round. True: the solver holds that solution, the lines are
+    /// other, solves with that line turned round; if the dimension is the line's own distance, first with
+    /// the line as long as drawn (ops#1551). True: the solver holds that solution, the lines are
     /// in its getTurnedLines() and writeTurnedLines() is due with the geometry. False: no such line,
     /// or refused, with the solver set up as before
     bool solveTurningLines();

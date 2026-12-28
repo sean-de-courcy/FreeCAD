@@ -275,6 +275,79 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
                     self.assertEqual(self._half(), self._edge(w, q, self._height()) < 0)
             self.sk.deleteAllGeometry()
 
+    # The line's own distance moves the line, and the free height goes with it (ops#1551): from there the way back
+    # must not turn the line, or the outline crosses itself.
+    def testDistanceAndBack(self):
+        for angle in (False, True):  # from the bottom side
+            for qs in ((34.4, 43.0), (25.8, 43.0), (51.6, 43.0), (25.8, 60.0, 34.4, 43.0)):
+                with self.subTest(between=angle, distances=qs):
+                    self._corner()
+                    if angle:
+                        self.sk.delConstraint(self._index("ang"))
+                        self._named(ang=C("Angle", 0, 2, math.radians(145)))
+                        self._healthy()
+                    for q in qs:
+                        self._set("q", q)
+                        self.assertFalse(self._half())
+                        self.assertGreater(self._edge(44.0, q, self._height()), 1.0)
+                        self.assertGreater(self._height(), self.sk.Geometry[1].EndPoint.y)
+                self.sk.deleteAllGeometry()
+
+    # A line that the width has turned turns back by its own distance too.
+    def testDistanceTurnsBack(self):
+        self._corner()
+        self._set("w", 34.0)
+        self.assertTrue(self._half())
+        self._set("q", 30.0)
+        self.assertFalse(self._half())
+        self.assertGreater(self._edge(34.0, 30.0, self._height()), 0)
+
+    # With the height dimensioned too the turned line is the only solution, and the way back is exact.
+    def testDistanceWithNothingFree(self):
+        self._corner()
+        self._named(h=C("Distance", 4, 26.0))
+        self._healthy()
+        before = self._figure()
+        self._set("q", 55.0)
+        self.assertTrue(self._half())
+        self.assertLess(self._edge(44.0, 55.0), 0)
+        self._set("q", 43.0)
+        self._sameFigure(before, 1e-6)
+
+    # The width edited in the same step: the line turns, as for the width alone.
+    def testWidthAndDistanceTogether(self):
+        self._corner()
+        self.sk.addProperty("App::PropertyLength", "Wide")
+        self.sk.Wide = 44.0
+        self.sk.setExpression("Constraints.w", "Wide")
+        self.sk.setExpression("Constraints.q", "43 mm + (44 mm - Wide) / 20")
+        self.Doc.recompute()
+        self._healthy()
+        self.sk.Wide = 34.0
+        self.Doc.recompute()
+        self._healthy()
+        self.assertLess(self._edge(34.0, 43.5, self._height()), 0)
+        self.assertTrue(self._half())
+
+    # A small cut: the distance takes the right side past its own end too, and back.
+    def testSideComesBackToo(self):
+        w, h, q = 60.0, 40.0, (60.0 + 36.0) * math.sqrt(0.5)
+        points = [(0, 0), (w, 0), (w, 36), (56, h), (0, h)]
+        for i, p in enumerate(points):
+            self.sk.addGeometry(_ls(*p, *points[(i + 1) % 5]))
+        self.sk.addConstraint([C("Coincident", i, 2, (i + 1) % 5, 1) for i in range(5)])
+        self.sk.addConstraint(
+            [C("Horizontal", 0), C("Horizontal", 3), C("Vertical", 1), C("Vertical", 4), C("Coincident", 0, 1, -1, 1)]
+        )
+        self._named(w=C("Distance", 0, w), q=C("Distance", -1, 1, 2, q), ang=C("Angle", 2, math.radians(135)))
+        self._healthy()
+        self._set("q", 0.6 * q)
+        self.assertLess(self.sk.Geometry[1].EndPoint.y, 0)
+        self._set("q", q)
+        self.assertFalse(self._half())
+        self.assertGreater(self._signed(2, 135), 1.0)
+        self.assertGreater(self.sk.Geometry[1].EndPoint.y, 0)
+
     # The angle edited while the line is turned: it stays turned, and the value stays the one typed.
     def testAngleEditedWhileTurned(self):
         self._corner()
