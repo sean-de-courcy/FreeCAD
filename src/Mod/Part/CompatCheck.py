@@ -1058,6 +1058,15 @@ RESULT_CHANGES = [
         "breaks. Opening a file changes nothing but a reference saved broken this way, which can "
         "come back at its next recompute (ops#1540)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1586",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("SplitArc",),
+        "text": "an edited dimension that takes an arc's end past a point where the arc was split "
+        "now moves that point along the arc; the pieces lay over each other, without a message. "
+        "Where the point can't move, the dimension is left out with a warning (ops#1586)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
