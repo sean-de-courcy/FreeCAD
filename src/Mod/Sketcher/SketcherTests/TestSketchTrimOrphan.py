@@ -843,7 +843,8 @@ class TestSketchTrimOrphan(unittest.TestCase):
             for p in (line.StartPoint, line.EndPoint):
                 self.assertAlmostEqual(p.x * c + p.y * s, 43.0, delta=1e-5)
             self.assertAlmostEqual(line.StartPoint.x, width, delta=1e-5)
-            self.assertLess(line.EndPoint.x, width)
+            # past the edited side: the line is turned round, its upper end stays (ops#1523)
+            self.assertAlmostEqual(line.EndPoint.x, (43.0 - 26.0 * s) / c, delta=1e-5)
             self.assertAlmostEqual(self._get("far").Value, math.hypot(43, 32), delta=TOL)
             point = self.sk.Geometry[self._points()[-1]]
             self.assertAlmostEqual(math.hypot(point.X, point.Y), math.hypot(43, 32), delta=1e-5)
@@ -855,11 +856,12 @@ class TestSketchTrimOrphan(unittest.TestCase):
         for width in (36.0, 34.0, 31.0, 30.0):
             for seed, nudge in enumerate((0.0, 1e-12, 1e-12, 1e-11, 1e-10, 1e-10, 1e-9, 1e-9)):
                 with self.subTest(width=width, seed=seed, nudge=nudge):
-                    self._cutCorner(nudge=nudge, seed=seed)
+                    c, s = self._cutCorner(nudge=nudge, seed=seed)
                     self._set("w", width)
                     line, point = self.sk.Geometry[4], self.sk.Geometry[-1]
                     self.assertAlmostEqual(line.StartPoint.x, width, delta=1e-5)
-                    self.assertLess(line.EndPoint.x, line.StartPoint.x)  # not turned round
+                    # turned round, its upper end stays (ops#1523)
+                    self.assertAlmostEqual(line.EndPoint.x, (43.0 - 26.0 * s) / c, delta=1e-5)
                     self.assertGreater(line.length(), 1e-3)
                     self.assertAlmostEqual(math.hypot(point.X, point.Y), math.hypot(43, 32), delta=1e-5)
                 self.sk.deleteAllGeometry()

@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -95,6 +96,10 @@ public:
       inside are taken by this property
     */
     void setValues(std::vector<Constraint*>&&);
+
+    /// FreeCAD-CH (ops#1523): changes orientations in place: the constraints stay the same objects, to
+    /// which a solver that is set up holds pointers. Nothing is touched when none differs
+    void changeOrientations(const std::function<ConstraintOrientation(const Constraint&)>& changed);
 
     /*!
      Index operator

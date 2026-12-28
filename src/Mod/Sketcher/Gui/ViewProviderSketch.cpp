@@ -2944,7 +2944,7 @@ void ViewProviderSketch::moveAngleConstraint(Sketcher::Constraint* constr, int c
 
             // First we will check if the angle needs to be reversed to its supplementary
             bool flip1 = (constr->FirstPos == Sketcher::PointPos::end);
-            bool flip2 = (constr->SecondPos == Sketcher::PointPos::end);
+            bool flip2 = (constr->SecondPos == Sketcher::PointPos::end) != constr->isHalfTurn();
             Base::Vector2d p11 = flip1 ? l1[1] : l1[0];
             Base::Vector2d p12 = flip1 ? l1[0] : l1[1];
             Base::Vector2d p21 = flip2 ? l2[1] : l2[0];

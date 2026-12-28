@@ -127,6 +127,9 @@ class Constraint(Persistence):
     Driving: Final[bool] = False
     """Driving Constraint"""
 
+    HalfTurn: Final[bool] = False
+    """Whether an Angle's direction is its value plus half a turn: an edit took the line's ends past each other"""
+
     InVirtualSpace: Final[bool] = False
     """Constraint in virtual space"""
 

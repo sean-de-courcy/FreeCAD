@@ -137,6 +137,27 @@ void PropertyConstraintList::set1Value(const int idx, const Constraint* lValue)
     }
 }
 
+void PropertyConstraintList::changeOrientations(
+    const std::function<ConstraintOrientation(const Constraint&)>& changed
+)
+{
+    std::vector<std::pair<Constraint*, ConstraintOrientation>> changes;
+    for (Constraint* constr : _lValueList) {
+        const ConstraintOrientation wanted = changed(*constr);
+        if (wanted.toUnderlyingType() != constr->Orientation.toUnderlyingType()) {
+            changes.emplace_back(constr, wanted);
+        }
+    }
+    if (changes.empty()) {
+        return;
+    }
+    aboutToSetValue();
+    for (const auto& [constr, wanted] : changes) {
+        constr->Orientation = wanted;
+    }
+    hasSetValue();
+}
+
 void PropertyConstraintList::setValue(const Constraint* lValue)
 {
     if (lValue) {
