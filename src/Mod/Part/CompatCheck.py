@@ -618,6 +618,16 @@ RESULT_CHANGES = [
         "edge moves past it in one edit, as it did in small steps; it could land on the mirrored "
         "side with no message (fork PR 846)",
     },
+    {
+        "release": 21,
+        "issue": "ops#1471",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TangentAtHeldPoint",),
+        "text": "a circle or arc held through a point that lies on the line or circle it is tangent "
+        "to touches it at that point after an edit, where it came back up to some micrometres "
+        "across it with a warning; the tangency is no longer listed as redundant, and one that is met "
+        "as saved, though not at the point, is solved as before (ops#1471)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

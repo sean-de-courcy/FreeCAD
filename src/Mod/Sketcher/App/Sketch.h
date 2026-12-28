@@ -212,6 +212,30 @@ public:
         redundancyByEquation = byEquation;
         GCSsys.setRedundancyByEquation(byEquation);
     }
+    /// FreeCAD-CH (ops#1471): when a set-up gives a Tangent at a third point held on both of its curves
+    /// (buildTangentContactPoints, (v)), not only at an end of one of them. UnlessMet: not when every
+    /// such Tangent is met as drawn to the edge form's bar, though not at the point
+    enum class HeldTangents
+    {
+        UnlessMet,
+        Always,
+        Never
+    };
+    void setTangentsAtHeldPoints(HeldTangents when)
+    {
+        heldTangents = when;
+    }
+    /// whether the last setUpSketch asked for such a Tangent at its point (one drawn over 45 degrees
+    /// off, or a concentric pair, is given in the edge form all the same)
+    bool hasTangentAtHeldPoint() const
+    {
+        return tangentAtHeldPointFound;
+    }
+    /// whether it found such Tangents and left them in the edge form, met as drawn
+    bool hasHeldTangentMetAsDrawn() const
+    {
+        return heldTangentMetAsDrawn;
+    }
 
     // Inline methods
     inline bool hasConflicts() const
@@ -718,6 +742,9 @@ private:
     /// FreeCAD-CH (ops#1453): the edge-to-edge Tangents whose curves already share a held point,
     /// with the solver point their tangency is given at. Built once per setUpSketch.
     std::map<const Constraint*, int> tangentContactPoints;
+    HeldTangents heldTangents = HeldTangents::UnlessMet;  // ops#1471, never reset by clear()
+    bool tangentAtHeldPointFound = false;                 // set by buildTangentContactPoints()
+    bool heldTangentMetAsDrawn = false;                   // the same
     void buildTangentContactPoints(
         const std::vector<Constraint*>& constraintList,
         const std::vector<bool>& unenforceableConstraints
