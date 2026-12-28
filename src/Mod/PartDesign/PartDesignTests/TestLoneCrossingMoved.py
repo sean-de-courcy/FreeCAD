@@ -593,6 +593,45 @@ class TestLoneCrossingMoved(unittest.TestCase):
                 self.doc.recompute()
                 self.assertBroken(*words)
 
+    def seamBar(self):
+        """A bar along x through the disc's wall, its profile a slot (two lines, two arcs tangent to them):
+        S2 takes the crossing (sqrt(91), -3, 4) of a seam between a flat and a rounded side."""
+        self.build(base="disc", r=(0, -6, 15, -2))
+        s = self.body.newObject("Sketcher::SketchObject", "Slot")
+        s.AttachmentSupport = (self.body.Origin.OriginFeatures[5], [""])
+        s.MapMode = "FlatFace"
+        a, b, c, d = V(-3, 4, 0), V(3, 4, 0), V(3, 6, 0), V(-3, 6, 0)
+        for part in (
+            Part.LineSegment(a, b),
+            Part.Arc(b, V(4, 5, 0), c),
+            Part.LineSegment(c, d),
+            Part.Arc(d, V(-4, 5, 0), a),
+        ):
+            s.addGeometry(part)
+        pad = self.body.newObject("PartDesign::Pad", "SlotPad")
+        pad.Profile = s
+        pad.Length = 15
+        self.doc.getObject("Pad1").Suppressed = True
+        self.doc.recompute()
+        self.assertTrue(pad.isValid(), pad.getStatusString())
+        self.tip, self.slot = pad, pad
+        self.external(V(math.sqrt(91), -3, 4), role="out")
+
+    def testSmoothSeamHasNoCorner(self):
+        """Two of the seam crossing's edges are opposite, so its corner has no hand: the record holds none,
+        and the crossing moved along the wall breaks as before, on this side or on the other one."""
+        for turned in (False, True):
+            with self.subTest(turned=turned):
+                self.tearDown()
+                self.setUp()
+                self.seamBar()
+                self.assertFalse(self.savedLink()["fp"].startswith("12|"), self.savedLink()["fp"])
+                self.slot.Reversed = turned
+                self.setDatum(1, 10.5, sketch=self.doc.getObject("S0"))
+                self.doc.recompute()
+                self.assertTrue(self.slot.isValid())
+                self.assertTrue(self.link().startswith("?"), self.link())
+
     def testLineTouchesTheWallAndLeavesIt(self):
         """The low edge to y = -10, where it touches the wall: no crossing, the reference breaks."""
         self.bar()
@@ -767,6 +806,23 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.edit((10, -15))
         lost = [s for _, subs in self.binder.Support for s in subs if s.startswith("?")]
         self.assertTrue(lost or self.link().startswith("?"), (self.binder.Support, self.link()))
+
+    def testCarriedCornersOfTheTwoCrossings(self):
+        """The records on a binder of (8, -6, 5) and, the bar drawn to the other side, of (-8, -6, 5): the
+        same name and edges, the other hand. The sign alone tells the two apart."""
+        found = []
+        for x1 in (15, -15):
+            self.tearDown()
+            self.setUp()
+            self.build(base="disc", r=(0, -6, x1, -2))
+            self.at = V(math.copysign(8, x1), -6, 5)
+            self.carried()
+            fields = self.savedLink()["fp"].split("|")
+            self.assertEqual(fields[0], "12", fields)
+            found.append((self.mapped, *fields[-1].rsplit(",", 1)))
+        (name, edges, hand), (otherName, otherEdges, otherHand) = found
+        self.assertEqual((name, edges), (otherName, otherEdges))
+        self.assertEqual({hand, otherHand}, {"+", "-"})
 
     def testCarriedPairDrawnTheOtherWay(self):
         """ops#1510's edit through a binder: the rectangle drawn the other way and moved, so that each
