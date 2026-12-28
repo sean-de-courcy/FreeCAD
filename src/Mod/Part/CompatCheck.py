@@ -849,14 +849,21 @@ RESULT_CHANGES = [
     {
         "release": 24,
         "issue": "ops#1560",
-        "types": ("PartDesign::Point", "PartDesign::SubShapeBinder", "Sketcher::SketchObject"),
+        "types": (
+            "PartDesign::Fillet",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "Sketcher::SketchObject",
+        ),
         "records": ("SoleRimPiece",),
         "text": "a reference to a piece of a cut circle's edge is kept when an edit changes "
         "the circle's size or place, if the piece is the only edge between its two "
         "faces, or the only edge of its shape, and still covers about the same stretch "
-        "of the circle. Before, the reference broke with an error, or in a sketch with "
-        "a warning. In an older file this holds once it has been opened in this "
-        "release and nothing in it is left to recompute (ops#1560)",
+        "of the circle. It can still break, with a message, where another step splits "
+        "one of those faces, or where the edit changes which faces it was merged from. "
+        "Before, the reference broke with an error, or in a sketch with a warning. In "
+        "an older file this holds once it has been opened in this release and nothing "
+        "in it is left to recompute (ops#1560)",
     },
     {
         "release": 24,
