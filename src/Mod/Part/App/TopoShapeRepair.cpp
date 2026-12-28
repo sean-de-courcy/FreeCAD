@@ -204,6 +204,33 @@ struct Bounds
     }
 };
 
+bool isDegenerated(const TopoDS_Shape& shape)
+{
+    return shape.ShapeType() == TopAbs_EDGE && BRep_Tool::Degenerated(TopoDS::Edge(shape));
+}
+
+// Whether two elements that are bounded alike are the same one. A zero-length edge (a pole of a
+// sphere, a cone's tip) has no curve, so findSubShapesWithSharedVertex() finds neither it nor a
+// face that has one: such an edge is another one at the same vertex, such a face the one on the
+// same surface (ops#1552).
+bool alikeInItself(const TopoShape& one, const TopoShape& other, TopAbs_ShapeEnum type)
+{
+    if (type == TopAbs_EDGE
+        && (isDegenerated(one.getShape()) || isDegenerated(other.getShape()))) {
+        return isDegenerated(one.getShape()) && isDegenerated(other.getShape());
+    }
+    if (type == TopAbs_FACE) {
+        for (TopExp_Explorer it(one.getShape(), TopAbs_EDGE); it.More(); it.Next()) {
+            if (isDegenerated(it.Current())) {
+                std::unique_ptr<Geometry> first(Geometry::fromShape(one.getShape(), true));
+                std::unique_ptr<Geometry> second(Geometry::fromShape(other.getShape(), true));
+                return first && second && first->isSame(*second, tolerance, tolerance);
+            }
+        }
+    }
+    return one.findSubShapesWithSharedVertex(other).size() == 1;
+}
+
 // theOneLike() for the element \a index of \a shape whose boundary all has a match in \a other
 // (\a matches, by index): the one element of \a other bounded by exactly the elements they match
 // that has the element's geometry and vertices too, or 0. theOneLike() compares the element with
@@ -240,11 +267,62 @@ int theOneBoundedAlike(
     int found = 0;
     for (const int j : candidates->second) {
         if (otherBounds.of[j] == bounding
-            && other.getSubTopoShape(type, j).findSubShapesWithSharedVertex(element).size() == 1) {
+            && alikeInItself(other.getSubTopoShape(type, j), element, type)) {
             if (found) {
                 return 0;
             }
             found = j;
+        }
+    }
+    return found;
+}
+
+// theOneLike() of every vertex of both shapes, checked from both sides, with the points sorted: one
+// by one it takes the square of the vertices, and a Boolean's tool can have thousands (ops#1552)
+std::map<int, int> vertexMatches(const TopoShape& before, const TopoShape& after)
+{
+    using Point = std::pair<gp_Pnt, int>;
+    auto pointsOf = [](const TopoShape& shape) {
+        std::vector<Point> points;
+        int index = 0;
+        for (const auto& vertex : shape.getSubShapes(TopAbs_VERTEX)) {
+            points.emplace_back(BRep_Tool::Pnt(TopoDS::Vertex(vertex)), ++index);
+        }
+        std::sort(points.begin(), points.end(), [](const Point& a, const Point& b) {
+            return a.first.X() < b.first.X();
+        });
+        return points;
+    };
+    // the one point within the tolerance, or 0 when none or several are
+    auto theOneAt = [](const std::vector<Point>& points, const gp_Pnt& place) {
+        int found = 0;
+        auto it = std::lower_bound(
+            points.begin(),
+            points.end(),
+            place.X() - tolerance,
+            [](const Point& point, double x) { return point.first.X() < x; }
+        );
+        for (; it != points.end() && it->first.X() <= place.X() + tolerance; ++it) {
+            if (it->first.SquareDistance(place) <= tolerance * tolerance) {
+                if (found) {
+                    return 0;
+                }
+                found = it->second;
+            }
+        }
+        return found;
+    };
+    const auto pointsBefore = pointsOf(before);
+    const auto pointsAfter = pointsOf(after);
+    std::map<int, gp_Pnt> placeBefore;
+    for (const auto& [place, index] : pointsBefore) {
+        placeBefore.emplace(index, place);
+    }
+    std::map<int, int> found;
+    for (const auto& [place, index] : pointsAfter) {
+        const int match = theOneAt(pointsBefore, place);
+        if (match > 0 && theOneAt(pointsAfter, placeBefore.at(match)) == index) {
+            found[index] = match;
         }
     }
     return found;
@@ -263,29 +341,24 @@ std::map<int, int> matchesOf(
     const std::map<int, int>& bounds
 )
 {
+    if (type == TopAbs_VERTEX) {
+        return vertexMatches(before, after);
+    }
     const auto count = static_cast<int>(after.countSubShapes(type));
     std::map<int, int> found;
-    std::optional<Bounds> boundsBefore;
-    std::optional<Bounds> boundsAfter;
+    const auto boundary = type == TopAbs_FACE ? TopAbs_EDGE : TopAbs_VERTEX;
+    const Bounds inBefore(before, type, boundary);
+    const Bounds inAfter(after, type, boundary);
     std::map<int, int> boundsBack;
-    if (type != TopAbs_VERTEX) {
-        const auto boundary = type == TopAbs_FACE ? TopAbs_EDGE : TopAbs_VERTEX;
-        boundsBefore.emplace(before, type, boundary);
-        boundsAfter.emplace(after, type, boundary);
-        for (const auto& [i, j] : bounds) {
-            boundsBack[j] = i;
-        }
+    for (const auto& [i, j] : bounds) {
+        boundsBack[j] = i;
     }
     for (int i = 1; i <= count; ++i) {
-        if (boundsBefore) {
-            const Bounds& inBefore = *boundsBefore;
-            const Bounds& inAfter = *boundsAfter;
-            const int j = theOneBoundedAlike(before, inBefore, after, inAfter, type, i, bounds);
-            if (j > 0
-                && theOneBoundedAlike(after, inAfter, before, inBefore, type, j, boundsBack) == i) {
-                found[i] = j;
-                continue;
-            }
+        const int bounded = theOneBoundedAlike(before, inBefore, after, inAfter, type, i, bounds);
+        if (bounded > 0
+            && theOneBoundedAlike(after, inAfter, before, inBefore, type, bounded, boundsBack) == i) {
+            found[i] = bounded;
+            continue;
         }
         const int j = theOneLike(before, after.getSubTopoShape(type, i), type);
         if (j > 0 && theOneLike(after, before.getSubTopoShape(type, j), type) == i) {

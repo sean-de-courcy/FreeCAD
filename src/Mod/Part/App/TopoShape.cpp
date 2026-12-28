@@ -3639,8 +3639,8 @@ bool TopoShape::fix()
         return false;
     }
 
-    BRepCheck_Analyzer aChecker(fix.Shape());
-    if (!aChecker.IsValid()) {
+    // BRepCheck_Analyzer's verdict; alone, that takes the square of a face's wires (ops#1303)
+    if (!KernelBudget::checkValid(fix.Shape())) {
         return false;
     }
 
@@ -3661,8 +3661,7 @@ bool TopoShape::fix()
         fixThis.Perform();
     }
 
-    aChecker.Init(fixThis.Shape());
-    if (aChecker.IsValid()) {
+    if (KernelBudget::checkValid(fixThis.Shape())) {
         // Must call makESHAPE() (which calls mapSubElement()) to remap element
         // names because ShapeFix_Shape may delete (e.g. small edges) or modify
         // the input shape.

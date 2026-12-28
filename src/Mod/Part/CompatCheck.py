@@ -464,6 +464,24 @@ RESULT_CHANGES = [
         "it (ops#1455)",
     },
     {
+        "release": 23,
+        "issue": "ops#1552",
+        "types": (
+            "PartDesign::Boolean",
+            "PartDesign::Chamfer",
+            "PartDesign::Draft",
+            "PartDesign::Fillet",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("RepairedToolNames",),
+        "text": "a boolean that has to repair a tool keeps the names of the faces the repair leaves "
+        "as they were, so a value typed back brings the old names back; a reference saved on a "
+        "name the repair had changed stays on the same edge or face, with a warning until the "
+        "guess is accepted or the reference picked again; a lost reference to a B-spline face can "
+        "be found again by its surface",
+    },
+    {
         "release": 22,
         "issue": "ops#1546",
         "types": (
