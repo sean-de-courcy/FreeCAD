@@ -10474,6 +10474,22 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                     return (offset - axis * (offset * axis)).Length()
                         <= input.continuationDistance * std::max(1.0, input.diagonal);
                 };
+                // Whether the edge \a now runs the way the tool was extruded: square to the pick's
+                // line, or along its circle's axis. It is where the tool's wall ends on another
+                // wall (a pocket that overlaps this one), never a far end
+                auto runsAlongTheTool = [&](const ElementFingerprint& now) {
+                    if (now.kind != "Line" || !now.direction || !own.direction
+                        || now.direction->Length() <= 0.0 || own.direction->Length() <= 0.0) {
+                        return false;
+                    }
+                    Base::Vector3d way = *now.direction;
+                    Base::Vector3d axis = *own.direction;
+                    way.Normalize();
+                    axis.Normalize();
+                    return own.kind == "Line" ? std::abs(way * axis) <= input.tolerances.angle
+                                              : own.kind == "Circle"
+                            && way.Cross(axis).Length() <= input.tolerances.angle;
+                };
                 bool alone = true;
                 for (std::size_t e = 0; e < state.pool->elements.size(); ++e) {
                     const int other = static_cast<int>(e);
@@ -10484,10 +10500,15 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                         return false;
                     }
                     if (sameOrigin(other)) {
-                        alone = false;
-                        if (saved->type == 'E' && mayBePiece(fingerprintOf(state.pool->elements[e]))) {
+                        if (saved->type != 'E') {
+                            alone = false;
+                            continue;
+                        }
+                        const ElementFingerprint now = fingerprintOf(state.pool->elements[e]);
+                        if (mayBePiece(now)) {
                             return false;
                         }
+                        alone = alone && runsAlongTheTool(now);
                     }
                 }
                 state.farEndAlone = alone;
