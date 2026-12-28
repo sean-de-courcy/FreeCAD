@@ -1014,7 +1014,7 @@ RESULT_CHANGES = [
         "its constraint gets a mark and the sketch a warning (ops#1574)",
     },
     {
-        "release": 25,
+        "release": 26,
         "issue": "ops#1584",
         "types": ("PartDesign::Chamfer", "PartDesign::Fillet"),
         "records": ("PickComesBack",),

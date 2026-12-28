@@ -23,7 +23,7 @@
  "issue": "ops#1584",
  "label": "compat-change",
  "registry": {
-  "release": 25,
+  "release": 26,
   "issue": "ops#1584",
   "types": [
    "PartDesign::Chamfer",
