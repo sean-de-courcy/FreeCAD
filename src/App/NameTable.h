@@ -224,6 +224,10 @@ public:
      */
     std::string toPlain(std::string_view name) const;
 
+    /// False if the full V2 form of \a name is longer than \a limit, told without writing it out:
+    /// the work is bounded by \a limit. True may still be a little too long (the escapes).
+    bool plainWithin(std::string_view name, std::size_t limit) const;
+
     /** Compares the full V2 forms of \a a and \a b byte by byte (as `std::memcmp`), without
      * building them: equal references at equal depth are skipped, so the cost follows the
      * history depth rather than the names' length. Returns <0, 0 or >0.

@@ -146,6 +146,9 @@ constexpr const char* MAPPER_FLAG_NON_DUPLICATE         = "NDU";
 /// Mapper flag that designates that an element is told apart from its twins by its place among
 /// them, or by a role an edit can flip: the solver re-checks an exact hit that moved.
 constexpr const char* MAPPER_FLAG_ORDERED               = "ORD";
+/// In the last section of a second name only (ElementMap::addAlias(), ops#1506), beside MOD: the
+/// element is one of several pieces of a source without history
+constexpr const char* MAPPER_FLAG_ORPHAN_PIECE          = "ORF";
 
 /// The roles: values of a V2 section's Index field that tell the members of a group apart by a
 /// fact about each member's own geometry and its sources, not by a counter (ops#468, the role

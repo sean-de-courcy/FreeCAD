@@ -419,6 +419,9 @@ struct Renamed
     Data::IndexedName element;
     Names own;
     Names moved;
+    /// Their second names (Data::ElementMap::addAlias())
+    std::vector<Data::MappedName> ownAliases;
+    std::vector<Data::MappedName> movedAliases;
     bool keep = false;
 };
 
@@ -438,9 +441,12 @@ void renameAsBefore(TopoShape& shape, const TopoShape& before)
             Renamed renamed;
             renamed.element = Data::IndexedName::fromConst(typeName.c_str(), i);
             renamed.own = shape.getElementMappedNames(renamed.element);
+            renamed.ownAliases = shape.getElementAliases(renamed.element);
             const auto match = matches.find(i);
             if (match != matches.end()) {
                 renamed.moved = before.getElementMappedNames(
+                    Data::IndexedName::fromConst(typeName.c_str(), match->second));
+                renamed.movedAliases = before.getElementAliases(
                     Data::IndexedName::fromConst(typeName.c_str(), match->second));
                 // an element of before without names gives none: the element keeps its own
                 renamed.keep = !renamed.moved.empty();
@@ -480,6 +486,9 @@ void renameAsBefore(TopoShape& shape, const TopoShape& before)
         for (const auto& renamed : elements) {
             for (const auto& [name, sids] : renamed.keep ? renamed.moved : renamed.own) {
                 shape.setElementName(renamed.element, name, shape.Tag, &sids);
+            }
+            for (const auto& alias : renamed.keep ? renamed.movedAliases : renamed.ownAliases) {
+                shape.addElementAlias(renamed.element, alias);
             }
         }
     }
