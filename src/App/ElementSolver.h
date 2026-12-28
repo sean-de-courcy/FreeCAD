@@ -694,6 +694,17 @@ AppExport std::string ownSectionsOf(std::string_view name);
  */
 AppExport bool isOrderKeyedName(std::string_view name);
 
+/** True if no part of \a name (plain), at any depth, holds an order, a number of its own (a copy's,
+ * an Index) or a place in a shape without names (ops#1497's test of a crossing's sources): an edit
+ * that trades twins leaves such a name on its element. False for a name that can't be read.
+ */
+AppExport bool isNameWithoutOrder(std::string_view name);
+
+/** True if \a name has a section told apart from its twins by its place on a closed edge, counted
+ * from the edge's seam (the CLS flag).
+ */
+AppExport bool isClosedTwinName(std::string_view name);
+
 /** What an element with \a names lacks to come from \a oldName's origin, or nullptr: `source`
  * when none of them shares an innermost source with \a oldName (NameAncestry::sourceTags()),
  * `maker` when, with \a sameMaker, none has \a oldName's maker (NameAncestry::makerTag()) in
@@ -1065,6 +1076,11 @@ struct AppExport SolveInput
     /// when it can't be measured (none, closed, or too many faces). Unset: no edge has any, so no
     /// source twin binds at its place.
     std::function<std::vector<std::vector<std::uint64_t>>(const std::string& index)> endFacesOf;
+    /// The target's edge \a index now as a record of a closed edge's piece keeps it
+    /// (ElementFingerprint's soleEdge, ops#1560); none when it shares its two faces with another
+    /// edge, or a name of theirs holds an order. Unset: no edge has one, so every moved piece of a
+    /// closed edge breaks.
+    std::function<std::optional<std::vector<std::uint64_t>>(const std::string& index)> soleEdgeOf;
     /// The corner of the target's vertex \a index now, as a record keeps it (ElementFingerprint's
     /// corner, ops#1455); empty when it has none. Unset: no vertex has one.
     std::function<std::optional<ElementFingerprint::Corner>(const std::string& index)> cornerOf;

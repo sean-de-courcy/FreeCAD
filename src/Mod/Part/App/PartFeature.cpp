@@ -1478,6 +1478,57 @@ bool elementEndFaces(
 
 const bool elementEndFacesRegistered = (App::setElementEndFacesFunction(&elementEndFaces), true);
 
+// Whether an edge of Shape is the one edge of its two faces or of the whole shape
+// (App::ElementSoleEdgeFunction, ops#1560)
+bool elementSoleEdge(const App::GeoFeature* geo, const char* element, std::vector<std::string>& faces)
+{
+    faces.clear();
+    auto feature = dynamic_cast<const Feature*>(geo);
+    if (!feature || !element) {
+        return false;
+    }
+    const TopoShape& shape = feature->Shape.getShape();
+    if (shape.isNull()) {
+        return false;
+    }
+    try {
+        const TopoDS_Shape sub = shape.getSubShape(element, true);
+        if (sub.IsNull() || sub.ShapeType() != TopAbs_EDGE) {
+            return false;
+        }
+        if (shape.countSubShapes(TopAbs_EDGE) == 1) {
+            return true;
+        }
+        std::set<int> own;
+        for (int face : shape.findAncestors(sub, TopAbs_FACE)) {
+            if (face > 0) {
+                own.insert(face);
+            }
+        }
+        if (own.size() != 2) {
+            return false;
+        }
+        TopTools_IndexedMapOfShape edges;
+        TopExp::MapShapes(shape.getSubShape(TopAbs_FACE, *own.begin()), TopAbs_EDGE, edges);
+        for (TopExp_Explorer it(shape.getSubShape(TopAbs_FACE, *own.rbegin()), TopAbs_EDGE); it.More();
+             it.Next()) {
+            if (!it.Current().IsSame(sub) && edges.Contains(it.Current())) {
+                return false;
+            }
+        }
+        for (int face : own) {
+            faces.push_back("Face" + std::to_string(face));
+        }
+        return true;
+    }
+    catch (const Standard_Failure&) {
+        faces.clear();
+        return false;
+    }
+}
+
+const bool elementSoleEdgeRegistered = (App::setElementSoleEdgeFunction(&elementSoleEdge), true);
+
 // The edges at a vertex of Shape with their directions away from it (App::ElementEdgesAtFunction,
 // ops#1455), as sidesFingerprint() measures them
 bool elementEdgesAt(

@@ -500,6 +500,22 @@ using ElementEndFacesFunction
     = bool (*)(const GeoFeature* geo, const char* element, std::vector<std::vector<std::string>>& ends);
 AppExport void setElementEndFacesFunction(ElementEndFacesFunction function);
 
+/** Whether the edge \a element (`Edge7`) of \a geo's shape is the one edge that two faces share, with
+ * \a faces those two (index names), or the only edge of the shape, with \a faces empty (ops#1560). An
+ * arc or a whole closed edge. False otherwise, for another element type, or when it can't be told.
+ * Part sets it; without it no edge is.
+ */
+using ElementSoleEdgeFunction
+    = bool (*)(const GeoFeature* geo, const char* element, std::vector<std::string>& faces);
+AppExport void setElementSoleEdgeFunction(ElementSoleEdgeFunction function);
+
+/** What shows the edge \a element of \a geo, a piece of a closed edge by its name
+ * (Data::isClosedTwinName()), without its order among the pieces, as the record keeps it
+ * (ElementFingerprint's soleEdge, ops#1560). None for another edge, for one that shares its two
+ * faces with a second one, or with a name of theirs that holds an order at any depth.
+ */
+AppExport std::optional<std::vector<std::uint64_t>> elementSoleEdge(const GeoFeature* geo, const char* element);
+
 /** The end faces of the edge \a element of \a geo as the record keeps them (ElementFingerprint's
  * ends, ops#1472, `notes/rim-twin-ends-1472.md` D1): per end, the sorted digests of every name,
  * plain, of every face there. Empty when the edge has none, an end has no named face, or an end has

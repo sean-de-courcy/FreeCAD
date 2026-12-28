@@ -160,6 +160,12 @@ namespace Data
  *
  *     12|<version 9's fields, each of them `_` where empty>|_|_|k<hex>,<hex>,<hex>,<+ or ->
  *
+ * Version 13 (ops#1560), written for a reference's record of a piece of a closed edge that is the
+ * sole edge its two faces share (soleEdge), its ends as in version 10 or `_`; `so` for the only edge
+ * of its shape:
+ *
+ *     13|<version 9's fields, each of them `_` where empty>|<ends or _>|_|_|s<hex>,<hex>
+ *
  * Numbers have 12 significant digits, in the classic locale, so the text is the same on every
  * platform and in every locale. A reader takes a version it doesn't know as no fingerprint.
  */
@@ -201,6 +207,10 @@ struct AppExport ElementFingerprint
     /// `k<digest>,<digest>,<digest>,<sign>`. Only a vertex with a corner is written so; an older
     /// build reads it as no fingerprint.
     static constexpr int VersionWithCorner = 12;
+    /// The text form of a closed edge's piece's record with its soleEdge (ops#1560): version 12's
+    /// fields, the corner `_`, then `s<digest>,<digest>` or `so`. An older build reads it as no
+    /// fingerprint.
+    static constexpr int VersionWithSoleEdge = 13;
 
     /// An up-to face a far piece lies on (version 6): the object that owns it, by its name in its
     /// document, the face's bounding box and area in that object's own frame (its placement
@@ -282,8 +292,19 @@ struct AppExport ElementFingerprint
     /// Empty for anything but such a vertex, where another number of edges meet, where they lie in
     /// one plane, and in an older record.
     std::optional<Corner> corner;
+    /// For a piece of a closed edge, told apart from its twins by its order from the edge's seam
+    /// alone: what shows it without that order (version 13, ops#1560,
+    /// `notes/closed-rim-ends-1560.md`). Two digests, sorted: it is the one edge that its two faces
+    /// share, and no name of theirs holds an order; each digest is of all names of one face
+    /// (namesDigest()). Empty: it is the only edge of its shape. None where neither is so, and in
+    /// an older record.
+    std::optional<std::vector<std::uint64_t>> soleEdge;
     /// The digest of an element name for `ends`: 64-bit FNV-1a over its bytes.
     static std::uint64_t nameDigest(std::string_view name);
+    /// The digest of all \a names of one element, whatever their order
+    static std::uint64_t namesDigest(std::vector<std::string> names);
+    /// Whether \a faces is as version 13 writes it: none, or two digests, sorted and different
+    static bool validSoleEdge(const std::vector<std::uint64_t>& faces);
     /// Whether \a ends is as version 10 writes it: two ends, each sorted, unique, 1 to MaxEndFaces.
     static bool validEnds(const std::vector<std::vector<std::uint64_t>>& ends);
     /// The element's outline (version 5, PR 366 round 5; in the frame of `center`): a line's two
@@ -491,7 +512,7 @@ struct AppExport ElementFingerprint
             && a.outline == b.outline && a.inside == b.inside && a.upToFaces == b.upToFaces
             && a.sides == b.sides && a.marks == b.marks && a.marksPartial == b.marksPartial
             && a.frame == b.frame && a.sources == b.sources && a.codeSiblings == b.codeSiblings
-            && a.ends == b.ends && a.corner == b.corner;
+            && a.ends == b.ends && a.corner == b.corner && a.soleEdge == b.soleEdge;
     }
     friend bool operator!=(const ElementFingerprint& a, const ElementFingerprint& b)
     {

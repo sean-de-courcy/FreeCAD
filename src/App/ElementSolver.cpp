@@ -2737,17 +2737,11 @@ bool isOrderKeyed(std::string_view name)
     return false;
 }
 
-/* True if the crossing \a name (endsInRole()) says which edge crosses which face without any order
- * (ops#1497): its one section links a named edge and a named face, and no name in it, linked or
- * connected, at any depth, is keyed by its order: a source that is one of two twins, or is made
- * from one, passes to the other when an edit trades them, with the crossing's name as it was.
- * The same goes for a source named by its place in a shape without names (IDX), and for a copy or
- * any section with a number of its own: a MultiTransform whose first step is deleted gives that
- * step's numbers to the next step's copies, and no name says which kind of pattern made it (review
- * of ops#1497). False for anything that can't be read: a reference to the name table, a section
- * without a type, a source without a tag or an ID. \a name is plain.
+/* True if no section of \a name, nor of a name it links or connects, at any depth, is keyed by its
+ * order, by a number of its own or by its place in a shape without names (see
+ * crossesSourcesWithoutOrder()). \a name is plain; a reference to the name table isn't looked for.
  */
-bool crossesSourcesWithoutOrder(std::string_view name)
+bool holdsNoOrder(std::string_view name)
 {
     const auto given = [](const std::string& embedded) {
         return !embedded.empty() && embedded != Data::EMPTY_VALUE;
@@ -2768,6 +2762,24 @@ bool crossesSourcesWithoutOrder(std::string_view name)
                 && std::all_of(section.connectedElements.begin(), section.connectedElements.end(), plainOrNone);
         });
     };
+    return isPlain(name);
+}
+
+/* True if the crossing \a name (endsInRole()) says which edge crosses which face without any order
+ * (ops#1497): its one section links a named edge and a named face, and no name in it, linked or
+ * connected, at any depth, is keyed by its order: a source that is one of two twins, or is made
+ * from one, passes to the other when an edit trades them, with the crossing's name as it was.
+ * The same goes for a source named by its place in a shape without names (IDX), and for a copy or
+ * any section with a number of its own: a MultiTransform whose first step is deleted gives that
+ * step's numbers to the next step's copies, and no name says which kind of pattern made it (review
+ * of ops#1497). False for anything that can't be read: a reference to the name table, a section
+ * without a type, a source without a tag or an ID. \a name is plain.
+ */
+bool crossesSourcesWithoutOrder(std::string_view name)
+{
+    const auto given = [](const std::string& embedded) {
+        return !embedded.empty() && embedded != Data::EMPTY_VALUE;
+    };
     const auto sections = NameAncestry::splitSections(name);
     if (sections.size() != 1 || name.find(NameTable::Marker) != std::string_view::npos
         || NameAncestry::sourceSections(name).empty()) {
@@ -2780,7 +2792,7 @@ bool crossesSourcesWithoutOrder(std::string_view name)
         if (!given(source)) {
             continue;
         }
-        if (!isPlain(source)) {
+        if (!holdsNoOrder(source)) {
             return false;
         }
         const char type = decodeSection(NameAncestry::splitSections(source).back()).elementType;
@@ -2790,7 +2802,7 @@ bool crossesSourcesWithoutOrder(std::string_view name)
     return edge && face
         && std::all_of(crossing.connectedElements.begin(),
                        crossing.connectedElements.end(),
-                       [&](const std::string& below) { return !given(below) || isPlain(below); });
+                       [&](const std::string& below) { return !given(below) || holdsNoOrder(below); });
 }
 
 /* True if \a name's element holds \a oldName's, a piece of a far cap that an edit merged with
@@ -4104,6 +4116,16 @@ bool isOrderKeyedName(std::string_view name)
     return isOrderKeyed(name);
 }
 
+bool isNameWithoutOrder(std::string_view name)
+{
+    return name.find(NameTable::Marker) == std::string_view::npos && holdsNoOrder(name);
+}
+
+bool isClosedTwinName(std::string_view name)
+{
+    return isClosedTwin(name);
+}
+
 const char* otherOriginOf(const std::vector<std::string>& names,
                           std::string_view oldName,
                           bool sameMaker)
@@ -5259,7 +5281,23 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             // place: its place among its twins counts from the edge's seam, and an edit that turns
             // the seam past them gives its name to another twin, which may sit anywhere, the old
             // place included, or nowhere near it. Its own twin there (below) is no proof either.
-            const bool closedTwin = isClosedTwin(hitName);
+            // Unless the hit is the sole edge of the two faces, named without any order, whose sole
+            // edge the old piece was, or the only edge of its shape as that was (ops#1560,
+            // `notes/closed-rim-ends-1560.md`), and it lies on its circle where the old piece did:
+            // seen from the circle's centre, the centres of mass of two separate arcs are 0.40 of
+            // the shorter one's length apart or more, so an arc that took the old one's place as
+            // the sole edge is refused. Only a circle has a location; on another curve arcs can
+            // lie closer. No order is needed then, and the checks of any other element follow.
+            const auto liesWhereItDid = [&]() {
+                constexpr double overlapShare = 1.0 / 3.0;
+                return saved.center && now.center && saved.location && now.location && saved.size
+                    && now.size
+                    && Base::Distance(*saved.center - *saved.location, *now.center - *now.location)
+                    <= overlapShare * std::min(*saved.size, *now.size);
+            };
+            const bool closedTwin = isClosedTwin(hitName)
+                && !(place.empty() && saved.soleEdge && liesWhereItDid() && input.soleEdgeOf
+                     && input.soleEdgeOf(hit) == saved.soleEdge);
             // Twins (ops#360, PR 340 round 3): pieces of one far cap told apart only by their
             // place among them (the ORD flag and the duplicate counter) can trade names when an
             // edit turns them, so nothing sits at the old place. Round 5: the saved fingerprint
