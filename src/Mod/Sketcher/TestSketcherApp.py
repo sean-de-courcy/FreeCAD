@@ -86,6 +86,7 @@ from SketcherTests.TestSketchMovedReference import (  # FreeCAD-CH, ops#1512, op
     TestSolidOnAMovedReference,
 )
 from SketcherTests.TestSketchRepeats import TestSketchRepeats  # FreeCAD-CH, ops#1455
+from SketcherTests.TestSketchQuietSolvers import TestSketchQuietSolvers  # FreeCAD-CH, ops#1583
 from SketcherTests.TestSketchTwinCorner import TestSketchTwinCorner  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTouchingCorner import TestSketchTouchingCorner  # FreeCAD-CH, ops#1557
 from SketcherTests.TestSketchTouchingEnd import TestSketchTouchingEnd  # FreeCAD-CH, ops#1561

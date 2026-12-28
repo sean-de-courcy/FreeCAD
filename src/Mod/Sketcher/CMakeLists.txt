@@ -48,6 +48,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchDrag.py
     SketcherTests/TestSketchMovedReference.py
     SketcherTests/TestSketchRepeats.py
+    SketcherTests/TestSketchQuietSolvers.py
     SketcherTests/TestSketchTwinCorner.py
     SketcherTests/TestSketchTouchingCorner.py
     SketcherTests/TestSketchTouchingEnd.py

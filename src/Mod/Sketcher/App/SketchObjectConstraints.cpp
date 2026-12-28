@@ -4169,6 +4169,14 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 solvedSketch.setUpSketch(
                     getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
                 lastSolverStatus = solvedSketch.solve();
+                if (lastSolverStatus != 0) {
+                    // FreeCAD-CH (ops#1583): err stays 0 here, so nothing else tells of it
+                    Base::Console().warning(
+                        this->getFullLabel(),
+                        QT_TRANSLATE_NOOP("Notifications", "The sketch could not be solved: it stays "
+                                          "as drawn. Change a dimension or remove a constraint.")
+                            "\n");
+                }
             }
         }
         else if (int dofs = lastDoF; err == 0 && updateGeoAfterSolving && !byContinuation && !byEquation

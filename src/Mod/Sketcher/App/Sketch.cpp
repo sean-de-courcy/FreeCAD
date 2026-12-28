@@ -5273,6 +5273,8 @@ Base::Vector3d Sketch::calculateNormalAtPoint(int geoIdCurve, double px, double 
 
 bool Sketch::updateGeometry()
 {
+    // FreeCAD-CH (ops#1583): a refusal goes to the log. It is one attempt of a solve, which has others
+    // or fails with its status: the sketch then says what is wrong, once. In a drag the step is left out
     int i = 0;
     for (const GeoDef& it : Geoms) {
         try {
@@ -5280,12 +5282,12 @@ bool Sketch::updateGeometry()
             ++i;
         }
         catch (Base::Exception& e) {
-            Base::Console().error("Updating geometry: Error build geometry(%d): %s\n", i, e.what());
+            Base::Console().log("Updating geometry: Error build geometry(%d): %s\n", i, e.what());
             return false;
         }
         catch (const Standard_Failure& e) {
             Base::Console()
-                .error("Updating geometry: Error build geometry(%d): %s\n", i, e.GetMessageString());
+                .log("Updating geometry: Error build geometry(%d): %s\n", i, e.GetMessageString());
             return false;
         }
     }
@@ -6091,7 +6093,7 @@ int Sketch::internalSolve(std::string& solvername, int level)
         if (!valid_solution) {
             GCSsys.undoSolution();
             updateGeometry();
-            Base::Console().warning("Invalid solution from %s solver.\n", solvername.c_str());
+            Base::Console().log("Invalid solution from %s solver.\n", solvername.c_str());
             if (dragHolds.rule != DragHolds::Rule::None) {
                 ret = GCS::SuccessfulSolutionInvalid;  // FreeCAD-CH (ops#1455): goes on without them
             }
@@ -6153,7 +6155,7 @@ int Sketch::internalSolve(std::string& solvername, int level)
                 if (!valid_solution) {
                     GCSsys.undoSolution();
                     updateGeometry();
-                    Base::Console().warning("Invalid solution from %s solver.\n", solvername.c_str());
+                    Base::Console().log("Invalid solution from %s solver.\n", solvername.c_str());
                     ret = GCS::SuccessfulSolutionInvalid;
                 }
                 else {
