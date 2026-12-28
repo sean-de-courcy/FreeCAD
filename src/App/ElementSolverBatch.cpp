@@ -4719,13 +4719,22 @@ bool solveElementReferences(DocumentObject* feature,
                         continue;
                     }
                 }
-                if (outcome.keptByName && outcome.onlyCrossing && entry.guess.empty()
+                // A pocket's far corner held without a word since the pocket went through (ops#1563):
+                // a vertex gets an `equivalent` record nowhere else
+                const bool farCorner = entry.guess.kind == "equivalent"
+                    && !entry.guess.origName.empty() && indexType(entry.oldIndex) == "Vertex";
+                if (outcome.keptByName && outcome.onlyCrossing && (entry.guess.empty() || farCorner)
                     && !entry.storedIndex.empty() && !entry.turned && !entry.frame
                     && namesOneInstance(feature)) {
                     // The only crossing geometry allows (ops#1497): held plainly, as a lone element
                     // that moved is. Not a reference with a record, whose warning is about an earlier
                     // pick, nor one stored missing (no stored index): it doesn't heal without a word.
-                    // Nor one where another instance may take the name (namesOneInstance())
+                    // Nor one where another instance may take the name (namesOneInstance()).
+                    // The silent record of a far corner stays, for the way back to the old depth
+                    if (farCorner) {
+                        resolution.status = SolverResolution::Status::Guessed;
+                        resolution.guess = entry.guess;
+                    }
                     resolutions[entry.prop].push_back(resolution);
                     FC_LOG(referenceName(entry.prop)
                            << "[" << entry.index << "]: " << oldName << " -> " << outcome.element
