@@ -83,6 +83,12 @@ struct PlanePick
  */
 GuiExport std::vector<std::size_t> nearestPlaneFirst(const std::vector<PlanePick>& picks);
 
+/** FreeCAD-CH (ops#1522): whether the pick chosen among everything but the origin planes comes before
+ * the one chosen among them: an axis, an edge or a vertex does, as in Onshape, a face doesn't. One
+ * that the selection gate lets through comes before one that it doesn't
+ */
+GuiExport bool goesBeforePlane(const Candidate& other, const Candidate& plane);
+
 }  // namespace SelectionPickPolicy
 
 class Document;
@@ -163,6 +169,13 @@ private:
         const Document*
     );
     static bool canFinalizeSinglePick(const std::vector<PickedInfo>&);
+
+    /// The selectable picks among \a points, the preferred one first; with \a singlePick only that
+    std::vector<PickedInfo> pickedInfos(
+        SoHandleEventAction* action,
+        const std::vector<const SoPickedPoint*>& points,
+        bool singlePick
+    ) const;
 
     bool setPreselect(const PickedInfo&);
     bool setPreselect(
