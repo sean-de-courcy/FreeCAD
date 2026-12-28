@@ -464,6 +464,24 @@ RESULT_CHANGES = [
         "it (ops#1455)",
     },
     {
+        "release": 22,
+        "issue": "ops#1546",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("EdgeMadeFaceTurned",),
+        "text": "a reference to a face that a boolean named from its edges no longer goes "
+        "silently to the neighbouring face when an edit gives that one the name: it goes "
+        "to the flat face that covers the old one, with a warning; a face that turned or "
+        "became another kind of surface keeps the reference, with a warning",
+    },
+    {
         "release": 19,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
