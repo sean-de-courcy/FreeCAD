@@ -875,7 +875,7 @@ RESULT_CHANGES = [
         "records": ("PickComesBack",),
         "text": "a fillet or chamfer has a straight or arc edge again that another feature made a little "
         "longer at an edit, when the value is set back; the edge was lost (Missing edge "
-        "reference). It stays lost where another edge now lies in the longer edge's place. In a "
+        "reference). It stays lost where another edge now lies wholly in the longer edge's place. In a "
         "file saved with such an edge lost, the feature has it again once it is recomputed "
         "(ops#1584)",
     },
