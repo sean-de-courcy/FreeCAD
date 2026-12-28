@@ -794,31 +794,57 @@ class TestStudio(unittest.TestCase):
         self.assertNotIn("Warning", ext.getStatusString())
 
     def testAReaderOfAMovedContainerIsMarked(self):
-        """The Body it reads is moved: the reader is not recomputed and reads the shape where it
-        was. Its mark says so, without a printed warning, and goes when the Body is back. So too
+        """The Body it reads is moved: a mirrored part is not recomputed and reads the shape where
+        it was. Its mark says so, without a printed warning, and goes when the Body is back. So too
         when the container around the Body is moved."""
         lower, upper, padL, padU = self.twoBodies()
-        ext = self.externalEdge(upper, lower, padL)
-        self.assertNotIn("Warning", ext.getStatusString())
-        lower.Placement = App.Placement(V(0, 0, 7), App.Rotation())
-        self.assertNotIn(b"placed apart", stderrOf(self.doc.recompute, "Wrn"))
-        self.assertIn("reads LowerPad of Lower, which is placed apart", ext.getStatusString())
-        self.assertTrue(ext.isValid())
-        # what the text says: a recompute of the reader doesn't take the place into account
-        ext.touch()
+        reader = self.doc.addObject("Part::Mirroring", "Mirrored")
+        reader.Source = padL
+        reader.Normal = V(1, 0, 0)
         self.doc.recompute()
-        line = ext.ExternalGeo[2]
-        ends = sorted((round(p.x, 6), round(p.y, 6)) for p in (line.StartPoint, line.EndPoint))
-        self.assertEqual(ends, [(0, 0), (40, 0)])
-        self.assertEqual(ext.getStatusString().count("placed apart"), 1)
+        self.assertNotIn("Warning", reader.getStatusString())
+        lower.Placement = App.Placement(V(0, 5, 0), App.Rotation())
+        self.assertNotIn(b"placed apart", stderrOf(self.doc.recompute, "Wrn"))
+        self.assertIn("reads LowerPad of Lower, which is placed apart", reader.getStatusString())
+        self.assertTrue(reader.isValid())
+        # what the text says: a recompute of the reader doesn't take the place into account
+        reader.touch()
+        self.doc.recompute()
+        self.assertAlmostEqual(reader.Shape.BoundBox.YMin, 0, 6)
+        self.assertEqual(reader.getStatusString().count("placed apart"), 1)
         lower.Placement = App.Placement()
         self.doc.recompute()
-        self.assertNotIn("Warning", ext.getStatusString())
+        self.assertNotIn("Warning", reader.getStatusString())
         around = self.doc.addObject("App::Part", "Around")
         around.addObject(lower)
         around.Placement = App.Placement(V(5, 0, 0), App.Rotation())
         self.doc.recompute()
-        self.assertIn("placed apart", ext.getStatusString())
+        self.assertIn("placed apart", reader.getStatusString())
+
+    def testASketchOnAMovedBodysEdgeIsNotMarked(self):
+        """A sketch takes a used edge where it stands: either Body moved, the line is on the edge,
+        and there is nothing to warn of."""
+        for name in ("Lower", "Upper"):
+            for move in (V(0, 5, 0), V(3, 0, 7)):
+                with self.subTest(moved=name, by=move):
+                    lower, upper, padL, padU = self.twoBodies()
+                    ext = self.externalEdge(upper, lower, padL)
+                    moved = lower if name == "Lower" else upper
+                    moved.Placement = App.Placement(move, App.Rotation())
+                    self.assertTrue(outOfScope(self.doc, [ext]))  # the control
+                    self.doc.recompute()
+                    self.assertNotIn("Warning", ext.getStatusString())
+                    line = ext.ExternalGeo[2]
+                    place = upper.Placement.multiply(ext.Placement)
+                    ends = [place.multVec(p) for p in (line.StartPoint, line.EndPoint)]
+                    at = lower.Placement.Base
+                    self.assertEqual(
+                        sorted((round(p.x, 6), round(p.y, 6)) for p in ends),
+                        [(at.x, at.y), (at.x + 40, at.y)],
+                    )
+                    for obj in list(self.doc.Objects):
+                        if self.doc.getObject(obj.Name):
+                            self.doc.removeObject(obj.Name)
 
     def testTheMarkLeavesOtherWarnings(self):
         """A pocket that misses its part has a warning of its own: it is printed as before and
