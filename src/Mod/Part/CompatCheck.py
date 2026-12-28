@@ -909,10 +909,10 @@ RESULT_CHANGES = [
             "Sketcher::SketchObject",
         ),
         "records": ("ConfirmedGuess",),
-        "text": "a reference to a flat face that an edit made the solver find by its geometry has "
-        "no warning any more where the face is also the only one with the name of the face "
-        "the reference was made on, or of its source, on the same plane and at the same "
-        "place (ops#1545)",
+        "text": "a reference to a flat face that was found by its geometry after an edit has no "
+        "warning any more where the face is also the only one with the name of the face the "
+        "reference was made on, or of its source, on the same plane and at the same place "
+        "(ops#1545)",
     },
     {
         "release": 25,
@@ -943,6 +943,29 @@ RESULT_CHANGES = [
         "volume or was given up by the geometry kernel is built, where the same fuse "
         "without a tolerance gives one sound solid: the rounded end of a thread on a large "
         "ring, for instance. A revolution that was built before does not change (ops#1565)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1563",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "Part::Sweep",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("FlushPocketCorner",),
+        "text": "when a pocket that ended exactly at the part's far side is made deeper, a "
+        "reference to a corner or edge of its far end stays on it; before, it broke "
+        "(ops#1563)",
     },
 ]
 

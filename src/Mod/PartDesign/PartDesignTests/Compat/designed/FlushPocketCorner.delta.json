@@ -19,7 +19,21 @@
  "label": "compat-change",
  "registry": {
   "issue": "ops#1563",
-  "objectTypes": "to be listed before approval: every type with an edge or vertex reference",
+  "objectTypes": [
+   "Part::Chamfer",
+   "Part::Fillet",
+   "Part::Sweep",
+   "PartDesign::AdditivePipe",
+   "PartDesign::Chamfer",
+   "PartDesign::CoordinateSystem",
+   "PartDesign::Fillet",
+   "PartDesign::Line",
+   "PartDesign::Plane",
+   "PartDesign::Point",
+   "PartDesign::SubShapeBinder",
+   "PartDesign::SubtractivePipe",
+   "Sketcher::SketchObject"
+  ],
   "release": "to be set by the train",
   "text": "When a pocket that ended exactly at the part's far side is made deeper, a reference to a corner or edge of its far end stays on it; before, it broke (ops#1563)."
  },
