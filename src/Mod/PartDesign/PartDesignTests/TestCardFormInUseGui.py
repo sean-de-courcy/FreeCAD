@@ -139,6 +139,8 @@ OWNS = {
         # the check box stands for the Offset start (StartType); the offset itself stays
         "checkBoxStartingOffset": {"StartType"},
         "checkBoxAlongDirection": {"AlongSketchNormal"},
+        # the form's Direction gate (Onshape's): unticked is the profile's normal
+        "gate_Direction": {"ReferenceAxis", "UseCustomVector", "Direction"},
         **MERGE,
     },
     REVOLVE: {
@@ -211,6 +213,7 @@ GATES = {
     "checkBoxDraft",
     "checkBoxSecondEnd",
     "checkBoxStartingOffset",
+    "gate_Direction",
     "checkBoxFullRevolve",
 }
 LEAST = {"RevolveFull": 1}

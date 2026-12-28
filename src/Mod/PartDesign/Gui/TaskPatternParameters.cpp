@@ -612,6 +612,7 @@ void TaskPatternParameters::onSelectionChanged(const Gui::SelectionChanges& msg)
 
 TaskPatternParameters::~TaskPatternParameters()
 {
+    endDotPress();
     clearSkipDots();
     showOriginAxes(false);         // Clean up temporary visibility
     exitReferenceSelectionMode();  // Ensure gates are removed etc.
@@ -848,6 +849,18 @@ void TaskPatternParameters::clearSkipDots()
 
 void TaskPatternParameters::updateSkipDots()
 {
+    // A dot pressed and its release still to come: without the dots' callback afterwards
+    // (Skip unticked), no release ends the press, so the viewer selects again here
+    struct EndPressWithoutCallback
+    {
+        TaskPatternParameters* self;
+        ~EndPressWithoutCallback()
+        {
+            if (!self->dotCallback) {
+                self->endDotPress();
+            }
+        }
+    } endPress {this};
     clearSkipDots();
     auto* linear = getObject<PartDesign::LinearPattern>();
     QCheckBox* skip = skipCheck.data();
@@ -1011,6 +1024,17 @@ void TaskPatternParameters::toggleSkipped(long i, long j)
     kickUpdateViewTimer();
 }
 
+void TaskPatternParameters::endDotPress()
+{
+    dotPressed = false;
+    if (dotSelectionOff) {
+        dotSelectionOff = false;
+        if (dotViewer) {
+            dotViewer->setSelectionEnabled(true);
+        }
+    }
+}
+
 void TaskPatternParameters::skipDotCallback(void* data, SoEventCallback* node)
 {
     auto* self = static_cast<TaskPatternParameters*>(data);
@@ -1021,12 +1045,12 @@ void TaskPatternParameters::skipDotCallback(void* data, SoEventCallback* node)
     if (event->getState() == SoButtonEvent::UP) {
         // The press was a dot's: its release selects nothing either
         if (self->dotPressed) {
-            self->dotPressed = false;
+            self->endDotPress();
             node->setHandled();
         }
         return;
     }
-    self->dotPressed = false;
+    self->endDotPress();
     if (self->selectionMode != SelectionMode::None) {
         return;  // picking a direction
     }
@@ -1036,6 +1060,13 @@ void TaskPatternParameters::skipDotCallback(void* data, SoEventCallback* node)
     }
     self->dotPressed = true;
     node->setHandled();
+    // SoFCUnifiedSelection selects on the release before this callback, one of its children,
+    // sees the release: a dot over an edge, a face or a shown origin axis would select that too
+    // (ops#1407, ops#1447). Until the release, the viewer selects nothing.
+    if (self->dotViewer && self->dotViewer->isSelectionEnabled()) {
+        self->dotViewer->setSelectionEnabled(false);
+        self->dotSelectionOff = true;
+    }
     // The scene graph changes after this traversal
     const long i = self->dots[hit].i;
     const long j = self->dots[hit].j;

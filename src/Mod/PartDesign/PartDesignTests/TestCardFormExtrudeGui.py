@@ -149,17 +149,21 @@ class TestCardFormExtrudeGui(unittest.TestCase):
         ("fieldProfile",),
         ("changeMode", "checkBoxReversed"),
         ("lengthEdit",),
+        ("directionCB",),  # the Direction gate's row: it follows its field
+        ("checkBoxStartingOffset",),
         ("checkBoxSymmetric",),
         ("checkBoxDraft",),
         ("checkBoxSecondEnd",),
-        ("checkBoxStartingOffset",),
         ("opacitySlider",),
     ]
 
     def testTheRowsComeInOnshapesOrder(self):
-        """Top to bottom: the result, what is extruded, the end and its depth, then the options
-        (each a check box that opens its rows), the seldom used under "More", the preview last"""
+        """Top to bottom, as Onshape's dialog (onshape-facts ora20): the result, what is extruded,
+        the end and its depth, then Direction, Starting offset, Symmetric, Draft, Second end
+        position (each a check box that opens its rows), the seldom used under "More", the
+        preview last"""
         self.open()
+        self.assertEqual(fc.widget("gate_Direction").text(), "Direction")
         rows = [r for r in fc.rows() if "ResultBox" not in r[0] and r[0] != ""]
         self.assertEqual(rows, self.ORDER)
         self.assertEqual(fc.labels(), self.LABELS)  # what each row reads on its left
@@ -170,11 +174,12 @@ class TestCardFormExtrudeGui(unittest.TestCase):
         self.assertEqual(rows[at + 1 : at + 3], [("changeMode2",), ("lengthEdit2",)])
         fc.cancel()
 
-    def testAnOptionInUseUnderMoreOpensIt(self):
-        """A custom direction is under "More": a feature that has one opens with "More" open;
-        one that has none opens folded"""
+    def testADirectionInUseOpensItsGate(self):
+        """Direction is a check box, as Onshape's: unticked (the profile's normal) its rows are
+        hidden; a feature with a custom direction opens it ticked, its vector shown, "More"
+        left folded (ops#1442)"""
         self.open()
-        self.assertFalse(fc.form().more_open())
+        self.assertFalse(fc.widget("gate_Direction").isChecked())
         self.assertFalse(fc.shown("directionCB"))
         self.assertRaises(AssertionError, fc.put, "directionCB", 2)  # the helper refuses a field not shown
         fc.cancel()
@@ -182,12 +187,41 @@ class TestCardFormExtrudeGui(unittest.TestCase):
         self.boss.Direction = App.Vector(0, 0, 1)
         self.doc.recompute()
         form = self.open()
-        self.assertTrue(form.more_in_use())
-        self.assertTrue(form.more_open())
+        self.assertTrue(fc.widget("gate_Direction").isChecked())
         self.assertTrue(fc.shown("directionCB"))
         self.assertTrue(fc.shown("ZDirectionEdit"))
-        self.assertFalse(App.ParamGet("User parameter:BaseApp/Preferences/Shell/CardMore").GetBool(form.key, False))
+        self.assertFalse(form.more_open())
         fc.cancel()
+
+    def testUntickingDirectionKeepsTheVectorForTheNextTick(self):
+        """Ticked writes nothing; a custom direction chosen under it, unticked: the profile's
+        normal; ticked again: the same custom vector, not the normal the untick wrote"""
+        self.open()
+        gate = fc.widget("gate_Direction")
+        before = fc.snapshot(self.boss)
+        gate.click()
+        fc.pump()
+        self.assertTrue(fc.shown("directionCB"))
+        gate.click()
+        fc.pump()
+        self.assertEqual(fc.differences(before, fc.snapshot(self.boss)), [], "tick, untick wrote a property")
+        gate.click()
+        fc.pump()
+        fc.put("directionCB", 2)  # Custom direction
+        fc.put("XDirectionEdit", 0.3)
+        self.assertTrue(self.boss.UseCustomVector)
+        self.assertAlmostEqual(self.boss.Direction.x, 0.3)
+        gate.click()
+        fc.pump()
+        self.assertFalse(self.boss.UseCustomVector)
+        self.assertAlmostEqual(self.boss.Direction.x, 0.0, msg="the untick left the custom vector")
+        gate.click()
+        fc.pump()
+        self.assertTrue(self.boss.UseCustomVector, "the tick did not put the custom direction back")
+        self.assertAlmostEqual(self.boss.Direction.x, 0.3, msg="the tick put back the normal, not the vector")
+        self.assertTrue(fc.accept())
+        self.assertTrue(self.boss.UseCustomVector)
+        self.assertAlmostEqual(self.boss.Direction.x, 0.3)
 
     def testAPocketHasTheSameForm(self):
         """Extrude's Remove (a Pocket): the same rows; through all cuts the square out"""

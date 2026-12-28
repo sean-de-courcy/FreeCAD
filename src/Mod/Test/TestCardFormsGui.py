@@ -235,6 +235,97 @@ class TestCardFormsGui(unittest.TestCase):
         self.assertTrue(fc.widget("gate_draft").isChecked(), "a set value opens the gate ticked")
         self.assertTrue(fc.shown("angle"))
 
+    def testAnUntickPutsBackWhatItsOffValueOverwrote(self):
+        """A gate whose off value rewrites another field (Extrude's normal rewrites the custom
+        vector): the untick keeps that field's value, the next tick puts it back after the
+        gate's own (ops#1442)"""
+        forms.SPECS[KEY] = (
+            forms.gate(
+                "=Mode", forms.row("modeLabel", "mode"), field="mode", off=0, name="modeGate", also=("depth",)
+            ),
+            forms.row("depthLabel", "depth", "flip:flipped"),
+        )
+        self.obj.Mode = "B"
+        self.show()
+        # as the normal does to the vector: A writes its own depth
+        self.panel.mode.currentIndexChanged.connect(lambda i: i == 0 and self.panel.depth.setValue(1.0))
+        gate = fc.widget("gate_modeGate")
+        self.assertTrue(gate.isChecked())
+        fc.put("depth", 4.0)
+        gate.click()
+        fc.pump()
+        self.assertEqual((self.obj.Mode, self.obj.Depth), ("A", 1.0))
+        gate.click()
+        fc.pump()
+        self.assertEqual((self.obj.Mode, self.obj.Depth), ("B", 4.0), "the tick did not put the depth back")
+        # a value set from outside since the untick (the user's combo, an undo) is theirs: the
+        # next tick does not bring the kept one back
+        gate.click()
+        fc.pump()
+        self.panel.mode.setCurrentIndex(2)  # from outside: the gate follows, ticked
+        fc.pump(0.6)
+        self.assertTrue(gate.isChecked())
+        fc.put("mode", 0)  # the user's own pick of the off value: the gate follows, unticked
+        fc.pump(0.6)
+        self.assertFalse(gate.isChecked())
+        gate.click()
+        fc.pump()
+        self.assertEqual(self.obj.Mode, "A", "the tick brought back a value kept before the user's own change")
+        # an entry gone since the untick (Extrude's list refilled for a new profile): the tick
+        # chooses nothing and puts nothing back, and the combo keeps an entry
+        fc.put("mode", 1)
+        fc.put("depth", 6.0)
+        fc.put("mode", 2)  # C hides the depth's box: it keeps 6.0
+        gate.click()
+        fc.pump()
+        self.assertEqual(self.obj.Mode, "A")
+        self.panel.mode.blockSignals(True)
+        self.panel.mode.removeItem(2)
+        self.panel.mode.blockSignals(False)
+        gate.click()
+        fc.pump()
+        self.assertEqual(self.panel.mode.currentIndex(), 0, "the tick chose an entry that is gone")
+        self.assertEqual(self.obj.Depth, 1.0, "the tick put back a depth that went with the gone entry")
+        # an index still there that names another entry since (a new profile's edges): the same
+        fc.put("mode", 1)
+        gate.click()
+        fc.pump()
+        self.panel.mode.setItemText(1, "B2")
+        gate.click()
+        fc.pump()
+        self.assertEqual(self.panel.mode.currentIndex(), 0, "the tick chose another entry at the kept index")
+
+    def testAnUntitledFormTakesItsInnerTitle(self):
+        """A Python form with no window title (the joint dialog's): no header names it, so the
+        card's title is the first window title inside its box, never Designer's "Form"; an
+        object in edit names it first (ops#1442)"""
+        from chshell import util
+
+        def untitled(inner):
+            panel = Panel(self.obj)
+            panel.form.setWindowTitle("")
+            child = QtWidgets.QWidget(panel.form)
+            child.setWindowTitle(inner)
+            panel.form.layout().insertWidget(0, child)
+            return panel
+
+        del forms.SPECS[KEY]
+        for inner, edited, want in (("Inner", None, "Inner"), ("Form", None, ""), ("Inner", "Edited", "Edited")):
+            self.panel = untitled(inner)
+            saved = util.in_edit
+            if edited:
+                self.obj.Label = edited
+                util.in_edit = lambda: self.obj
+            try:
+                Gui.Control.showDialog(self.panel)
+                fc.wait_for(lambda: fc.panel() is not None)
+                fc.pump(0.6)
+                self.assertEqual(fc.card().grip.text, want, (inner, edited))
+            finally:
+                util.in_edit = saved
+                Gui.Control.closeDialog()
+                fc.pump()
+
     # ------------------------------------------------------------------- nothing is lost
     def testAControlNoRowPlacesIsUnderMore(self):
         """A shown control the spec forgets is listed, logged and shown under More"""
