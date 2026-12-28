@@ -122,11 +122,19 @@ class TestFaceFoundBySource(unittest.TestCase):
             self.start()
 
     def testReaderOnTheTrimmedFace(self):
+        """Trimmed at another corner, the solver guesses the face by its shape before the lookup by the
+        source's name is asked. The source's name confirms it: there is a row, but no warning."""
         self.move(CORNER)
         self.read()
-        for place in (OFF, OTHER_CORNER, CORNER):
-            self.move(place)
-            self.assertOnBottom()
+        self.move(OFF)
+        self.assertOnBottom()
+        self.move(OTHER_CORNER)
+        self.assertEqual(self.sub(), self.bottom())
+        self.assertEqual(self.warnings(), ["tier2"])
+        self.assertFalse(any(r["warning"] for r in App.getReferenceReport(self.reader)))
+        self.assertEqual(self.reader.getStatusString(), "Valid")
+        self.move(CORNER)
+        self.assertOnBottom()
 
     def testFaceGoneAsWithoutTheEditBetween(self):
         """What the reference does once its face is gone doesn't depend on the face held between."""
