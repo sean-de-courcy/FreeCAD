@@ -1001,6 +1001,19 @@ def _recordHeld(doc, only=None, failed=None):
     return _withUsedLines(rec, doc), shapes
 
 
+def _remakeLines(doc, shapes):
+    """The endless edge of a datum line that a release before fork-1.0.5 wrote can't be read
+    (ops#956). The open makes it anew from the line's placement (`Line::onDocumentRestored`), but
+    only after the snapshot: made here the same way, or every such line counts as changed. The
+    placement is the shape's own, since the saved shapes can be shown again (`_showSavedResults`)."""
+    for name, shape in shapes.items():
+        obj = doc.getObject(name)
+        if shape.isNull() and obj.TypeId == "PartDesign::Line":
+            edge = Part.Line(App.Vector(), App.Vector(0, 0, 1)).toShape()
+            edge.Placement = obj.Placement
+            shapes[name] = edge
+
+
 def _digests(shapes):
     """{object name: digest} of `shapes`; a shape shared by several objects (a Body's and its
     Tip's) is written once."""
@@ -1340,6 +1353,7 @@ def snapshot(doc):
                 state["partialBuild"] = cached.get("build")
         state["unread"] = {}
         state["before"], state["beforeShapes"] = _recordHeld(doc, only, state["unread"])
+        _remakeLines(doc, state["beforeShapes"])
         state["beforeDigests"] = _digests(state["beforeShapes"])
         return CHECK
     except Exception as e:  # never "same" on a failure: not checked
