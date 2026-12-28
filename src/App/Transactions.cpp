@@ -1148,7 +1148,7 @@ namespace
 // at commit (item 8). Output alone is not enough: it means "changing it touches nothing", and user
 // inputs carry it (Body::Tip, which a roll-back bar move writes; Label; a Part Studio's history
 // rank): those are inputs. Results are:
-// - NoModify (Visibility) and Transient properties;
+// - NoModify (Visibility) and Transient properties (a static Transient flag: changesInputs());
 // - Output and ReadOnly together (static or at runtime: _Body, _PassedThrough, FullyConstrained);
 // - the shape of a parametric Part feature (PropertyPartShape: a dialog's live preview rewrites
 //   it, and its Save() text holds counters, not the geometry). Not the Shape of a plain
@@ -1233,7 +1233,14 @@ bool TransactionObject::changesInputs(const TransactionalObject* pcObj, InputChe
             || (!data.name.empty() && data.name != name)) {
             return true;  // removed (or re-created under its name)
         }
-        if (isResult(pcObj, *data.property)) {
+        // A static flag is asked of the live property: its copy never gets one (Property::
+        // setStatusValue keeps a property's own). Without this the names' version, which the first
+        // recompute after a file's opening writes, made that recompute an undo step (ops#1557).
+        // Only Transient: a static Output with ReadOnly can be the user's own input (a
+        // spreadsheet's column widths), and so can a property that a script or an addon added
+        if (isResult(pcObj, *data.property)
+            || (data.propertyOrig->testStatus(Property::PropTransient)
+                && !data.propertyOrig->testStatus(Property::PropDynamic))) {
             continue;
         }
         if (check == InputCheck::Recorded) {
