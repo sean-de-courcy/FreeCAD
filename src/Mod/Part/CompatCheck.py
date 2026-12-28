@@ -644,7 +644,7 @@ RESULT_CHANGES = [
         "(ops#1509, fork PR 819)",
     },
     {
-        "release": 21,
+        "release": 23,
         "issue": "ops#1531",
         "types": ("Sketcher::SketchObject",),
         "records": ("RedrawnLineSide",),

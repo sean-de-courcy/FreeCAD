@@ -72,7 +72,7 @@
   "objectTypes": [
    "Sketcher::SketchObject (a signed Distance or Tangent on a projected line)"
   ],
-  "release": "21",
+  "release": "23",
   "text": "A dimension or tangency to a projected line keeps its side when the line's own sketch or solid turns it by 90 degrees or more, or the plate it bounds is turned over by its sketch; the figure went to the other side of the line with no message. It needs the names of the line's ends, which a sketch saves from its next recompute on; without them it is solved as before (ops#1531)."
  },
  "releaseNote": "A figure dimensioned to a projected line stays on its side when a dimension turns that line by 90 degrees or more.",
