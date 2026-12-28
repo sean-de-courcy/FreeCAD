@@ -1052,6 +1052,7 @@ RESULT_CHANGES = [
             "PartDesign::Revolution",
             "Sketcher::SketchObject",
         ),
+        "records": ("RenamedFaceEdge",),
         "text": "a reference to a straight edge between two flat faces is kept when a cut is moved "
         "so that one of the two faces gets a new name, if the edge still covers all of its old "
         "stretch. Before, the reference broke with an error. An edge that got shorter still "

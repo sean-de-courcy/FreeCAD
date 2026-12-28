@@ -1,0 +1,65 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanMidToCorner|edge, OrphanMidToCornerBoxes|edge, OrphanMidToCornerRefined|edge",
+   "integration": "broken, with an error",
+   "here": "right: the sketch stays on the slab's front edge, no warning (expected, not run yet)"
+  },
+  {
+   "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanSplitToCorner|edge, OrphanSplitToCornerBoxes|edge, OrphanSplitToCornerRefined|edge",
+   "integration": "broken, with an error",
+   "here": "right: the sketch stays on the slab's front edge, no warning (expected, not run yet)"
+  },
+  {
+   "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanNotchSplits|edge, OrphanNotchSplitsBoxes|edge, OrphanNotchSplitsRefined|edge",
+   "integration": "broken, with an error",
+   "here": "unchanged: the edge got shorter (expected, not run yet)"
+  },
+  {
+   "case": "gtest SolveOwner.renamedNeighbourKeepsTheEdge",
+   "integration": "not measured",
+   "here": "found: the renamed face's name lost an edge, or gained one (expected, not run yet)"
+  },
+  {
+   "case": "gtest SolveOwner.renamedNeighbourNeedsTheWholeEdgeAtItsPlace, SolveOwner.renamedNeighbourNeedsBothFaces, SolveOwner.renamedNeighbourIsNotForATwin",
+   "integration": "not measured",
+   "here": "broken: a part of the edge, another place, no record, another face, or one of two ordered pieces (expected, not run yet)"
+  },
+  {
+   "case": "gtest SolveOwner.renamedNeighbourLeavesALaterPieceToGeometry",
+   "integration": "not measured",
+   "here": "left to geometry, as before (expected, not run yet)"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1540",
+ "label": "compat-change",
+ "registry": {
+  "release": 26,
+  "issue": "ops#1540",
+  "types": [
+   "Part::Chamfer",
+   "Part::Fillet",
+   "PartDesign::Chamfer",
+   "PartDesign::CoordinateSystem",
+   "PartDesign::Fillet",
+   "PartDesign::Groove",
+   "PartDesign::Line",
+   "PartDesign::Pad",
+   "PartDesign::Plane",
+   "PartDesign::Pocket",
+   "PartDesign::Point",
+   "PartDesign::Revolution",
+   "Sketcher::SketchObject"
+  ],
+  "records": [
+   "RenamedFaceEdge"
+  ],
+  "text": "a reference to a straight edge between two flat faces is kept when a cut is moved so that one of the two faces gets a new name, if the edge still covers all of its old stretch. Before, the reference broke with an error. An edge that got shorter still breaks. Opening a file changes nothing but a reference saved broken this way, which can come back at its next recompute (ops#1540)"
+ },
+ "releaseNote": "A sketch or feature on a straight edge between two flat faces keeps the edge in more cases when a cut is moved along it. Before, the reference broke with an error although the edge was still there.",
+ "why": "ops#1540; notes/orphan-edge-1540.md in the ops repo. A boolean can leave a trimmed face without history; its name is then made from its edges, so a cut that trims one edge more or one less renames the face. The edge between it and a face that kept its name was dropped as if its face were gone (the test of ops#446). Where that test would drop every candidate, the one edge between the kept face and the one renamed face is taken, if it lies on the saved line and holds all of the saved edge. No element name changes and nothing new is saved. No test has run on a build with this change yet: \"integration\" of the orphan_alias rows is measured on train 16 (96ea6b829e), \"here\" is what the tests ask for. The text's sentence on references saved broken is to be checked on the build too. The ledger of orphan_alias comes from train 18's Tier F. No compat corpus model is known to change."
+}
