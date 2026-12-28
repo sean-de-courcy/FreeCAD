@@ -6619,6 +6619,20 @@ TEST(Moved, crossingOfSourcesKeyedByOrderIsNotTheOnlyOne)
     EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("0", {"IDX", "SRC"})))));
     EXPECT_TRUE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("0", {"PRJ"})))));
     EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), face("1", {"PRJ"})))));
+    // a pattern's copy, its number the next step's after a MultiTransform's first step is deleted; a
+    // second side's; a mirrored one; the edge a copy's too
+    const auto copy = [](const std::string& of, const char* op, const char* index, char type) {
+        return of + Data::MappedName::makeEncodedSection(
+            std::vector<std::string> {}, std::vector<std::string> {}, "8", op, index, type, "0", {"MOD"},
+            std::vector<std::string> {});
+    };
+    for (const auto& [op, index] : std::vector<std::pair<const char*, const char*>> {
+             {"TRF", "2"}, {"TRF", "1:2"}, {"CPY", "2"}, {"EXT", "0"}, {"MIR", "1"}}) {
+        EXPECT_FALSE(isOnlyCrossing(planarCrossing(
+            crossingOf(sketchEdge(1), copy(sideFace(sketchEdge(2, 7)), op, index, 'F'))))) << op;
+        EXPECT_FALSE(isOnlyCrossing(planarCrossing(
+            crossingOf(copy(sketchEdge(1), op, index, 'E'), sideFace(sketchEdge(2, 7)))))) << op;
+    }
     // a source not named: the name says the edge alone, or two edges
     EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), ""))));
     EXPECT_FALSE(isOnlyCrossing(planarCrossing(crossingOf(sketchEdge(1), sketchEdge(2, 7)))));

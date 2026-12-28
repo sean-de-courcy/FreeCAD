@@ -2741,9 +2741,11 @@ bool isOrderKeyed(std::string_view name)
  * (ops#1497): its one section links a named edge and a named face, and no name in it, linked or
  * connected, at any depth, is keyed by its order: a source that is one of two twins, or is made
  * from one, passes to the other when an edit trades them, with the crossing's name as it was.
- * The same goes for a source named by its place in a shape without names (IDX) or by its rank among
- * the projected pieces (PRJ with an Index). False for anything that can't be read: a reference to
- * the name table, a section without a type, a source without a tag or an ID. \a name is plain.
+ * The same goes for a source named by its place in a shape without names (IDX), and for a copy or
+ * any section with a number of its own: a MultiTransform whose first step is deleted gives that
+ * step's numbers to the next step's copies, and no name says which kind of pattern made it (review
+ * of ops#1497). False for anything that can't be read: a reference to the name table, a section
+ * without a type, a source without a tag or an ID. \a name is plain.
  */
 bool crossesSourcesWithoutOrder(std::string_view name)
 {
@@ -2758,9 +2760,9 @@ bool crossesSourcesWithoutOrder(std::string_view name)
             const auto plainOrNone = [&](const std::string& below) {
                 return !given(below) || isPlain(below);
             };
-            const bool ranked = section.hasMapperFlag(MAPPER_FLAG_PROJECTION) && given(section.index)
-                && section.index != "0";
-            return isType(section.elementType) && !isOrderKeyedSection(section, true) && !ranked
+            const bool numbered = isCopySection(section) || section.opCode == mirrorOpCode
+                || (given(section.index) && section.index != "0");
+            return isType(section.elementType) && !isOrderKeyedSection(section, true) && !numbered
                 && !section.hasMapperFlag(MAPPER_FLAG_INDEX)
                 && std::all_of(section.linkedNames.begin(), section.linkedNames.end(), plainOrNone)
                 && std::all_of(section.connectedElements.begin(), section.connectedElements.end(), plainOrNone);
@@ -5732,10 +5734,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 // Quiet where geometry allows one crossing: a line meets a plane once. The edge
                 // ends or goes on at the vertex, in the face it crosses, so every face there a
                 // plane and every edge a line says both. The sources' names must not be traded
-                // twins' (crossesSourcesWithoutOrder()). And the move is shorter than every edge at
-                // the vertex: the part still overlaps its old place, where a separate twin that was
-                // given its geometry IDs (a script's setGeometryIds) lies a width away at least.
-                // Whatever can't be measured keeps the warning
+                // twins' or a copy's (crossesSourcesWithoutOrder()). And the move is shorter than
+                // every edge at the vertex: that leaves out most separate twins given its geometry
+                // IDs (a script's setGeometryIds), not those nearer than their own edges are long
+                // (a wide bar near a narrow one, two slanted slats). Whatever can't be measured
+                // keeps the warning
                 const auto crossedOnce = [&]() {
                     if (input.targetFailed || !input.facesOf || !input.edgesOf
                         || !std::isfinite(moved) || !crossesSourcesWithoutOrder(hitName)) {

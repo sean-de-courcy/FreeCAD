@@ -21,12 +21,12 @@
   {
    "case": "TestLoneCrossingMoved.testPatternCrossingSlides",
    "integration": "resolved, warned (tier 4, record `moved`)",
-   "here": "resolved quietly, no record, on the occurrence its name gives"
+   "here": "unchanged (a copy, its number another copy's after some edits)"
   },
   {
    "case": "TestLoneCrossingMoved.testPatternCountChangedInAFixedLength",
    "integration": "resolved, warned (tier 4, record `moved`)",
-   "here": "resolved quietly, no record, on the occurrence its name gives"
+   "here": "unchanged (a copy, its number another copy's after some edits)"
   },
   {
    "case": "TestLoneCrossingMoved.testRefineOff",
@@ -82,6 +82,11 @@
    "case": "TestLoneCrossingMoved.testMirroredThroughADiscBreaks",
    "integration": "broken (its sides differ)",
    "here": "unchanged"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testMultiTransformStepDeleted",
+   "integration": "resolved, warned (tier 4, record `moved`), on another copy",
+   "here": "unchanged"
   }
  ],
  "format": 1,
@@ -93,7 +98,7 @@
    "Sketcher::SketchObject and any other owner of a vertex reference to a crossing (a vertex where a straight edge of one input goes through a plane of the other)"
   ],
   "release": "the first release after the fix/i1497-quiet-lone-crossing PR merges",
-  "text": "A reference to the vertex where a straight edge goes through a plane, moved by less than the edges at it are long, follows its vertex without a warning. Before, it followed it to the same place with a warning (record kind `moved`, tier 4). No geometry changes. A warning a file already holds stays until the reference is picked again, accepted or back at its old place. A longer move, a curved face or edge at the vertex, or a crossing of elements told apart by their order alone is still warned."
+  "text": "A reference to the vertex where a straight edge goes through a plane, moved by less than the edges at it are long, follows its vertex without a warning. Before, it followed it to the same place with a warning (record kind `moved`, tier 4). No geometry changes. A warning a file already holds stays until the reference is picked again, accepted or back at its old place. A longer move, a curved face or edge at the vertex, or a crossing of a copy or of elements told apart by their order alone is still warned."
  },
  "releaseNote": "A sketch's projected vertex where a straight edge passes through a flat face no longer warns when an edit moves it a little: only one such vertex can exist.",
  "why": "ops#1497: Onshape says nothing there. SolveOutcome::onlyCrossing in Data::solveOwner (src/App/ElementSolver.cpp), read by the batch, which then holds the reference plainly. Note: lone-role-stop-1497.md in the ops repo."

@@ -271,8 +271,8 @@ class TestLoneCrossingMoved(unittest.TestCase):
 
     def testNotchedCornerFollowsALineOfTheOldCorner(self):
         """Bar A's corner (4, 15) cut by a notch 2 x 3: two corners have the old one's sides, (6, 15) and
-        (4, 18). The reference is on the one that keeps the old corner's name, or it breaks: never
-        on the notch's inner corner (6, 18) or on bar B."""
+        (4, 18). Neither keeps the old corner's name: the reference breaks, never on the notch's inner
+        corner (6, 18) or on bar B."""
         bar, n = self.bars()
         vertex, mapped = self.vertexAt(V(4, 15, 10))
         bar.delConstraint(3)  # line 3's end on line 0's start; the datums x0, y0, x1, y1 are 7 to 10 now
@@ -286,10 +286,8 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.doc.recompute()
         self.assertTrue(self.tip.isValid())
         heirs = [p for p in (V(6, 15, 10), V(4, 18, 10)) if self.vertexAt(p)[1] == mapped]
-        if self.link(n).startswith("?"):
-            return
-        self.assertEqual(len(heirs), 1)
-        self.assertAt(heirs[0].x, heirs[0].y, n)
+        self.assertEqual(heirs, [])
+        self.assertTrue(self.link(n).startswith("?"), self.link(n))
 
     def testLongMoveIsWarned(self):
         """P1, Y0 15 -> 8: 7 away, further than the vertex's shortest edge (5): warned."""
@@ -316,12 +314,13 @@ class TestLoneCrossingMoved(unittest.TestCase):
     def testPatternCrossingSlides(self):
         """P3: the second occurrence's crossing (20, 3, 5) of a LinearPattern, moved 1. The first
         occurrence's crossing has the same sides (a pattern's twins, as ops#1455 section 10's
-        ambiguous corpus cases): the name gives the element, the sides only veto it."""
+        ambiguous corpus cases): the name gives the element, the sides only veto it. Warned: a
+        copy's number can pass to another copy (testMultiTransformStepDeleted)."""
         tip = self.build(pattern=2)
         self.assertTrue(sidesAgree(sidesAt(tip.Shape, V(20, 3, 5)), sidesAt(tip.Shape, V(20, 15, 5))))
         self.external(V(20, 3, 5))
         self.edit((9, 16))
-        self.assertClean(20, 4)
+        self.assertWarned(20, 4)
 
     def testPatternCountChangedKeepsItsOccurrence(self):
         """P3 variant: occurrences 2 -> 3 over the same length, the referenced crossing (20, 3, 5)
@@ -681,8 +680,53 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.external(V(20, 3, 5))
         tip.Occurrences, tip.Length = 3, 23
         self.doc.recompute()
-        self.assertClean(20, 3.5)
+        self.assertWarned(20, 3.5)
         self.assertEqual(self.vertexAt(V(20, 3.5, 5))[1], self.mapped)
+
+    def testMultiTransformStepDeleted(self):
+        """A chevron (tip at x = 0, arms at 45 degrees) through a plate 10 high that ends at x = 13,
+        copied by a MultiTransform's steps A (X, 2 at 2) and B (X, 2 at 12). S2 is on the tip of A's
+        copy, (2, 0, 10), the only copy with its tip on the plate. A is deleted: B's copy, its tip
+        at 12, takes A's number and with it the crossing's name. The move, 10, is shorter than the
+        edges there (20 and 28.3): the wrong copy, never without a warning."""
+        doc = self.doc
+        body = doc.addObject("PartDesign::Body", "Body")
+        pads = []
+        chevron = [(0, 0), (-20, 20), (-23, 20), (-3, 0), (-23, -20), (-20, -20)]
+        for name, points, length in (
+            ("Plate", [(-40, -30), (13, -30), (13, 30), (-40, 30)], 10),
+            ("Chevron", chevron, 30),
+        ):
+            sketch = body.newObject("Sketcher::SketchObject", name)
+            sketch.AttachmentSupport = (body.Origin.OriginFeatures[3], [""])
+            sketch.MapMode = "FlatFace"
+            for p, q in zip(points, points[1:] + points[:1]):
+                sketch.addGeometry(Part.LineSegment(V(*p, 0), V(*q, 0)))
+            pad = body.newObject("PartDesign::Pad", "Pad" + name)
+            pad.Profile = sketch
+            pad.Length = length
+            pads.append(pad)
+        doc.recompute()
+        multi = body.newObject("PartDesign::MultiTransform", "Multi")
+        steps = []
+        for name, length in (("StepA", 2), ("StepB", 12)):
+            step = doc.addObject("PartDesign::LinearPattern", name)
+            step.Direction = (body.Origin.OriginFeatures[0], [""])
+            step.Length, step.Occurrences = length, 2
+            body.addObject(step)
+            steps.append(step)
+        multi.Originals = [pads[1]]
+        multi.Transformations = steps
+        body.Tip = multi
+        doc.recompute()
+        self.assertTrue(multi.isValid(), multi.getStatusString())
+        self.body, self.tip = body, multi
+        self.external(V(2, 0, 10))
+        multi.Transformations = steps[1:]
+        doc.removeObject("StepA")
+        doc.recompute()
+        self.assertEqual(self.vertexAt(V(12, 0, 10))[1], self.mapped)
+        self.assertWarned(12, 0)
 
     def testCrossingGoneAfterALongMove(self):
         """P13 after a warned move: gone, then back: still warned."""
