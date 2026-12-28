@@ -813,6 +813,12 @@ names it.
 | `fix/i1551-value-back` | fix | ops#1551 | - | `b0d2f0cc81` | - | never (fork fix; a value typed back gives the sketch the figure it had) |
 | `fix/i1557-opened-file-undo-step` | fix | ops#1557, ops#1575 | - | `b58fc5b496` | - | never (fork fix; the first recompute of an opened file leaves no undo step, and the upgrade check compares volumes and refined types more exactly) |
 | `cand/train16` | infra | ops#1303 | - | `cand/train15` | - | never (train 16: the parts without a PR of their own: ops#1455, ops#1486, ops#1551, ops#1557, ops#1560, ops#1561, ops#1570, ops#1575) |
+| `fix/i1583-one-message` | fix | ops#1583 | - | `2fb167fe3c` | - | never (fork fix; a solver's rejected attempt goes to the log, not to the report view) |
+| `fix/i1455-loose-point` | fix | ops#1455 | - | `9248622b87` | - | never (fork fix; a point where Split cut a line slides along it when an edit takes a corner past it) |
+| `fix/i1586-split-outline` | fix | ops#1586 | - | `fix/i1455-loose-point` `3d1dca9354` | - | never (fork fix; an arc in pieces doesn't lie over itself, and a line's end keeps its crossing of a circle, after an edit) |
+| `fix/i1584-pick-merge-back` | fix | ops#1584 | - | `cand/train16` `04df6a67a3` | - | never (fork fix; a pick on an edge that another feature made longer comes back with its edge) |
+| `fix/i1540-orphan-edge` | fix | ops#1540 | - | `cand/train17` `3930821fbb` | - | never (fork fix; an edge keeps its reference when a cut renames one of its two faces; its one commit picked) |
+| `cand/train18` | infra | ops#1303 | - | `cand/train17` `e9f0ad34ad` | - | never (train 18: the parts without a PR of their own: ops#1455, ops#1540, ops#1583, ops#1584, ops#1586) |
 
 ## Fork-only commits in carried topics
 
