@@ -1076,6 +1076,15 @@ RESULT_CHANGES = [
         "dimension resizes or moves the curve past that end; the end could jump to the far side, "
         "without a message (ops#1586)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1590",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("SideTurns",),
+        "text": "a level or upright line with a fixed length keeps its drawn direction when a "
+        "dimension is edited, where the sketch has a figure like that; it could come out turned "
+        "round, without a message (ops#1590)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

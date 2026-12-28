@@ -1,0 +1,100 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchSideTurns.testStepStaysUpInOneEdit",
+   "here": "right: solved, every side runs as drawn",
+   "integration": "wrong: at all four heights the step comes out turned round, with no message; every value is met"
+  },
+  {
+   "case": "TestSketchSideTurns.testStepStaysDown",
+   "here": "right: solved, every side runs as drawn",
+   "integration": "wrong: at its first edit the step comes out turned round, with no message; every value is met"
+  },
+  {
+   "case": "TestSketchSideTurns.testLevelStep",
+   "here": "right: solved, every side runs as drawn",
+   "integration": "wrong: the step comes out turned round, with no message; every value is met"
+  },
+  {
+   "case": "TestSketchSideTurns.testMirroredStair",
+   "here": "right: solved, every side runs as drawn",
+   "integration": "wrong: the step comes out turned round, with no message; every value is met"
+  },
+  {
+   "case": "TestSketchSideTurns.testThereAndBack",
+   "here": "right: solved, every side runs as drawn",
+   "integration": "wrong: at its first edit the step comes out turned round, with no message; every value is met"
+  },
+  {
+   "case": "TestSketchSideTurns.testNextSolveMovesNothing",
+   "here": "right: solved, every side runs as drawn",
+   "integration": "wrong: the step comes out turned round, with no message; every value is met"
+  },
+  {
+   "case": "TestSketchSideTurns.testReferenceAndFreeGeometry",
+   "here": "right: solved, every side runs as drawn",
+   "integration": "wrong: the step comes out turned round and the reference dimension reads that figure, with no message; every value is met"
+  },
+  {
+   "case": "TestSketchSideTurns.testFirstEditAfterReopen",
+   "here": "right: solved, every side runs as drawn",
+   "integration": "wrong: the step comes out turned round, with no message; every value is met"
+  },
+  {
+   "case": "TestSketchSideTurns.testSmallEditIsUnchanged",
+   "here": "unchanged",
+   "integration": "right: the step stays as drawn"
+  },
+  {
+   "case": "TestSketchSideTurns.testSignedLengthsAreUnchanged",
+   "here": "unchanged",
+   "integration": "right: sides held by DistanceX or DistanceY stay as drawn"
+  },
+  {
+   "case": "TestSketchSideTurns.testNoFigureAsDrawn",
+   "here": "unchanged",
+   "integration": "solved: the total height is less than the step, so a side has to turn"
+  },
+  {
+   "case": "TestSketchSideTurns.testNewConstraintMayTurnASide",
+   "here": "unchanged",
+   "integration": "solved: a dimension just added to a drawing may turn a side"
+  },
+  {
+   "case": "TestSketchSideTurns.testUsedLineMayTurnASide",
+   "here": "unchanged",
+   "integration": "solved: a side may turn when a used line of another sketch moves"
+  },
+  {
+   "case": "TestSketchSideTurns.testHeldByParallelAndPerpendicular",
+   "here": "unchanged",
+   "integration": "right: the step stays as drawn"
+  },
+  {
+   "case": "TestSketchSideTurns.testRigidTriangleTurns",
+   "here": "unchanged",
+   "integration": "right: the triangle turns with its angle and is not mirrored"
+  },
+  {
+   "case": "TestSketchSideTurns.testTwoDimensionsByOneExpression",
+   "here": "unchanged",
+   "integration": "right: the step stays as drawn"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1590",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1590",
+  "objectTypes": [
+   "Sketcher::SketchObject (a level or upright line with a plain length and a Horizontal or Vertical of its own, when a changed dimension makes the solver turn it round)"
+  ],
+  "release": "26",
+  "text": "The line keeps the direction it was drawn in, if the sketch has a figure like that. Before, it could come out turned round, for example a step pointing down instead of up, with every value met and without a message. Where no such figure is found, or only one that turns another line, the result is the same as before. Nothing changes when a file is opened or recomputed without an edit, and a sketch saved with a line turned round is not repaired by that. A file that is only opened and recomputed meets this only if the recompute gives a dimension another value than the saved one: from an expression, a spreadsheet or a linked file."
+ },
+ "releaseNote": "Changing a dimension no longer turns a level or upright line with a fixed length round, where the sketch can be solved as drawn. Before, a step could flip from up to down without a message.",
+ "why": "notes/side-turns-round-1590.md in the ops repo. Whether Onshape gives the same figure is not read yet (row tr1-2), so the texts do not name Onshape. No test has run on a build with this change yet: \"integration\" is measured on train 16, \"here\" is what the tests ask for. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}
