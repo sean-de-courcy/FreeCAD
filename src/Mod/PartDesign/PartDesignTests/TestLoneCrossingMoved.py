@@ -1332,6 +1332,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         for x in (19, 25):  # gone, and back
             self.edit((10, x))
         self.assertFalse(cs.AttachmentSupport[0][1][0].startswith("?"), cs.AttachmentSupport)
+        self.assertLess((cs.Placement.Base - V(20, 19, 5)).Length, 1e-6)
         path = os.path.join(self.folder, "picked.FCStd")
         self.doc.saveAs(path)
         App.closeDocument(self.doc.Name)

@@ -158,6 +158,9 @@ struct Rewrite
     std::vector<PropertyLinkBase::ShadowSub> oldShadows;
     // The new entries passed with a shadow: theirs wins
     std::vector<bool> shadowed;
+    /// Per new entry: paired with a missing reference whose rejected element held the original's
+    /// name (ops#1503)
+    std::vector<bool> rejected;
     // The old entries whose element the rewrite keeps: paired, or a duplicate of a paired one
     // (keepRewritten())
     std::vector<bool> held;
@@ -219,6 +222,7 @@ static Rewrite pairRewrite(const std::vector<App::DocumentObject*>& oldObjs,
     rewrite.oldShadows = oldShadows;
     rewrite.oldShadows.resize(oldSubs.size());
     rewrite.shadowed.assign(subs.size(), false);
+    rewrite.rejected.assign(subs.size(), false);
     const bool passed = shadows.size() == subs.size();
     std::vector<bool> used(oldSubs.size(), false);
     // The index each old mapped name gives now, looked up once
@@ -265,9 +269,10 @@ static Rewrite pairRewrite(const std::vector<App::DocumentObject*>& oldObjs,
             }
             // A missing reference whose rejected element held the original's own name (ops#1503): that
             // element given again, not the entry as it stands, is a pick, and the rejection ends
-            if (same && !rewrite.shadowed[i] && sub != oldSubs[j] && j < records.size()
+            const bool rejected = same && !rewrite.shadowed[i] && j < records.size()
                 && records[j].guess.rejectsOriginalName()
-                && Data::hasMissingElement(old.oldName.c_str())) {
+                && Data::hasMissingElement(old.oldName.c_str());
+            if (rejected && sub != oldSubs[j]) {
                 same = false;
             }
             if (!same) {
@@ -275,9 +280,11 @@ static Rewrite pairRewrite(const std::vector<App::DocumentObject*>& oldObjs,
             }
             if (match < 0) {
                 match = static_cast<int>(j);
+                rewrite.rejected[i] = rejected;
             }
             if (j >= records.size() || records[j].guess.empty()) {
                 match = static_cast<int>(j);
+                rewrite.rejected[i] = false;
                 break;
             }
         }
@@ -450,13 +457,15 @@ static void keepWholeExpansions(std::vector<std::string>& froms,
 
 // After the setter resolved the new entries: a paired entry passed without a shadow whose sub
 // gave no mapped name (a missing '?Face3' written by its index name) keeps its old shadow, whose
-// mapped name is all that can find the element again
+// mapped name is all that can find the element again. So does a missing one whose rejected element
+// held the original's name (ops#1503), written unchanged by that name, which gives the element
 static void keepPairedShadows(std::vector<PropertyLinkBase::ShadowSub>& shadows,
                               const Rewrite& rewrite)
 {
     for (std::size_t i = 0; i < shadows.size() && i < rewrite.pairs.size(); ++i) {
         auto j = rewrite.pairs[i];
-        if (j < 0 || rewrite.shadowed[i] || !shadows[i].newName.empty()) {
+        if (j < 0 || rewrite.shadowed[i]
+            || (!shadows[i].newName.empty() && !rewrite.rejected[i])) {
             continue;
         }
         const auto& old = rewrite.oldShadows[j];
