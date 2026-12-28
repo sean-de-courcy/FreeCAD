@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 # FreeCAD-CH, ops#1523: a changed dimension that moves the ends of a line with an Angle past each other. The Angle
-# has a direction, so the line can't turn round, and the solver used to stop at a line of almost no length, at some
-# other length, or refuse the edit, by rounding. The line keeps its length and what is free moves instead.
+# has a direction, so the solver used to stop at a line of almost no length, at some other length, or refuse the
+# edit, by rounding. As in Onshape the line turns round instead (its Angle says so: HalfTurn) and the rest stays.
 import math
 import os
 import tempfile
@@ -57,9 +57,28 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
         self.assertAlmostEqual(d.y * math.cos(a) - d.x * math.sin(a), 0.0, delta=TOL)
         return d.x * math.cos(a) + d.y * math.sin(a)
 
-    # the top end of the slanted line, and its signed length, for a width and a height
-    def _expected(self, w, h):
-        return (h - (self.Q - w * self.CO) / self.SI) / self.CO
+    # the slanted line's length for a width and a height, less than zero where it is turned round
+    def _expected(self, w, h, q=Q):
+        return (h - (q - w * self.CO) / self.SI) / self.CO
+
+    def _half(self, name="ang"):
+        return self.sk.Constraints[self._index(name)].HalfTurn
+
+    # the slanted line runs as the width, the height and the distance say; turned or not
+    def _edge(self, w, q=Q, h=26.0):
+        length = self._expected(w, h, q)
+        self.assertAlmostEqual(self._signed(2, 145), length, delta=TOL)
+        self.assertAlmostEqual(self.sk.Geometry[2].StartPoint.x, w, delta=TOL)
+        self.assertAlmostEqual(self._height(), h, delta=TOL)
+        self._onLine(q)
+        return length
+
+    def _figure(self):
+        return [V(p) for g in self.sk.Geometry for p in (g.StartPoint, g.EndPoint)]
+
+    def _sameFigure(self, before, tol=1e-7):
+        for p, q in zip(self._figure(), before, strict=True):
+            self.assertLess((p - q).Length, tol)
 
     # A rectangle (0, 0)-(44, 26) with its upper right corner cut by a line at 55 + 90 degrees, 43 from the origin.
     # The width is dimensioned, the height free. No Trim: the shape is drawn as it is.
@@ -82,24 +101,24 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
     def _height(self):
         return self.sk.Geometry[4].StartPoint.y
 
-    def _onLine(self):
+    def _onLine(self, q=Q):
         g = self.sk.Geometry[2]
         for p in (g.StartPoint, g.EndPoint):
-            self.assertAlmostEqual(p.x * self.CO + p.y * self.SI, self.Q, delta=TOL)
+            self.assertAlmostEqual(p.x * self.CO + p.y * self.SI, q, delta=TOL)
 
     # -- the edit
 
-    def testKeepsItsLength(self):
-        length = self._expected(44, 26)
-        for w in (37.5, 36.0, 34.0, 34.001, 31.0):
+    def testTurnsRound(self):
+        for w in (37.5, 36.0, 34.0, 34.001, 31.0, 8.0, 6.2, 6.0, 5.0, 3.0, 1.0):
             with self.subTest(width=w):
                 self._corner()
-                self.assertLess(self._expected(w, 26), 0)
+                self.assertFalse(self._half())
                 self._set("w", w)
-                self._onLine()
-                self.assertAlmostEqual(self._signed(2, 145), length, delta=TOL)
-                self.assertAlmostEqual(self.sk.Geometry[2].StartPoint.x, w, delta=TOL)
-                self.assertAlmostEqual(self._expected(w, self._height()), length, delta=TOL)
+                self.assertLess(self._edge(w), 0)
+                self.assertTrue(self._half())
+                self.assertAlmostEqual(
+                    self.sk.Constraints[self._index("ang")].Value, math.radians(145), delta=1e-12
+                )
             self.sk.deleteAllGeometry()
 
     # Short but right: the ends come close and don't pass each other, and nothing else moves.
@@ -111,54 +130,77 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
                 self._set("w", w)
                 self.assertAlmostEqual(self._signed(2, 145), self._expected(w, 26), delta=TOL)
                 self.assertAlmostEqual(self._height(), 26.0, delta=TOL)
+                self.assertFalse(self._half())
             self.sk.deleteAllGeometry()
 
+    # Whichever way a width is reached, it gives the same figure.
     def testInSteps(self):
         self._corner()
-        w, last = 44.0, self._expected(44, 26)
-        while w > 31:
-            w -= 1.0
-            wanted = self._expected(w, self._height())
-            last = wanted if wanted > 0 else last
+        first = self._figure()
+        for w in [44.0 - i for i in range(1, 14)] + [5.0, 34.0, 43.0, 34.0, 38.0, 44.0]:
             self._set("w", w)
-            self.assertAlmostEqual(self._signed(2, 145), last, delta=TOL)
-        self._set("w", 44.0)
-        self.assertGreater(self._signed(2, 145), 1.0)
+            self.assertEqual(self._half(), self._edge(w) < 0)
+        self._sameFigure(first, 1e-6)
 
     # Drawn so that the ends meet exactly halfway.
     def testMeetsHalfway(self):
         self._corner()
         length = self._expected(44, 26)
-        self._set("w", 44.0 - 2 * length * self.SI)
-        self.assertAlmostEqual(self._signed(2, 145), length, delta=TOL)
+        w = 44.0 - 2 * length * self.SI
+        self._set("w", w)
+        self.assertAlmostEqual(self._edge(w), -length, delta=TOL)
 
-    def testUndoRecomputeAndReopen(self):
+    def testUndoAndRedo(self):
         self._corner()
+        drawn = self._figure()
+        self.Doc.openTransaction("width")
         self._set("w", 34.0)
-        before = [(g.StartPoint, g.EndPoint) for g in self.sk.Geometry]
-        self.sk.touch()
-        self.Doc.recompute()
-        path = os.path.join(tempfile.mkdtemp(), "edge.FCStd")
+        self.Doc.commitTransaction()
+        turned = self._figure()
+        for _ in range(2):
+            self.Doc.undo()
+            self.assertFalse(self._half())
+            self._sameFigure(drawn)
+            self._healthy()
+            self._sameFigure(drawn)
+            self.Doc.redo()
+            self.assertTrue(self._half())
+            self._sameFigure(turned)
+            self._healthy()
+            self._sameFigure(turned)
+
+    def _reopen(self, folder):
+        path = os.path.join(folder, "edge.FCStd")
         self.Doc.saveAs(path)
         App.closeDocument(self.Doc.Name)
         self.Doc = App.openDocument(path)
         self.sk = self.Doc.getObject("Sketch")
-        self.sk.touch()
-        self.Doc.recompute()
-        self._healthy()
-        for g, (start, end) in zip(self.sk.Geometry, before):
-            self.assertLess((g.StartPoint - start).Length, 1e-7)
-            self.assertLess((g.EndPoint - end).Length, 1e-7)
 
-    # A reference dimension on the line reads the kept length.
+    def testRecomputeAndReopen(self):
+        self._corner()
+        self._set("w", 34.0)
+        before = self._figure()
+        with tempfile.TemporaryDirectory() as folder:
+            for reopen in (False, False, True, True):
+                if reopen:
+                    self._reopen(folder)
+                self.sk.touch()
+                self.Doc.recompute()
+                self._healthy()
+                self.assertTrue(self._half())
+                self._sameFigure(before)
+            self._set("w", 44.0)
+            self.assertFalse(self._half())
+            self._edge(44.0)
+
+    # A reference dimension on the line reads its length, turned or not.
     def testReferenceLength(self):
         self._corner()
-        self._named(ref=C("Distance", 2, 7.0))
+        self._named(ref=C("Distance", 2, self._expected(44, 26)))
         self.sk.setDriving(self._index("ref"), False)
-        self.assertAlmostEqual(self._signed(2, 145), 7.0, delta=TOL)
         self._set("w", 34.0)
-        self.assertAlmostEqual(self._signed(2, 145), 7.0, delta=TOL)
-        self.assertAlmostEqual(self.sk.Constraints[self._index("ref")].Value, 7.0, delta=TOL)
+        length = self._edge(34.0)
+        self.assertAlmostEqual(self.sk.Constraints[self._index("ref")].Value, -length, delta=TOL)
 
     # Both upper corners cut, mirrored: both lines pass zero in the same edit.
     def testTwoLinesAtOnce(self):
@@ -180,7 +222,222 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
         self._healthy()
         self._set("w", 68.0)
         for geo, angle in ((2, 145), (4, -145)):
-            self.assertAlmostEqual(self._signed(geo, angle), self._expected(44, 26), delta=TOL)
+            self.assertAlmostEqual(self._signed(geo, angle), self._expected(34, 26), delta=TOL)
+        self.assertTrue(self._half("a") and self._half("b"))
+        self.assertAlmostEqual(self.sk.Geometry[3].StartPoint.y, 26.0, delta=TOL)
+
+    # The Angle between the slanted line and the bottom side, measured from either end of each, or with no ends given.
+    def testAngleBetweenTwoLines(self):
+        for first, second in ((0, 0), (1, 1), (1, 2), (2, 1), (2, 2)):
+            for swapped in (False, True):
+                with self.subTest(first=first, second=second, swapped=swapped):
+                    self._corner()
+                    self.sk.delConstraint(self._index("ang"))
+                    value = 145.0 + (180.0 if (first == 2) != (second == 2) else 0.0)
+                    if swapped:
+                        value = -value
+                    value = math.radians(value - 360.0 if value > 180.0 else value + 360.0 if value < -180.0 else value)
+                    ends = (0, first, 2, second) if first else (0, 2)
+                    if swapped:
+                        ends = ends[2:] + ends[:2] if first else (2, 0)
+                    self._named(ang=C("Angle", *ends, value))
+                    self._healthy()
+                    for w in (34.0, 31.0, 44.0, 5.0, 40.0):
+                        self._set("w", w)
+                        self.assertEqual(self._half(), self._edge(w) < 0)
+                    self.assertAlmostEqual(self.sk.Constraints[self._index("ang")].Value, value, delta=1e-12)
+                self.sk.deleteAllGeometry()
+
+    # The line's distance from the origin edited, more than doubled too, drawn either way.
+    # The height is free and moves with the distance, so the length is the one for the height it takes.
+    def testDistanceEdited(self):
+        for w, qs in ((34.0, (90.0, 43.0, 40.0, 43.0)), (44.0, (90.0, 43.0, 47.0, 43.0))):
+            self._corner()
+            self._set("w", w)
+            for q in qs:
+                with self.subTest(width=w, distance=q):
+                    self._set("q", q)
+                    self.assertEqual(self._half(), self._edge(w, q, self._height()) < 0)
+            self.sk.deleteAllGeometry()
+
+    # The angle edited while the line is turned: it stays turned, and the value stays the one typed.
+    def testAngleEditedWhileTurned(self):
+        self._corner()
+        self._set("w", 34.0)
+        self._set("ang", 140.0, "deg")
+        self.assertLess(self._signed(2, 140), -1.0)
+        self.assertTrue(self._half())
+        self.assertAlmostEqual(self.sk.Constraints[self._index("ang")].Value, math.radians(140), delta=1e-12)
+
+    def testExpressionOnTheAngle(self):
+        self._corner()
+        self.sk.setExpression("Constraints.ang", "140 deg + 5 deg")
+        self.Doc.recompute()
+        self._set("w", 34.0)
+        for _ in range(2):
+            self.sk.touch()
+            self.Doc.recompute()
+            self._healthy()
+            self._edge(34.0)
+            self.assertTrue(self._half())
+
+    # A reference Angle reads the drawing; made driving again it holds what it reads.
+    def testAngleMadeReference(self):
+        self._corner()
+        self._set("w", 34.0)
+        before = self._figure()
+        for driving in (False, True):
+            self.sk.setDriving(self._index("ang"), driving)
+            self._healthy()
+            self.assertFalse(self._half())
+            self._sameFigure(before, 1e-6)
+            value = self.sk.Constraints[self._index("ang")].Value
+            self.assertAlmostEqual(math.sin(value), -self.CO, delta=1e-7)
+            self.assertAlmostEqual(math.cos(value), self.SI, delta=1e-7)
+
+    # The same before anything is solved in between.
+    def testAngleMadeReferenceAndBack(self):
+        self._corner()
+        self._set("w", 34.0)
+        before = self._figure()
+        self.sk.setDriving(self._index("ang"), False)
+        self.sk.setDriving(self._index("ang"), True)
+        self.Doc.recompute()
+        self._healthy()
+        self._sameFigure(before, 1e-6)
+
+    # The sides held by Parallel and Perpendicular: the check for lines shrunk to meet one knows of the turned line.
+    def testSidesByPerpendicular(self):
+        for w in (34.0, 12.0, 5.0, 3.0):
+            with self.subTest(width=w):
+                self._corner()
+                old = [i for i, c in enumerate(self.sk.Constraints) if c.Type in ("Horizontal", "Vertical")]
+                self.sk.delConstraints(old)
+                self.sk.addConstraint(
+                    [C("Horizontal", 0), C("Perpendicular", 0, 1), C("Parallel", 1, 4), C("Parallel", 0, 3)]
+                )
+                self._healthy()
+                self._set("w", w)
+                self.assertLess(self._edge(w), 0)
+                self.assertTrue(self._half())
+            self.sk.deleteAllGeometry()
+
+    # What keeps a distance from the line stays on its side of it, as the origin does.
+    def testSidesStay(self):
+        for offset in (-5.0, 5.0):
+            for circle in (False, True):
+                with self.subTest(offset=offset, circle=circle):
+                    self._corner()
+                    q = self.Q + offset
+                    at = V(q * self.CO, q * self.SI, 0)
+                    if circle:
+                        self.sk.addGeometry(Part.Circle(at, V(0, 0, 1), 5))
+                        self._named(r=C("Radius", 5, 5.0), t=C("Tangent", 5, 2))
+                    else:
+                        self.sk.addGeometry(Part.Point(at))
+                        self._named(d=C("Distance", 5, 1, 2, 5.0))
+                    self._healthy()
+                    for w in (34.0, 44.0, 34.0):
+                        self._set("w", w)
+                        self.assertEqual(self._half(), self._edge(w) < 0)
+                        g = self.sk.Geometry[5]
+                        p = g.Center if circle else V(g.X, g.Y, 0)
+                        self.assertAlmostEqual(p.x * self.CO + p.y * self.SI, q, delta=TOL)
+                    self._set("q", 90.0)
+                    self.assertEqual(self._half(), self._edge(34.0, 90.0, self._height()) < 0)
+                self.sk.deleteAllGeometry()
+
+    def testPointOnTheLine(self):
+        self._corner()
+        self.sk.addGeometry(Part.Point(V(self.Q * self.CO, self.Q * self.SI, 0)))
+        self.sk.addConstraint(C("PointOnObject", 5, 1, 2))
+        self._healthy()
+        for w in (34.0, 44.0):
+            self._set("w", w)
+            self._edge(w)
+            g = self.sk.Geometry[5]
+            self.assertAlmostEqual(g.X * self.CO + g.Y * self.SI, self.Q, delta=TOL)
+
+    # -- a turned line in other operations
+
+    def _turned(self):
+        self._corner()
+        self._set("w", 34.0)
+
+    def testFilletAndTrim(self):
+        self._turned()
+        g = self.sk.Geometry[2]
+        middle = (g.StartPoint + g.EndPoint) * 0.5
+        self.sk.fillet(2, 3, middle, V(20, 26, 0), 0.5, True, False)
+        self._healthy()
+        self.assertTrue(self._half())
+        self._onLine()
+        self.assertLess(self._signed(2, 145), 0.0)
+        self.sk.deleteAllGeometry()
+
+        self._turned()
+        cut = middle + V(self.CO, self.SI, 0) * 5
+        self.sk.addGeometry(_ls(*(middle - V(self.CO, self.SI, 0) * 5)[:2], *cut[:2]))
+        g = self.sk.Geometry[2]
+        self.sk.trim(2, (middle + g.EndPoint) * 0.5)
+        self._healthy()
+        self._onLine()
+        self.assertTrue(self._half())
+        self.assertLess(self._signed(2, 145), 0.0)
+
+    def testCopyAndMirror(self):
+        self._turned()
+        before = self._figure()
+        self.sk.addCopy([2], V(80, 0, 0))
+        self.sk.addSymmetric([2], -2, 0, True)
+        self._healthy()
+        self._sameFigure(before + self._figure()[len(before):], 1e-6)
+        copy, mirrored = 5, 7  # 6: the line that holds the copy's distance
+        self.assertAlmostEqual(self._signed(copy, 145), self._signed(2, 145), delta=TOL)
+        self.assertAlmostEqual(abs(self._signed(mirrored, 35)), -self._signed(2, 145), delta=TOL)
+
+    # A script can't write the half turn: the value takes it, for the same drawing.
+    def testScript(self):
+        self._turned()
+        before = self._figure()
+        commands = "\n".join(self.sk.toPythonCommands())
+        self.sk = self.Doc.addObject("Sketcher::SketchObject", "Again")
+        names = {"ActiveSketch": self.sk, "App": App, "Part": Part, "Sketcher": Sketcher}
+        names["exposeInternalGeometry"] = lambda geo: None  # the commands call it without its object
+        exec(commands, names)
+        self._healthy()
+        self._sameFigure(before, 1e-5)
+        self.assertFalse(any(c.HalfTurn for c in self.sk.Constraints))
+
+    # The outline crosses itself: two solids, the rectangle's and the small triangle's.
+    def testPad(self):
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        body.addObject(self.sk)
+        self._corner()
+        pad = body.newObject("PartDesign::Pad", "Pad")
+        pad.Profile, pad.Length = self.sk, 10
+        self.Doc.recompute()
+        self._set("w", 34.0)
+        right, top = (self.Q - 34 * self.CO) / self.SI, (self.Q - 26 * self.SI) / self.CO
+        self.assertTrue(pad.isValid())
+        self.assertEqual(len(pad.Shape.Solids), 2)
+        volume = 10 * (34 * 26 + (right - 26) * (top - 34) / 2)
+        self.assertAlmostEqual(pad.Shape.Volume, volume, delta=1e-3)
+
+    # A line drawn against its Angle is still a conflict, before and after reopening: only an edit turns a line.
+    def testDrawnAgainstItsAngle(self):
+        self.sk.addGeometry(_ls(0, 0, 10, 0))
+        self.sk.addConstraint([C("Horizontal", 0), C("Angle", 0, math.pi)])
+        self.sk.solve()
+        said = [list(getattr(self.sk, n)) for n in ("ConflictingConstraints", "RedundantConstraints")]
+        self.assertTrue(any(said))
+        with tempfile.TemporaryDirectory() as folder:
+            self._reopen(folder)
+            self.sk.solve()
+            self.assertEqual(
+                [list(getattr(self.sk, n)) for n in ("ConflictingConstraints", "RedundantConstraints")], said
+            )
+            self.assertFalse(self.sk.Constraints[1].HalfTurn)
 
     # -- edits that are not one of these
 
@@ -189,6 +446,7 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
         self._corner()
         self._named(length=C("Distance", 2, self._expected(44, 26)))
         self._set("w", 34.0)
+        self.assertFalse(self._half())
         self.assertAlmostEqual(self._signed(2, 145), self._expected(44, 26), delta=TOL)
         self._set("length", 3.0)
         self.assertAlmostEqual(self._signed(2, 145), 3.0, delta=TOL)
@@ -207,6 +465,24 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
             self._set("a", angle, "deg")
             self.assertAlmostEqual(self._signed(0, angle), 10.0, delta=TOL)
             self.assertAlmostEqual(self.sk.Geometry[1].length(), 6.0, delta=TOL)
+
+    # Two lines at an Angle to each other that can turn together do so: no line passes through zero length.
+    def testPairThatTurnsTogether(self):
+        for angle, length in ((100.0, 20.0), (92.0, 30.0), (120.0, 20.0)):
+            with self.subTest(angle=angle, length=length):
+                a = math.radians(angle)
+                x = 50 + length * math.cos(a)
+                self.sk.addGeometry([_ls(0, 0, 50, 0), _ls(50, 0, x, length * math.sin(a))])
+                self.sk.addConstraint([C("Coincident", 0, 1, -1, 1), C("Coincident", 0, 2, 1, 1)])
+                self._named(l=C("Distance", 0, 50.0), a=C("Angle", 0, 1, a), x=C("DistanceX", -1, 1, 1, 2, x))
+                self._healthy()
+                before = self.sk.Geometry[1]
+                self._set("x", x + 4.0)
+                self.assertFalse(self._half("a"))
+                after = self.sk.Geometry[1]
+                self.assertGreater((after.EndPoint - after.StartPoint) * (before.EndPoint - before.StartPoint), 0.0)
+                self.assertGreater(after.length(), 1.0)
+            self.sk.deleteAllGeometry()
 
     # A chord of a circle at a given Angle: pushed out it gets short along the curve, but its ends never pass. One whole
     # linear step overshoots.
@@ -239,47 +515,26 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
         self.assertAlmostEqual(self.sk.Geometry[1].X, 60.0, delta=TOL)
         self.assertAlmostEqual(self._signed(2, 0), 1.5, delta=TOL)
 
-    def _try(self, name, value):
-        try:
-            self.sk.setDatum(self._index(name), App.Units.Quantity("{!r} mm".format(value)))
-        except ValueError:
-            return False
-        return True
-
-    # The height can't grow: the top line is blocked, and must not move without a word.
+    # The top line is blocked, and must not move without a word: the slanted one turns below it.
     def testBlockedLineStays(self):
         self._corner()
         self.sk.addGeometry(Part.Point(V(90, 90, 0)), True)
         self.sk.addConstraint(C("Block", 3))
         self._healthy()
         before = self.sk.Geometry[3]
-        self._try("w", 34.0)
+        self._set("w", 34.0)
+        self.assertAlmostEqual(self._signed(2, 145), self._expected(34, 26), delta=TOL)
         after = self.sk.Geometry[3]
         for p, q in ((before.StartPoint, after.StartPoint), (before.EndPoint, after.EndPoint)):
             self.assertLess((p - q).Length, TOL)
 
-    # Kept at its length the edge just fits at 6.2. Narrower it would reach over the left side and turn the top line
-    # round: that is not taken (the edit is solved as before, whatever comes of it).
-    def testNoOtherLineTurns(self):
-        for w, kept in ((8.0, True), (6.2, True), (6.0, False), (5.0, False)):
-            with self.subTest(width=w):
-                self._corner()
-                length = self._signed(2, 145)
-                self._try("w", w)
-                self.assertEqual(abs(self._signed(2, 145) - length) < TOL, kept)
-                if kept:
-                    top = self.sk.Geometry[3]
-                    self.assertLess(top.EndPoint.x - top.StartPoint.x, 0.0)
-            self.sk.deleteAllGeometry()
-
-    # A dimension added to a rough drawing with another value: the drawn length means nothing.
+    # A dimension added to a rough drawing with another value: the drawing says nothing about the way there.
     def testNewDimension(self):
         self._corner()
-        length = self._signed(2, 145)
         self.sk.delConstraint(self._index("w"))
         self.sk.renameConstraint(self.sk.addConstraint(C("Distance", 0, 1, 0, 2, 34.0)), "w")
         self.sk.solve()
-        self.assertNotAlmostEqual(self._signed(2, 145), length, delta=1e-3)
+        self.assertFalse(self._half())
 
     # The width comes from a sheet, and the first thing done to the reopened file is to change it.
     def testSheetAfterReopening(self):
@@ -290,7 +545,6 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
         self._corner()
         self.sk.setExpression("Constraints.w", "Sheet.width")
         self.Doc.recompute()
-        length = self._signed(2, 145)
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "sheet.FCStd")
             self.Doc.saveAs(path)
@@ -299,8 +553,8 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
             self.sk = self.Doc.getObject("Sketch")
             self.Doc.getObject("Sheet").set("A1", "34 mm")
             self.Doc.recompute()
-            self.assertAlmostEqual(self.sk.Geometry[2].StartPoint.x, 34.0, delta=TOL)
-            self.assertAlmostEqual(self._signed(2, 145), length, delta=TOL)
+            self._edge(34.0)
+            self.assertTrue(self._half())
 
     # A constraint added to the drawing is no changed dimension: solved as before.
     def testAddedConstraint(self):
@@ -311,6 +565,7 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
         self.sk.addConstraint(C("Vertical", 0, 2, 5, 1))
         self.assertEqual(self.sk.solve(), 0)
         self._onLine()
+        self.assertFalse(self._half())
 
 
 if __name__ == "__main__":

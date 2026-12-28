@@ -1491,7 +1491,9 @@ Restart:
                             auto* line2 = static_cast<const Part::GeomLineSegment*>(geo2);
 
                             bool flip1 = (Constr->FirstPos == PointPos::end);
-                            bool flip2 = (Constr->SecondPos == PointPos::end);
+                            // ops#1523: a turned line is measured from its other end
+                            bool flip2 = (Constr->SecondPos == PointPos::end)
+                                != Constr->isHalfTurn();
                             dir1 = (flip1 ? -1. : 1.)
                                 * (line1->getEndPoint() - line1->getStartPoint()).Normalize();
                             dir2 = (flip2 ? -1. : 1.)
@@ -1589,6 +1591,9 @@ Restart:
                             endLineLength2 = l1 > 0. ? l1 : 0.;
 
                             Base::Vector3d dir = lineSeg->getEndPoint() - lineSeg->getStartPoint();
+                            if (Constr->isHalfTurn()) {  // ops#1523: the arc shows the value
+                                dir = -dir;
+                            }
                             startangle = 0.;
                             range = atan2(dir.y, dir.x);
                         }

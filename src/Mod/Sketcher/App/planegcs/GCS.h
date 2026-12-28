@@ -24,6 +24,7 @@
 
 #pragma once
 
+#include <utility>
 #include <map>
 #include <optional>
 
@@ -650,16 +651,23 @@ public:
     /// square where a tag has several, as calculateConstraintErrorByTag gives it)
     std::map<int, double> calculateConstraintErrorsByTag() const;
 
-    /** FreeCAD-CH (ops#1523): the tags of the angles of a line (P2PAngle) that hold at the current
-     * parameters and whose line runs the other way once the constraints now missed are met by least
+    /// FreeCAD-CH (ops#1523): what linesTurnedByLeastMotion() finds
+    struct TurnedLines
+    {
+        std::vector<std::pair<double*, double*>> lines;  ///< the x of each line's two ends, in either order
+        std::vector<std::pair<double*, double>> end;     ///< where the path ends; empty with no line
+    };
+    /** FreeCAD-CH (ops#1523): the lines with an angle (P2PAngle, or L2LAngle between two lines) that
+     * holds at the current parameters, and that run the other way once the constraints now missed are met by least
      * motion: whole Gauss-Newton steps of least norm, with no trust region, that take such an angle
-     * without its direction. The solver's own steps cannot pass a line through zero length, where its
+     * without its direction (between two lines: only where the other constraints that hold fix the
+     * direction of both). The solver's own steps cannot pass a line through zero length, where its
      * angle jumps by half a turn, and stop anywhere short of it. The parameters are as before on
      * return. Parameters in @p held stay as they are. No value when the constraints cannot be met so
      * (the steps do not converge), or when the part of the sketch connected to those lines has more
      * than @p maxUnknowns unknowns: then nothing is known.
      */
-    std::optional<std::vector<int>> anglesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held);
+    std::optional<TurnedLines> linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held);
 
     void rescaleConstraint(int id, double coeff);
 
