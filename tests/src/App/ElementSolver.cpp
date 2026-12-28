@@ -12273,11 +12273,13 @@ struct RenamedTop
     // The slab's edge along x, from \a from to \a to
     static ElementFingerprint along(double from, double to, double z = 5, double y = 0)
     {
-        return fingerprint('E',
-                           "Line",
-                           to - from,
-                           Base::Vector3d((from + to) / 2, y, z),
-                           Base::Vector3d(1, 0, 0));
+        auto edge = fingerprint('E',
+                                "Line",
+                                to - from,
+                                Base::Vector3d((from + to) / 2, y, z),
+                                Base::Vector3d(1, 0, 0));
+        edge.sides = {{0, Base::Vector3d(0, -1, 0)}, {0, Base::Vector3d(0, 0, 1)}};
+        return edge;
     }
 
     // Edge3 is the edge now, Edge1 the front's bottom one, Edge14 the top's at the cut's corner
@@ -12375,6 +12377,16 @@ TEST(SolveOwner, renamedNeighbourNeedsTheSameSides)
     edge.sides.front().direction = Base::Vector3d(0, -1, 0);
     RenamedTop::edgeNow(input, edge);
     expectBroken(input, "the other edge of the two faces");
+
+    //   and without the sides nothing tells the two apart
+    input = slab.input();
+    input.entries[0].fingerprint.sides.clear();
+    expectBroken(input, "a record without sides");
+    input = slab.input();
+    edge = RenamedTop::along(5, 40);
+    edge.sides.clear();
+    RenamedTop::edgeNow(input, edge);
+    expectBroken(input, "an edge without sides");
 }
 
 TEST(SolveOwner, renamedNeighbourNeedsBothFaces)

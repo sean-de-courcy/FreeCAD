@@ -7308,8 +7308,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
     // the one face of the target that the same operation named so, from some of the same edges and no
     // others, or from all of them and more. The edge lies on both, and on the saved line holding all
     // of the saved edge, with its faces on the same sides: its faces and its place agree. Anything
-    // less is no answer. An ordered twin isn't asked for: its counter says nothing about which of the
-    // group this is.
+    // less, a record without sides included, is no answer. An ordered twin isn't asked for: its
+    // counter says nothing about which of the group this is.
     auto betweenRenamedFaces = [&](const Pool& pool,
                                    const std::set<int>& dropped,
                                    const std::vector<int>& members,
@@ -7319,7 +7319,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         const ElementFingerprint* saved = savedFingerprint(members);
         const DecodedMappedSection made = decodeSection(NameAncestry::splitSections(oldName).front());
         if (!saved || saved->type != 'E' || saved->kind != "Line" || saved->twinCount > 1
-            || linked.size() != 2 || !faces.merged.empty() || faces.lost != 1
+            || saved->sides.empty() || linked.size() != 2 || !faces.merged.empty() || faces.lost != 1
             || faces.holders.size() != 1 || made.hasMapperFlag(MAPPER_FLAG_ORDERED)
             || made.duplicateCount.find("of") != std::string::npos  // `0of2`: its key is its order
             || !patternInstances(oldName).empty()
@@ -7398,8 +7398,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                  input.tolerances,
                                  input.continuationDistance)
                 // The other straight edge of a half cylinder and its flat, moved to the old one's place
-                || (!saved->sides.empty() && !now.sides.empty()
-                    && !sidesAgree(saved->sides, now.sides, input.tolerances.angle))) {
+                || !sidesAgree(saved->sides, now.sides, input.tolerances.angle)) {
                 continue;
             }
             if (found >= 0) {
