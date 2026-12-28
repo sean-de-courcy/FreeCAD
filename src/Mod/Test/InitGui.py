@@ -116,4 +116,5 @@ FreeCAD.__unit_test__ += [
     "TestPresenceGui",
     "TestVariableStudioGui",
     "TestUiLoaderWrappersGui",
+    "TestViewProviderDetachedGui",
 ]
