@@ -7354,11 +7354,15 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 return false;
             }
             // Strictly inside: a ring round the old piece has its centre of mass at the piece's centre
-            if (saved->coversPartOf(now, eps) || now.coversPartOf(*saved, eps)) {
-                return true;
-            }
             const auto point = saved->pointSharedWith(now);
             return point && input.holdsPointAlong(index, *point, *saved->direction, eps);
+        };
+        // Or their sizes leave no room beside each other. That is also true of the other piece grown
+        // over most of the place, so nothing is taken on it alone without a warning
+        auto sharesPlace = [&]() {
+            return saved && now.isValid() && saved->direction
+                && planeAgrees(*saved, now, input.diagonal, input.tolerances, input.continuationDistance)
+                && (saved->coversPartOf(now, eps) || now.coversPartOf(*saved, eps));
         };
         const std::string count = std::to_string(marks->held) + " of the old piece's "
             + std::to_string(marks->marks) + " own edges bound it";
@@ -7393,7 +7397,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         if (marks->isPiece()) {
             return take(count);
         }
-        const bool holds = holdsPlace();
+        const bool holdsPoint = holdsPlace();
+        const bool holds = holdsPoint || sharesPlace();
         if (marks->isOther() && !(holds && marks->onlyTool())) {
             outcome.evidence = "the old piece is gone: " + index
                 + ", the one face left of the split face, is another piece (" + count + ")";
@@ -7407,7 +7412,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         if (covers && marks->base > 0 && marks->baseHeld + marks->basePieces == marks->base) {
             return take("the old piece within it (" + count + ")");
         }
-        if (holds && marks->marks > 0 && marks->held == marks->marks && !marks->baseEdge) {
+        if (holdsPoint && marks->marks > 0 && marks->held == marks->marks && !marks->baseEdge) {
             return take(count + ", over the old piece's place");
         }
         if (covers) {

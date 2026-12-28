@@ -448,8 +448,8 @@ class TestPieceOfASplitFace(unittest.TestCase):
         rows = App.getReferenceReport(self.doc.Inner)
         self.assertTrue(sub.startswith("?") or any(r["warning"] for r in rows), sub)
 
-    def testTheSameRoundASolidMiddle(self):
-        """No opening: the inner piece is a full square, and the ring left has its centre there too."""
+    def solidMiddle(self, **sizes):
+        """No opening: the inner piece is a full square. The groove's outer square is deleted."""
         block = self.doc.addObject("Part::Box", "outside")
         block.Height = 20
         self.size("outside", 50)
@@ -463,11 +463,19 @@ class TestPieceOfASplitFace(unittest.TestCase):
         self.doc.recompute()
         self.read(body, outer=48)
         self.doc.Ring.delGeometries([0, 1, 2, 3])
-        self.edit()
+        self.edit(**sizes)
         self.check(warned=True, Outer=48)
         sub = self.doc.Inner.Ref[1][0]
         rows = App.getReferenceReport(self.doc.Inner)
         self.assertTrue(sub.startswith("?") or any(r["warning"] for r in rows), sub)
+
+    def testTheSameRoundASolidMiddle(self):
+        """The ring left has its centre where the inner piece had its own."""
+        self.solidMiddle()
+
+    def testTheOtherRingGrowsOverASolidMiddle(self):
+        """The ring left now covers most of the place of the inner piece."""
+        self.solidMiddle(narrow=10)
 
     def testAHoleInTheJoinedFace(self):
         """The inner square joined into the whole face, which then gets a hole where its centre was."""
