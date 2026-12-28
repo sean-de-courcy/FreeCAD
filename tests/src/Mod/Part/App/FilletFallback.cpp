@@ -5067,6 +5067,27 @@ TEST_F(FilletFallbackTest, workerFaultFailsTheFeatureWhenSwallowed)
 }
 
 #ifndef _WIN32
+// After a fault in a pool: the next call on a worker runs, and its loop still reaches the pool's
+// threads (a pool left locked would run it all on the launcher)
+static void expectPoolStillParallel()
+{
+    std::atomic<int> ran {0};
+    std::atomic<int> offLauncher {0};
+    Part::KernelBudget::run("After it", [&ran, &offLauncher](const Message_ProgressRange& /*range*/) {
+        const Part::KernelBudget::PoolStep step;
+        const std::thread::id launcher = std::this_thread::get_id();
+        OSD_Parallel::For(0, 64, [&](int /*index*/) {
+            ++ran;
+            if (std::this_thread::get_id() != launcher) {
+                ++offLauncher;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        });
+    });
+    EXPECT_EQ(ran.load(), 64);
+    EXPECT_GT(offLauncher.load(), 0);
+}
+
 TEST_F(FilletFallbackTest, poolThreadFaultFailsTheFeature)
 {
     // ops#1564: a fault on one of OCCT's pool threads, in a parallel loop the worker launches as a
@@ -5074,6 +5095,7 @@ TEST_F(FilletFallbackTest, poolThreadFaultFailsTheFeature)
     std::atomic<bool> onPool {false};
     std::atomic<bool> faulted {false};
     auto work = [&onPool, &faulted](const Message_ProgressRange& /*range*/) {
+        const Part::KernelBudget::PoolStep step;
         const std::thread::id launcher = std::this_thread::get_id();
         OSD_Parallel::For(0, 256, [&](int /*index*/) {
             if (std::this_thread::get_id() == launcher) {
@@ -5096,16 +5118,56 @@ TEST_F(FilletFallbackTest, poolThreadFaultFailsTheFeature)
         failed = true;
     }
     if (!onPool) {
-        GTEST_SKIP() << "no pool thread took a job";
+        GTEST_SKIP() << "no pool thread took a job (" << std::thread::hardware_concurrency()
+                     << " cores)";
     }
     EXPECT_TRUE(failed);
     EXPECT_NE(scope.fired().find("Illegal storage access"), std::string::npos) << scope.fired();
-    // The next call on a worker, and the pool, run as before
-    std::atomic<int> ran {0};
-    Part::KernelBudget::run("After it", [&ran](const Message_ProgressRange& /*range*/) {
-        OSD_Parallel::For(0, 64, [&ran](int /*index*/) { ++ran; });
-    });
-    EXPECT_EQ(ran.load(), 64);
+    expectPoolStillParallel();
+}
+
+TEST_F(FilletFallbackTest, launcherFaultInAPoolJobLeavesThePoolUsable)
+{
+    // ops#1564 (skeptic r2 point 1): a fault on the worker in a pool job of its own while the
+    // pool's threads still run jobs whose ranges live on the worker's stack. The launcher must still
+    // wait for them and release the pool: the feature fails, the process and the pool carry on
+    std::atomic<int> poolJobs {0};
+    std::atomic<bool> faulted {false};
+    auto work = [&poolJobs, &faulted](const Message_ProgressRange& /*range*/) {
+        const Part::KernelBudget::PoolStep step;
+        const std::thread::id launcher = std::this_thread::get_id();
+        OSD_Parallel::For(0, 256, [&](int /*index*/) {
+            if (std::this_thread::get_id() != launcher) {
+                ++poolJobs;
+                std::this_thread::sleep_for(std::chrono::milliseconds(3));
+                return;
+            }
+            if (faulted.exchange(true)) {
+                return;
+            }
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (poolJobs.load() == 0 && std::chrono::steady_clock::now() < until) {
+                std::this_thread::yield();
+            }
+            int* volatile target = nullptr;
+            *target = 1;
+        });
+    };
+    Part::KernelBudget::Scope scope(true);
+    bool failed = false;
+    try {
+        Part::KernelBudget::run("A fault on the launcher", work);
+    }
+    catch (const Base::AccessViolation&) {
+        failed = true;
+    }
+    if (poolJobs.load() == 0) {
+        GTEST_SKIP() << "no pool thread took a job (" << std::thread::hardware_concurrency()
+                     << " cores)";
+    }
+    EXPECT_TRUE(failed);
+    EXPECT_NE(scope.fired().find("Illegal storage access"), std::string::npos) << scope.fired();
+    expectPoolStillParallel();
 }
 #endif
 

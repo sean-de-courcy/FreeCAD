@@ -1903,7 +1903,7 @@ TopoDS_Compound dressedSolids(const TopoDS_Shape& base, const TopTools_IndexedMa
 // place. Null where it failed. It runs on a worker under the feature's limit, with the progress
 // range that carries a stop (ops#1564: it ran on the feature's own thread, where nothing stopped it
 // once begun, serially unless a shape check had set OCCT's default to parallel); already on a
-// worker, it runs there under that worker's limit. It reads the shapes in place; the worker
+// worker, it runs there inline, its Build taking no cancel (no caller does so today). It reads the shapes in place; the worker
 // shares the maker, so a worker abandoned after a stop never reads a maker that is gone
 template<class Boolean>
 std::shared_ptr<Boolean> runBoolean(
@@ -1926,7 +1926,10 @@ std::shared_ptr<Boolean> runBoolean(
     boolean->SetRunParallel(KernelBudget::parallelBooleans() ? Standard_True : Standard_False);
     KernelBudget::run(
         "The check of what the dress-up adds",
-        [boolean](const Message_ProgressRange& range) { boolean->Build(range); },
+        [boolean](const Message_ProgressRange& range) {
+            const KernelBudget::PoolStep step;
+            boolean->Build(range);
+        },
         KernelBudget::Inputs::Shared
     );
     if (!boolean->IsDone() || boolean->HasErrors()) {

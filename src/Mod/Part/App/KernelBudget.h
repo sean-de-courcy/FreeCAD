@@ -149,8 +149,30 @@ PartExport double optionalLimit();
  * Boolean takes jobs of its own but waits for the pool's at the end of each loop, so a feature is
  * stopped somewhere between its limit and the clock's backstop (wallBackstop times it), having
  * done up to the pool's size times the work; how much depends on the cores. A fault on a pool
- * thread fails the feature as one on the worker does (macOS and Linux; not yet on Windows) */
+ * thread, or on the worker in a pool job, fails the feature as one on the worker does, while the
+ * Boolean's Build holds a PoolStep (macOS and Linux; not yet on Windows) */
 PartExport bool parallelBooleans();
+
+/** Held around each parallel Boolean's Build (ops#1564, skeptic r2): while one is held, a fault on
+ * an OCCT pool thread is taken as this step's, and a fault on the holding thread inside a pool job
+ * is raised as OCCT's error there (as on a pool thread), so that OSD_ThreadPool's launcher still
+ * waits for its jobs and releases the pool; a jump past it would leave the pool's threads running
+ * jobs on a dead stack. Either way the guarded worker holding it fails as on a fault. Held off a
+ * guarded worker, it does nothing. macOS and Linux; nothing on Windows */
+class PartExport PoolStep
+{
+public:
+    PoolStep();
+    ~PoolStep();
+    PoolStep(const PoolStep&) = delete;
+    PoolStep(PoolStep&&) = delete;
+    PoolStep& operator=(const PoolStep&) = delete;
+    PoolStep& operator=(PoolStep&&) = delete;
+
+private:
+    [[maybe_unused]] unsigned poolFaultsAtStart {0};
+    [[maybe_unused]] bool counted {false};
+};
 
 /** An exact copy of the shape, its geometry included (a binary round trip, as a file saves it),
  * for work under run() that must not read the document's shapes. BRepBuilderAPI_Copy's copy isn't

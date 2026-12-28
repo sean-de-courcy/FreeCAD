@@ -673,14 +673,21 @@ std::mutex armMutex;
 // Set only while a worker's work runs
 thread_local sigjmp_buf* faultJump = nullptr;
 thread_local volatile sig_atomic_t faultSignal = 0;
-// ops#1564: guarded workers at work, and the faults taken on other threads (OCCT's pool threads)
-// while one was. The thread that loads the module (the main one) is never taken for a pool's
-std::atomic<int> guardedWorkers {0};
+// ops#1564: parallel Boolean steps at work (PoolStep), and the faults taken on other threads
+// (OCCT's pool threads) while one was. The thread that loads the module (the main one) is never
+// taken for a pool's
+std::atomic<int> poolSteps {0};
 std::atomic<unsigned> poolFaults {0};
 std::atomic<int> poolFaultSignal {0};
 const pthread_t loadingThread = pthread_self();
 constexpr const char* poolFaultText
     = "a fault on one of OCCT's pool threads while it built; the feature fails";
+// On this thread: PoolSteps held, and the fault taken inside or for one (0: none), which fails the
+// guarded worker (runGuarded())
+thread_local int poolStepDepth = 0;
+thread_local volatile sig_atomic_t stepFaultSignal = 0;
+constexpr const char* stepFaultText
+    = "a fault while a parallel Boolean built; the feature fails";
 
 /// The work, its C++ errors kept for the caller
 void runWork(const std::shared_ptr<Call>* call)
@@ -713,6 +720,19 @@ void faultHandler(int sig, siginfo_t* info, void* context)
         pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr);
         Standard_ErrorHandler::Abort(Standard_ProgramError(nullReadText));
     }
+    // ops#1564 (skeptic r2 point 1): a fault on a worker inside a parallel Boolean, where it takes a
+    // pool job of its own (OSD_ThreadPool's launcher runs jobs on its own thread), is OCCT's error
+    // there, as below for a pool thread: performJob()'s handler takes it, and the launcher waits for
+    // the pool's jobs, whose ranges and functors live on this stack, and releases the pool's
+    // threads. A jump to runGuarded() would skip that. The worker fails as on a fault
+    if (poolStepDepth > 0 && faultJump != nullptr && Standard_ErrorHandler::IsInTryBlock()) {
+        stepFaultSignal = sig;
+        sigset_t unblock;
+        sigemptyset(&unblock);
+        sigaddset(&unblock, sig);
+        pthread_sigmask(SIG_UNBLOCK, &unblock, nullptr);
+        Standard_ErrorHandler::Abort(Standard_ProgramError(stepFaultText));
+    }
     if (sigjmp_buf* jump = faultJump) {
         faultJump = nullptr;
         faultSignal = sig;
@@ -721,8 +741,9 @@ void faultHandler(int sig, siginfo_t* info, void* context)
     // ops#1564: a fault on one of OCCT's pool threads (a parallel Boolean of a guarded worker) is
     // OCCT's error on that thread, raised as OSD_signal.cxx's handler does: a jump to the innermost
     // handler of OCCT's there, which OSD_ThreadPool::performJob() installs around each job and
-    // hands to the launching worker. The worker then fails as on a fault of its own (runGuarded())
-    if (guardedWorkers.load() > 0 && !pthread_equal(pthread_self(), loadingThread)
+    // hands to the launching worker. Each PoolStep held meanwhile takes it as its own (skeptic r2
+    // point 2: not any guarded worker's; with two steps at once, both fail)
+    if (poolSteps.load() > 0 && !pthread_equal(pthread_self(), loadingThread)
         && Standard_ErrorHandler::IsInTryBlock()) {
         poolFaultSignal.store(sig);
         poolFaults.fetch_add(1);
@@ -774,26 +795,24 @@ void armFaultHandlers()
 
 /// runWork() where a fault jumps back here: the fault's signal, or 0. The jump restores the mask.
 /// No object to unwind lives here
-/// A fault on a pool thread while the work ran counts as the work's own (ops#1564: with another
-/// worker at work at the same time, it may be that one's, and both fail)
+/// A fault inside or for one of the work's parallel Booleans (PoolStep, ops#1564) counts as the
+/// work's own
 unsigned long runGuarded(const std::shared_ptr<Call>* call)
 {
     sigjmp_buf jump;
-    const unsigned poolFaultsBefore = poolFaults.load();
-    guardedWorkers.fetch_add(1);
+    stepFaultSignal = 0;
     if (sigsetjmp(jump, 1) != 0) {
-        guardedWorkers.fetch_sub(1);
+        // A jump from inside a PoolStep (a fault outside OCCT's handlers, so outside any pool job
+        // of this thread's) skipped its destructor
+        poolSteps.fetch_sub(poolStepDepth);
+        poolStepDepth = 0;
         return static_cast<unsigned long>(faultSignal);
     }
     faultSignal = 0;
     faultJump = &jump;
     runWork(call);
     faultJump = nullptr;
-    guardedWorkers.fetch_sub(1);
-    if (poolFaults.load() != poolFaultsBefore) {
-        return static_cast<unsigned long>(poolFaultSignal.load());
-    }
-    return 0;
+    return static_cast<unsigned long>(stepFaultSignal);
 }
 
 std::string faultText(unsigned long sig)
@@ -1842,6 +1861,34 @@ bool parallelBooleans()
         return value && std::string(value) == "1";
     }();
     return !serial;
+}
+
+PoolStep::PoolStep()
+{
+#ifndef _WIN32
+    // Only on a guarded worker: elsewhere a fault ends the process as before
+    if (faultJump == nullptr) {
+        return;
+    }
+    counted = true;
+    poolFaultsAtStart = poolFaults.load();
+    ++poolStepDepth;
+    poolSteps.fetch_add(1);
+#endif
+}
+
+PoolStep::~PoolStep()
+{
+#ifndef _WIN32
+    if (!counted) {
+        return;
+    }
+    poolSteps.fetch_sub(1);
+    --poolStepDepth;
+    if (poolFaults.load() != poolFaultsAtStart && stepFaultSignal == 0) {
+        stepFaultSignal = poolFaultSignal.load();
+    }
+#endif
 }
 
 double memoryLimit()
