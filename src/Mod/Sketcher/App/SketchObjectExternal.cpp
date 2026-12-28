@@ -5769,6 +5769,19 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         undecidedTypeKeys.clear();
     }
     bool typesRepaired = false;  // a full rebuild decided an undecided link's type
+    // A projection that failed. Where the sketch says so itself (its warning or error names the
+    // reference), the line goes to the log (ops#1455)
+    const auto reportFailedProjection = [this](const std::string& ref, const char* why) {
+        const auto* doc = getDocument();
+        if (isError() || (doc && doc->getWarningDescription(this))) {
+            FC_LOG("Failed to project external geometry in " << getFullName() << ": " << ref
+                                                             << std::endl << why);
+        }
+        else {
+            FC_ERR("Failed to project external geometry in " << getFullName() << ": " << ref
+                                                             << std::endl << why);
+        }
+    };
     // links whose sub-element is set again below, because their element is back (ops#72)
     std::set<std::size_t> relinked;
 
@@ -6462,20 +6475,16 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         try {
             build();
         } catch (Base::Exception &e) {
-            FC_ERR("Failed to project external geometry in "
-                   << getFullName() << ": " << key << std::endl << e.what());
+            reportFailedProjection(key, e.what());
             continue;
         } catch (Standard_Failure &e) {
-            FC_ERR("Failed to project external geometry in "
-                   << getFullName() << ": " << key << std::endl << e.GetMessageString());
+            reportFailedProjection(key, e.GetMessageString());
             continue;
         } catch (std::exception &e) {
-            FC_ERR("Failed to project external geometry in "
-                   << getFullName() << ": " << key << std::endl << e.what());
+            reportFailedProjection(key, e.what());
             continue;
         } catch (...) {
-            FC_ERR("Failed to project external geometry in "
-                   << getFullName() << ": " << key << std::endl << "Unknown exception");
+            reportFailedProjection(key, "Unknown exception");
             continue;
         }
         if (geos.empty()) {

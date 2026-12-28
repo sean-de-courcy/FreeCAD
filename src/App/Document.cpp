@@ -52,6 +52,7 @@
 
 #include <boost/regex.hpp>
 #include <random>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -90,6 +91,7 @@
 #include "ElementSolverEdits.h"
 #include "ExpressionParser.h"
 #include "GeoFeature.h"
+#include "GeoFeatureGroupExtension.h"
 #include "GroupExtension.h"
 #include "License.h"
 #include "Link.h"
@@ -130,6 +132,98 @@ namespace App
 // into an object the recompute stopped, before the rule's afterStop() clears its shape.
 void takeElementReferencesInto(DocumentObject* target);
 }  // namespace App
+
+namespace
+{
+// FreeCAD-CH (ops#1455): the warning of a feature that reads a shape held in a container placed
+// apart from its own. It reads the shape as if both stood at one place. One line of the object's
+// warning text, known by its end: it is set and taken back whatever else warns there.
+const std::string placedApartEnd = ", which is placed apart from this: its position is not taken "
+                                   "into account. Use a binder, or put both at the same place";
+
+// The warning text without that line
+std::string withoutPlacedApart(const std::string& text)
+{
+    std::string rest;
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        if (!line.ends_with(placedApartEnd)) {
+            rest += (rest.empty() ? "" : "\n") + line;
+        }
+    }
+    return rest;
+}
+
+// That line for @p obj, or none. Only for an object with a place of its own: a measured variable
+// or a joint isn't placed, and works with the places of what it reads
+std::string placedApartLine(const DocumentObject* obj)
+{
+    if (!obj->isDerivedFrom<GeoFeature>() || GeoFeatureGroupExtension::areLinksValid(obj)) {
+        return {};
+    }
+    const auto place = [](const DocumentObject* group) {
+        return group ? GeoFeature::getGlobalPlacement(group) : Base::Placement();
+    };
+    std::vector<DocumentObject*> links;
+    GeoFeatureGroupExtension::getInvalidLinkObjects(obj, links);
+    const Base::Placement own = place(GeoFeatureGroupExtension::getGroupOfObject(obj));
+    for (const auto* link : links) {
+        const auto* group = GeoFeatureGroupExtension::getGroupOfObject(link);
+        if (!place(group).isSame(own, 1e-7)) {  // Precision::Confusion(); App doesn't link OCCT
+            std::string name = link->Label.getValue();
+            if (group) {
+                name += std::string(" of ") + group->Label.getValue();
+            }
+            return "reads " + name + placedApartEnd;
+        }
+    }
+    return {};
+}
+
+// Sets or takes back that line on every object of the document. All of them, not the recomputed
+// ones: moving a Body recomputes none of the features that read into it. Without a placed
+// container (the usual document) nothing is asked but that.
+void markPlacedApart(Document* doc, const std::vector<DocumentObject*>& objects)
+{
+    const bool anyPlaced = std::ranges::any_of(objects, [](const DocumentObject* obj) {
+        const auto* geo = freecad_cast<const GeoFeature*>(obj);
+        return geo && obj->hasExtension(GeoFeatureGroupExtension::getExtensionClassTypeId())
+            && !geo->Placement.getValue().isIdentity(1e-7);
+    });
+    for (auto* obj : objects) {
+        const char* warning = doc->getWarningDescription(obj);
+        if (!anyPlaced && !warning) {
+            continue;
+        }
+        const std::string text = warning ? warning : "";
+        std::string line;
+        if (anyPlaced && !obj->isError()) {
+            try {
+                line = placedApartLine(obj);
+            }
+            catch (const Base::Exception& e) {
+                FC_LOG(obj->getFullName() << ": places not compared: " << e.what());
+            }
+        }
+        if (line.empty() && text.find(placedApartEnd) == std::string::npos) {
+            continue;
+        }
+        std::string now = withoutPlacedApart(text);
+        if (!line.empty()) {
+            now += (now.empty() ? "" : "\n") + line;
+        }
+        if (now == text) {
+            continue;
+        }
+        if (now.empty()) {
+            doc->clearWarning(obj);
+        }
+        else {
+            doc->setWarning(obj, now);
+        }
+    }
+}
+}  // namespace
 
 namespace
 {
@@ -5977,6 +6071,9 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         obj->setStatus(ObjectStatus::Recompute2, false);
     }
 
+    // Before the observers: the tree shows what this marks (ops#1455)
+    markPlacedApart(this, d->objectArray);
+
     // Keep the document marked as Recomputing while signalRecomputed() runs.
     // Those observers may execute Python or GUI code; clearing the status
     // first would let re-entrant code see the document as stable before
@@ -6136,14 +6233,20 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         if (!it->isAttachedToDocument() || it->isError()) {
             continue;
         }
-        if (!ReferenceReport::notePrintedWarning(it, found->second.text)) {
+        // A container placed apart is shown in the tree only (ops#1455)
+        const std::string text = withoutPlacedApart(found->second.text);
+        if (text.empty()) {
+            ReferenceReport::forgetPrintedWarning(it);
+            continue;
+        }
+        if (!ReferenceReport::notePrintedWarning(it, text)) {
             continue;
         }
         if (ReferenceReport::isSamePlaceWarning(it) && !samePlaceShown()) {
-            FC_LOG(it->getFullName() << ": " << found->second.text);
+            FC_LOG(it->getFullName() << ": " << text);
         }
         else {
-            Base::Console().warning("%s: %s\n", it->Label.getValue(), found->second.text.c_str());
+            Base::Console().warning("%s: %s\n", it->Label.getValue(), text.c_str());
         }
     }
 

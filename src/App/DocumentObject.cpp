@@ -274,10 +274,12 @@ void DocumentObject::printInvalidLinks() const
             scopenames.pop_back();
         }
 
-        Base::Console().warning("%s: %s links are out of scope. Out of scope links to: %s\n",
-                                getTypeId().getName(),
-                                getNameInDocument(),
-                                objnames.c_str());
+        // FreeCAD-CH (ops#1455): to the log. Containers at one place read each other right, and
+        // there is nothing to do; placed apart, Document::recompute() marks the reader
+        Base::Console().log("%s: %s links are out of scope. Out of scope links to: %s\n",
+                            getTypeId().getName(),
+                            getNameInDocument(),
+                            objnames.c_str());
     }
     catch (const Base::Exception& e) {
         e.reportException();
