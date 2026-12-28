@@ -1,0 +1,100 @@
+{
+ "approved": "pending: the coordinator's decision on the PR",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestLoneCrossingMoved.testOutCrossingSlides",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "resolved quietly, no record"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testPlaneMoves",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "resolved quietly, no record"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testInCrossingSlides",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "resolved quietly, no record"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testPatternCrossingSlides",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "resolved quietly, no record, on the occurrence its name gives"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testPatternCountChangedInAFixedLength",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "resolved quietly, no record, on the occurrence its name gives"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testRefineOff",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "resolved quietly, no record"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testBarThroughPlate",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "resolved quietly, no record"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testManySmallMoves",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "resolved quietly, no record, at each move"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testCrossingOfAChamfersPlane",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "resolved quietly, no record; a move longer than an edge there: warned"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testNarrowBarsIdsGivenToAWideOne",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "resolved quietly, no record: the known residual, geometry ids given away by a script"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testLongMoveIsWarned",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testMoveAsLongAsTheShortestEdge",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testGoneTwinsIdsGivenToAnotherBar",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testGoneTwinsIdsGivenToTheNextBar",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testSameFaceLeftAgainFurtherOn",
+   "integration": "resolved, warned (tier 4, record `moved`)",
+   "here": "unchanged (a torus)"
+  },
+  {
+   "case": "TestLoneCrossingMoved.testMirroredThroughADiscBreaks",
+   "integration": "broken (its sides differ)",
+   "here": "unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1497",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1497",
+  "objectTypes": [
+   "Sketcher::SketchObject and any other owner of a vertex reference to a crossing (a vertex where a straight edge of one input goes through a plane of the other)"
+  ],
+  "release": "the first release after the fix/i1497-quiet-lone-crossing PR merges",
+  "text": "A reference to the vertex where a straight edge goes through a plane, moved by less than the edges at it are long, follows its vertex without a warning. Before, it followed it to the same place with a warning (record kind `moved`, tier 4). No geometry changes. A warning a file already holds stays until the reference is picked again, accepted or back at its old place. A longer move, a curved face or edge at the vertex, or a crossing of elements told apart by their order alone is still warned."
+ },
+ "releaseNote": "A sketch's projected vertex where a straight edge passes through a flat face no longer warns when an edit moves it a little: only one such vertex can exist.",
+ "why": "ops#1497: Onshape says nothing there. SolveOutcome::onlyCrossing in Data::solveOwner (src/App/ElementSolver.cpp), read by the batch, which then holds the reference plainly. Note: lone-role-stop-1497.md in the ops repo."
+}

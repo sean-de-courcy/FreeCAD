@@ -93,7 +93,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
 
     # -- the models --------------------------------------------------------------------------
 
-    def build(self, base="plate", r=(15, 15, 25, 25), z1=5, l1=10, refine=True, pattern=None):
+    def build(self, base="plate", r=(15, 15, 25, 25), z1=5, l1=10, refine=True, pattern=None, chamfer=None):
         doc = self.doc
         body = doc.addObject("PartDesign::Body", "Body")
         xy = body.Origin.OriginFeatures[3]
@@ -113,6 +113,16 @@ class TestLoneCrossingMoved(unittest.TestCase):
             pad0 = body.newObject("PartDesign::Pad", "Pad0")
             pad0.Profile = s0
             pad0.Length = 10
+        if chamfer:
+            doc.recompute()
+            [edge] = [
+                "Edge%d" % (i + 1)
+                for i, e in enumerate(pad0.Shape.Edges)
+                if all(abs(v.X - 20) < 1e-7 and abs(v.Z - 10) < 1e-7 for v in e.Vertexes)
+            ]
+            cut = body.newObject("PartDesign::Chamfer", "Chamfer")
+            cut.Base = (pad0, [edge])
+            cut.Size = chamfer
         s1 = body.newObject("Sketcher::SketchObject", "S1")
         s1.AttachmentSupport = (xy, [""])
         s1.MapMode = "FlatFace"
@@ -244,6 +254,42 @@ class TestLoneCrossingMoved(unittest.TestCase):
         self.external(V(20, 15, 5))
         self.edit((9, 16))
         self.assertClean(20, 16)
+
+    def testCrossingOfAChamfersPlane(self):
+        """The pierced face made by a chamfer, its name a level deeper: Pad1's low edge (z = 8) leaves
+        the plate through the slanted plane of a 4 x 4 chamfer at (18, Y0, 8). Y0 15 -> 16: quiet;
+        15 -> 8: warned."""
+        self.build(z1=8, chamfer=4)
+        self.external(V(18, 15, 8))
+        self.edit((9, 16))
+        self.assertClean(18, 16)
+        self.assertEqual(self.vertexAt(V(18, 16, 8))[1], self.mapped)
+        self.edit((9, 15))
+        self.assertClean(18, 15)
+        self.edit((9, LONG))
+        self.assertWarned(18, LONG)
+
+    def testNotchedCornerFollowsALineOfTheOldCorner(self):
+        """Bar A's corner (4, 15) cut by a notch 2 x 3: two corners have the old one's sides, (6, 15) and
+        (4, 18). The reference is on the one that keeps the old corner's name, or it breaks: never
+        on the notch's inner corner (6, 18) or on bar B."""
+        bar, n = self.bars()
+        vertex, mapped = self.vertexAt(V(4, 15, 10))
+        bar.delConstraint(3)  # line 3's end on line 0's start; the datums x0, y0, x1, y1 are 7 to 10 now
+        self.setDatum(7, 6, sketch=bar)
+        bar.addConstraint([C("DistanceX", -1, 1, 3, 2, 4), C("DistanceY", -1, 1, 3, 2, 18)])
+        k = bar.GeometryCount
+        bar.addGeometry(Part.LineSegment(V(4, 18, 0), V(6, 18, 0)))
+        bar.addGeometry(Part.LineSegment(V(6, 18, 0), V(6, 15, 0)))
+        for ends in ((3, 2, k, 1), (k, 2, k + 1, 1), (k + 1, 2, 0, 1)):
+            bar.addConstraint(C("Coincident", *ends))
+        self.doc.recompute()
+        self.assertTrue(self.tip.isValid())
+        heirs = [p for p in (V(6, 15, 10), V(4, 18, 10)) if self.vertexAt(p)[1] == mapped]
+        if self.link(n).startswith("?"):
+            return
+        self.assertEqual(len(heirs), 1)
+        self.assertAt(heirs[0].x, heirs[0].y, n)
 
     def testLongMoveIsWarned(self):
         """P1, Y0 15 -> 8: 7 away, further than the vertex's shortest edge (5): warned."""
@@ -549,7 +595,7 @@ class TestLoneCrossingMoved(unittest.TestCase):
         [entry] = App.getReferenceReport(self.s2)
         self.assertTrue(entry["original"]["name"].rstrip(";_").endswith(";out;V;0;GEN,ORD"), entry)
 
-    def bars(self):
+    def bars(self, a=(4, 14), b=(24, 34)):
         """Two bars 10 x 10 x 30 through a plate 40 x 40 x 10, A at x 4..14, B at x 24..34, y 15..25;
         N on A's crossing (4, 15, 10)."""
         doc = self.doc
@@ -565,9 +611,9 @@ class TestLoneCrossingMoved(unittest.TestCase):
         bar = body.newObject("Sketcher::SketchObject", "Bar")
         bar.AttachmentSupport = (xy, [""])
         bar.MapMode = "FlatFace"
-        rect(bar, 4, 15, 14, 25)
+        rect(bar, a[0], 15, a[1], 25)
         g = bar.GeometryCount
-        p = [V(24, 15, 0), V(34, 15, 0), V(34, 25, 0), V(24, 25, 0)]
+        p = [V(b[0], 15, 0), V(b[1], 15, 0), V(b[1], 25, 0), V(b[0], 25, 0)]
         for i in range(4):
             bar.addGeometry(Part.LineSegment(p[i], p[(i + 1) % 4]))
         bar.addConstraint([C("Coincident", g + i, 2, g + (i + 1) % 4, 1) for i in range(4)])
@@ -599,6 +645,55 @@ class TestLoneCrossingMoved(unittest.TestCase):
         bar.setGeometryIds([(i, ids[i]) for i in range(4)])
         self.doc.recompute()
         self.assertWarned(24, 15, sketch=n)
+
+    def giveIds(self, bar):
+        """Bar A deleted, and bar B's lines given its geometry ids, as only a script can."""
+        ids = [bar.getGeometryId(i) for i in range(4)]
+        bar.delGeometries([0, 1, 2, 3])
+        bar.setGeometryIds([(i, ids[i]) for i in range(4)])
+        self.doc.recompute()
+
+    def testGoneTwinsIdsGivenToTheNextBar(self):
+        """The same with the bars 0.5 apart: 10.5 away, still longer than the bar is wide."""
+        bar, n = self.bars(b=(14.5, 24.5))
+        self.giveIds(bar)
+        self.assertWarned(14.5, 15, sketch=n)
+
+    def testNarrowBarsIdsGivenToAWideOne(self):
+        """The known residual of the quiet rule: a bar 1 wide deleted and one 10 wide, 2 away, given its
+        ids. The result is the narrow bar moved by 2 and widened, which is quiet: nothing in it
+        tells the two apart. Only a script gives ids away."""
+        bar, n = self.bars(a=(4, 5), b=(6, 16))
+        self.giveIds(bar)
+        self.assertClean(6, 15, sketch=n)
+
+    def testMoveAsLongAsTheShortestEdge(self):
+        """Y0 15 -> 10: 5, the shortest edge's length, is not shorter: warned."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, 10))
+        self.assertWarned(20, 10)
+
+    def testPatternCountChangedInAFixedLength(self):
+        """Occurrences 2 -> 3 and the length 12 -> 23 in one edit: the second occurrence's crossing goes
+        from (20, 3, 5) to (20, 3.5, 5), the old place empty. The reference follows the occurrence."""
+        tip = self.build(pattern=2)
+        self.external(V(20, 3, 5))
+        tip.Occurrences, tip.Length = 3, 23
+        self.doc.recompute()
+        self.assertClean(20, 3.5)
+        self.assertEqual(self.vertexAt(V(20, 3.5, 5))[1], self.mapped)
+
+    def testCrossingGoneAfterALongMove(self):
+        """P13 after a warned move: gone, then back: still warned."""
+        self.build()
+        self.external(V(20, 15, 5))
+        self.edit((9, LONG))
+        self.assertWarned(20, LONG)
+        self.edit((10, 19))
+        self.assertTrue(self.link().startswith("?"), self.link())
+        self.edit((10, 25))
+        self.assertWarned(20, LONG, fresh=False)
 
     def testGoneTwinBreaksOrIsGuessed(self):
         """ops#1455 section 11, `twindel`: bar A deleted, B keeps its own ids: the name is gone, so

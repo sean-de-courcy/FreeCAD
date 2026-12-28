@@ -1373,6 +1373,7 @@ void solveBySource(
         if (!outcome.elements.empty() && input.entries[i].from.empty()) {
             outcome.from = second->entries[i].oldName;
         }
+        outcome.onlyCrossing = false;  // judged by the source's name, not the one held (ops#1497)
         outcome.evidence = outcome.evidence.empty()
             ? std::string("by its source element's name")
             : "by its source element's name: " + outcome.evidence;
@@ -3745,6 +3746,15 @@ bool solveElementReferences(DocumentObject* feature,
             }
             return faces;
         };
+        input.edgesOf = [geo](const std::string& index) {
+            std::vector<std::string> edges;
+            for (const auto& higher : geo->getHigherElements(index.c_str(), true)) {
+                if (std::strcmp(higher.getType(), "Edge") == 0) {
+                    edges.push_back(higher.toString());
+                }
+            }
+            return edges;
+        };
         input.neighboursOf = neighboursOf;
         // A twin edge's end faces and the target's face names (ops#1472), for a source twin at its
         // place; each edge's ends and the names' digests are read once, on first use (review
@@ -4164,6 +4174,17 @@ bool solveElementReferences(DocumentObject* feature,
                                << outcome.element << " (the original as saved, its record dropped)");
                         continue;
                     }
+                }
+                if (outcome.keptByName && outcome.onlyCrossing && entry.guess.empty()
+                    && !entry.storedIndex.empty() && !entry.turned && !entry.frame) {
+                    // The only crossing geometry allows (ops#1497): held plainly, as a lone element
+                    // that moved is. Not a reference with a record, whose warning is about an earlier
+                    // pick, nor one stored missing (no stored index): it doesn't heal without a word
+                    resolutions[entry.prop].push_back(resolution);
+                    FC_LOG(referenceName(entry.prop)
+                           << "[" << entry.index << "]: " << oldName << " -> " << outcome.element
+                           << " (" << outcome.evidence << "; a straight edge through a plane)");
+                    continue;
                 }
                 if (outcome.keptByName) {
                     // A moved lone crossing kept by its name (ops#1497): warned, with a record of

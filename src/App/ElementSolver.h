@@ -1052,6 +1052,9 @@ struct AppExport SolveInput
     /// The faces of the target that the edge or vertex \a index lies on (index names). Unset:
     /// none, so no edge continues and the merged-neighbour test is off.
     std::function<std::vector<std::string>(const std::string& index)> facesOf;
+    /// The edges of the target that end at the vertex \a index (index names). Unset: none, so no
+    /// moved lone crossing is known to be the only one (SolveOutcome::onlyCrossing).
+    std::function<std::vector<std::string>(const std::string& index)> edgesOf;
     /// The end faces of the target's edge \a index now, as a record keeps them
     /// (ElementFingerprint's ends, ops#1472), with an empty end where no other face meets it; empty
     /// when it can't be measured (none, closed, or too many faces). Unset: no edge has any, so no
@@ -1225,6 +1228,10 @@ struct AppExport SolveOutcome
     /// Resolved (tier 4): a moved lone crossing kept by its name, its sides kept (ops#1497). The
     /// batch writes a record of kind `moved`, or none when the element is the original again.
     bool keptByName = false;
+    /// With keptByName: geometry allows this crossing alone, a straight edge through a plane, moved
+    /// by less than the edges at it are long (ops#1497). The batch holds a reference without a
+    /// record plainly then, as Onshape does.
+    bool onlyCrossing = false;
 };
 
 /** Tiers 0-4 and forced matching for one owner's references to one target (Task 2 PRs 3-7).

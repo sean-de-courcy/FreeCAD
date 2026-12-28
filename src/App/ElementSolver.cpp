@@ -2709,25 +2709,82 @@ bool isGrownRegion(std::string_view name, std::string_view old, std::set<std::st
     return grown;
 }
 
-/* True if \a name is keyed by its order among elements made alike (ops#503 class D, the
- * record's lone count): a section carries ORD, a duplicate counter (the field, or written over
- * the op code), or a role, or is a counter section (isCounterSection()) with a non-zero Index.
+/* True if \a section of a name (\a last: its last one) is keyed by an order among elements made
+ * alike: it carries ORD, a duplicate counter (the field, or written over the op code), or a role,
+ * or is a counter section (isCounterSection()) with a non-zero Index.
+ */
+bool isOrderKeyedSection(const DecodedMappedSection& section, bool last)
+{
+    const bool counter = isCounterSection(section);
+    const auto& duplicate = section.duplicateCount;
+    return section.hasMapperFlag(orderedFlag) || isCounterOpCode(section.opCode)
+        || (!duplicate.empty() && duplicate != "0" && duplicate != Data::EMPTY_VALUE)
+        || (isRoleValue(section.index) && (counter || last))
+        || (counter && section.index != "0" && section.index != Data::EMPTY_VALUE);
+}
+
+/* True if a section of \a name is keyed by its order among elements made alike (ops#503 class D,
+ * the record's lone count; isOrderKeyedSection()). One level only: not the names it embeds.
  */
 bool isOrderKeyed(std::string_view name)
 {
     const auto sections = NameAncestry::splitSections(name);
     for (std::size_t i = 0; i < sections.size(); ++i) {
-        const auto& section = decodeSection(sections[i]);
-        const bool counter = isCounterSection(section);
-        const auto& duplicate = section.duplicateCount;
-        if (section.hasMapperFlag(orderedFlag) || isCounterOpCode(section.opCode)
-            || (!duplicate.empty() && duplicate != "0" && duplicate != Data::EMPTY_VALUE)
-            || (isRoleValue(section.index) && (counter || i + 1 == sections.size()))
-            || (counter && section.index != "0" && section.index != Data::EMPTY_VALUE)) {
+        if (isOrderKeyedSection(decodeSection(sections[i]), i + 1 == sections.size())) {
             return true;
         }
     }
     return false;
+}
+
+/* True if the crossing \a name (endsInRole()) says which edge crosses which face without any order
+ * (ops#1497): its one section links a named edge and a named face, and no name in it, linked or
+ * connected, at any depth, is keyed by its order: a source that is one of two twins, or is made
+ * from one, passes to the other when an edit trades them, with the crossing's name as it was.
+ * False for anything that can't be read: a reference to the name table, a section without a type,
+ * a source without a tag or an ID. \a name is plain.
+ */
+bool crossesSourcesWithoutOrder(std::string_view name)
+{
+    const auto given = [](const std::string& embedded) {
+        return !embedded.empty() && embedded != Data::EMPTY_VALUE;
+    };
+    const auto isType = [](char type) { return type == 'V' || type == 'E' || type == 'F'; };
+    const std::function<bool(std::string_view)> isPlain = [&](std::string_view embedded) {
+        const auto sections = NameAncestry::splitSections(embedded);
+        return !sections.empty() && std::all_of(sections.begin(), sections.end(), [&](const auto& text) {
+            const DecodedMappedSection section = decodeSection(text);
+            const auto plainOrNone = [&](const std::string& below) {
+                return !given(below) || isPlain(below);
+            };
+            return isType(section.elementType) && !isOrderKeyedSection(section, true)
+                && std::all_of(section.linkedNames.begin(), section.linkedNames.end(), plainOrNone)
+                && std::all_of(section.connectedElements.begin(), section.connectedElements.end(), plainOrNone);
+        });
+    };
+    const auto sections = NameAncestry::splitSections(name);
+    if (sections.size() != 1 || name.find(NameTable::Marker) != std::string_view::npos
+        || NameAncestry::sourceSections(name).empty()) {
+        return false;
+    }
+    const DecodedMappedSection crossing = decodeSection(sections.front());
+    bool edge = false;
+    bool face = false;
+    for (const auto& source : crossing.linkedNames) {
+        if (!given(source)) {
+            continue;
+        }
+        if (!isPlain(source)) {
+            return false;
+        }
+        const char type = decodeSection(NameAncestry::splitSections(source).back()).elementType;
+        edge = edge || type == 'E';
+        face = face || type == 'F';
+    }
+    return edge && face
+        && std::all_of(crossing.connectedElements.begin(),
+                       crossing.connectedElements.end(),
+                       [&](const std::string& below) { return !given(below) || isPlain(below); });
 }
 
 /* True if \a name's element holds \a oldName's, a piece of a far cap that an edit merged with
@@ -5652,9 +5709,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             // role; with one saved there was no twin to take a role from. What is left of the stop's
             // reason at 1 -> 1 is the edge drawn the other way and moved so that its other crossing
             // is the one that exists: that one's edges leave it the other way, so the hit is kept
-            // only when the sides saved and now agree. Warned (tier 4, a record of its own kind),
-            // never quiet: a face the same edge leaves twice (a torus) gives the same name and sides
-            // at both exits. Each later move is judged against the record the pick refreshed, so a
+            // only when the sides saved and now agree. Warned (tier 4, a record of its own kind): a
+            // face the same edge leaves twice (a torus) gives the same name and sides at both
+            // exits. Each later move is judged against the record the pick refreshed, so a
             // slide drifts by at most the angle tolerance per step. Without sides on either record,
             // or with other sides, it breaks as before.
             if (countChanged && !unmoved && place.empty() && !departed && !closedTwin
@@ -5668,6 +5725,31 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 outcome.element = hit;
                 outcome.name = hitName;
                 outcome.keptByName = true;
+                // Quiet where geometry allows one crossing: a line meets a plane once. The edge
+                // ends or goes on at the vertex, in the face it crosses, so every face there a
+                // plane and every edge a line says both. The sources' names must not be traded
+                // twins' (crossesSourcesWithoutOrder()). And the move is shorter than every edge at
+                // the vertex: the part still overlaps its old place, where a separate twin that was
+                // given its geometry IDs (a script's setGeometryIds) lies a width away at least.
+                // Whatever can't be measured keeps the warning
+                const auto crossedOnce = [&]() {
+                    if (input.targetFailed || !input.facesOf || !input.edgesOf
+                        || !std::isfinite(moved) || !crossesSourcesWithoutOrder(hitName)) {
+                        return false;
+                    }
+                    const auto faces = input.facesOf(hit);
+                    const auto edges = input.edgesOf(hit);
+                    return faces.size() >= 2 && edges.size() >= 2
+                        && std::all_of(faces.begin(), faces.end(), [&](const auto& face) {
+                               const auto& fp = fingerprintOfIndex(face);
+                               return fp.isValid() && fp.kind == "Plane";
+                           })
+                        && std::all_of(edges.begin(), edges.end(), [&](const auto& edge) {
+                               const auto& fp = fingerprintOfIndex(edge);
+                               return fp.isValid() && fp.kind == "Line" && fp.size && moved < *fp.size;
+                           });
+                };
+                outcome.onlyCrossing = crossedOnce();
                 outcome.evidence =
                     movedBy() + "; a lone crossing, 1 saved, 1 now, its sides kept: the name holds it";
                 decidedEntry[i] = 1;
