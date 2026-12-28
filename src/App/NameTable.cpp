@@ -520,6 +520,30 @@ std::string NameTable::toPlain(std::string_view name) const
     return toPlain(name, nullptr);
 }
 
+bool NameTable::plainWithin(std::string_view name, std::size_t limit) const
+{
+    std::vector<std::string_view> open {name};
+    std::size_t length = 0;
+    std::size_t steps = 0;
+    while (!open.empty()) {
+        const std::string_view text = open.back();
+        open.pop_back();
+        length += text.size();
+        for (auto pos = text.find(Marker); pos != std::string_view::npos; pos = text.find(Marker, pos + 1)) {
+            const auto ref = parseRef(text.substr(pos, RefLength));
+            // An entry never changes or goes, so its text stays valid (get())
+            if (const Entry* entry = ref ? get(*ref) : nullptr) {
+                length -= RefLength;
+                open.push_back(entry->content);
+            }
+        }
+        if (length > limit || ++steps > limit) {
+            return false;
+        }
+    }
+    return true;
+}
+
 const std::string* NameTable::contentOf(const NameId& id, const NameRemap* remap) const
 {
     if (remap) {

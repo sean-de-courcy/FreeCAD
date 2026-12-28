@@ -196,8 +196,12 @@ struct AppExport ElementFingerprint
     /// the count `_` where there is none, then the ends. Only an edge whose record has two ends is
     /// written so; an older build reads it as no fingerprint.
     static constexpr int VersionWithEnds = 10;
+    /// The text form of a record of a face or an edge with a second name (ops#1545): version 10's
+    /// fields, the ends `_` where there are none, then `s<name>`. Only such a record is written so; an
+    /// older build reads it as no fingerprint.
+    static constexpr int VersionWithSource = 11;
     /// The text form of a crossing's record with its corner (ops#1455): version 10's fields, the ends
-    /// `_`, one more `_` (version 11's second name, ops#1506, taken out again), then
+    /// `_`, one more `_` (version 11's second name), then
     /// `k<digest>,<digest>,<digest>,<sign>`. Only a vertex with a corner is written so; an older
     /// build reads it as no fingerprint.
     static constexpr int VersionWithCorner = 12;
@@ -282,6 +286,13 @@ struct AppExport ElementFingerprint
     /// Empty for anything but such a vertex, where another number of edges meet, where they lie in
     /// one plane, and in an older record.
     std::optional<Corner> corner;
+    /// The element's second name (ElementMap::addAlias(), ops#1506) when the record was taken, plain:
+    /// the name of the source element it is the one image of, which its own names don't hold. Empty
+    /// for an element without one, for one of several pieces, for a name longer than MaxSource, for a
+    /// name that is only an index (ops#1545) and
+    /// in an older record. In the text, `%` and the field delimiter are `%25` and `%7C`.
+    std::string source;
+    static constexpr std::size_t MaxSource = 16384;
     /// The digest of an element name for `ends`: 64-bit FNV-1a over its bytes.
     static std::uint64_t nameDigest(std::string_view name);
     /// Whether \a ends is as version 10 writes it: two ends, each sorted, unique, 1 to MaxEndFaces.
@@ -491,7 +502,7 @@ struct AppExport ElementFingerprint
             && a.outline == b.outline && a.inside == b.inside && a.upToFaces == b.upToFaces
             && a.sides == b.sides && a.marks == b.marks && a.marksPartial == b.marksPartial
             && a.frame == b.frame && a.sources == b.sources && a.codeSiblings == b.codeSiblings
-            && a.ends == b.ends && a.corner == b.corner;
+            && a.ends == b.ends && a.corner == b.corner && a.source == b.source;
     }
     friend bool operator!=(const ElementFingerprint& a, const ElementFingerprint& b)
     {

@@ -328,6 +328,23 @@ ComplexGeoData::getElementMappedNames(const IndexedName& element, bool needUnmap
     return {std::make_pair(MappedName(element), ElementIDRefs())};
 }
 
+std::vector<MappedName> ComplexGeoData::getElementAliases(const IndexedName& element) const
+{
+    flushElementMap();
+    return _elementMap ? _elementMap->findAliases(element) : std::vector<MappedName>();
+}
+
+std::vector<IndexedName> ComplexGeoData::getAliasedElements() const
+{
+    flushElementMap();
+    return _elementMap ? _elementMap->aliasedElements() : std::vector<IndexedName>();
+}
+
+void ComplexGeoData::addElementAlias(const IndexedName& element, const MappedName& alias)
+{
+    ensureElementMap()->addAlias(element, alias);
+}
+
 ElementMapPtr ComplexGeoData::resetElementMap(ElementMapPtr elementMap)
 {
     _elementMap.swap(elementMap);
