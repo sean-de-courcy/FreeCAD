@@ -710,6 +710,15 @@ RESULT_CHANGES = [
         "text": "the used line of an arc over half a turn, seen edge-on, spans the arc, where it lay "
         "at the arc's opening; what is tied to either end of that line moves with it (ops#1547)",
     },
+    {
+        "release": 23,
+        "issue": "ops#1539",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("ShrunkCircle",),
+        "text": "a circle that touches a line keeps its size and its side when an edit moves the line past "
+        "its centre and nothing decides its radius; it shrank to a point, or nearly, with no "
+        "message (ops#1539)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
