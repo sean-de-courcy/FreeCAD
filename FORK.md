@@ -778,6 +778,7 @@ names it.
 | `infra/1512-quiet-flip-cases` | test | ops#1510, ops#1512 | - | `cand/train10` `6968c97033` | (fork PR 845) | never (fork tests: ten cases of figures that may flip quietly) |
 | `cand/train11` | infra | ops#1455 | - | `cand/train10` `6968c97033` (fork PR 844) | (fork PR 848) | never (train 11: 828, 845, 846, 847, and the parts without a PR of their own: ops#1471, ops#1455, ops#1506) |
 | `fix/i1527-check-in-place` | fix | ops#1527 | - | `cand/train10` `6968c97033` | (fork PR 849) | never (fork fix; the upgrade check compares a shape first drawn while its file opens, and never says "same" of one it could not compare) |
+| `fix/i1303-contract-misreads-2` | fix | ops#1303, ops#1471 | - | `cand/train11` `553238fb2b` | (fork PR 859) | never (fork fix; the dress-up contract's misread classes fixed and its verdict measured against the copy a result was built on, refusing no round train 11 keeps; replaces fork PRs 756 and 800) |
 
 ## Fork-only commits in carried topics
 
