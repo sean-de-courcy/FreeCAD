@@ -1,0 +1,55 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchSplitOutline.testTheArmKeepsItsSideOfTheCircle",
+   "here": "right: solved, the line ends at the crossing it was drawn to",
+   "integration": "wrong at two of four radii: the edit is left out with a warning (25), or the line's end is on the far side of its circle with no message (34)"
+  },
+  {
+   "case": "TestSketchSplitOutline.testTheArmWithALineOnIt",
+   "here": "right: solved, the line ends at the crossing it was drawn to",
+   "integration": "wrong: at all three radii the line's end is on the far side of its circle, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testTheArmsCircleComesNearer",
+   "here": "right: solved, the line ends at the crossing it was drawn to",
+   "integration": "wrong: at two of three distances the line's end is on the far side of its circle, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testTheArmInOnePiece",
+   "here": "right: solved, the line ends at the crossing it was drawn to",
+   "integration": "wrong: at two of five edits the line's end is on the far side of its circle, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testTheArmEndsOnAnArc",
+   "here": "unchanged",
+   "integration": "right: solved, at the crossing it was drawn to"
+  },
+  {
+   "case": "TestSketchSplitOutline.testARodThatPassesTheTangentPlace",
+   "here": "unchanged",
+   "integration": "right: the rod swings past the place where it is tangent"
+  },
+  {
+   "case": "TestSketchSplitOutline.testAnArmDrawnToTheFarSideStaysThere",
+   "here": "unchanged",
+   "integration": "right: the line stays at the far crossing it was drawn to"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1586",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1586",
+  "objectTypes": [
+   "Sketcher::SketchObject (a line that ends on a circle or an arc, when a changed dimension moves the curve past that end)"
+  ],
+  "release": "26",
+  "text": "The line's end stays at the crossing it was drawn to. Before, it could jump to the crossing on the other side of the curve's centre, without a message. Where no figure with the drawn crossing is found, the result is the same as before. Nothing changes when a file is opened or recomputed without an edit, and a sketch saved with the wrong outline is not repaired by that. A file that is only opened and recomputed meets this only if the recompute gives a dimension another value than the saved one: from an expression, a spreadsheet or a linked file."
+ },
+ "releaseNote": "A line that ends on a circle now stays on its side of the circle when the circle is resized or moved. Before, its end could jump to the far side without a message.",
+ "why": "notes/split-outline-1586.md in the ops repo. Whether Onshape gives the same figure is not read yet (rows ls2-1), so the texts do not name Onshape. No test has run on a build with this change yet: \"integration\" is measured on train 16, \"here\" is what the tests ask for. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}

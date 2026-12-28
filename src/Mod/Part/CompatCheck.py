@@ -1067,6 +1067,15 @@ RESULT_CHANGES = [
         "now moves that point along the arc; the pieces lay over each other, without a message. "
         "Where the point can't move, the dimension is left out with a warning (ops#1586)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1586",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LineCrossing",),
+        "text": "a line that ends on a circle or an arc stays on its side of it when an edited "
+        "dimension resizes or moves the curve past that end; the end could jump to the far side, "
+        "without a message (ops#1586)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
