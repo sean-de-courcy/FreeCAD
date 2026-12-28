@@ -672,6 +672,14 @@ RESULT_CHANGES = [
         "length and something else moved; the Angle keeps its value. An older build doesn't know "
         "the turned Angle (ops#1523)",
     },
+    {
+        "release": 22,
+        "issue": "ops#1547",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LongArcEdgeOn",),
+        "text": "the used line of an arc over half a turn, seen edge-on, spans the arc, where it lay "
+        "at the arc's opening; what is tied to either end of that line moves with it (ops#1547)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
@@ -880,8 +888,52 @@ def edited(doc):
         return set()
 
 
+def _withUsedLines(rec, doc):
+    """`rec` with the ends of each sketch's used lines, for `_lineAtTheOpening` (ops#1547)."""
+    for name, entry in rec.get("objects", {}).items():
+        obj = doc.getObject(name)
+        if obj is None or not obj.isDerivedFrom("Sketcher::SketchObject"):
+            continue
+        try:
+            entry["usedLines"] = [
+                (tuple(g.StartPoint), tuple(g.EndPoint)) if g.TypeId == "Part::GeomLineSegment" else None
+                for g in obj.ExternalGeo[2:]
+            ]
+        except Exception:
+            pass
+    return rec
+
+
+def _lineAtTheOpening(before, after):
+    """Whether a used line lay at the opening of an arc seen edge-on and now spans the arc (ops#1547):
+    it keeps the one end where the arc ends, goes the other way from there and is longer. No other
+    change of a used line counts, such as its ends the other way round: what it moves is in the
+    sketch's own geometry."""
+    tolerance = CompatRecord.CROSS_PLATFORM_TOLERANCE[1]
+    old, new = ([App.Vector(*p) for p in ends] for ends in (before, after))
+    for i in range(2):
+        for j in range(2):
+            if old[i].distanceToPoint(new[j]) > tolerance:
+                continue
+            one, two = old[1 - i] - old[i], new[1 - j] - new[j]
+            if two.Length <= one.Length + tolerance:
+                continue
+            # an opening that ends next to the arc's farthest point left a line of almost no length
+            if one.Length <= tolerance or one.normalize().distanceToPoint(-two.normalize()) < 1e-6:
+                return True
+    return False
+
+
+def _linesAtTheOpening(before, after):
+    """The indexes of the used lines of one sketch's two entries that `_lineAtTheOpening` finds."""
+    old, new = before.get("usedLines") or [], after.get("usedLines") or []
+    if len(old) != len(new):
+        return []
+    return [i for i, (a, b) in enumerate(zip(old, new)) if a and b and _lineAtTheOpening(a, b)]
+
+
 def _record(doc, failed=None):
-    return _reduced(CompatRecord.record(doc, names=False, failed=failed))
+    return _withUsedLines(_reduced(CompatRecord.record(doc, names=False, failed=failed)), doc)
 
 
 # The open's records (ops#1449): measuring every shape twice cost several times the recompute
@@ -899,7 +951,7 @@ def _recordHeld(doc, only=None, failed=None):
     record. `failed` (a dict) gets the objects that couldn't be read, and why (ops#1520)."""
     shapes = {}
     rec = _reduced(CompatRecord.record(doc, names=False, shapes=shapes, only=only, failed=failed))
-    return rec, shapes
+    return _withUsedLines(rec, doc), shapes
 
 
 def _digests(shapes):
@@ -1495,6 +1547,12 @@ def compareRecords(before, after, notCompared=()):
     for line in lines:
         objName = re.split(r"[.:\s\[]", line, maxsplit=1)[0]
         found.setdefault(objName, []).append(line)
+    for name in sorted(set(b["objects"]) & set(a["objects"])):
+        for index in _linesAtTheOpening(b["objects"][name], a["objects"][name]):
+            # first: the log shows only an object's first lines
+            found.setdefault(name, []).insert(
+                0, f"{name}.usedLines[{index}]: lay at the opening of the used arc, now spans the arc"
+            )
     return found
 
 
@@ -1692,6 +1750,8 @@ def summary(objName, before, after):
         parts.append("references moved: " + ", ".join(moved[:5]) + (" ..." if len(moved) > 5 else ""))
     if e.get("invalid") is False and a.get("invalid") is True:
         parts.append("valid -> invalid")
+    if _linesAtTheOpening(e, a):
+        parts.append("the line of a used arc now spans the arc, where it lay at the arc's opening")
     if not parts:
         ep, ap = e.get("props") or {}, a.get("props") or {}
         changed = [p for p in sorted(ep) if p not in ap or _differs(ep[p], ap[p])]

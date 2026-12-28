@@ -1,0 +1,45 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchLongArcEdgeOn.testTheUsedLineSpansTheArc",
+   "here": "right",
+   "integration": "wrong: the line lies at the opening"
+  },
+  {
+   "case": "TestSketchLongArcEdgeOn.testAnOpeningThatEndsAtTheFarthestPoint",
+   "here": "right",
+   "integration": "wrong: a line of almost no length"
+  },
+  {
+   "case": "TestSketchLongArcEdgeOn.testAShortArcStays",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchLongArcEdgeOnOlderFile.testAFigureTiedToAnEndFollowsAndIsNamed",
+   "here": "right, the sketch is named",
+   "integration": "at the opening"
+  },
+  {
+   "case": "TestSketchLongArcEdgeOnOlderFile.testALineWithNothingTiedIsNamed",
+   "here": "right, the sketch is named",
+   "integration": "at the opening"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1547",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1547",
+  "objectTypes": [
+   "Sketcher::SketchObject (a used arc over half a turn, seen edge-on, whose opening points along the sketch)"
+  ],
+  "release": "the first release after the fix/i1547-long-arc-edge-on PR merges",
+  "text": "The used line spans the arc. Before, it lay at the opening, where the arc is not. Both ends of the line move, so a figure tied to either end, or to its middle, moves with them; one tied only to the line's direction stays."
+ },
+ "releaseNote": "Using the round edge of a slotted round part in a sketch at a right angle to it gives a line across the part, no longer a short line at the slot.",
+ "why": "notes/sketcher-edge-on-long-arc-1547.md in the ops repo. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}

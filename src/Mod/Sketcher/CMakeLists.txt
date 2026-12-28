@@ -50,6 +50,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchTrimDimensions.py
     SketcherTests/TestSketchEdgeThroughZero.py
+    SketcherTests/TestSketchLongArcEdgeOn.py
     SketcherTests/TestSketchTrimOrphan.py
     SketcherTests/TestSketchFilletCornerPoint.py
     SketcherTests/TestSketchPierce.py
