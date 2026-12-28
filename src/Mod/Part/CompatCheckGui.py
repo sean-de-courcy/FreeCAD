@@ -33,8 +33,8 @@
 - a quiet report (the shapes are only divided differently, ops#1530): nothing;
 - a check not carried through (stopped, failed, or the time limit; ops#1517): a notification entry;
 - "not compared" (a large document shown as saved, ops#1556): a second process compares its older
-  file, one notification entry says so or why not, and only a difference is heard of again: in the
-  same dialog, which then doesn't block the window.
+  file, one notification entry says so or why not. A difference is told in the same dialog, which
+  then doesn't block the window, a comparison that failed in another entry; the same results in none.
 FreeCADCmd shows CompatCheck's report lines only."""
 
 import atexit
@@ -147,18 +147,23 @@ def afterOpen():
 # The comparison beside the program (ops#1556): the one running, the timer that asks for its end,
 # and the dialog on what it found, which has no parent call to hold it
 _comparison = None
+_comparing = []  # the names of the documents it is for
 _timer = None
 _found = None
+_dialogs = []
 POLL_MS = 2000
 
 
 def compareLater(asked=False):
     """Starts it for the documents that need it (CompatCheck.compareLater); one at a time, the next
     after its end. `asked`: by the command, whatever the memory."""
-    global _comparison, _timer
+    global _comparison, _comparing, _timer
     if _comparison is not None:
+        if asked:
+            _notify(App.ActiveDocument, _translate("another comparison is still running"))
         return
     _comparison, answers = CompatCheck.compareLater(asked)
+    _comparing = [name for name, why in answers.items() if why is None]
     for name, why in answers.items():
         doc = App.listDocuments().get(name)
         if doc is None:
@@ -166,12 +171,7 @@ def compareLater(asked=False):
         if why is None:
             _notify(doc, _translate("shown as saved; compared with this build in the background"))
         else:
-            _notify(
-                doc,
-                _translate("shown as saved, not compared with this build")
-                + f" ({why}). "
-                + _translate("Tools > Compare with Older Results does it"),
-            )
+            _notifyNotCompared(doc, why)
     if _comparison is not None:
         from PySide import QtCore
 
@@ -180,6 +180,23 @@ def compareLater(asked=False):
             _timer.timeout.connect(_look)
             atexit.register(stopComparing)
         _timer.start(POLL_MS)
+
+
+def _notifyNotCompared(doc, why):
+    if CompatCheck.PARTLY in why:  # another time ends the same
+        _notify(doc, _translate("shown as saved") + f": {why}")
+        return
+    _notify(
+        doc,
+        _translate("shown as saved, not compared with this build")
+        + f" ({why}). "
+        + _translate("Tools > Compare with Older Results does it"),
+    )
+
+
+def _busy():
+    """An open or a recompute under way that lets the timer in: its documents are not to be looked at"""
+    return any(doc.Restoring or doc.Recomputing for doc in App.listDocuments().values())
 
 
 def stopComparing():
@@ -194,17 +211,26 @@ def stopComparing():
 
 def _look():
     """Whether the comparison came to its end, and what it found"""
-    global _found
+    global _found, _dialogs
+    if _busy():
+        return
+    why = None
     try:
         documents = _comparison.poll() if _comparison is not None else []
     except OSError as e:
-        App.Console.PrintWarning(f"The older results were not compared: {e}\n")
-        documents = []
+        documents, why = [], str(e)
     if documents is None:
         return
     stopComparing()
     items = []
-    for name in CompatCheck.adopt(documents):
+    differ, missed = CompatCheck.adopt(documents)
+    if why:
+        missed = dict.fromkeys(_comparing, why)
+    for name, reason in missed.items():
+        doc = App.listDocuments().get(name)
+        if doc is not None and App.getOlderResults(doc):
+            _notifyNotCompared(doc, reason)
+    for name in differ:
         doc = App.getDocument(name)
         report = CompatCheck.reports[name]
         report["shown"] = True
@@ -212,6 +238,7 @@ def _look():
         items.append((doc, report))
     if items and _modalAllowed():
         _found = UpgradeDialog(items)
+        _dialogs = [d for d in _dialogs if d.dialog.isVisible()] + [_found]
         _found.dialog.show()
     compareLater()  # a document opened meanwhile
 
@@ -362,6 +389,13 @@ class UpgradeDialog:
         from PySide import QtWidgets
 
         self.doc, self.report = self.items[index]
+        if self.report.get("later") and self.doc not in App.listDocuments().values():
+            self.objects = []
+            self.text.setText(_translate("This document was closed."))
+            self.table.setRowCount(0)
+            for widget in (self.folded, self.foldedNames, self.note, self.reopenButton):
+                widget.setVisible(False)
+            return
         self.reopenButton.setVisible(not self.report.get("later"))  # it is shown as saved
         self.objects = list((self.report.get("objects") or {}).keys())
         self.dialog.setWindowTitle(_translate("Computes Differently: ") + self.doc.Label)

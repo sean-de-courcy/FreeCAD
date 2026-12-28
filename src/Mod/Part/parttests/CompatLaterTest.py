@@ -122,10 +122,99 @@ class CompatLaterTest(unittest.TestCase):
         kept = self._file("home", self._sha()[:12], "legacy-before-fork-9.0.0", "X.FCStd")
         self.assertEqual(CompatLater.findOldFile(path, self._sha(), fallback=home), kept)
 
+    def testKeptWithAnotherFile(self):
+        """The set kept in the user's folder is in one named by its first file."""
+        path = self._file("X.FCStd", data=b"new")
+        kept = self._file("home", "0123456789ab", "legacy-before-fork-9.0.0", "X.FCStd")
+        home = os.path.join(self.dir, "home")
+        self.assertEqual(CompatLater.findOldFile(path, self._sha(), fallback=home), kept)
+
+    def testWhatACrashLeft(self):
+        """Only the folders of comparisons, and none that may still be in use"""
+        for name in ("FreeCAD-compare-old", "FreeCAD-compare-new", "FreeCAD-compare-busy", "Mine"):
+            self._file(name, "log.txt")
+        self._file("FreeCAD-compare-file")
+        old = time.time() - (CompatLater.LEFTOVER_HOURS + 1) * 3600
+        for parts in (("old", "log.txt"), ("old",), ("busy",)):
+            os.utime(os.path.join(self.dir, "FreeCAD-compare-" + parts[0], *parts[1:]), (old, old))
+        for name in ("Mine/log.txt", "Mine", "FreeCAD-compare-file"):
+            os.utime(os.path.join(self.dir, name), (old, old))
+        self.assertEqual(
+            CompatLater.leftovers(self.dir), [os.path.join(self.dir, "FreeCAD-compare-old")]
+        )
+
     def testNotFound(self):
         """No file at the place at all, and none kept."""
         path = os.path.join(self.dir, "gone", "X.FCStd")
         self.assertIsNone(CompatLater.findOldFile(path, self._sha(), original=path))
+
+
+class WatchTest(unittest.TestCase):
+    """The end of the mark, counted on stand-ins for the document"""
+
+    class Object:
+        def __init__(self, doc, name):
+            self.Document, self.Name = doc, name
+
+        def isValid(self):
+            return True
+
+    class Document:
+        Name = "Doc"
+
+    def setUp(self):
+        self.doc = self.Document()
+        self.doc.Objects = [self.Object(self.doc, name) for name in ("A", "B")]
+        self.mark = (3, "ab:1")
+        self.watch = CompatLater.Watch(lambda doc: self.mark, self._put, None)
+        self.watch.begin(self.doc)
+
+    def _put(self, doc, release, file=""):
+        self.mark = (release, file) if release else None
+
+    def _paste(self, name):
+        obj = self.Object(self.doc, name)
+        self.doc.Objects.append(obj)
+        self.watch.slotCreatedObject(obj)
+
+    def _recompute(self, *names):
+        for obj in self.doc.Objects:
+            if obj.Name in names:
+                self.watch.slotRecomputedObject(obj)
+        self.watch.slotRecomputedDocument(self.doc)
+
+    def testAPastedObjectCounts(self):
+        """Pasted with the shape it had: the mark waits for it too"""
+        self._paste("C")
+        self._recompute("A", "B")
+        self.assertEqual(self.mark, (3, "ab:1"))
+        self._recompute("C")
+        self.assertIsNone(self.mark)
+
+    def testPastedAfterTheEnd(self):
+        """The paste brings a mark of its own, which only a recompute of the pasted object ends"""
+        self._recompute("A", "B")
+        self.assertIsNone(self.mark)
+        self._paste("C")
+        self.mark = (3, "")
+        self._recompute("A")
+        self.assertEqual(self.mark, (3, ""))
+        self._recompute("A", "B", "C")
+        self.assertIsNone(self.mark)
+
+    def testComparedWithoutThePastedOne(self):
+        """The older file has the same results; what was pasted since is not in it"""
+        self._paste("C")
+        self.watch.endAsCompared(self.doc)
+        self.assertEqual(self.mark, (3, ""))
+        self._recompute("C")
+        self.assertIsNone(self.mark)
+
+    def testCompared(self):
+        self._paste("C")
+        self._recompute("C")
+        self.watch.endAsCompared(self.doc)
+        self.assertIsNone(self.mark)
 
 
 class OlderResultsTest(unittest.TestCase):
@@ -340,22 +429,50 @@ class OpenAsSavedTest(unittest.TestCase):
         sha256, size = mark[1].split(":")
         self.assertEqual(CompatLater.findOldFile(path, sha256, int(size)), kept[0])
 
-    def testALaterReleaseDoesNotTakeItForChecked(self):
-        """Saved by this build without a comparison, opened by the next one (the file's number
-        lowered): the mark still names the first release and its file, whatever the limit."""
+    def testALaterReleaseTakesItForAnOlderFile(self):
+        """Saved by this build without a comparison, opened by the next one: this build's edits are
+        in that file, so it is the one to compare, not the first release's. Checked in full where
+        the limit allows it, else shown as saved with a mark that names it."""
         path = self._saved()
         doc, _report = self._open(path)
         mark = App.getOlderResults(doc)
         doc.save()
         App.closeDocument(doc.Name)
+        data = self._bytes(path)
         real = App.getForkRelease
         self._patch(App, "getForkRelease", lambda *d: real(*d) if d else real() + 1)
-        self._limit(-1)
-        doc = App.openDocument(path)
-        self.assertEqual(CompatCheck.snapshot(doc), CompatCheck.SKIP)
-        CompatCheck.finish([], [])
+        for limit in (-1, 0):
+            with self.subTest(limit=limit):
+                self._limit(limit)
+                doc = App.openDocument(path)
+                answer = CompatCheck.snapshot(doc)
+                report = dict(CompatCheck.reports[doc.Name])
+                CompatCheck.finish([], [])
+                if limit:
+                    self.assertEqual(answer, CompatCheck.CHECK)
+                    self.assertIsNone(App.getOlderResults(doc))
+                else:
+                    self.assertEqual(answer, CompatCheck.SKIP)
+                    self.assertEqual(report["verdict"], "not compared")
+                    now = (real(), f"{hashlib.sha256(data).hexdigest()}:{len(data)}")
+                    self.assertEqual(App.getOlderResults(doc), now)
+                    self.assertNotEqual(now, mark)
+                App.closeDocument(doc.Name)
+
+    def testARevertBringsTheMarkBack(self):
+        """Also after a recompute of everything had ended it"""
+        doc, _report = self._open(self._saved())
+        mark = App.getOlderResults(doc)
+        doc.getObject("Box").Length = 15
+        doc.recompute()
+        self.assertIsNone(App.getOlderResults(doc))
+        doc.restore()
+        self.assertEqual(doc.getObject("Box").Length.Value, 10)
         self.assertEqual(App.getOlderResults(doc), mark)
-        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "not compared")
+        doc.getObject("Box").Length = 15
+        doc.save()
+        doc.restore()  # this build's file by now, with the mark in it
+        self.assertEqual(App.getOlderResults(doc), mark)
 
     def testNamesThatNeedTheUpdateGetTheCheck(self):
         """Such a document is recomputed at the open anyway"""
@@ -390,7 +507,9 @@ class OpenAsSavedTest(unittest.TestCase):
             time.sleep(0.1)
             documents = comparison.poll()
         self.assertIsNotNone(documents, "no end")
-        return CompatCheck.adopt(documents)
+        differ, missed = CompatCheck.adopt(documents)
+        self.assertEqual(missed, {})
+        return differ
 
     def testADifferenceIsFound(self):
         """The document stays as it is; the report names the box, the old file is kept, and the
@@ -472,6 +591,85 @@ class OpenAsSavedTest(unittest.TestCase):
         self.assertEqual(len([d for d in App.listDocuments().values() if App.getOlderResults(d)]), 2)
         self.assertEqual(sorted(self._compare()), ["OpenAsSavedPart", "OpenAsSavedTop"])
         self.assertIn("Offset", CompatCheck.reports[top.Name]["objects"])
+
+    def testComparedInPartOrNotAtAll(self):
+        """Said with the reason: no word would mean the same results"""
+        path = self._saved()
+        doc, _report = self._open(path)
+        mark = App.getOlderResults(doc)
+        found = {"place": doc.FileName, "sha256": mark[1].split(":")[0]}
+        self.assertEqual(CompatCheck.adopt([found])[0], [])
+        self.assertIn("could not check it", CompatCheck.adopt([found])[1][doc.Name])
+        found["entry"] = {"release": App.getForkRelease(), "verdict": CompatCheck.SAME_IN_PART}
+        differ, missed = CompatCheck.adopt([found])
+        self.assertEqual(differ, [])
+        self.assertIn("only a part", missed[doc.Name])
+        self.assertEqual(App.getOlderResults(doc), mark)
+        App.closeDocument(doc.Name)
+        _doc, report = self._open(path)
+        self.assertEqual(report["verdict"], "not compared")
+        self.assertIn("only a part", report["lines"][0])
+
+    def _started(self, asked):
+        """The files a comparison would be started for, and its environment; none is started"""
+        started = []
+
+        class Recorded(CompatLater.Comparison):
+            def start(self):
+                started.extend(os.path.basename(entry["place"]) for entry in self.files)
+
+        self._patch(CompatLater, "Comparison", Recorded)
+        CompatCheck.compareLater(asked)
+        return sorted(started)
+
+    def testAskedForTheActiveDocument(self):
+        """The other one can be too large for this computer"""
+        self._patch(CompatLater, "freeMemoryGB", lambda: 64.0)
+        paths = [self._saved(f"OpenAsSaved{n}") for n in ("One", "Two")]
+        docs = [App.openDocument(path) for path in paths]
+        App.setActiveDocument(docs[0].Name)
+        self.assertEqual(self._started(asked=True), ["OpenAsSavedOne.FCStd"])
+        self.assertEqual(self._started(asked=False), ["OpenAsSavedTwo.FCStd"])
+
+    def testTheUsersOwnSettingsAreNotTheChilds(self):
+        """These two name folders that come before the home the second process is given"""
+        seen = []
+
+        class Seen:
+            def __init__(self, command, env, log):
+                seen.append(env)
+
+            def stop(self):
+                pass
+
+        self._patch(CompatLater, "_EndsWithUs", Seen)
+        self._patch(CompatLater, "discard", lambda folder: None)
+        for name in ("FREECAD_USER_DATA", "FREECAD_USER_TEMP"):
+            self._patch_env(name, self.dir)
+        self._open(self._saved())
+        comparison, _answers = CompatCheck.compareLater(asked=True)
+        comparison._thread.join(60)
+        self.assertIsNone(comparison.error)
+        self.assertNotIn("FREECAD_USER_DATA", seen[0])
+        self.assertNotIn("FREECAD_USER_TEMP", seen[0])
+        self.assertTrue(seen[0]["FREECAD_USER_HOME"].startswith(comparison.folder))
+        comparison.stop()
+
+    def _patch_env(self, name, value):
+        before = os.environ.get(name)
+        os.environ[name] = value
+        self.addCleanup(
+            lambda: os.environ.pop(name) if before is None else os.environ.update({name: before})
+        )
+
+    def testNoSpaceForTheCopies(self):
+        doc, _report = self._open(self._saved())
+        self._patch(
+            CompatLater.shutil, "disk_usage", lambda path: type("Usage", (), {"free": 1 << 20})
+        )
+        comparison, answers = CompatCheck.compareLater(asked=True)
+        self.assertIsNone(comparison)
+        self.assertIn("too little space", answers[doc.Name])
 
     def testTheOldFileIsGone(self):
         path = self._saved()

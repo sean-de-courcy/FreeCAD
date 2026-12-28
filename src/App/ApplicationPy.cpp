@@ -1787,9 +1787,11 @@ PyObject* ApplicationPy::sSetCompatFlag(PyObject* /*self*/, PyObject* args)
         }
         const std::string flag(name);
         // ResultsCurrent: the check's cache vouches for every result the file holds (ops#1491)
-        if (flag != "LegacyCopy" && flag != "NoLegacyCopy" && flag != "ResultsCurrent") {
+        // OlderResults: opened as saved, for a Revert (ops#1556)
+        if (flag != "LegacyCopy" && flag != "NoLegacyCopy" && flag != "ResultsCurrent"
+            && flag != "OlderResults") {
             PyErr_Format(PyExc_ValueError,
-                         "Unknown flag '%s' (LegacyCopy, NoLegacyCopy, ResultsCurrent)",
+                         "Unknown flag '%s' (LegacyCopy, NoLegacyCopy, ResultsCurrent, OlderResults)",
                          name);
             return nullptr;
         }

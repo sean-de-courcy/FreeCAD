@@ -1500,7 +1500,7 @@ def _leftAsSaved(doc):
             path = other.FileName
             if not path or getattr(other, "Partial", False) or isLegacyCopy(path):
                 continue
-            if not _checkable(other) or _olderResults(other):
+            if not _checkable(other):
                 continue
             try:
                 if _cacheEntry(_keyOf(path)) is not None:
@@ -1558,7 +1558,11 @@ def _endMark(doc, entry):
     quiet = entry.get("quiet") is True
     if entry.get("verdict") != "same" and not quiet:
         return False
-    App.setOlderResults(doc, 0)
+    _flag(doc, "OlderResults", "")
+    if _watch is not None and doc.Name in _watch.left:
+        _watch.endAsCompared(doc)
+    else:
+        App.setOlderResults(doc, 0)
     if quiet or _leftSome(entry):
         _leftOut(doc.FileName, quiet=quiet)
     else:
@@ -1610,17 +1614,18 @@ def _watchOver(doc):
     _keptBeside.pop(doc.Name, None)
 
 
+PARTLY = "could compare only a part of its objects"
+
+
 def _noteNotCompared(doc, state, known=None):
     """Shows `doc` as saved and says so, once: the document and every file saved from it tell whose
     results it holds (App.setOlderResults), and the first save keeps the file as it was. `known`:
-    the cache's entry, when they were compared since and differ."""
-    marked = _olderResults(doc)
-    if marked:
-        release = marked[0]  # an earlier release's, saved since by another one that didn't compare
-    else:
-        release = state["release"]
-        key = state["key"]
-        App.setOlderResults(doc, release, f"{key['sha256']}:{key['size']}")
+    the cache's entry, when they were compared since and differ, or were in part only."""
+    release = state["release"]
+    if "key" in state:
+        file = f"{state['key']['sha256']}:{state['key']['size']}"
+        App.setOlderResults(doc, release, file)
+        _flag(doc, "OlderResults", file)  # a Revert of this file brings the mark back
     pending = _pending.get(_canonical(state["path"]))
     if pending is not None:
         pending.update(left=True, quiet=True, later=True)
@@ -1631,6 +1636,14 @@ def _noteNotCompared(doc, state, known=None):
             f"'{doc.Label}' shows {releaseName(release)}'s results: "
             f"{len(known.get('objects') or ())} objects compute differently in {buildName()} "
             f"(warned before; recompute the whole document to get {buildName()}'s)",
+            doc.Name,
+        )
+        return
+    if known:
+        _report(doc.Name, verdict="not compared")
+        _warn(
+            f"'{doc.Label}' is shown as {releaseName(release)} saved it. {buildName()} computed it "
+            f"beside FreeCAD, but {PARTLY}",
             doc.Name,
         )
         return
@@ -1695,16 +1708,15 @@ def snapshot(doc):
         _state[doc.Name] = state
         reports[doc.Name] = {"lines": [], "verdict": "not checked", "path": _canonical(path)}
         if marked:
-            # Saved by a release that hadn't compared them either: this file is no record of any
-            # one release's results
-            known = _comparedBefore(marked[1])
-            if not (known and _endMark(doc, known)):
-                _noteNotCompared(doc, state, known)
-            return SKIP
+            # Saved by a release that hadn't compared them either, with its own results where it was
+            # edited there: from now on this file is the one to compare, like any older file
+            App.setOlderResults(doc, 0)
         cached = _cacheEntry(key)
         only = None
         if cached is None and _leftAsSaved(doc):
-            _noteNotCompared(doc, state)
+            known = _comparedBefore(f"{key['sha256']}:{key['size']}")  # this file, elsewhere
+            if not (known and _endMark(doc, known)):
+                _noteNotCompared(doc, state, known)
             return SKIP
         if cached is not None:
             state["cached"] = cached.get("verdict")
@@ -2930,7 +2942,7 @@ def _legacyCopy(doc, state, others=None):
 
 # What the second process computes with: these groups as they are, and of the documents' settings
 # those that decide a result
-SETTINGS = tuple(f"User parameter:BaseApp/Preferences/Mod/{m}" for m in ("Part", "PartDesign", "Sketcher"))
+SETTINGS = tuple(f"User parameter:BaseApp/Preferences/Mod/{m}" for m in ("Part", "PartDesign", "Sketcher", "Assembly"))
 
 
 def _settings():
@@ -3002,13 +3014,14 @@ def _filesToCompare(doc):
 
 def compareLater(asked=False):
     """Starts the comparison of the open documents that show an older release's results and were not
-    compared yet: by itself once a session for each, with enough memory free; `asked`: in any
-    case. Returns (the CompatLater.Comparison or None, {document name: None, or why it is not
+    compared yet: by itself once a session for each, with enough memory free. `asked`: the active
+    document's and those it reads from, in any case. Returns (the CompatLater.Comparison or None, {document name: None, or why it is not
     compared}); its poll() ends in adopt()."""
     answers = {}
     files = {}
     main = []
-    for doc in App.listDocuments().values():
+    active = App.ActiveDocument if asked else None
+    for doc in CompatLater.readBy(active) if active else App.listDocuments().values():
         marked = _olderResults(doc)
         if not marked or getattr(doc, "Temporary", False):
             continue
@@ -3027,7 +3040,7 @@ def compareLater(asked=False):
     program = CompatLater.consoleProgram(App.getHomePath())
     if program is None:
         why = "FreeCADCmd was not found"
-    elif not asked:
+    else:
         size = 0.0
         for entry in files.values():
             try:
@@ -3038,6 +3051,9 @@ def compareLater(asked=False):
         free = CompatLater.freeMemoryGB()
         if free is None or free < needed:
             why = f"it needs about {needed:.0f} GB of free memory"
+            if asked:
+                _warn(f"the comparison goes on, but {why}: the computer can get very slow")
+                why = None
     if why is None:
         comparison = CompatLater.Comparison(program, list(files.values()), main, _settings())
         try:
@@ -3051,7 +3067,8 @@ def compareLater(asked=False):
 def adopt(documents):
     """The second process's reports (CompatLater.Comparison.poll()): remembers them, and ends the
     mark of a document whose older results are this build's too. One with others gets its report
-    in `reports`, as after a check at the open, with "later". Returns the names of these."""
+    in `reports`, as after a check at the open, with "later". Returns the names of these, and
+    {name: why} of the documents that were not compared, or not in full."""
     data = _loadCache() or {"format": 1, "entries": {}}
     compared = data.setdefault("compared", {})
     speed = _speed(data)
@@ -3072,21 +3089,27 @@ def adopt(documents):
     data["speed"] = speed
     _writeCache(data)
     differ = []
+    missed = {}
     reported = {found["sha256"]: found.get("report") or {} for found in documents}
     for doc in App.listDocuments().values():
         marked = _olderResults(doc)
         sha256 = marked[1].split(":")[0] if marked else None
+        if sha256 not in reported:
+            continue
         entry = entries.get(sha256)
         if entry is None:
+            missed[doc.Name] = "the second process could not check it"
             continue
         try:
             _adoptOne(doc, marked[0], entry, reported[sha256])
         except Exception as e:
-            _warn(f"'{doc.Label}': its comparison was not taken over ({type(e).__name__}: {e})")
+            missed[doc.Name] = f"{type(e).__name__}: {e}"
             continue
+        if entry.get("verdict") not in ("same", "differ"):
+            missed[doc.Name] = f"{buildName()} {PARTLY}"
         if reports.get(doc.Name, {}).get("later"):
             differ.append(doc.Name)
-    return differ
+    return differ, missed
 
 
 def _adoptOne(doc, release, entry, report):
@@ -3119,8 +3142,7 @@ def _adoptOne(doc, release, entry, report):
         if copy:
             _warn(f"  the file as it was is kept as {copy}", doc.Name)
     else:
-        App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': compared in part only\n")
-        return
+        return  # in part only
     if key is not None:
         # The file as it was is still the one on disk: its next open knows the verdict
         data = _loadCache()

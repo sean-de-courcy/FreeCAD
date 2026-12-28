@@ -65,6 +65,53 @@ class CompatLaterGuiTest(unittest.TestCase):
         self.assertEqual([o.Name for o in Gui.Selection.getSelection(doc.Name)], ["Box"])
         App.closeDocument(doc.Name)
         found.select()  # nothing to select any more
+        found._show(0)
+        self.assertEqual(found.text.text(), "This document was closed.")
+
+    def testAFailureIsSaid(self):
+        """The user was told that it is compared: silence would mean the same results"""
+        self._patch(CompatCheck, "_settings", lambda: {"User parameter:BaseApp/Preferences/Mod": 5})
+        doc, _report = self._open(self._saved())
+        CompatCheckGui.afterOpen()
+        self._waited()
+        self.assertEqual(len(self.told), 2, self.told)
+        self.assertIn("in the background", self.told[0])
+        self.assertIn("ended without a report", self.told[1])
+        self.assertIsNotNone(App.getOlderResults(doc))
+
+    def testInPartIsSaid(self):
+        """Without sending the user to the menu entry, which would end the same"""
+        self._patch(CompatCheck, "adopt", lambda found: ([], {f["name"]: CompatCheck.PARTLY for f in found}))
+        doc, _report = self._open(self._saved())
+
+        class Ended:
+            def poll(self):
+                return [{"name": doc.Name}]
+
+            def stop(self):
+                pass
+
+        self._patch(CompatCheckGui, "_comparison", Ended())
+        self._patch(CompatCheck, "compareLater", lambda asked=False: (None, {}))
+        CompatCheckGui._look()
+        self.assertEqual(self.told, [f"shown as saved: {CompatCheck.PARTLY}"])
+
+    def testNotDuringARecompute(self):
+        """Its progress bar lets the timer in"""
+        doc, _report = self._open(self._saved())
+        seen = []
+
+        class During:
+            def slotRecomputedObject(self, obj):
+                seen.append(CompatCheckGui._busy())
+
+        during = During()
+        App.addDocumentObserver(during)
+        self.addCleanup(App.removeDocumentObserver, during)
+        self.assertFalse(CompatCheckGui._busy())
+        doc.getObject("Box").touch()
+        doc.recompute()
+        self.assertEqual(seen, [True])
 
     def testNothingIsSaidOfTheSameResults(self):
         doc, _report = self._open(self._saved())
@@ -93,7 +140,7 @@ class CompatLaterGuiTest(unittest.TestCase):
         menus = Gui.getMainWindow().menuBar().actions()
         tools = [a for a in menus if a.text().replace("&", "") == "Tools"][0].menu()
         names = [a.objectName() or a.data() for a in tools.actions()]
-        self.assertIn("Part_CompareOlderResults", names)
+        self.assertEqual(names.count("Part_CompareOlderResults"), 1)
 
 
 if __name__ == "__main__":

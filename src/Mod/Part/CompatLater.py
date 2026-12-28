@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import zipfile
 
 # Seconds of the check per MB (2^20 bytes) of saved shapes, until this computer has made checks of
@@ -36,6 +37,9 @@ MEMORY_SPARE_GB = 6.0
 # How long the check at an open may take before the document opens as saved instead. 0: never wait,
 # negative: always
 LIMIT_SECONDS = 300
+
+# A comparison's folder nobody removed (a crash) is removed by the next one after this many hours
+LEFTOVER_HOURS = 24
 
 SHAPE_ENTRY = re.compile(r"\.Shape\d*\.b")
 
@@ -112,7 +116,8 @@ def findOldFile(path, sha256, size=None, fallback=None, original=None):
         folder = glob.escape(os.path.dirname(os.path.abspath(place)))
         candidates += sorted(glob.glob(os.path.join(folder, "legacy-before-*", "*")))
     if fallback:
-        deep = os.path.join(glob.escape(fallback), sha256[:12], "legacy-before-*", "*")
+        # in a folder named by the first file of the set it was copied with, which can be another one
+        deep = os.path.join(glob.escape(fallback), "*", "legacy-before-*", "*")
         candidates += sorted(glob.glob(deep))
     seen = set()
     for candidate in candidates:
@@ -292,7 +297,12 @@ class Comparison:
 
     def start(self):
         """Copying large files takes seconds: beside the program too"""
-        self.folder = tempfile.mkdtemp(prefix="FreeCAD-compare-")
+        for old in leftovers():
+            discard(old)
+        needed = sum(os.path.getsize(entry["source"]) for entry in self.files)
+        if shutil.disk_usage(tempfile.gettempdir()).free < 2 * needed + 2**30:
+            raise OSError(f"too little space in {tempfile.gettempdir()}")
+        self.folder = tempfile.mkdtemp(prefix=FOLDER)
         for name in ("home", "files"):
             os.mkdir(os.path.join(self.folder, name))
         self._thread = threading.Thread(target=self._prepare, daemon=True)
@@ -325,7 +335,8 @@ class Comparison:
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump(job, fh)
             env = dict(os.environ)
-            env.pop("FREECAD_COMPAT_CHECK", None)
+            for name in ("FREECAD_COMPAT_CHECK", "FREECAD_USER_DATA", "FREECAD_USER_TEMP"):
+                env.pop(name, None)  # the last two come before the home: they are the user's
             env["FREECAD_USER_HOME"] = os.path.join(self.folder, "home")
             env["FREECAD_COMPARE_JOB"] = path
             child = os.path.join(os.path.dirname(os.path.abspath(__file__)), "CompatChild.py")
@@ -366,6 +377,23 @@ class Comparison:
             self.folder = None
 
 
+FOLDER = "FreeCAD-compare-"
+
+
+def leftovers(folder=None):
+    """The folders of comparisons that ended with a crash of the program"""
+    found = []
+    for path in glob.glob(os.path.join(glob.escape(folder or tempfile.gettempdir()), FOLDER + "*")):
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                newest = max(os.path.getmtime(p) for p in [path, *glob.glob(glob.escape(path) + "/*")])
+                if time.time() - newest > LEFTOVER_HOURS * 3600:
+                    found.append(path)
+        except OSError:
+            pass
+    return found
+
+
 def discard(folder):
     """Removes a folder start() made"""
     shutil.rmtree(folder, ignore_errors=True)
@@ -396,18 +424,44 @@ class Watch:
         self.get, self.put, self.keep, self.frozen = get, put, keep, frozen
         self.left = {}  # document name -> its objects with older results
         self.ended = {}  # document name -> the mark that ended
+        self.added = {}  # document name -> the objects made or pasted since, not recomputed yet
 
     def _objects(self, doc):
         return {o.Name for o in doc.Objects if not self.frozen(o)}
 
     def begin(self, doc):
         self.left[doc.Name] = self._objects(doc)
+        self.added[doc.Name] = set()
         self.ended.pop(doc.Name, None)
 
+    def forget(self, doc):
+        """`doc` has no mark any more"""
+        for kept in (self.left, self.added, self.ended):
+            kept.pop(doc.Name, None)
+
+    def endAsCompared(self, doc):
+        """The results of `doc`'s older file are this build's too. Objects pasted since are not of
+        that file: the mark stays for them, without a file to compare."""
+        added = self.added.get(doc.Name, set()) & self._objects(doc)
+        mark = self.get(doc)
+        self.forget(doc)
+        if added and mark:
+            self.put(doc, mark[0], "")
+            self.left[doc.Name], self.added[doc.Name] = set(added), set(added)
+        else:
+            self.put(doc, 0)
+
+    def slotCreatedObject(self, obj):
+        name = obj.Document.Name
+        if name in self.left:  # pasted, it can hold older results; a new one is recomputed anyway
+            self.left[name].add(obj.Name)
+            self.added[name].add(obj.Name)
+
     def slotRecomputedObject(self, obj):
-        left = self.left.get(obj.Document.Name)
-        if left and obj.isValid():
-            left.discard(obj.Name)
+        name = obj.Document.Name
+        if name in self.left and obj.isValid():
+            self.left[name].discard(obj.Name)
+            self.added[name].discard(obj.Name)
 
     def slotRecomputedDocument(self, doc):
         mark = self.get(doc)
@@ -420,18 +474,19 @@ class Watch:
         left &= self._objects(doc)
         if left or any(other is not doc and self.get(other) for other in readBy(doc)):
             return
+        self.forget(doc)
         self.ended[doc.Name] = mark
         self.put(doc, 0)
 
     def slotUndoDocument(self, doc):
         if doc.Name in self.ended:
             self.put(doc, *self.ended.pop(doc.Name))
-        if doc.Name in self.left:
+            self.begin(doc)
+        elif doc.Name in self.left:
             self.left[doc.Name] = self._objects(doc)
 
-    def slotDeletedDocument(self, doc):
-        self.left.pop(doc.Name, None)
-        self.ended.pop(doc.Name, None)
+    def slotDeletedDocument(self, doc):  # and before a Revert reads the file again
+        self.forget(doc)
 
     def slotFinishSaveDocument(self, doc, path):
         if self.get(doc):

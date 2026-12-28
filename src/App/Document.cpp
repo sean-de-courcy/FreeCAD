@@ -3292,16 +3292,7 @@ void Document::Restore(Base::XMLReader& reader)
     documentForkReleases[this].release = intAttribute(reader, "ForkRelease").value;
     documentForkReleases[this].noticed = noticed;
     noteNewerMarkers(reader, this);
-    {
-        // ops#1556: the file tells whose results it holds. One without the mark that an older
-        // release saved is such a release's own file: read again (Revert), the document shows the
-        // same results, still not compared
-        const OlderResults saved = readOlderResults(reader);
-        const int release = documentForkReleases[this].release;
-        if (saved.release > 0 || olderResultsOf(this).release != release || release >= ForkRelease) {
-            setOlderResults(this, saved);
-        }
-    }
+    setOlderResults(this, readOlderResults(reader));  // ops#1556
 
     // The file's name table comes first (ops#6): it tells how to read the interned names in
     // everything that follows. Document::restore() keeps the remap until the maps are read.
@@ -5066,6 +5057,11 @@ void Document::restore(const char* filename,
         setStatus(Document::RestoreError, true);
     }
     readCompatRelease(this);  // the flags keepCompatFlagsFor() kept (ops#323 E2)
+    // ops#1556: the file opened as saved is read again (Revert): the document shows its older results
+    // again, also where a recompute had replaced them, and they are still not compared
+    if (const std::string older = compatFlag(this, "OlderResults"); !older.empty()) {
+        setOlderResults(this, {forkReleaseOf(this), older});
+    }
 
     d->partialLoadObjects.clear();
     d->programVersion = reader.ProgramVersion;
