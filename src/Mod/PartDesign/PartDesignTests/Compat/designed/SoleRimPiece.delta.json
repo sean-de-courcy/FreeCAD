@@ -1,0 +1,47 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "i1560_closed_rim.RimBarAcrossGrows5, side_p and side_m (a datum point on each)",
+   "integration": "broken when the disc's radius goes from 20 to 21: error on both points",
+   "here": "right: the reference is on the same piece of the larger circle"
+  },
+  {
+   "case": "i1560_closed_rim.RimHalfBarGrows5, long (a datum point)",
+   "integration": "broken when the disc's radius goes from 20 to 21: error on the point",
+   "here": "right: the reference is on the same piece of the larger circle"
+  },
+  {
+   "case": "i1560_closed_rim.RimHalfBarBinderGrows5, long (a datum point on a binder of the piece)",
+   "integration": "broken when the disc's radius goes from 20 to 21: error on the binder and the point",
+   "here": "right: the reference is on the same piece of the larger circle"
+  },
+  {
+   "case": "i1560_closed_rim.RimHalfBarSketchGrows5, long (a sketch's external geometry)",
+   "integration": "broken when the disc's radius goes from 20 to 21: the sketch warns and keeps the old edge's geometry",
+   "here": "right: the reference is on the same piece of the larger circle"
+  },
+  {
+   "case": "i1560_closed_rim.RimHalfBarBinderSketchGrows5, long (a sketch's external geometry on a binder of the piece)",
+   "integration": "broken when the disc's radius goes from 20 to 21: error on the binder and the sketch",
+   "here": "right: the reference is on the same piece of the larger circle"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1560",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1560",
+  "objectTypes": [
+   "PartDesign::Point",
+   "PartDesign::SubShapeBinder",
+   "Sketcher::SketchObject"
+  ],
+  "release": "24",
+  "text": "a reference to a piece of a cut circle's edge is kept when an edit changes the circle's size or place, if the piece is the only edge between its two faces, or the only edge of its shape, and still covers about the same stretch of the circle. Before, the reference broke with an error, or in a sketch with a warning. In an older file this holds once it has been opened in this release and nothing in it is left to recompute"
+ },
+ "releaseNote": "A reference to a piece of a cut circle's edge now survives an edit of the circle's size or place where it is certain which piece is meant. Before, it broke with an error, or in a sketch with a warning.",
+ "why": "notes/closed-rim-ends-1560.md in the ops repo; commit 4c65fa369d. A piece of a cut circle's edge can differ from its twins only by its order from the circle's seam, so any move of it broke the reference, a plain size edit too. It is kept where the piece is shown without that order: the only edge its two faces share (or of its shape), the same when the record was written, nothing else at its old place, and its centre of mass, seen from the circle's centre, moved by at most a third of the shorter piece's length. Measured on train 16's build 047c4bcd4f against train 14's b2be0acd67: the case file i1560_closed_rim 74 of 74 references as wanted (65 before); ops#554's turned grooves (46 references) none on a wrong piece, none worse, 2 right that broke; i1472_rim_ends (29) unchanged; naming_sweep.py against train 15's b0d2f0cc81, seeds 1 and 2, 11537 readers, all the same; App gtests 1188 of 1188. The object types are those that failed or lost the reference without the change in these cases. Opening alone changes nothing: five designed files saved by fork-2.4.2's code (6968c97033) and the same five saved by train 14 kept every shape, state and reference at the first open and after a recompute of everything (run by hand with the upgrade check off, 2026-12-28). The first open writes the new record in memory; where something is still to be recomputed it does so after the recompute (three files each way). fork-2.4.1's and 2.4.2's released packages were not run: 2.4.1's and 2.4.2's sources were read, and hold the same break. An older build reads the new record (version 13) as none. No corpus model is known to change."
+}

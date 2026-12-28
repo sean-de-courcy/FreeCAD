@@ -836,6 +836,18 @@ RESULT_CHANGES = [
         "ends meet there without being joined stays closed, and a fillet as wide as the face "
         "beside it builds (ops#1557, ops#1561)",
     },
+    {
+        "release": 24,
+        "issue": "ops#1560",
+        "types": ("PartDesign::Point", "PartDesign::SubShapeBinder", "Sketcher::SketchObject"),
+        "records": ("SoleRimPiece",),
+        "text": "a reference to a piece of a cut circle's edge is kept when an edit changes "
+        "the circle's size or place, if the piece is the only edge between its two "
+        "faces, or the only edge of its shape, and still covers about the same stretch "
+        "of the circle. Before, the reference broke with an error, or in a sketch with "
+        "a warning. In an older file this holds once it has been opened in this "
+        "release and nothing in it is left to recompute (ops#1560)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
