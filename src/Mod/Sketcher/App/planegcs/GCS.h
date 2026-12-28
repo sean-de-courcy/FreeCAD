@@ -666,8 +666,13 @@ public:
      * return. Parameters in @p held stay as they are. No value when the constraints cannot be met so
      * (the steps do not converge), or when the part of the sketch connected to those lines has more
      * than @p maxUnknowns unknowns: then nothing is known.
+     *
+     * With @p sided (ops#1455) also the lines without such an angle that a point or a circle has a
+     * distance from, on a side the constraint reads by the way the line runs: where the other
+     * constraints that hold fix the line's direction.
      */
-    std::optional<TurnedLines> linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held);
+    std::optional<TurnedLines>
+    linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided = false);
 
     void rescaleConstraint(int id, double coeff);
 

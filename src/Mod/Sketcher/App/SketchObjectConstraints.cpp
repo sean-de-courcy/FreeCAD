@@ -2346,7 +2346,7 @@ static bool isAnotherValue(double remembered, double now)
 // the HalfTurn flag, and the sides read against it are exchanged. Only where a changed dimension is
 // all that is missed as drawn: after an added constraint or a moved model the drawing says nothing
 // about the way there.
-bool SketchObject::solveTurningLines()
+bool SketchObject::solveTurningLines(bool sided)
 {
     const std::vector<Constraint*>& constraints = Constraints.getValues();
     const auto isLine = [this](int geoId) {
@@ -2357,7 +2357,7 @@ bool SketchObject::solveTurningLines()
         return c->Type == Angle && c->isDriving && c->isActive && c->Third == GeoEnum::GeoUndef
             && isLine(c->First) && (c->Second == GeoEnum::GeoUndef || isLine(c->Second));
     };
-    if (std::none_of(constraints.begin(), constraints.end(), isLineAngle)) {
+    if (!sided && std::none_of(constraints.begin(), constraints.end(), isLineAngle)) {
         return false;
     }
     bool changed = false;
@@ -2392,14 +2392,14 @@ bool SketchObject::solveTurningLines()
     std::map<int, double> allowedErrors;
     if (ladderRungs(constraints, rungs, allowedErrors)) {
         for (const auto& isFree : rungs) {
-            turned = solvedSketch.linesTurnedByLeastMotion(isFree);
+            turned = solvedSketch.linesTurnedByLeastMotion(isFree, sided);
             if (turned) {
                 break;
             }
         }
     }
     if (!turned) {
-        turned = solvedSketch.linesTurnedByLeastMotion();
+        turned = solvedSketch.linesTurnedByLeastMotion({}, sided);
     }
     if (!turned || turned->geoIds.empty()) {
         return false;
@@ -2435,6 +2435,16 @@ bool SketchObject::solveTurningLines()
             || !blockedCurvesStay(*this, solvedSketch, [this](int geoId) {
                    return getGeometry(geoId);
                })) {
+            return false;
+        }
+        // the sides are exchanged for lines that run the other way: one that does not is a figure
+        // on the other side of it
+        if (sided && !std::ranges::all_of(turned->geoIds, [this](int geoId) {
+                const Base::Vector3d drawn =
+                    getPoint(geoId, PointPos::end) - getPoint(geoId, PointPos::start);
+                return drawn * (solvedSketch.getPoint(geoId, PointPos::end)
+                                - solvedSketch.getPoint(geoId, PointPos::start)) < 0.0;
+            })) {
             return false;
         }
         lastDoF = dof;
@@ -2872,6 +2882,39 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         solvedAsIs = false;  // a plain solve does not repeat it
         return true;
     };
+    // FreeCAD-CH (ops#1455, notes/sketcher-ends-pass-1455.md): the same for a line that has no Angle
+    // but a distance measured from it, whose side turns with it, and with freedom left too. Asked only
+    // where the sketch did not converge, just before constraints are left out: nothing that solves
+    // comes here. Never worse than without it: a trial that throws is one that is refused.
+    auto turnsASidedLine = [&]() {
+        const std::vector<Constraint*>& constraints = Constraints.getValues();
+        if (!updateGeoAfterSolving || newcomer >= 0
+            || std::ranges::none_of(constraints, [](const Constraint* c) {
+                   return c->isDriving && c->isActive && (c->Type == Distance || c->Type == Tangent);
+               })) {
+            return false;
+        }
+        try {
+            solvedSketch.setSkippedConstraints({});
+            const int dof = solvedSketch.setUpSketch(
+                getCompleteGeometry(), constraints, getExternalGeometryCount());
+            if (dof < 0 || solvedSketch.hasMalformedConstraints() || solvedSketch.hasConflicts()
+                || !solveTurningLines(/*sided*/ true)) {
+                return false;
+            }
+        }
+        catch (const Base::Exception&) {
+            solvedSketch.setTurnedLines({});
+            return false;
+        }
+        catch (const Standard_Failure&) {
+            solvedSketch.setTurnedLines({});
+            return false;
+        }
+        lastSolverStatus = 0;
+        solvedAsIs = false;  // a plain solve does not repeat it
+        return true;
+    };
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
@@ -2888,7 +2931,8 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         else if (err == -1) {
             // no convergence and no diagnosis: a conflict the rank test at the drawn parameters
             // does not see (Horizontal + Angle 30 on a line drawn at 10 degrees); pass 2 finds it
-            if (solvesAtThePoint() || turnsWithNothingFree() || solveAroundConflict({})) {
+            if (solvesAtThePoint() || turnsWithNothingFree() || turnsASidedLine()
+                || solveAroundConflict({})) {
                 err = 0;
             }
         }

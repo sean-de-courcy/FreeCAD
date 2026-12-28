@@ -5994,7 +5994,7 @@ bool Sketch::isHalfTurn(const Constraint& constraint) const
 }
 
 std::optional<Sketch::TurnedLines> Sketch::linesTurnedByLeastMotion(
-    const std::function<bool(int geoId, PointPos pos, int index)>& isFree)
+    const std::function<bool(int geoId, PointPos pos, int index)>& isFree, bool sided)
 {
     // dense: the cost grows with the cube of this
     constexpr int maxUnknowns = 600;
@@ -6008,7 +6008,7 @@ std::optional<Sketch::TurnedLines> Sketch::linesTurnedByLeastMotion(
             }
         }
     }
-    const auto found = GCSsys.linesTurnedByLeastMotion(maxUnknowns, held);
+    const auto found = GCSsys.linesTurnedByLeastMotion(maxUnknowns, held, sided);
     if (!found) {
         return std::nullopt;
     }

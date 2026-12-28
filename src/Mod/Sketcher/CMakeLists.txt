@@ -46,6 +46,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchRepeats.py
     SketcherTests/TestSketchTwinCorner.py
     SketcherTests/TestSketchEditSweep.py
+    SketcherTests/TestSketchEndsPass.py
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchTrimDimensions.py

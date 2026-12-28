@@ -1442,7 +1442,9 @@ protected:
     /// other, solves with that line turned round. True: the solver holds that solution, the lines are
     /// in its getTurnedLines() and writeTurnedLines() is due with the geometry. False: no such line,
     /// or refused, with the solver set up as before
-    bool solveTurningLines();
+    /// \a sided (ops#1455): lines without an Angle too, where a distance is measured from them. Only
+    /// for an edit that did not solve: it is another figure than a plain solve finds
+    bool solveTurningLines(bool sided = false);
     /// FreeCAD-CH (ops#1523): writes what the turned lines mean for their constraints
     void writeTurnedLines();
     /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was

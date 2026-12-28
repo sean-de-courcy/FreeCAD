@@ -125,8 +125,10 @@ public:
     /// FreeCAD-CH (ops#1523): the lines whose Angle holds as set up and that would run the other way
     /// if the sketch met its constraints by least motion, moving only what @p isFree says (all, if
     /// empty); no value if it cannot, or is not known. Not after solve()
+    /// With @p sided also lines without an Angle that a distance is measured from (ops#1455)
     std::optional<TurnedLines> linesTurnedByLeastMotion(
-        const std::function<bool(int geoId, PointPos pos, int index)>& isFree = {});
+        const std::function<bool(int geoId, PointPos pos, int index)>& isFree = {},
+        bool sided = false);
     /// FreeCAD-CH (ops#1523): lines that the next setUpSketch takes as turned round, on top of what
     /// their constraints say (a trial); until set again. See orientationAfterTurn()
     void setTurnedLines(std::set<int> geoIds)
