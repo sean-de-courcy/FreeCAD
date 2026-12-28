@@ -185,7 +185,6 @@ if(BUILD_GUI)
         PartDesignTests/TestCrossBodyGui.py
         PartDesignTests/TestStudioPicksGui.py
         PartDesignTests/TestPlaneEdgePointGui.py
-        PartDesignTests/TestBodyTipMeshGui.py
         PartDesignTests/TestOpeningScopeGui.py
         PartDesignTests/TestExtrudeFieldsGui.py
         PartDesignTests/TestNewSketchDialogGui.py

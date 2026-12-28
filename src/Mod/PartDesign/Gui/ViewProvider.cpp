@@ -654,15 +654,6 @@ PyObject* ViewProvider::getPyObject()
     return pyViewObject;
 }
 
-const PartGui::ViewProviderPartExt* ViewProvider::meshTwin()
-{
-    if (hasRenderedMesh()) {
-        return nullptr;
-    }
-    auto body = PartDesign::Body::findBodyOf(getObject());
-    return body && body->Tip.getValue() == getObject() ? getBodyViewProvider() : nullptr;
-}
-
 ViewProviderBody* ViewProvider::getBodyViewProvider()
 {
 

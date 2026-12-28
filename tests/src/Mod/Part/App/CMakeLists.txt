@@ -22,7 +22,6 @@ add_executable(Part_tests_run
         FilletFallback.cpp
         FuzzyBoolean.cpp
         MassProperties.cpp
-        MeshCopy.cpp
         Geometry.cpp
         ModelRefine.cpp
         PartFeature.cpp

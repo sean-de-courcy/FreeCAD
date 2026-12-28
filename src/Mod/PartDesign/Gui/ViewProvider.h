@@ -111,9 +111,6 @@ public:
     virtual void updateOverlay() {};
 
 protected:
-    /// FreeCAD-CH (ops#1303): for the Tip, the Body's, whose Shape is a copy of this one: at an
-    /// open the Body can be the first to be rendered. Later the Tip changes first
-    const PartGui::ViewProviderPartExt* meshTwin() override;
     void setupContextMenu(QMenu* menu, QObject* receiver, const char* member) override;
     bool setEdit(int ModNum) override;
     void unsetEdit(int ModNum) override;

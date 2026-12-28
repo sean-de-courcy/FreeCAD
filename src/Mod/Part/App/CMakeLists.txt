@@ -618,8 +618,6 @@ SET(Part_SRCS
     MeasureClient.cpp
     MeasureClient.h
     MeasureInfo.h
-    MeshCopy.cpp
-    MeshCopy.h
     modelRefine.cpp
     modelRefine.h
     PyException.cpp

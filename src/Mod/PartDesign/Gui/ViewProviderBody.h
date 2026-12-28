@@ -159,8 +159,6 @@ public:
     void finishRestoring() override;
 
 protected:
-    /// FreeCAD-CH (ops#1303): the Tip's: the Body's Shape is a copy of the Tip's
-    const PartGui::ViewProviderPartExt* meshTwin() override;
     /// Copy over all visual properties to the child features
     void unifyVisualProperty(const App::Property* prop);
     /// Set Feature viewprovider into visual body mode
