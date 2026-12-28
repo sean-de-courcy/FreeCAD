@@ -644,6 +644,9 @@ struct AppExport LastPieceMarks
 /** \a edges: the bounding edges of the face named \a whole now, each with its plain names. Empty
  * if \a piece is no such piece of \a whole: another element type, no split, or a far cap's piece
  * (PRJ), whose marks are the up-to shape's.
+ *
+ * Of a split edge's piece (ops#1576) only `marks`, `base` and `makers` are told, without \a edges:
+ * its marks are the split edge's own corner (`base`) and a face at each end.
  */
 AppExport std::optional<LastPieceMarks> lastPieceMarks(
     std::string_view piece,
