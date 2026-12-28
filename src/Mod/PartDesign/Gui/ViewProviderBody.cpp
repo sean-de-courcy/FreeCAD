@@ -1496,6 +1496,16 @@ bool ViewProviderBody::reorderObjects(const std::vector<App::DocumentObject*>& d
     return true;
 }
 
+const PartGui::ViewProviderPartExt* ViewProviderBody::meshTwin()
+{
+    auto body = getObject<PartDesign::Body>();
+    auto tip = body ? body->Tip.getValue() : nullptr;
+    return tip ? freecad_cast<PartGui::ViewProviderPartExt*>(
+                     Gui::Application::Instance->getViewProvider(tip)
+                 )
+               : nullptr;
+}
+
 void ViewProviderBody::unifyVisualProperty(const App::Property* prop)
 {
 

@@ -34,6 +34,7 @@
 #include <Gui/ViewProviderTextureExtension.h>
 
 #include <Mod/Part/App/PartFeature.h>
+#include <Mod/Part/App/MeshCopy.h>
 #include <Mod/Part/PartGlobal.h>
 
 
@@ -179,7 +180,12 @@ public:
     /// Get the python wrapper for that ViewProvider
     PyObject* getPyObject() override;
 
-    /// configures Coin nodes so they render given toposhape
+    /** configures Coin nodes so they render given toposhape
+     *
+     * FreeCAD-CH (ops#1303): the faces equal to those of twin, a shape meshed with the same
+     * parameters, get its mesh in place of the same one made again (Part::copyMesh); record is
+     * told what the shape was meshed with
+     */
     static void setupCoinGeometry(
         TopoDS_Shape shape,
         SoCoordinate3* coords,
@@ -189,7 +195,9 @@ public:
         SoBrepPointSet* nodeset,
         double deviation,
         double angularDeflection,
-        bool normalsFromUV = false
+        bool normalsFromUV = false,
+        const Part::MeshRecord* twin = nullptr,
+        Part::MeshRecord* record = nullptr
     );
 
     static void setupCoinGeometry(
@@ -205,7 +213,24 @@ protected:
     void unsetEdit(int ModNum) override;
     //@}
 
+    /// FreeCAD-CH (ops#1303): how many faces of the last rendering got another object's mesh
+    int copiedFaces() const
+    {
+        return renderedMesh.copiedFaces;
+    }
+
 protected:
+    /// FreeCAD-CH (ops#1303): the provider whose shape may be the same as this one's, a copy of it
+    /// (a Body and its Tip): the first to be rendered meshes it for both
+    virtual const ViewProviderPartExt* meshTwin()
+    {
+        return nullptr;
+    }
+    /// It rendered a shape that has something to mesh
+    bool hasRenderedMesh() const
+    {
+        return !renderedMesh.shape.IsNull();
+    }
     /// get called by the container whenever a property has been changed
     void onChanged(const App::Property* prop) override;
     bool loadParameter();
@@ -257,6 +282,8 @@ private:
 
     // shape that was last rendered so if it does not change we don't re-render it without need
     TopoDS_Shape lastRenderedShape;
+    /// FreeCAD-CH (ops#1303): its mesh
+    Part::MeshRecord renderedMesh;
     // FreeCAD-CH (ops#640): whether the tangent edges had lines in that rendering
     bool lastTangentEdges {true};
 };

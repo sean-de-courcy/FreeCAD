@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Final
+
 from Base.Metadata import export
 from Gui.ViewProviderGeometryObject import ViewProviderGeometryObject
 
@@ -17,4 +19,8 @@ class ViewProviderPartExt(ViewProviderGeometryObject):
     Licence: LGPL
     """
 
-    ...
+    MeshCopiedFaces: Final[int] = 0
+    """
+    How many faces of the last rendering got the mesh another object had for the same face, as a
+    PartDesign Body's do from its Tip.
+    """
