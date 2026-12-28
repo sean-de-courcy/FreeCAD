@@ -193,7 +193,7 @@ _chain("OrphanChainInOut", INSIDE, dict(notch=CORNER), dict(notch=TO_B), dict(no
 
 class _Ruled(_Slabs):
     """Slab A is a bar along x with a round face; the sketch sits on the straight edge beside it, at `at`
-    (y, z) (ops#1540: the solver asks for a straight edge, not for flat faces). The notch cuts one of the
+    (y, z) (ops#1540: a renamed face's edge is kept beside another flat face or a tangent one). The notch cuts one of the
     edge's two faces across, so its name stays, and leaves the other whole beside it: its name loses the
     bar's end at x = 0 when the notch moves there."""
 
@@ -279,6 +279,7 @@ class _OneEdgeLeft(_Ruled):
     profile = BARS["Half"]["profile"]
     at = BARS["Half"]["at"]
     notch = BARS["Half"]["notch"]
+    turned = None  # "body" or "sketches": what the edit turns by 180 degrees
 
     def slab(self, doc, tag, kind, x):
         body = super().slab(doc, tag, kind, x)
@@ -303,6 +304,13 @@ class _OneEdgeLeft(_Ruled):
         doc.Side.Length, doc.Side.Width, doc.Side.Height = self.s(*n[3:])
         doc.Side.Placement.Base = V(*self.s(n[0], n[1] + self.dy, n[2]))
         doc.SkThrough.Placement.Base = doc.SkBlind.Placement.Base = V(*self.s(0, self.dy, 20))
+        # half a turn about the flat's normal, through the bar's middle: the other edge takes the picked one's place
+        turn = App.Placement(V(*self.s(40, 0, 0)), App.Rotation(Z, 180))
+        if self.turned == "body":
+            doc.getObject(self.members[0]).Placement = turn
+        elif self.turned == "sketches":
+            for sk in (doc.SkA, doc.SkThrough, doc.SkBlind):
+                sk.Placement = turn.multiply(sk.Placement)
 
     def edgeA(self):
         if self.stepName is not None:
@@ -322,6 +330,12 @@ for _name, _at, _dy in (
     _start, _end = (_HIGH, _LOW) if _at[0] < 0 else (_LOW, _HIGH)
     _make(_OneEdgeLeft, "Orphan" + _name, "One straight edge of a half cylinder for the other: " + _name,
           edit=_edit(side=_end, dy=_dy), at=_at, side=_start)
+# The bar turned under the boxes, which stay: the other edge lies in the old place, and its two faces on the same
+# sides as the picked edge's did. Only the turn itself tells
+for _what in ("body", "sketches"):
+    _make(_OneEdgeLeft, "OrphanHalfOneEdgeOtherTurnedBack" + _what.capitalize(),
+          "One straight edge of a half cylinder for the other, turned by 180 degrees: the " + _what,
+          edit=_edit(turned=_what), at=(15, 0), side=_LOW)
 
 
 class OrphanPocket(Scenario):
