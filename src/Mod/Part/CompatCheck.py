@@ -1498,11 +1498,14 @@ def finish(checked, migrated, stoppedDocs=()):
                     _recopy(doc, state)
                 except Exception as e:
                     _warn(f"'{state.get('label', name)}': no copy ({type(e).__name__}: {e})")
-            if state.get("quiet"):
-                try:
+            try:
+                if state.get("quiet"):
                     _closeQuiet(doc, state)
-                except Exception as e:
-                    _warn(f"'{state.get('label', name)}': no record ({type(e).__name__}: {e})")
+                elif state.get("warnedOf"):
+                    copy = reports.get(name, {}).get("copy")
+                    _writeRecord(doc, state, copy, _labels(doc, state["warnedOf"]))
+            except Exception as e:
+                _warn(f"'{state.get('label', name)}': no record ({type(e).__name__}: {e})")
     finally:
         _state.clear()
         _opened = []  # the pending files of this open keep its list
@@ -1774,12 +1777,17 @@ def explanations(types, release):
 def _warnedBefore(doc, state, objects):
     """A file found to compute differently at an earlier open of this release, unchanged since (the
     cache key matched): one line, no recompute and no comparison (ops#1449: a large file took
-    20 minutes at every open until it was saved). The first open's dialog, copy and Meta are not
+    20 minutes at every open until it was saved). The first open's dialog and copy are not
     repeated; the copy is made again only when it is gone, at finish() (with every file of the
-    open, as the first copy was)."""
+    open, as the first copy was). The line names the objects, and finish() writes the record in the
+    document again, which was lost if the first open was closed without saving (ops#1550)."""
     old = releaseName(state["release"])
     new = buildName()
     state["warned"] = True
+    state["warnedOf"] = sorted({*objects, *state.get("folded", ())})
+    names = ", ".join(_labels(doc, objects[:CHANGED_SHOWN]))
+    if len(objects) > CHANGED_SHOWN:
+        names += f" and {len(objects) - CHANGED_SHOWN} more"
     _report(
         doc.Name,
         verdict="differ, warned before",
@@ -1788,7 +1796,8 @@ def _warnedBefore(doc, state, objects):
     )
     _warn(
         f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
-        f"{len(objects) if objects else 'some'} objects (warned before; shown as saved, not "
+        f"{len(objects) if objects else 'some'} objects{': ' + names if names else ''} (warned "
+        f"before; shown as saved, not "
         f"recomputed: recompute and save it once to keep {new}'s results; the file as it was: "
         f"{state.get('copy') or 'none'})",
         doc.Name,
@@ -1839,9 +1848,14 @@ def _closeQuiet(doc, state):
     _report(doc.Name, copy=copy)
     if not state.get("warned"):
         _storeCache(state["key"], "differ", copy, objects=objects, quiet=True)
-    labels = [obj.Label if obj is not None else n for n, obj in ((n, doc.getObject(n)) for n in objects)]
-    _writeRecord(doc, state, copy, labels, quiet=True)
+    _writeRecord(doc, state, copy, _labels(doc, objects), quiet=True)
     _resetModified(doc)
+
+
+def _labels(doc, names):
+    """The objects' labels; the name of one that isn't there."""
+    objects = [(n, doc.getObject(n)) for n in names]
+    return [obj.Label if obj is not None else n for n, obj in objects]
 
 
 def _writeRecord(doc, state, copy, labels, quiet=False):
