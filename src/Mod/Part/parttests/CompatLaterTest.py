@@ -202,6 +202,19 @@ class WatchTest(unittest.TestCase):
         self._recompute("A", "B", "C")
         self.assertIsNone(self.mark)
 
+    def testAPasteAfterTheEndKeepsTheFile(self):
+        """The file the document came from is still known, also once the pasted one is recomputed"""
+        self._recompute("A", "B")
+        ended = self.watch.ended[self.doc.Name]
+        self.assertTrue(ended[1])
+        self._paste("C")
+        self.mark = (3, "")
+        self._recompute("A")
+        self.assertEqual(self.watch.ended[self.doc.Name], ended)
+        self._recompute("A", "B", "C")
+        self.assertIsNone(self.mark)
+        self.assertEqual(self.watch.ended[self.doc.Name], ended)
+
     def testComparedWithoutThePastedOne(self):
         """The older file has the same results; what was pasted since is not in it"""
         self._paste("C")
@@ -509,7 +522,7 @@ class OpenAsSavedTest(unittest.TestCase):
         self.addCleanup(comparison.stop)
         if meanwhile:
             meanwhile()
-        end = time.monotonic() + 100
+        end = time.monotonic() + 300  # the second process has a low priority: a busy computer
         documents = comparison.poll()
         while documents is None and time.monotonic() < end:
             time.sleep(0.1)

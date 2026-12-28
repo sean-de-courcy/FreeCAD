@@ -69,7 +69,7 @@ class CompatLaterGuiTest(unittest.TestCase):
         def compareLater(asked=False):
             waiting = CompatCheck.waitingToCompare()
             for name in waiting:
-                CompatCheck._tried.add(App.getOlderResults(App.getDocument(name))[1])
+                CompatCheck._tried.add(CompatCheck.heldFile(App.getDocument(name)))
             return (held, dict.fromkeys(waiting)) if waiting else (None, {})
 
         self._patch(CompatCheck, "compareLater", compareLater)
@@ -83,7 +83,7 @@ class CompatLaterGuiTest(unittest.TestCase):
 
     def _waited(self):
         """The window goes on meanwhile; until the comparison has ended"""
-        end = time.monotonic() + 100
+        end = time.monotonic() + 300  # the second process has a low priority: a busy computer
         while CompatCheckGui._comparison is not None and time.monotonic() < end:
             QtWidgets.QApplication.processEvents()
             time.sleep(0.01)
@@ -176,6 +176,31 @@ class CompatLaterGuiTest(unittest.TestCase):
         self.assertNotIn("still shows", found.text.text())
         with open(CompatCheck.reports[doc.Name]["copy"], "rb") as fh:
             self.assertEqual(fh.read(), old)
+
+    def testSavedAndClosedAfterARecompute(self):
+        """The saved file tells nothing of older results: what is found is said at the end, or never"""
+        doc, _report = self._open(self._saved(length=12))
+        CompatCheckGui.afterOpen()
+        doc.getObject("Box").touch()
+        doc.recompute()
+        doc.save()
+        App.closeDocument(doc.Name)
+        self._waited()
+        self.assertEqual(len(self.told), 1, self.told)
+        self.assertIn("computes differently", self.told[0])
+        self.assertIn("after it was closed", self.told[0])
+        self.assertIsNone(CompatCheckGui._found)
+
+    def testAFailedStartIsSaid(self):
+        def failing():
+            raise RuntimeError("no settings")
+
+        self._patch(CompatCheck, "_settings", failing)
+        self._open(self._saved())
+        CompatCheckGui.afterOpen()
+        self.assertIsNone(CompatCheckGui._comparison)
+        self.assertEqual(len(self.told), 1, self.told)
+        self.assertIn("has not been compared", self.told[0])
 
     def testRecomputedWhileItWaits(self):
         """It keeps its turn"""

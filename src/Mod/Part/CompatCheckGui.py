@@ -40,6 +40,8 @@
 FreeCADCmd shows CompatCheck's report lines only."""
 
 import atexit
+import os
+import types
 
 import FreeCAD as App
 import FreeCADGui as Gui
@@ -147,7 +149,11 @@ def afterOpen():
         dialog.exec()
         if dialog.reopen:
             _reopen(dialog.reopen)
-    named = compareLater()
+    try:
+        named = compareLater()
+    except Exception as e:
+        named = set()
+        App.Console.PrintError(f"The comparison with older results did not start: {e}\n")
     for name, report in asSaved:  # neither in the note nor told why: tried or compared before
         doc = _current(name, report)
         if doc is not None and name not in named and not report.get("told"):
@@ -166,6 +172,7 @@ _found = None
 _dialogs = []
 POLL_MS = 2000
 NOTE = "CompatCheckComparing"
+LINKED = "leads to the file itself"  # CompatChild.NotTheCopies
 
 
 def _showNote():
@@ -271,7 +278,7 @@ def _notifyNotCompared(doc, why):
             + f" ({why})",
         )
         return
-    if CompatCheck.PARTLY in why:  # another time ends the same
+    if CompatCheck.PARTLY in why or LINKED in why:  # another time ends the same
         _notify(doc, _translate("shown as saved") + f": {why}")
         return
     _notify(
@@ -325,6 +332,7 @@ def _look():
         doc = App.listDocuments().get(name)
         if doc is not None and name not in differ and name not in missed and _holds(doc, file):
             missed[name] = why or _translate("no result")
+    _tellClosed(documents, differ)
     for name, reason in missed.items():
         doc = App.listDocuments().get(name)
         if doc is not None:
@@ -340,6 +348,23 @@ def _look():
         _dialogs = [d for d in _dialogs if d.dialog.isVisible()] + [_found]
         _found.dialog.show()
     compareLater()  # a document opened meanwhile
+
+
+def _tellClosed(documents, differ):
+    """A difference of a document closed or read again since: an entry. Its file can hold this
+    build's results by now, and then no later open would tell it"""
+    found = {entry.get("sha256"): entry for entry in documents}
+    for name, file in _comparing.items():
+        entry = found.get((file or "").split(":")[0])
+        doc = App.listDocuments().get(name)
+        if entry is None or name in differ or (doc is not None and _holds(doc, file)):
+            continue
+        report = entry.get("report") or {}
+        if report.get("verdict") != "differ" or report.get("quiet"):
+            continue
+        closed = types.SimpleNamespace(Label=os.path.basename(entry.get("place") or name))
+        text = _headline(report) or _translate("computes differently in this build")
+        _notify(closed, text + " " + _translate("(found after it was closed)"))
 
 
 def _reopen(name):

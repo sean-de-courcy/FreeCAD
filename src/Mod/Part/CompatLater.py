@@ -435,7 +435,6 @@ class Watch:
     def begin(self, doc):
         self.left[doc.Name] = self._objects(doc)
         self.added[doc.Name] = set()
-        self.ended.pop(doc.Name, None)
 
     def forget(self, doc):
         """`doc` has no mark any more"""
@@ -477,8 +476,10 @@ class Watch:
         left &= self._objects(doc)
         if left or any(other is not doc and self.get(other) for other in readBy(doc)):
             return
+        before = self.ended.get(doc.Name)
         self.forget(doc)
-        self.ended[doc.Name] = mark
+        # what was pasted after a first end has no file: the one the document came from still counts
+        self.ended[doc.Name] = before if before and not mark[1] else mark
         self.put(doc, 0)
 
     def slotUndoDocument(self, doc):
