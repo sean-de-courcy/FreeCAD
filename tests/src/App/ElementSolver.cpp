@@ -6667,6 +6667,65 @@ TEST(Moved, loneCrossingMovedSidesOnOneRecordBreaks)
     }
 }
 
+namespace
+{
+
+// ops#1455: a lone crossing whose edges turned, or that has none (a binder's), with a corner
+SolveInput cornerCrossing(std::optional<ElementFingerprint::Corner> saved,
+                          std::optional<ElementFingerprint::Corner> now,
+                          bool withSides = true,
+                          int count = 1)
+{
+    auto input = crossingsNow(
+        {{crossing("out"), Base::Vector3d(12, 0, 5)}},
+        count,
+        withSides ? crossingSides() : std::vector<ElementFingerprint::Side> {},
+        {withSides ? crossingSides(true) : std::vector<ElementFingerprint::Side> {}}
+    );
+    input.entries.front().fingerprint.corner = saved;
+    input.cornerOf = [now](const std::string& index) {
+        return index == "Vertex1" ? now : std::nullopt;
+    };
+    return input;
+}
+
+const ElementFingerprint::Corner rightCorner {{1, 2, 3}, true};
+const ElementFingerprint::Corner leftCorner {{1, 2, 3}, false};
+const ElementFingerprint::Corner otherCorner {{1, 2, 4}, true};
+
+}  // namespace
+
+TEST(Moved, loneCrossingMovedWithItsCornerKeptResolves)
+{
+    for (bool withSides : {true, false}) {
+        const auto outcome = Data::solveOwner(cornerCrossing(rightCorner, rightCorner, withSides))[0];
+        EXPECT_EQ(describe(outcome),
+                  "resolved Vertex1 4 [] moved 1.134 mm; a lone crossing, 1 saved, 1 now, its corner "
+                  "kept: the name holds it");
+        EXPECT_TRUE(outcome.keptByName);
+        EXPECT_FALSE(outcome.onlyCrossing);
+    }
+}
+
+TEST(Moved, loneCrossingWithAnotherCornerBreaks)
+{
+    // the mirror image, another edge, no corner on one record or on both, a twin gone
+    for (bool withSides : {true, false}) {
+        for (const auto& input : {
+                 cornerCrossing(rightCorner, leftCorner, withSides),
+                 cornerCrossing(rightCorner, otherCorner, withSides),
+                 cornerCrossing(rightCorner, std::nullopt, withSides),
+                 cornerCrossing(std::nullopt, rightCorner, withSides),
+                 cornerCrossing(std::nullopt, std::nullopt, withSides),
+                 cornerCrossing(rightCorner, rightCorner, withSides, 2)}) {
+            EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken) << withSides;
+        }
+    }
+    auto input = cornerCrossing(rightCorner, rightCorner);
+    input.cornerOf = nullptr;
+    EXPECT_EQ(Data::solveOwner(input)[0].status, SolveStatus::Broken);
+}
+
 TEST(Moved, loneCrossingWithASideMoreBreaks)
 {
     auto more = crossingSides();

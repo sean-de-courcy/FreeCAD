@@ -4,6 +4,7 @@
 
 #include <FCConfig.h>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -154,6 +155,11 @@ namespace Data
  *   its place now, leaves every locus where it is, and turns every vector input with it as a
  *   direction.
  *
+ * Version 12 (ops#1455), written for a reference's record of a vertex where an edge goes through a
+ * face, with its corner (Corner):
+ *
+ *     12|<version 11's fields, each of them `_` where empty>|k<hex>,<hex>,<hex>,<+ or ->
+ *
  * Numbers have 12 significant digits, in the classic locale, so the text is the same on every
  * platform and in every locale. A reader takes a version it doesn't know as no fingerprint.
  */
@@ -194,6 +200,10 @@ struct AppExport ElementFingerprint
     /// the ends `_` where there are none, then `s<name>`. Only such a record is written so; an older
     /// build reads it as no fingerprint.
     static constexpr int VersionWithSource = 11;
+    /// The text form of a crossing's record with its corner (ops#1455): version 11's fields, the
+    /// second name `_` where there is none, then `k<digest>,<digest>,<digest>,<sign>`. Only a vertex
+    /// with a corner is written so; an older build reads it as no fingerprint.
+    static constexpr int VersionWithCorner = 12;
 
     /// An up-to face a far piece lies on (version 6): the object that owns it, by its name in its
     /// document, the face's bounding box and area in that object's own frame (its placement
@@ -259,6 +269,28 @@ struct AppExport ElementFingerprint
     /// in an older record. In the text, `%` and the field delimiter are `%25` and `%7C`.
     std::string source;
     static constexpr std::size_t MaxSource = 16384;
+    /** The corner of a vertex where an edge goes through a face (version 12, ops#1455,
+     * `notes/lone-crossing-corner-1455.md`): its three edges by name, and which way round they
+     * stand. The corner slid, turned or bent by a round wall keeps both; the edge's other crossing
+     * of the face, which takes the same name when the edge is drawn the other way, is the mirror
+     * image, and its sign is the other one.
+     */
+    struct Corner
+    {
+        /// The digests (nameDigest()) of the three edges, each edge's least one, sorted, no two
+        /// equal
+        std::array<std::uint64_t, 3> edges {};
+        /// Whether the edges' directions away from the vertex, in that order, are right-handed
+        bool rightHanded = false;
+
+        friend bool operator==(const Corner& a, const Corner& b)
+        {
+            return a.edges == b.edges && a.rightHanded == b.rightHanded;
+        }
+    };
+    /// Empty for anything but such a vertex, where another number of edges meet, where they lie in
+    /// one plane, and in an older record.
+    std::optional<Corner> corner;
     /// The digest of an element name for `ends`: 64-bit FNV-1a over its bytes.
     static std::uint64_t nameDigest(std::string_view name);
     /// Whether \a ends is as version 10 writes it: two ends, each sorted, unique, 1 to MaxEndFaces.
@@ -468,7 +500,7 @@ struct AppExport ElementFingerprint
             && a.outline == b.outline && a.inside == b.inside && a.upToFaces == b.upToFaces
             && a.sides == b.sides && a.marks == b.marks && a.marksPartial == b.marksPartial
             && a.frame == b.frame && a.sources == b.sources && a.codeSiblings == b.codeSiblings
-            && a.ends == b.ends && a.source == b.source;
+            && a.ends == b.ends && a.source == b.source && a.corner == b.corner;
     }
     friend bool operator!=(const ElementFingerprint& a, const ElementFingerprint& b)
     {

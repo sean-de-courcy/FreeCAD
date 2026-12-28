@@ -27,11 +27,13 @@
 #include <gp_Lin.hxx>
 #include <gp_Pln.hxx>
 #include <BRep_Builder.hxx>
+#include <BRep_Tool.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
 #include <Precision.hxx>
 #include <Standard_Failure.hxx>
+#include <TopoDS.hxx>
 
 
 #include <algorithm>
@@ -960,6 +962,75 @@ std::string SubShapeBinder::cacheName(const App::DocumentObject* obj) const
         name += obj->getDocument()->getName();
     }
     return name;
+}
+
+const App::GeoFeature* SubShapeBinder::carriedElement(const char* element, std::string& carried) const
+{
+    const Part::TopoShape& shape = Shape.getShape();
+    if (!element || std::strcmp(element, "Vertex1") != 0 || shape.isNull()
+        || shape.countSubShapes(TopAbs_VERTEX) != 1 || shape.countSubShapes(TopAbs_EDGE) != 0
+        || BindCopyOnChange.getValue() == 2) {
+        return nullptr;
+    }
+    const auto& links = Support.getSubListValues();
+    if (links.size() != 1) {
+        return nullptr;
+    }
+    auto obj = links.front().getValue();
+    const auto subs = links.front().getSubValues();
+    if (!obj || !obj->isAttachedToDocument() || subs.size() != 1) {
+        return nullptr;
+    }
+    try {
+        App::ElementNamePair name;
+        App::GeoFeature* geo = nullptr;
+        const char* found = nullptr;
+        if (!App::GeoFeature::resolveElement(
+                obj,
+                subs.front().c_str(),
+                name,
+                false,
+                App::GeoFeature::Normal,
+                nullptr,
+                &found,
+                &geo
+            )
+            || !geo || geo == this || name.oldName.empty()
+            || App::GeoFeature::hasMissingElement(name.oldName.c_str())) {
+            return nullptr;
+        }
+        // The binder's vertex is the support's as it is now: a binder still to be made again, or a
+        // frozen one, holds an older vertex, and the support's edges say nothing of that
+        auto source = Part::Feature::getTopoShape(
+            obj,
+            Part::ShapeOption::NeedSubElement | Part::ShapeOption::ResolveLink
+                | Part::ShapeOption::Transform,
+            subs.front().c_str()
+        );
+        std::string parentSub;
+        auto parent = resolveParent(parentSub);
+        const auto mats = supportMatrices(parent, parentSub, false);
+        const auto mat = mats.find(obj);
+        if (source.isNull() || source.countSubShapes(TopAbs_VERTEX) != 1 || mat == mats.end()) {
+            return nullptr;
+        }
+        auto pointOf = [](const Part::TopoShape& of) {
+            const gp_Pnt at = BRep_Tool::Pnt(TopoDS::Vertex(of.getSubShape(TopAbs_VERTEX, 1)));
+            return Base::Vector3d(at.X(), at.Y(), at.Z());
+        };
+        const Base::Vector3d own = pointOf(shape.located(TopLoc_Location()));
+        if (Base::Distance(mat->second * pointOf(source), own) > Precision::Confusion()) {
+            return nullptr;
+        }
+        carried = name.oldName;
+        return geo;
+    }
+    catch (const Base::Exception&) {
+        return nullptr;
+    }
+    catch (const Standard_Failure&) {
+        return nullptr;
+    }
 }
 
 short SubShapeBinder::mustExecute() const

@@ -1418,6 +1418,9 @@ static std::string elementFingerprint(App::DocumentObject* feature,
     // The name of the source element it comes from, where its own names don't hold it (ops#1506):
     // what the solver looks for when those names are gone
     fingerprint.source = elementSourceName(geo, elementName.oldName.c_str());
+    // The corner of a vertex where an edge goes through a face (ops#1455): the solver's test for the
+    // same crossing moved along a round wall
+    fingerprint.corner = elementCorner(geo, elementName.oldName.c_str());
     // A far piece of a Pad up to a face or a shape: the up-to faces under its point, for the
     // solver to tell whether the cap or edge made whole again lies on the same ones (ops#522)
     std::vector<Data::ElementFingerprint::UpToFace> upToFaces;
@@ -1675,6 +1678,9 @@ bool PropertyLinkBase::_updateElementFingerprints(App::DocumentObject* feature,
             if (old.source.empty()) {
                 now.source.clear();
             }
+            // And the corner (ops#1455), held as it was: a binder still to be made again from a
+            // support already made has none, and the record would lose the one it was saved with
+            now.corner = old.corner;
             compareTimer.reset();
             if (now == old && recordPending(closure)) {
                 _HeldFingerprints.insert(this);

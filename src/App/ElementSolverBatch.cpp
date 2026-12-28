@@ -66,6 +66,7 @@ ElementUpToPathFunction elementUpToPathFunction = nullptr;
 MakerReplacementsFunction makerReplacementsFunction = nullptr;
 MakerWitnessFunction makerWitnessFunction = nullptr;
 ElementEndFacesFunction elementEndFacesFunction = nullptr;
+ElementEdgesAtFunction elementEdgesAtFunction = nullptr;
 
 struct MigrationCounts
 {
@@ -645,6 +646,11 @@ void setElementHintsFunction(ElementHintsFunction function)
 void setElementEndFacesFunction(ElementEndFacesFunction function)
 {
     elementEndFacesFunction = function;
+}
+
+void setElementEdgesAtFunction(ElementEdgesAtFunction function)
+{
+    elementEdgesAtFunction = function;
 }
 
 void setElementHoldsPointFunction(ElementHoldsPointFunction function)
@@ -3819,6 +3825,9 @@ bool solveElementReferences(DocumentObject* feature,
             }
             return found->second;
         };
+        input.cornerOf = [geo](const std::string& index) {
+            return elementCorner(geo, index.c_str());
+        };
         input.holdsFaceDigest = [geo, digests = std::make_shared<std::optional<std::set<std::uint64_t>>>()](
                                     std::uint64_t digest) {
             if (!*digests) {
@@ -4915,6 +4924,73 @@ measureEndFaces(const GeoFeature* geo, const char* element, bool keepBare)
 std::vector<std::vector<std::uint64_t>> elementEndFaces(const GeoFeature* geo, const char* element)
 {
     return measureEndFaces(geo, element, false);
+}
+
+std::optional<Data::ElementFingerprint::Corner> elementCorner(const GeoFeature* geo, const char* element)
+{
+    std::string vertex = element ? element : "";
+    if (!geo || vertex.rfind("Vertex", 0) != 0 || !elementEdgesAtFunction) {
+        return std::nullopt;
+    }
+    // The object that has the vertex's edges, through the objects that only carry it: a binder of a
+    // binder too, and no longer than any chain drawn by hand
+    constexpr int maxCarriers = 32;
+    for (int depth = 0;; ++depth) {
+        const PropertyComplexGeoData* prop = geo->getPropertyOfGeometry();
+        const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+        if (!data || depth > maxCarriers) {
+            return std::nullopt;
+        }
+        const auto names = data->getElementMappedNames(Data::IndexedName(vertex.c_str()));
+        if (std::none_of(names.begin(), names.end(), [](const auto& mapped) {
+                return Data::isCrossingName(plainName(mapped.first.toString()));
+            })) {
+            return std::nullopt;
+        }
+        std::string carried;
+        const GeoFeature* from = geo->carriedElement(vertex.c_str(), carried);
+        if (!from) {
+            break;
+        }
+        geo = from;
+        vertex = carried;
+    }
+    std::vector<std::pair<std::string, Base::Vector3d>> edges;
+    if (!elementEdgesAtFunction(geo, vertex.c_str(), edges) || edges.size() != 3) {
+        return std::nullopt;
+    }
+    const Data::ComplexGeoData* data = geo->getPropertyOfGeometry()->getComplexData();
+    std::vector<std::pair<std::uint64_t, Base::Vector3d>> named;
+    for (const auto& [edge, direction] : edges) {
+        std::optional<std::uint64_t> least;
+        for (const auto& mapped : data->getElementMappedNames(Data::IndexedName(edge.c_str()))) {
+            const auto digest
+                = Data::ElementFingerprint::nameDigest(plainName(mapped.first.toString()));
+            least = least ? std::min(*least, digest) : digest;
+        }
+        if (!least) {
+            return std::nullopt;
+        }
+        named.emplace_back(*least, direction);
+    }
+    std::sort(named.begin(), named.end(), [](const auto& a, const auto& b) {
+        return a.first < b.first;
+    });
+    // Two alike: a closed edge's two ends, or two edges with one name
+    if (named[0].first == named[1].first || named[1].first == named[2].first) {
+        return std::nullopt;
+    }
+    // Flat within the solver's angle tolerance: a smooth seam's two halves, an edge that touches
+    // the face. The sign says nothing there
+    constexpr double flat = 1e-6;
+    const double turn = (named[0].second % named[1].second) * named[2].second;
+    if (!(std::abs(turn) > flat)) {
+        return std::nullopt;
+    }
+    Data::ElementFingerprint::Corner corner;
+    corner.edges = {named[0].first, named[1].first, named[2].first};
+    corner.rightHanded = turn > 0.0;
+    return corner;
 }
 
 std::set<std::uint64_t> faceNameDigests(const GeoFeature* geo)

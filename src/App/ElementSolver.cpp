@@ -4080,6 +4080,11 @@ std::string ownSectionsOf(std::string_view name)
     return NameTable::instance().toPlain(name);
 }
 
+bool isCrossingName(std::string_view name)
+{
+    return endsInRole(name);
+}
+
 bool isTwinName(std::string_view name, std::string_view other)
 {
     if (name == other) {
@@ -5719,11 +5724,18 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             // face the same edge leaves twice (a torus) gives the same name and sides at both
             // exits. Each later move is judged against the record the pick refreshed, so a
             // slide drifts by at most the angle tolerance per step. Without sides on either record,
-            // or with other sides, it breaks as before.
-            if (countChanged && !unmoved && place.empty() && !departed && !closedTwin
-                && twinsNow == 1 && saved.twinCount == 1 && endsInRole(hitName)
-                && !saved.sides.empty() && !now.sides.empty()
-                && sidesAgree(saved.sides, now.sides, input.tolerances.angle)) {
+            // or with other sides, the corner says it (ops#1455): on a round wall every move turns
+            // the edges, and a binder that carries the vertex alone has none. The same three edges
+            // by name, standing the same way round, are the crossing's own: the edge's other
+            // crossing is the mirror image. Without a corner on either, or with another one, it
+            // breaks as before.
+            const bool loneCrossing = countChanged && !unmoved && place.empty() && !departed
+                && !closedTwin && twinsNow == 1 && saved.twinCount == 1 && endsInRole(hitName);
+            const bool sidesKept = loneCrossing && !saved.sides.empty() && !now.sides.empty()
+                && sidesAgree(saved.sides, now.sides, input.tolerances.angle);
+            const bool cornerKept = loneCrossing && !sidesKept && saved.corner && input.cornerOf
+                && input.cornerOf(hit) == saved.corner;
+            if (sidesKept || cornerKept) {
                 auto& outcome = outcomes[i];
                 outcome = SolveOutcome();
                 outcome.status = SolveStatus::Resolved;
@@ -5756,9 +5768,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                                return fp.isValid() && fp.kind == "Line" && fp.size && moved < *fp.size;
                            });
                 };
-                outcome.onlyCrossing = crossedOnce();
-                outcome.evidence =
-                    movedBy() + "; a lone crossing, 1 saved, 1 now, its sides kept: the name holds it";
+                outcome.onlyCrossing = sidesKept && crossedOnce();
+                outcome.evidence = movedBy() + "; a lone crossing, 1 saved, 1 now, its "
+                    + (sidesKept ? "sides" : "corner") + " kept: the name holds it";
                 decidedEntry[i] = 1;
                 continue;
             }

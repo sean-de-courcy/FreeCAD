@@ -191,6 +191,10 @@ public:
         int depth = 0
     ) const override;
 
+    /// The support's vertex, of a binder of one vertex that lies where the support has it now
+    /// (FreeCAD-CH ops#1455 R3)
+    const App::GeoFeature* carriedElement(const char* element, std::string& carried) const override;
+
     /// Fails on a support that depends on this binder, before anything else (FreeCAD-CH ops#308 T2)
     App::DocumentObjectExecReturn* recompute() override;
     /// Also when a support's mapping into the binder changed, e.g. its Body in another document

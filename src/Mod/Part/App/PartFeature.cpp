@@ -1126,6 +1126,39 @@ Data::ElementFingerprint::Side directionSide(const gp_Dir& direction)
     return side;
 }
 
+// The unit directions of \a edge away from its end \a vertex, a closed edge's both; none for a
+// degenerated edge or one that doesn't end there
+std::vector<gp_Dir> directionsAway(const TopoDS_Edge& edge, const TopoDS_Vertex& vertex)
+{
+    std::vector<gp_Dir> directions;
+    if (BRep_Tool::Degenerated(edge)) {
+        return directions;
+    }
+    BRepAdaptor_Curve curve(edge);
+    const double first = curve.FirstParameter();
+    const double last = curve.LastParameter();
+    // Which ends of the edge the vertex is. Without the edge's orientation, TopExp::Vertices()
+    // gives them in the curve's parameter order.
+    TopoDS_Vertex v1;
+    TopoDS_Vertex v2;
+    TopExp::Vertices(edge, v1, v2);
+    auto away = [&](double parameter, bool forward) {
+        gp_Pnt at;
+        gp_Vec tangent;
+        curve.D1(parameter, at, tangent);
+        if (tangent.Magnitude() > gp::Resolution()) {
+            directions.emplace_back(forward ? tangent : -tangent);
+        }
+    };
+    if (!v1.IsNull() && v1.IsSame(vertex)) {
+        away(first, true);
+    }
+    if (!v2.IsNull() && v2.IsSame(vertex)) {
+        away(last, false);
+    }
+    return directions;
+}
+
 // The sides of an element (ops#526 D2, Data::ElementFingerprint's version 7) of \a shape:
 // - an edge: its planar faces' outward normals at its middle; a straight edge's cylinders and
 //   cones the same way (their normal is constant along a ruling); a curved edge's analytic
@@ -1195,33 +1228,8 @@ void sidesFingerprint(const TopoShape& shape, const TopoDS_Shape& sub, Data::Ele
     else if (sub.ShapeType() == TopAbs_VERTEX) {
         const TopoDS_Vertex& vertex = TopoDS::Vertex(sub);
         for (const auto& ancestor : ancestorsOnce(TopAbs_EDGE)) {
-            const TopoDS_Edge& edge = TopoDS::Edge(ancestor);
-            if (BRep_Tool::Degenerated(edge)) {
-                continue;
-            }
-            BRepAdaptor_Curve curve(edge);
-            const double first = curve.FirstParameter();
-            const double last = curve.LastParameter();
-            // Which ends of the edge the vertex is, a closed edge's both. Without the edge's
-            // orientation, TopExp::Vertices() gives them in the curve's parameter order.
-            TopoDS_Vertex v1;
-            TopoDS_Vertex v2;
-            TopExp::Vertices(edge, v1, v2);
-            const bool atFirst = !v1.IsNull() && v1.IsSame(vertex);
-            const bool atLast = !v2.IsNull() && v2.IsSame(vertex);
-            auto away = [&](double parameter, bool forward) {
-                gp_Pnt at;
-                gp_Vec tangent;
-                curve.D1(parameter, at, tangent);
-                if (tangent.Magnitude() > gp::Resolution()) {
-                    sides.push_back(directionSide(gp_Dir(forward ? tangent : -tangent)));
-                }
-            };
-            if (atFirst) {
-                away(first, true);
-            }
-            if (atLast) {
-                away(last, false);
+            for (const gp_Dir& direction : directionsAway(TopoDS::Edge(ancestor), vertex)) {
+                sides.push_back(directionSide(direction));
             }
         }
     }
@@ -1469,6 +1477,50 @@ bool elementEndFaces(
 }
 
 const bool elementEndFacesRegistered = (App::setElementEndFacesFunction(&elementEndFaces), true);
+
+// The edges at a vertex of Shape with their directions away from it (App::ElementEdgesAtFunction,
+// ops#1455), as sidesFingerprint() measures them
+bool elementEdgesAt(
+    const App::GeoFeature* geo,
+    const char* element,
+    std::vector<std::pair<std::string, Base::Vector3d>>& edges
+)
+{
+    edges.clear();
+    auto feature = dynamic_cast<const Feature*>(geo);
+    if (!feature || !element) {
+        return false;
+    }
+    const TopoShape& whole = feature->Shape.getShape();
+    if (whole.isNull()) {
+        return false;
+    }
+    try {
+        const TopoShape shape = whole.located(TopLoc_Location());
+        const TopoDS_Shape sub = shape.getSubShape(element, true);
+        if (sub.IsNull() || sub.ShapeType() != TopAbs_VERTEX) {
+            return false;
+        }
+        // The ancestor map lists an edge once per occurrence: each once
+        std::set<int> once;
+        for (int index : shape.findAncestors(sub, TopAbs_EDGE)) {
+            if (index <= 0 || !once.insert(index).second) {
+                continue;
+            }
+            const TopoDS_Shape edge = shape.getSubShape(TopAbs_EDGE, index);
+            for (const gp_Dir& direction : directionsAway(TopoDS::Edge(edge), TopoDS::Vertex(sub))) {
+                edges.emplace_back("Edge" + std::to_string(index), toVector(direction.XYZ()));
+            }
+        }
+        return true;
+    }
+    catch (const Standard_Failure&) {
+        edges.clear();
+        return false;
+    }
+}
+
+const bool elementEdgesAtRegistered = (App::setElementEdgesAtFunction(&elementEdgesAt), true);
 
 // What a fillet replaced in its last build, if it holds the shape that build gave (ops#1374,
 // App::MakerReplacementsFunction): R1's object test. Only Part::Fillet and PartDesign::Fillet

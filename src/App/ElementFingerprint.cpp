@@ -169,6 +169,52 @@ std::optional<long> parseWhole(std::string_view text)
     return std::stol(std::string(text));
 }
 
+// A digest as the records write it: 16 hex digits, lower case
+std::optional<std::uint64_t> parseDigest(std::string_view text)
+{
+    if (text.size() != 16) {
+        return std::nullopt;
+    }
+    std::uint64_t value = 0;
+    for (char c : text) {
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (d < 0) {
+            return std::nullopt;
+        }
+        value = (value << 4) | static_cast<std::uint64_t>(d);
+    }
+    return value;
+}
+
+std::string digestText(std::uint64_t digest)
+{
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(digest));
+    return hex;
+}
+
+// Version 12's corner: `k`, three digests, sorted and distinct, and `+` or `-`
+std::optional<ElementFingerprint::Corner> parseCorner(std::string_view text)
+{
+    if (text.empty() || text[0] != 'k') {
+        return std::nullopt;
+    }
+    const auto parts = split(text.substr(1), listDelimiter);
+    ElementFingerprint::Corner corner;
+    if (parts.size() != corner.edges.size() + 1 || (parts.back() != "+" && parts.back() != "-")) {
+        return std::nullopt;
+    }
+    for (std::size_t i = 0; i < corner.edges.size(); ++i) {
+        const auto digest = parseDigest(parts[i]);
+        if (!digest || (i > 0 && *digest <= corner.edges[i - 1])) {
+            return std::nullopt;
+        }
+        corner.edges[i] = *digest;
+    }
+    corner.rightHanded = parts.back() == "+";
+    return corner;
+}
+
 // Version 7's sides: `_`, or entries separated by `/`, each a unit direction or `c+`, `c-`, `c0`
 bool parseSides(std::string_view text, std::vector<ElementFingerprint::Side>& sides)
 {
@@ -502,15 +548,19 @@ std::string ElementFingerprint::toString() const
     // Version 11 for a record of an element with a second name (ops#1506): version 10's fields, then
     // the name
     const bool withSource = !source.empty() && source.size() <= MaxSource;
-    const bool withFrame
-        = frame.has_value() || !sources.empty() || codeSiblings >= 1 || withEnds || withSource;
+    // Version 12 for a crossing's record with its corner (ops#1455): version 11's fields, then the
+    // corner
+    const bool withCorner = type == 'V' && corner.has_value();
+    const bool withFrame = frame.has_value() || !sources.empty() || codeSiblings >= 1 || withEnds
+        || withSource || withCorner;
     // Version 9 for a record of an element with code siblings (ops#1334): version 8's fields, then
     // the count
-    const bool withCodes = codeSiblings >= 1 || withEnds || withSource;
+    const bool withCodes = codeSiblings >= 1 || withEnds || withSource || withCorner;
     // Version 7 for any element with sides or marks (ops#526 D2), a vertex included
     const bool withSides = !sides.empty() || !marks.empty() || marksPartial || withFrame;
     std::string text = std::to_string(
-        withSource       ? VersionWithSource
+        withCorner       ? VersionWithCorner
+            : withSource ? VersionWithSource
             : withEnds   ? VersionWithEnds
             : withCodes  ? VersionWithCodeSiblings
             : withFrame  ? VersionWithFrame
@@ -673,7 +723,6 @@ std::string ElementFingerprint::toString() const
             // Version 10: the end faces, `/` between the ends (ops#1472)
             text += fieldDelimiter;
             text += 'e';
-            char hex[17];
             for (std::size_t end = 0; end < ends.size(); ++end) {
                 if (end > 0) {
                     text += '/';
@@ -682,17 +731,20 @@ std::string ElementFingerprint::toString() const
                     if (k > 0) {
                         text += listDelimiter;
                     }
-                    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(ends[end][k]));
-                    text += hex;
+                    text += digestText(ends[end][k]);
                 }
             }
         }
+        if ((withSource || withCorner) && !withEnds) {
+            text += fieldDelimiter;
+            text += emptyField;
+        }
+        if (withCorner && !withSource) {
+            text += fieldDelimiter;
+            text += emptyField;
+        }
         if (withSource) {
             // Version 11: the second name, the ends `_` where there are none (ops#1506)
-            if (!withEnds) {
-                text += fieldDelimiter;
-                text += emptyField;
-            }
             text += fieldDelimiter;
             text += 's';
             for (char c : source) {
@@ -706,6 +758,16 @@ std::string ElementFingerprint::toString() const
                     text += c;
                 }
             }
+        }
+        if (withCorner) {
+            // Version 12: the corner (ops#1455)
+            text += fieldDelimiter;
+            text += 'k';
+            for (const std::uint64_t edge : corner->edges) {
+                text += digestText(edge);
+                text += listDelimiter;
+            }
+            text += corner->rightHanded ? '+' : '-';
         }
         return text;
     }
@@ -740,9 +802,13 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
         && fields[0] == std::to_string(VersionWithUpTo) && (fields[1] == "F" || fields[1] == "E");
     // Version 10: version 9's fields, the count or `_`, and a twin edge's ends (ops#1472)
     // Version 11: version 10's fields, any of the last two `_`, and the second name (ops#1506)
-    const bool withSource = fields.size() == fieldCount + 13
-        && fields[0] == std::to_string(VersionWithSource)
-        && (fields[1] == "F" || fields[1] == "E" || fields[1] == "V");
+    // Version 12: version 11's fields, the second name `_` where there is none, and the corner
+    // (ops#1455), a vertex's
+    const bool withCorner = fields.size() == fieldCount + 14
+        && fields[0] == std::to_string(VersionWithCorner) && fields[1] == "V";
+    const bool withSource = withCorner
+        || (fields.size() == fieldCount + 13 && fields[0] == std::to_string(VersionWithSource)
+            && (fields[1] == "F" || fields[1] == "E" || fields[1] == "V"));
     const bool withEnds = (withSource && fields[1] == "E" && fields[18] != emptyField)
         || (fields.size() == fieldCount + 12 && fields[0] == std::to_string(VersionWithEnds)
             && fields[1] == "E");
@@ -926,18 +992,11 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
             for (auto part : split(field.substr(1), '/')) {
                 std::vector<std::uint64_t> end;
                 for (auto item : split(part, listDelimiter)) {
-                    if (item.size() != 16) {
+                    const auto value = parseDigest(item);
+                    if (!value) {
                         return {};
                     }
-                    std::uint64_t value = 0;
-                    for (char c : item) {
-                        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-                        if (d < 0) {
-                            return {};
-                        }
-                        value = (value << 4) | static_cast<std::uint64_t>(d);
-                    }
-                    end.push_back(value);
+                    end.push_back(*value);
                 }
                 result.ends.push_back(std::move(end));
             }
@@ -946,7 +1005,7 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
             }
         }
         // Version 11: `s<name>` (ops#1506)
-        if (withSource) {
+        if (withSource && !(withCorner && fields[19] == emptyField)) {
             const std::string_view field = fields[19];
             if (field.size() < 2 || field[0] != 's') {
                 return {};
@@ -968,6 +1027,13 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
                 }
             }
             if (result.source.size() > MaxSource) {
+                return {};
+            }
+        }
+        // Version 12: `k<hex>,<hex>,<hex>,<sign>` (ops#1455)
+        if (withCorner) {
+            result.corner = parseCorner(fields[20]);
+            if (!result.corner) {
                 return {};
             }
         }
