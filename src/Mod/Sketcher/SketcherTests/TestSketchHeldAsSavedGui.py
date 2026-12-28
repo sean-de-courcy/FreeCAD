@@ -225,9 +225,18 @@ class TestSketchHeldAsSavedGui(SketcherGuiTestCase):
         self.assertFalse(self.doc.HasPendingTransaction, "Expected no step left open")
 
     def screen(self, x, y):
-        return self.viewport_to_qpoint(
-            self.view, self.viewport, self.view.getPointOnScreen(V(x, y, 0))
-        )
+        """The viewport point where the mouse is at (x, y) of the sketch. In a view taller than wide
+        getPointOnScreen is off by the ratio of its sides: corrected until a click there would land on
+        the point (as TestAutoConstraintsGui.screen_point)."""
+        target = V(x, y, 0)
+        guess = V(target)
+        for _ in range(20):
+            hit = self.view.getPointOnFocalPlane(self.view.getPointOnScreen(guess))
+            error = V(target.x - hit.x, target.y - hit.y, 0)
+            if error.Length < 1e-6:
+                break
+            guess += error
+        return self.viewport_to_qpoint(self.view, self.viewport, self.view.getPointOnScreen(guess))
 
     def drag(self, start, end):
         left, none = QtCore.Qt.LeftButton, QtCore.Qt.NoButton
@@ -340,7 +349,10 @@ class TestSketchHeldAsSavedGui(SketcherGuiTestCase):
         self.assertEqual(len(self.sketch.Constraints), rules, "the drag added a constraint")
         self.is_as_drawn()
         self.leave()
-        self.assertEqual(len(self.doc.UndoNames), 1)
+        # The first recompute after any file's opening writes the solid's map version: a step of its
+        # own when the editor closes, in a sketch with nothing left out too
+        steps = [name for name in self.doc.UndoNames if name != "Sketch recompute"]
+        self.assertEqual(steps, ["Drag Point"])
         self.recompute()
         self.isAsSaved()
 
