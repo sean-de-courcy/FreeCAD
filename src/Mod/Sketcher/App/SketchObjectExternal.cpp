@@ -7583,22 +7583,14 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             }
             return places;
         };
-        // whether an edge that turned over did so without its faces. Before a shape was seen, after a
-        // reopen: whether they are placed otherwise than the edge, so need not move with it
+        // whether an edge that turned over did so without its faces. Not told where no shape was seen
+        // before, after a reopen: a needless mark rather than a right one lost
         const auto turnedWithoutFaces = [&](const ExternalFrameSeen& seen,
                                             const FrameRead& read,
                                             const Base::Placement& frame) {
             const auto now = facePlacesAt(read.sub, read.whole, frame);
-            if (now.empty()) {
-                return false;
-            }
-            if (seen.sub.IsNull()) {
-                return std::ranges::none_of(now, [&](const Base::Placement& place) {
-                    return place.getRotation().isSame(frame.getRotation(), 1e-9);
-                });
-            }
             const auto before = facePlacesAt(seen.sub, seen.whole, seen.frame);
-            return !before.empty() && std::ranges::all_of(now, [&](const Base::Placement& place) {
+            return !now.empty() && !before.empty() && std::ranges::all_of(now, [&](const Base::Placement& place) {
                 return std::ranges::all_of(before, [&](const Base::Placement& was) {
                     Base::Vector3d up(0, 0, 1);
                     (place * was.inverse()).getRotation().multVec(up, up);
@@ -7624,7 +7616,8 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
             }
             const bool withoutFaces = turnedWithoutFaces(seen->second, read, frame);
             // extruded along the sketch's normal the solid did turn over, though its faces are placed as
-            // they were. It stayed only if they look as extruded the same way from the turned sketch
+            // they were. It stayed only if they look as extruded the same way from the turned sketch, and
+            // not also as turned with it: a surface has no face there that tells the two apart
             Base::Vector3d along(0, 0, 1);
             frame.getRotation().multVec(along, along);
             const auto solidStayed = [&](const Part::Geometry* geo) {
@@ -7634,10 +7627,9 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 }
                 const std::string looked =
                     ExternalGeometryFacade::getFacade(before->second.get())->getSourceFaces();
-                return facesFollow(looked,
-                                   ExternalGeometryFacade::getFacade(geo)->getSourceFaces(),
-                                   move.getRotation(),
-                                   along);
+                const std::string looks = ExternalGeometryFacade::getFacade(geo)->getSourceFaces();
+                return facesFollow(looked, looks, move.getRotation(), along)
+                    && !facesFollow(looked, looks, move.getRotation());
             };
             for (std::size_t index = 0; index < now.size(); ++index) {
                 const int geoId = -static_cast<int>(index) - 1;

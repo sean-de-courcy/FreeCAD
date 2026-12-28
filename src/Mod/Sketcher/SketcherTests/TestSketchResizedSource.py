@@ -331,14 +331,16 @@ class TestSketchResizedSource(unittest.TestCase):
 
     def testASolidThatTurnedWithItsSketchIsMarked(self):
         """Extruded along the sketch's normal the solid turns over with it, though its faces are placed as
-        before; the turns before it left the older rule to tell"""
-        for name, plane in PLANES.items():
-            with self.subTest(plane=name):
+        before; the turns before it left the older rule to tell. So does a surface, whose one face at the
+        line looks the same way either way"""
+        for name, plane, whole in ((n, p, w) for n, p in PLANES.items() for w in (True, False)):
+            with self.subTest(plane=name, solid=whole):
                 solid = self._extruded(plane)
                 for turn, y in ((OVER, -7), (BACK, 17)):
                     self.doc.Src.Placement = plane * turn
                     self._isAt(y)
                 solid.DirMode = "Normal"
+                solid.Solid = whole
                 self._isAt(17)
                 self.doc.Src.Placement = plane * OVER
                 self.doc.recompute()
