@@ -555,6 +555,13 @@ std::optional<Base::Placement> motionOfReferences(
         if (!c->isDriving) {
             continue;
         }
+        // at a distance straight from a reference's point or the origin a figure is not carried:
+        // Onshape takes the place nearest the drawing (ops#1512 xl1-6, cc1-2, xl2-6). A distance
+        // from the sketch's own line on a reference is (ops#1509 rows A, B)
+        if (c->Type == Sketcher::Distance && c->FirstPos != PointPos::none
+            && c->SecondPos != PointPos::none && (c->First < 0 || c->Second < 0)) {
+            return std::nullopt;
+        }
         ownDirection = ownDirection || c->Type == Horizontal || c->Type == Vertical
             || c->Type == DistanceX || c->Type == DistanceY;
         for (int i = 0; c->hasElement(i); ++i) {
@@ -662,9 +669,9 @@ std::optional<Base::Placement> motionOfReferences(
     // Past a right angle Onshape takes the smaller turn from the drawn direction for what lies along a
     // reference or slides on it (ops#1509 T4, T5); at the right angle itself a line takes the edge's
     // own direction, which retryFromTurnedStart() decides where it is known. So from there on only a
-    // sketch held in these ways is carried: points on points, at a distance from points, at an angle,
-    // of equal length, and a curve tangent to an edge with an end tied to a reference (T1 to T3),
-    // also with a point of it on that edge
+    // sketch held in these ways is carried: points on points, at an angle, of equal length,
+    // and a curve tangent to an edge with an end tied to a reference (T1 to T3), also with a point of
+    // it on that edge
     if (std::abs(angle) > rightAngle - 1e-6) {
         auto isExternal = [](int geoId) {
             return geoId <= GeoEnum::RefExt && geoId != GeoEnum::GeoUndef;
@@ -699,7 +706,6 @@ std::optional<Base::Placement> motionOfReferences(
                 case Equal:
                     return true;
                 case Coincident:
-                case Sketcher::Distance:
                     return points;
                 case Tangent:
                 case PointOnObject: {

@@ -646,6 +646,32 @@ class TestSketchCarriedStart(unittest.TestCase):
         C = Sketcher.Constraint
         self._follows(self._arc(C("Tangent", 0, -4), C("PointOnObject", 0, 2, -4)))
 
+    def testHeldAtDistancesFromAnEdgeIsNotCarried(self):
+        """A circle at two distances from the edge's ends takes the place nearest its drawing, as in
+        Onshape (ops#1512, rows xl1-6 and xl2-6), also when the edge only shifts"""
+        for circle, move, place in (
+            ((20, 15), App.Placement(V(0, 2, 0), App.Rotation()), (20, 17)),
+            ((20, 9), App.Placement(V(0, 10, 0), App.Rotation()), (20, 1)),
+            ((20, 15), App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 45)), (24.7487, 3.5356)),
+            ((20, 15), App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 135)), (-3.5356, 24.7487)),
+        ):
+            with self.subTest(circle=circle, move=str(move)):
+                sk = self._sketch(((0, 0), (60, 0)))
+                x, y = circle
+                sk.addGeometry(Part.Circle(V(x, y, 0), V(0, 0, 1), 1))
+                C = Sketcher.Constraint
+                sk.addConstraint(
+                    [
+                        C("Radius", 0, 1.0),
+                        C("Distance", 0, 3, -3, 1, math.hypot(x, y)),
+                        C("Distance", 0, 3, -3, 2, math.hypot(60 - x, y)),
+                    ]
+                )
+                self._solved(sk)
+                self._place(move)
+                self._solved(sk)
+                self.assertLess((sk.Geometry[0].Center - V(*place, 0)).Length, 1e-3)
+
     def testTurnThenTurnOn(self):
         """Each turn from the last one's result: the drawing is the one last solved"""
         sk = self._tangentArc()
