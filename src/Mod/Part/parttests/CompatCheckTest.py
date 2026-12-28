@@ -27,6 +27,7 @@ this build's, so the open treats it as a file of the previous release. The stand
 change (probe P3's): the cylinder moved down to z = 1 between the snapshot and the recompute, so the
 hole is 3 deep and the cut's volume falls by pi (one more unit of the r 1 hole)."""
 
+import json
 import math
 import os
 import re
@@ -1547,7 +1548,7 @@ class CompatCheckTest(unittest.TestCase):
             self.assertIn("Late", cached["partial"])
         # And it says so, and a save keeps the file (ops#1517)
         self.assertEqual(report["verdict"], CompatCheck.SAME_IN_PART)
-        self.assertNotRegex(log, r"(?m): same$")
+        self.assertNotRegex(log, r"(?m): same(, but for the objects not compared)?$")
         self._assertSaveKeepsTheFile(doc, path)
 
     def testTimeLimitStopInALinkedFileIsNotChecked(self):
@@ -1767,6 +1768,278 @@ class CompatCheckTest(unittest.TestCase):
         self.assertIsNone(digests[3])
         self.assertEqual(CompatRecord._SIGNED_ZERO.sub("0", "1 -0 -0.5 1e-05 -0\n-0 2"), "1 0 -0.5 1e-05 0\n0 2")
         self.assertTrue(text)
+
+    def testDigestLeavesOutWhatDrawingChanges(self):
+        """Meshing a shape read from a file, as drawing it does, clears the Checked flag its text
+        holds of each face; the digest stays the same, in C++ and in Python (ops#1527). So for
+        curved, free-form and moved faces. A line of seven digits that are not all flags is left
+        alone."""
+        # Arrange
+        import Part
+
+        box = Part.makeBox(10, 6, 4)
+        cut = box.cut(Part.makeCylinder(1, 4, App.Vector(5, 3, 0)))
+        moved = cut.copy()
+        moved.Placement = App.Placement(App.Vector(1, 2, 3), App.Rotation(App.Vector(1, 1, 0), 30))
+        solids = {
+            "cut": cut,
+            "sphere": Part.makeSphere(3),
+            "fillet": box.makeFillet(1, box.Edges),
+            "free-form": box.toNurbs(),
+            "moved": Part.makeCompound([moved, box]),
+        }
+        for name, solid in solids.items():
+            with self.subTest(name):
+                read = Part.Shape()
+                read.importBrepFromString(solid.exportBrepToString())
+                text = read.exportBrepToString()
+                before = (Part.shapeDigests([read])[0], CompatRecord.shapeDigest(read))
+
+                # Act
+                read.tessellate(0.1)
+
+                # Assert
+                self.assertNotEqual(read.exportBrepToString(), text, "no flag changed")
+                self.assertEqual(before[0], before[1])
+                after = (Part.shapeDigests([read])[0], CompatRecord.shapeDigest(read))
+                self.assertEqual(after, before)
+        lines = "0111000\n1010100\n0121000\n01110001"
+        self.assertEqual(
+            CompatRecord._STATE_FLAGS.sub("000", lines), "0001000\n0000100\n0121000\n01110001"
+        )
+
+    def testAShapeChangedDuringTheOpenIsNotSame(self):
+        """An object whose saved shape changed after it was read can't be compared: it is named as
+        not checked, the verdict is not "same", the next open checks it again, and the first save
+        keeps the file as it was (ops#1527)."""
+        # Arrange
+        path = self._saved()
+        measure = CompatCheck._measure
+
+        def changed(*args):
+            return measure(*args)[0], ["Fillet"]
+
+        # Act
+        with mock.patch.object(CompatCheck, "_measure", changed):
+            doc, log = self._open(path)
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(report["verdict"], CompatCheck.SAME_IN_PART, log)
+        self.assertEqual(list(report["notCompared"]), ["Fillet"])
+        self.assertIn("Fillet not checked: it could not be read (its saved shape changed", log)
+        self.assertNotRegex(log, r"(?m): same(, but for the objects not compared)?$")
+        entry = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
+        self.assertEqual(entry["partial"], ["Fillet"])
+        self.assertTrue(CompatCheck.notCarriedThrough(path))
+        App.closeDocument(doc.Name)
+        with mock.patch.object(CompatCheck, "_measure", changed):
+            doc, log = self._open(path)
+        self.assertIn("Fillet not checked", log)
+        self._assertSaveKeepsTheFile(doc, path)
+
+    def testAShapeChangedDuringTheOpenAndNotRecomputedIsNotSame(self):
+        """An object whose saved shape changed after it was read is named also when the recompute
+        left it touched: what holds it says nothing of the lost result (ops#1527)."""
+        # Arrange
+        path = self._saved()
+        measure = CompatCheck._measure
+
+        def changed(*args):
+            App.ActiveDocument.Fillet.touch()
+            return measure(*args)[0], ["Fillet"]
+
+        # Act
+        with mock.patch.object(CompatCheck, "_measure", changed):
+            doc, log = self._open(path)
+
+        # Assert
+        self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], CompatCheck.SAME_IN_PART, log)
+        self.assertIn("Fillet not checked", log)
+
+    def testAShapeThatFailedToRestoreIsNotSame(self):
+        """A shape this build couldn't read from the file is named as not checked, the verdict is
+        not "same", and the first save keeps the file as it was (ops#1527)."""
+        # Arrange: the box's reason as PropertyComplexGeoData::afterRestore records it
+        path = self._saved()
+        touches = App.getRestoreTouches
+
+        def failed(doc):
+            return {**touches(doc), "Box": "its shape failed to restore"}
+
+        # Act
+        with mock.patch.object(App, "getRestoreTouches", failed):
+            doc, log = self._open(path)
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(report["verdict"], CompatCheck.SAME_IN_PART, log)
+        self.assertIn("Box not checked: it could not be read (its shape failed", log)
+        self.assertIn("Cut", report["notCompared"])
+        self.assertTrue(CompatCheck.notCarriedThrough(path))
+        App.closeDocument(doc.Name)
+        with mock.patch.object(App, "getRestoreTouches", failed):
+            doc, log = self._open(path)
+        self.assertIn("Box not checked", log, "named at the next open too")
+        self.assertTrue(CompatCheck.notCarriedThrough(path))
+        self._assertSaveKeepsTheFile(doc, path)
+
+    def _assertLeftOutKeepsTheFile(self, path, leftOut):
+        """The check says "same, but for" the objects `leftOut`; a save after its first open and
+        a save after the next, which the cache lets go unchecked, each keep the file as it was."""
+        with open(path, "rb") as fh:
+            before = fh.read()
+        doc, log = self._open(path)
+        self.assertRegex(
+            log, r"(?m): same, but for the objects not compared; a save keeps the file as it was first$"
+        )
+        self.assertEqual(sorted(CompatCheck.reports[doc.Name]["notCompared"]), leftOut)
+        self.assertFalse(CompatCheck.notCarriedThrough(path), "the check itself came to its end")
+        self._assertSaveKeepsTheFile(doc, path)
+        App.closeDocument(doc.Name)
+        # the same file elsewhere: opened twice, saved after the second open; and left by a crash
+        for case in ("reopened", "recovered"):
+            with self.subTest(case):
+                again = os.path.join(self.dir, case, os.path.basename(path))
+                os.makedirs(os.path.dirname(again))
+                with open(again, "wb") as fh:
+                    fh.write(before)
+                doc, _ = self._open(again)
+                App.closeDocument(doc.Name)
+                CompatCheck._pending.clear()
+                if case == "reopened":
+                    doc, log = self._open(again)
+                    self.assertNotIn("Checked", log, "not checked again")
+                else:
+                    CompatCheck.noteRecovered(again)
+                    doc = App.newDocument("CompatCheckLeftOutRecovered")
+                    doc.saveAs(again)
+                    self.assertTrue(os.path.isdir(self._legacyFolder(again)))
+                    continue
+                self._assertSaveKeepsTheFile(doc, again)
+                App.closeDocument(doc.Name)
+
+    def testAnExpressionRunAtTheOpenKeepsTheFileAtASave(self):
+        """An expression that gives another value at the open changes the results of its object
+        and its dependants, which are not compared: the first save keeps the file (ops#1527)."""
+        # Arrange: the tool of radius 1 is computed at each open, by now as 2
+        doc = App.newDocument("CompatCheckExpression")
+        box = doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 10, 6, 4
+        tool = doc.addObject("Part::Cylinder", "Tool")
+        tool.Radius, tool.Height = 1, 4
+        tool.Placement.Base = App.Vector(5, 3, 0)
+        tool.setExpression("Radius", "0.5 mm + 0.5 mm")
+        tool.setPropertyStatus("Radius", 14)  # Property::EvalOnRestore, which has no name here
+        cut = doc.addObject("Part::Cut", "Cut")
+        cut.Base, cut.Tool = box, tool
+        doc.recompute()
+        self.assertAlmostEqual(cut.Shape.Volume, 240 - 4 * math.pi, places=6)
+        path = os.path.join(self.dir, "CompatCheckExpression.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+
+        def older(text):
+            self.assertEqual(text.count('expression="0.5 mm + 0.5 mm"'), 1)
+            return text.replace('expression="0.5 mm + 0.5 mm"', 'expression="1.5 mm + 0.5 mm"')
+
+        _editDocumentXml(path, older)
+        _setRelease(path, App.getForkRelease() - 1)
+        doc, _ = self._open(path)
+        self.assertAlmostEqual(doc.Cut.Shape.Volume, 240 - 16 * math.pi, places=6)
+        App.closeDocument(doc.Name)
+        os.remove(CompatCheck.cachePath())
+
+        # Act, Assert
+        self._assertLeftOutKeepsTheFile(path, ["Cut", "Tool"])
+
+    def testAnObjectSavedTouchedKeepsTheFileAtASave(self):
+        """An object saved touched and its dependants are not compared: the first save keeps the
+        file, also after an open the cache answers with "same" (ops#1527)."""
+        # Arrange
+        doc = App.newDocument("CompatCheckLeftTouched")
+        box = doc.addObject("Part::Box", "Box")
+        tool = doc.addObject("Part::Cylinder", "Tool")
+        tool.Radius, tool.Height = 1, 20
+        cut = doc.addObject("Part::Cut", "Cut")
+        cut.Base, cut.Tool = box, tool
+        doc.recompute()
+        tool.Radius = 2  # an edit saved without a recompute
+        path = os.path.join(self.dir, "CompatCheckLeftTouched.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        _setRelease(path, App.getForkRelease() - 1)
+
+        # Act, Assert
+        self._assertLeftOutKeepsTheFile(path, ["Cut", "Tool"])
+
+    def testAnEntryFromBeforeTheFieldKeepsTheFileAtASave(self):
+        """A cached "same" that does not vouch for every object and has no "left", as a build
+        before that field wrote it, keeps the file at the first save; one that compared every
+        object, by a build with no revision, does not (ops#1527)."""
+        for left in (True, False):
+            with self.subTest(left=left):
+                # Arrange
+                path = self._saved("CompatCheckEntry", folder=os.path.join(self.dir, str(left)))
+                if left:
+                    _editDocumentXml(
+                        path,
+                        lambda text: re.sub(
+                            r'(<Object type=[^>]*name="Tool" )', r'\1Touched="1" ', text
+                        ),
+                    )
+                with mock.patch.object(CompatCheck, "_build", lambda: ""):
+                    doc, log = self._open(path)
+                    App.closeDocument(doc.Name)
+                entry = CompatCheck._cacheEntry(CompatCheck.fileKey(path))
+                self.assertEqual(
+                    (entry["verdict"], entry["complete"], entry["left"]), ("same", False, left), log
+                )
+                if left:
+                    data = CompatCheck._loadCache()
+                    del data["entries"][entry["path"]]["left"]
+                    with open(CompatCheck.cachePath(), "w", encoding="utf-8") as fh:
+                        json.dump(data, fh)
+
+                # Act
+                doc, _ = self._open(path)
+
+                # Assert
+                if left:
+                    self._assertSaveKeepsTheFile(doc, path)
+                else:
+                    doc.save()
+                    self.assertFalse(os.path.exists(self._legacyFolder(path)))
+                App.closeDocument(doc.Name)
+
+    def testAFrozenObjectsDependantIsCompared(self):
+        """A frozen object keeps its saved result, and what depends on it is compared: a changed
+        result there is reported, and the file as it was is kept (ops#1527)."""
+        # Arrange
+        path = self._saved("CompatCheckFrozen")
+
+        def freeze(text):
+            text, count = re.subn(r'(<Object type=[^>]*name="Tool" )', r'\1Freeze="1" ', text)
+            self.assertEqual(count, 1)
+            return text
+
+        _editDocumentXml(path, freeze)
+
+        def widen(d):  # the stand-in for a result change
+            d.Fillet.Edges = [(i, 0.7, 0.7) for i, _r1, _r2 in d.Fillet.Edges]
+
+        CompatCheck.beforeRecompute = widen
+
+        # Act
+        doc, log = self._open(path)
+
+        # Assert
+        self.assertEqual(doc.Tool.getStatusString(), "Freezed")
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(report["verdict"], "differ", log)
+        self.assertEqual(list(report["objects"]), ["Fillet"])
+        self.assertTrue(os.path.isfile(report["copy"]))
+        self.assertAlmostEqual(doc.Tool.Shape.Volume, 2 * math.pi, places=6)
 
     def testShapeEntriesAreThePropertiesValues(self):
         """CompatRecord.shapeEntries (Part.shapeMeasures, in parallel) gives exactly the entries
