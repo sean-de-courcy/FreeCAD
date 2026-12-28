@@ -169,7 +169,8 @@ class TestSketchMovedReference(unittest.TestCase):
         low = 30 - math.sqrt(R * R - 17 * 17)
         self.assertAt(g, 120, low)
         self.move(A, B)
-        self.assertAt(g, 120, nearest(low, 20, H))
+        # back at its first place, and so is the circle (ops#1551), though 20 - H is nearer to low
+        self.assertAt(g, 120, 20 + H)
         self.move((100, 32), B)
         self.assertAt(g, 120, 32 - H)
 
