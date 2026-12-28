@@ -24,8 +24,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <map>
+#include <numbers>
+#include <optional>
+#include <set>
 #include <string_view>
 
 #include <BRep_Tool.hxx>
@@ -360,6 +364,406 @@ short SketchObject::mustExecute() const
     return Part2DObject::mustExecute();
 }
 
+// FreeCAD-CH (ops#1509, the carried start; notes/sketcher-carried-start-1455.md): when every reference
+// a sketch is held to moved by one rigid motion, the solve starts from the sketch as drawn with only
+// the tied points moved, and can land on a mirrored solution that no constraint tells apart (an arc of
+// given radius from a point to a line it is tangent to has two centres), or on none. The sketch as
+// drawn, carried by that motion, is the solution Onshape keeps. These helpers find the motion and
+// test the carried sketch; execute() takes it only where the plain solve ended elsewhere.
+namespace
+{
+using GeometryCopies = std::vector<std::unique_ptr<Part::Geometry>>;
+
+GeometryCopies copiesOf(const std::vector<Part::Geometry*>& geometry)
+{
+    GeometryCopies copies;
+    copies.reserve(geometry.size());
+    for (const Part::Geometry* geo : geometry) {
+        copies.emplace_back(geo->clone());
+    }
+    return copies;
+}
+
+/// the points that say where a curve lies: its ends and its centre
+std::vector<Base::Vector3d> placeOf(const Part::Geometry* geo)
+{
+    if (const auto* point = freecad_cast<const Part::GeomPoint*>(geo)) {
+        return {point->getPoint()};
+    }
+    if (const auto* arc = freecad_cast<const Part::GeomArcOfConic*>(geo)) {
+        return {arc->getStartPoint(/*emulateCCW=*/true),
+                arc->getEndPoint(/*emulateCCW=*/true),
+                arc->getCenter()};
+    }
+    if (const auto* conic = freecad_cast<const Part::GeomConic*>(geo)) {
+        return {conic->getCenter()};
+    }
+    if (const auto* curve = freecad_cast<const Part::GeomBoundedCurve*>(geo)) {
+        return {curve->getStartPoint(), curve->getEndPoint()};
+    }
+    return {};
+}
+
+bool samePlaces(const std::vector<Part::Geometry*>& now, const GeometryCopies& image, double tolerance)
+{
+    if (now.size() != image.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        const std::vector<Base::Vector3d> a = placeOf(now[i]);
+        const std::vector<Base::Vector3d> b = placeOf(image[i].get());
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (std::size_t k = 0; k < a.size(); ++k) {
+            if (!((a[k] - b[k]).Length() < tolerance)) {
+                return false;
+            }
+        }
+        const auto* circle = freecad_cast<const Part::GeomCircle*>(now[i]);
+        const auto* other = freecad_cast<const Part::GeomCircle*>(image[i].get());
+        if (circle && other && !(std::abs(circle->getRadius() - other->getRadius()) < tolerance)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The turn and shift in the plane that takes the first of each pair to the second, read from two
+/// points far apart (points all in one place give a shift only); nothing when it misses any point by
+/// \a bar, as for a mirror image
+std::optional<Base::Placement> rigidMotion(
+    const std::vector<std::pair<Base::Vector3d, Base::Vector3d>>& points, double bar)
+{
+    if (points.empty()) {
+        return std::nullopt;
+    }
+    auto farthestFrom = [&](const Base::Vector3d& at) {
+        return *std::max_element(points.begin(), points.end(), [&](const auto& a, const auto& b) {
+            return (a.first - at).Sqr() < (b.first - at).Sqr();
+        });
+    };
+    const auto one = farthestFrom(points.front().first);
+    const auto two = farthestFrom(one.first);
+    const Base::Vector3d from = two.first - one.first;
+    const Base::Vector3d to = two.second - one.second;
+    double angle = from.Length() < bar
+        ? 0.0
+        : std::atan2(from.x * to.y - from.y * to.x, from.x * to.x + from.y * to.y);
+    if (std::abs(angle) * from.Length() < 0.1 * bar) {
+        angle = 0.0;
+    }
+    const Base::Rotation rotation(Base::Vector3d(0, 0, 1), angle);
+    const Base::Placement motion(one.second - rotation.multVec(one.first), rotation);
+    if (!std::all_of(points.begin(), points.end(), [&](const auto& p) {
+            Base::Vector3d carried;
+            motion.multVec(p.first, carried);
+            return (carried - p.second).Length() < bar;
+        })) {
+        return std::nullopt;
+    }
+    return motion;
+}
+
+/// Whether a turn read from the points may be none: they lie on one line, so turning them over fits a
+/// turn too, or look the same when turned about their middle by part of a full turn, so that it may
+/// only be their names exchanged
+bool isAmbiguous(const std::vector<std::pair<Base::Vector3d, Base::Vector3d>>& pairs)
+{
+    constexpr double bar = 1e-6;
+    std::vector<Base::Vector3d> points;
+    auto isThere = [&](const Base::Vector3d& at) {
+        return std::any_of(points.begin(), points.end(), [&](const Base::Vector3d& p) {
+            return (p - at).Length() < bar;
+        });
+    };
+    Base::Vector3d sum;
+    for (const auto& p : pairs) {
+        if (!isThere(p.first)) {
+            points.push_back(p.first);
+            sum += p.first;
+        }
+    }
+    const Base::Vector3d middle = sum / static_cast<double>(points.size());
+    const Base::Vector3d end =
+        *std::max_element(points.begin(), points.end(), [&](const auto& a, const auto& b) {
+            return (a - middle).Sqr() < (b - middle).Sqr();
+        });
+    const Base::Vector3d along = end - middle;
+    if (std::all_of(points.begin(), points.end(), [&](const Base::Vector3d& p) {
+            const Base::Vector3d at = p - middle;
+            return std::abs(along.x * at.y - along.y * at.x) <= bar * along.Length();
+        })) {
+        return true;
+    }
+    // (a symmetry of any order holds one of a prime order: these reach every one below seven)
+    for (int parts : {2, 3, 5}) {
+        const Base::Rotation turn(Base::Vector3d(0, 0, 1), 2 * std::numbers::pi / parts);
+        if (std::all_of(points.begin(), points.end(), [&](const Base::Vector3d& p) {
+                return isThere(middle + turn.multVec(p - middle));
+            })) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// the turn of a rigidMotion(), in radians, -pi to pi
+double turnOf(const Base::Placement& motion)
+{
+    const Base::Vector3d x = motion.getRotation().multVec(Base::Vector3d(1, 0, 0));
+    return std::atan2(x.y, x.x);
+}
+
+/// Whether \a now is the drawn sketch itself, turned and shifted as a whole and not mirrored
+bool isRigidCopy(const std::vector<Part::Geometry*>& now, const GeometryCopies& drawn)
+{
+    std::vector<std::pair<Base::Vector3d, Base::Vector3d>> points;
+    for (std::size_t i = 0; i < now.size() && i < drawn.size(); ++i) {
+        const std::vector<Base::Vector3d> from = placeOf(drawn[i].get());
+        const std::vector<Base::Vector3d> to = placeOf(now[i]);
+        if (from.size() != to.size()) {
+            return false;
+        }
+        for (std::size_t k = 0; k < from.size(); ++k) {
+            points.emplace_back(from[k], to[k]);
+        }
+    }
+    return now.size() == drawn.size() && rigidMotion(points, 1e-5).has_value();
+}
+
+/// The one rigid motion in the sketch's plane that took every reference the driving constraints use
+/// from \a before (the external geometry before its rebuild) to where it is now; nothing when they
+/// did not move, moved apart or changed size, and where the carried sketch is not the one to take.
+/// \a sourceMoves: how each link's source moved, for those that kept their shape.
+std::optional<Base::Placement> motionOfReferences(
+    const SketchObject& sketch, const GeometryCopies& before,
+    const std::map<std::string, Base::Placement>& sourceMoves)
+{
+    const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
+    std::set<int> used;
+    bool origin = false;
+    bool ownDirection = false;
+    for (const Constraint* c : constraints) {
+        if (!c->isActive) {
+            continue;
+        }
+        // a blocked curve, and what a Group or a Text holds, stay in the sketch's own frame
+        if (c->Type == Block || c->Type == Group || c->Type == Text) {
+            return std::nullopt;
+        }
+        if (!c->isDriving) {
+            continue;
+        }
+        ownDirection = ownDirection || c->Type == Horizontal || c->Type == Vertical
+            || c->Type == DistanceX || c->Type == DistanceY;
+        for (int i = 0; c->hasElement(i); ++i) {
+            const int geoId = c->getGeoId(i);
+            if (geoId == GeoEnum::GeoUndef || geoId >= 0) {
+                continue;
+            }
+            if (geoId <= GeoEnum::RefExt) {
+                used.insert(geoId);
+            }
+            else if (geoId == GeoEnum::RtPnt && c->getPosId(i) == PointPos::start) {
+                origin = true;
+            }
+            else {
+                return std::nullopt;  // on one of the sketch's own axes, which don't move
+            }
+        }
+    }
+    if (used.empty()) {
+        return std::nullopt;
+    }
+
+    std::map<long, const Part::Geometry*> old;
+    for (const auto& geo : before) {
+        old.emplace(GeometryFacade::getId(geo.get()), geo.get());
+    }
+    auto oldOf = [&](int geoId) -> const Part::Geometry* {
+        const Part::Geometry* now = sketch.getGeometry(geoId);
+        const auto found = now ? old.find(GeometryFacade::getId(now)) : old.end();
+        return found != old.end() && found->second->getTypeId() == now->getTypeId() ? found->second
+                                                                                    : nullptr;
+    };
+    std::vector<std::pair<Base::Vector3d, Base::Vector3d>> points;  // before, now
+    for (int geoId : used) {
+        const Part::Geometry* was = oldOf(geoId);
+        if (!was) {
+            return std::nullopt;
+        }
+        const std::vector<Base::Vector3d> from = placeOf(was);
+        const std::vector<Base::Vector3d> to = placeOf(sketch.getGeometry(geoId));
+        if (from.empty() || from.size() != to.size()) {
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < from.size(); ++i) {
+            points.emplace_back(from[i], to[i]);
+        }
+    }
+    if (origin) {
+        points.emplace_back();
+    }
+    constexpr double bar = 1e-7;
+    if (std::all_of(points.begin(), points.end(), [](const auto& p) {
+            return (p.second - p.first).Length() < bar;
+        })) {
+        return std::nullopt;  // nothing moved
+    }
+
+    const std::optional<Base::Placement> motion = rigidMotion(points, bar);
+    if (!motion) {
+        return std::nullopt;
+    }
+    const double angle = turnOf(*motion);
+    if (ownDirection && angle != 0.0) {
+        return std::nullopt;
+    }
+
+    // A turn read from the points alone can be none: a lone edge re-made in place with its ends
+    // exchanged, or turned over about its middle, reads as turned half round. A source known to have
+    // moved must have made the same turn; one re-made tells nothing, so where the points can't tell
+    // either, a large turn is not believed
+    constexpr double rightAngle = std::numbers::pi / 2;
+    if (angle != 0.0) {
+        const bool believed = std::abs(angle) < rightAngle - 1e-6 || !isAmbiguous(points);
+        const Base::Vector3d turned = motion->getRotation().multVec(Base::Vector3d(1, 0, 0));
+        for (int geoId : used) {
+            const auto facade = ExternalGeometryFacade::getFacade(sketch.getGeometry(geoId));
+            const auto move = sourceMoves.find(facade->getRef());
+            const std::vector<Base::Vector3d> from = placeOf(oldOf(geoId));
+            const std::vector<Base::Vector3d> to = placeOf(sketch.getGeometry(geoId));
+            // (after an undo the source's last place is not the one the old points came from)
+            bool known = move != sourceMoves.end();
+            for (std::size_t i = 0; known && i < from.size(); ++i) {
+                Base::Vector3d at;
+                move->second.multVec(from[i], at);
+                known = std::hypot(at.x - to[i].x, at.y - to[i].y) < 1e-6;
+            }
+            if (known) {
+                const Base::Rotation rotation = move->second.getRotation();
+                if (rotation.multVec(Base::Vector3d(0, 0, 1)).z < 1.0 - 1e-9) {
+                    return std::nullopt;
+                }
+                if ((rotation.multVec(Base::Vector3d(1, 0, 0)) - turned).Length() > 1e-6) {
+                    if (from.size() > 1) {
+                        return std::nullopt;
+                    }
+                    known = false;  // a point or a circle, which may shift with the turn and not spin
+                }
+            }
+            if (!known && !believed) {
+                return std::nullopt;
+            }
+        }
+    }
+
+    // Past a right angle Onshape takes the smaller turn from the drawn direction for what lies along a
+    // reference or slides on it (ops#1509 T4, T5); at the right angle itself a line takes the edge's
+    // own direction, which retryFromTurnedStart() decides where it is known. So from there on only a
+    // sketch held in these ways is carried: points on points, at a distance from points, at an angle,
+    // of equal length, and a curve tangent to an edge with an end tied to a reference (T1 to T3),
+    // also with a point of it on that edge
+    if (std::abs(angle) > rightAngle - 1e-6) {
+        auto isExternal = [](int geoId) {
+            return geoId <= GeoEnum::RefExt && geoId != GeoEnum::GeoUndef;
+        };
+        auto isCurve = [&](int geoId) {
+            return geoId >= 0 && !freecad_cast<const Part::GeomLineSegment*>(sketch.getGeometry(geoId));
+        };
+        auto anyDriving = [&](auto&& test) {
+            return std::any_of(constraints.begin(), constraints.end(), [&](const Constraint* c) {
+                return c->isActive && c->isDriving && test(*c);
+            });
+        };
+        auto isTangentTo = [](const Constraint& c, int curve, int edge) {
+            return c.Type == Tangent
+                && ((c.First == curve && c.Second == edge) || (c.First == edge && c.Second == curve));
+        };
+        auto isEnd = [](PointPos pos) {
+            return pos == PointPos::start || pos == PointPos::end;
+        };
+        auto isTied = [&](int curve) {
+            return anyDriving([&](const Constraint& c) {
+                return (c.Type == Coincident || c.Type == Tangent) && isEnd(c.FirstPos)
+                    && c.SecondPos != PointPos::none
+                    && ((c.First == curve && isExternal(c.Second))
+                        || (c.Second == curve && isExternal(c.First) && isEnd(c.SecondPos)));
+            });
+        };
+        auto isCarried = [&](const Constraint& c) {
+            const bool points = c.FirstPos != PointPos::none && c.SecondPos != PointPos::none;
+            switch (c.Type) {
+                case Angle:
+                case Equal:
+                    return true;
+                case Coincident:
+                case Sketcher::Distance:
+                    return points;
+                case Tangent:
+                case PointOnObject: {
+                    const int edge = isExternal(c.First) ? c.First : c.Second;
+                    const int curve = isExternal(c.First) ? c.Second : c.First;
+                    return isCurve(curve) && isTied(curve)
+                        && (c.Type == Tangent
+                            || (c.First == curve && anyDriving([&](const Constraint& other) {
+                                    return isTangentTo(other, curve, edge);
+                                })));
+                }
+                default:
+                    return false;
+            }
+        };
+        if (anyDriving([&](const Constraint& c) {
+                bool held = false;
+                for (int i = 0; c.hasElement(i); ++i) {
+                    held = held || isExternal(c.getGeoId(i));
+                }
+                return held && !isCarried(c);
+            })) {
+            return std::nullopt;
+        }
+    }
+    return motion;
+}
+
+/// Whether the sketch, fully defined, is solved where \a image has it: every constraint holds there
+bool isSolvedAt(const SketchObject& sketch, const GeometryCopies& image)
+{
+    std::vector<Part::Geometry*> geometry = sketch.getCompleteGeometry();
+    if (geometry.size() < image.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < image.size(); ++i) {
+        geometry[i] = image[i].get();
+    }
+    const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
+    Sketch trial;
+    if (trial.setUpSketch(geometry, constraints, sketch.getExternalGeometryCount()) != 0
+        || trial.hasConflicts() || trial.hasMalformedConstraints()) {
+        return false;
+    }
+    // read before the solve too: it could pull a missed constraint in by less than samePlaces sees
+    auto everyConstraintHolds = [&]() {
+        for (std::size_t i = 0; i < constraints.size(); ++i) {
+            // (a constraint with no equation of its own has no error to read: NaN)
+            if (constraints[i]->isActive && constraints[i]->isDriving
+                && std::abs(trial.calculateConstraintError(static_cast<int>(i) + 1)) >= 1e-7) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!everyConstraintHolds() || trial.solve() != 0 || !everyConstraintHolds()) {
+        return false;
+    }
+    std::vector<Part::Geometry*> solved = trial.extractGeometry();
+    const GeometryCopies owned(solved.begin(), solved.end());
+    return samePlaces(solved, image, 1e-6);
+}
+}  // namespace
+
 App::DocumentObjectExecReturn* SketchObject::execute()
 {
     // The sketch's normal before the attachment places it again (FreeCAD-CH ops#640 rank 7)
@@ -389,6 +793,8 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     bool oriented = false;
 
     // setup and diagnose the sketch
+    const GeometryCopies referencesBefore = copiesOf(ExternalGeo.getValues());
+    const auto sourcesBefore = externalFramesSeen;
     std::string externalError;
     try {
         rebuildExternalGeometry(std::nullopt, false, turnedOver, &oriented);
@@ -440,7 +846,67 @@ App::DocumentObjectExecReturn* SketchObject::execute()
 
     // This includes a regular solve including full geometry update, except when an error
     // ensues
+    std::optional<Base::Placement> motion;
+    GeometryCopies drawn;
+    if (externalError.empty() && !turnedOver) {
+        std::map<std::string, Base::Placement> sourceMoves;
+        for (const auto& [ref, now] : externalFramesSeen) {
+            const auto was = sourcesBefore.find(ref);
+            if (was != sourcesBefore.end()
+                && ((!now.sub.IsNull() && !was->second.sub.IsNull()
+                     && now.sub.TShape() == was->second.sub.TShape())
+                    || (now.digests && was->second.digests && *now.digests == *was->second.digests))) {
+                sourceMoves.emplace(ref, now.frame * was->second.frame.inverse());
+            }
+        }
+        motion = motionOfReferences(*this, referencesBefore, sourceMoves);
+        if (motion) {
+            drawn = copiesOf(Geometry.getValues());
+        }
+    }
     int err = this->solve(true);
+
+    // FreeCAD-CH (ops#1509): the references all moved by one rigid motion. A solve that failed, was
+    // solved around or ended elsewhere than the drawn sketch carried by that motion takes the
+    // carried one, when it is a solution of a fully defined sketch
+    if (motion) {
+        GeometryCopies image;
+        for (const auto& geo : drawn) {
+            image.emplace_back(geo->clone());
+            image.back()->transform(motion->toMatrix());
+        }
+        // (a solution that is the drawn sketch turned as a whole stays: a slot whose second centre is
+        // on the turned edge keeps its place at 180 degrees, as in Onshape, T5)
+        const bool failed = err != 0 || lastSolvedAroundConflict;
+        if ((failed
+             || (!samePlaces(Geometry.getValues(), image, 1e-5)
+                 && !isRigidCopy(Geometry.getValues(), drawn)))
+            && isSolvedAt(*this, image)) {
+            auto solveFrom = [this](const GeometryCopies& start) {
+                std::vector<Part::Geometry*> values;
+                for (const auto& geo : start) {
+                    values.push_back(geo.get());
+                }
+                {
+                    Base::StateLocker lock(managedoperation, true);
+                    Geometry.setValues(values);  // copies them
+                }
+                return this->solve(true);
+            };
+            err = solveFrom(image);
+            if (err != 0 || lastSolvedAroundConflict
+                || !samePlaces(Geometry.getValues(), image, 1e-5)) {
+                // not expected, the trial solved there: the plain solve again. It ends as before: the
+                // image meets every constraint, so no dimension changed for solve() to ramp
+                err = solveFrom(drawn);
+            }
+            else {
+                Base::Console().log("%s: carried along with its references, turned %g degrees\n",
+                                    getFullLabel().c_str(),
+                                    Base::toDegrees(turnOf(*motion)));
+            }
+        }
+    }
 
     if (err == -4) {// over-constrained sketch
         std::string msg = "Over-constrained sketch\n";
