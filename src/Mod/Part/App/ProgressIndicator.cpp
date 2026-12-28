@@ -2226,6 +2226,15 @@ void run(const char* what, const std::function<void(const Message_ProgressRange&
                 + ": the feature is not built"
             ));
         }
+        if (scopeDepth > 0 && !(ownLimit > 0.0)) {
+            // The limit is the whole feature's: how much of it this step took says where to look
+            // (ops#1516: the check of a mirror's result was blamed for the steps before it)
+            throw limitStop(Base::CADKernelError(
+                name + " was stopped: the feature's geometry took longer than " + limitText()
+                + ", " + seconds(call->cpuSeconds()) + " s of computing time in this step: the "
+                  "feature is not built"
+            ));
+        }
         throw limitStop(Base::CADKernelError(
             name + " took longer than " + limitText() + ", and was stopped: the feature is not built"
         ));
