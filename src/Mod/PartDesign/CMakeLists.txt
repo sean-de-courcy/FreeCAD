@@ -157,6 +157,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestTwoEditsKeepTheFace.py
     PartDesignTests/TestPieceOfASplitFace.py
     PartDesignTests/TestRepairedToolNames.py
+    PartDesignTests/TestFaceFoundBySource.py
     PartDesignTests/TestImportReferences.py
     PartDesignTests/TestStudioPatterns.py
     PartDesignTests/TestDerivedFiles.py
