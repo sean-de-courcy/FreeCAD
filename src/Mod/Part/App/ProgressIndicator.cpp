@@ -3788,7 +3788,8 @@ std::string fastOrientationMode()
 // explorer gives them (keyed without orientation: a face twice is RedundantFace), and for each edge
 // that isn't degenerated the faces that use it; with two faces, the edge's first use in each, an
 // error where they agree; with one face (once, or twice as a seam) nothing; three or more uses are
-// left to OCCT, as are unoriented faces and uses (which its edge map leaves out)
+// left to OCCT, as are unoriented faces. Unoriented edge uses, which its edge map leaves out, are
+// left out here too, unless their face also uses the edge oriented (ops#1564)
 bool fastOriented(const TopoDS_Shell& shell)
 {
     struct Use
@@ -3813,10 +3814,16 @@ bool fastOriented(const TopoDS_Shell& shell)
             return false;
         }
         const int faceIndex = faces.Add(face);
+        // internal or external uses (a cut's section edge left in a face before the refine):
+        // OCCT's edge map leaves them out, so they are no use here either; giving up on them sent
+        // valid shells to the slow check (ops#1564). Unless the face uses the edge oriented too:
+        // OCCT then takes the face's first use, which may be the unoriented one
+        std::vector<TopoDS_Shape> unoriented;
         for (TopExp_Explorer e(face, TopAbs_EDGE); e.More(); e.Next()) {
             const TopoDS_Shape& edge = e.Current();
             if (edge.Orientation() != TopAbs_FORWARD && edge.Orientation() != TopAbs_REVERSED) {
-                return false;
+                unoriented.push_back(edge);
+                continue;
             }
             const int k = edges.Add(edge);
             if (static_cast<std::size_t>(k) > uses.size()) {
@@ -3827,6 +3834,17 @@ bool fastOriented(const TopoDS_Shell& shell)
                 return false;
             }
             u.use[u.count++] = {faceIndex, edge.Orientation()};
+        }
+        for (const TopoDS_Shape& edge : unoriented) {
+            const int k = edges.FindIndex(edge);
+            if (k > 0) {
+                const Uses& u = uses[k - 1];
+                for (int i = 0; i < u.count; ++i) {
+                    if (u.use[i].face == faceIndex) {
+                        return false;
+                    }
+                }
+            }
         }
     }
     for (int k = 1; k <= edges.Extent(); ++k) {
