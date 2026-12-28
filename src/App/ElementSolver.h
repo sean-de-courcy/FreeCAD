@@ -1320,6 +1320,11 @@ struct AppExport SolveOutcome
     /// by less than the edges at it are long (ops#1497). The batch holds a reference without a
     /// record plainly then, as Onshape does.
     bool onlyCrossing = false;
+    /// Resolved (tier 3): a tool's far end that the cut makes now, at its old place, from its old
+    /// source, and no other element comes from that source (ops#1563). Place and source agree, so
+    /// the batch holds a reference without a record there without a word, the original in a silent
+    /// record.
+    bool farEndAlone = false;
 };
 
 /** Tiers 0-4 and forced matching for one owner's references to one target (Task 2 PRs 3-7).
