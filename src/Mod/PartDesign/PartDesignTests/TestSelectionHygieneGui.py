@@ -227,6 +227,30 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         self.assertNotIn("Left out of the selection", self.status())
         self.close(ok=False)
 
+    def testAWrongPickIsALineInTheStatusBar(self):
+        """ops#1455: "Set tip" with nothing selected: Onshape's keymap says it in the status bar,
+        with nothing to click away; FreeCAD's keymap, or a hidden status bar, opens the window."""
+        text = "Select exactly one Part Design feature or a body"
+        bar = Gui.getMainWindow().statusBar()
+        self.keymap("Onshape")
+        self.select()
+        Gui.runCommand("PartDesign_MoveTip")
+        pump(0.3)
+        self.assertEqual(self.modals, [])
+        self.assertIn(text, self.status())
+        shown = not bar.isHidden()
+        self.addCleanup(bar.setVisible, shown)
+        bar.setVisible(False)
+        Gui.runCommand("PartDesign_MoveTip")
+        self.assertTrue(waitFor(lambda: self.modals), "said nowhere")
+        self.assertIn(text, self.modals[0])
+        bar.setVisible(True)
+        self.modals.clear()
+        self.keymap("FreeCAD")
+        Gui.runCommand("PartDesign_MoveTip")
+        self.assertTrue(waitFor(lambda: self.modals), "no window")
+        self.assertIn(text, self.modals[0])
+
     def testFreeCADKeymapKeepsTheRefusal(self):
         """Under the FreeCAD keymap an edge and the XY plane are refused whole, as before: the
         modal, and no Fillet."""

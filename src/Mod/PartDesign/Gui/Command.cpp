@@ -81,6 +81,7 @@
 
 #include "DlgActiveBody.h"
 #include "FeatureRows.h"
+#include "PickMessage.h"  // FreeCAD-CH (ops#1455): wrongPick
 #include "ReferenceField.h"
 #include "ReferenceSelection.h"
 #include "SketchWorkflow.h"
@@ -246,8 +247,7 @@ void UnifiedDatumCommand(Gui::Command& cmd, Base::Type type, std::string name)
                     }
                 }
                 else {
-                    QMessageBox::information(
-                        Gui::getMainWindow(),
+                    PartDesignGui::wrongPick(
                         QObject::tr("Invalid Selection"),
                         QObject::tr("There are no attachment modes that fit selected objects. Select something else.")
                     );
@@ -260,8 +260,7 @@ void UnifiedDatumCommand(Gui::Command& cmd, Base::Type type, std::string name)
             PartDesignGui::setEdit(Feat, pcActiveBody);
         }
         else {
-            QMessageBox::warning(
-                Gui::getMainWindow(),
+            PartDesignGui::wrongPick(
                 QObject::tr("Error"),
                 QObject::tr("There is no active body. Please activate a body before inserting a datum entity.")
             );
@@ -1618,8 +1617,7 @@ void prepareProfileBased(
             const QString otherDocLabel = QString::fromUtf8(other->getDocument()->Label.getValue());
             const QString activeLabel = QString::fromUtf8(cmd->getDocument()->Label.getValue());
             if (sketches.empty()) {
-                QMessageBox::warning(
-                    Gui::getMainWindow(),
+                PartDesignGui::wrongPick(
                     QObject::tr("Sketch in another document"),
                     QObject::tr("'%1' is in the document '%2', not in the active document. Select "
                                 "a sketch of the active document.")
@@ -1649,8 +1647,7 @@ void prepareProfileBased(
     }
 
     if (sketches.empty()) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("No sketch to work on"),
             QObject::tr("No sketch is available in the document")
         );
@@ -1676,8 +1673,7 @@ void prepareProfileBased(
             // the pick dialog copies nothing without an active body (ops#244 L6: the message said
             // the copy had failed)
             if (!PartDesignGui::getBody(false)) {
-                QMessageBox::warning(
-                    Gui::getMainWindow(),
+                PartDesignGui::wrongPick(
                     QObject::tr("No active body"),
                     QObject::tr("There is no active body to copy the sketch into. Activate a "
                                 "body and try again.")
@@ -2992,8 +2988,7 @@ bool dressupGetSelected(
             continue;
         }
         if (!owner || !base) {
-            QMessageBox::warning(
-                Gui::getMainWindow(),
+            PartDesignGui::wrongPick(
                 QObject::tr("Wrong object type"),
                 QObject::tr("%1 works only on parts.").arg(QString::fromStdString(which))
             );
@@ -3005,8 +3000,7 @@ bool dressupGetSelected(
                 leave(it.getObject(), it.getSubNames());
                 continue;
             }
-            QMessageBox::warning(
-                Gui::getMainWindow(),
+            PartDesignGui::wrongPick(
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select edges, faces or parts of one part studio.")
             );
@@ -3019,8 +3013,7 @@ bool dressupGetSelected(
                 leave(it.getObject(), it.getSubNames());
                 continue;
             }
-            QMessageBox::warning(
-                Gui::getMainWindow(),
+            PartDesignGui::wrongPick(
                 QObject::tr("Wrong selection"),
                 QObject::tr("Shape of the selected part is empty")
             );
@@ -3035,8 +3028,7 @@ bool dressupGetSelected(
                 leave(it.getObject(), it.getSubNames());
                 continue;
             }
-            QMessageBox::warning(
-                Gui::getMainWindow(),
+            PartDesignGui::wrongPick(
                 QObject::tr("Wrong selection"),
                 QObject::tr("Select an edge, face, or body from a single body.")
             );
@@ -3513,16 +3505,14 @@ static void makeDefeaturing(Gui::Command* cmd)
     }
 
     if (selection.size() != 1) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Wrong Selection"),
             QObject::tr("Select faces from a single body")
         );
         return;
     }
     if (pcActiveBody != PartDesignGui::getBodyFor(selection[0].getObject(), false)) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Selection Outside Active Body"),
             QObject::tr("Select faces from the active body")
         );
@@ -3530,8 +3520,7 @@ static void makeDefeaturing(Gui::Command* cmd)
     }
 
     if (!selection[0].isObjectTypeOf(Part::Feature::getClassTypeId())) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Wrong Object Type"),
             QObject::tr("Defeaturing works only on faces")
         );
@@ -3541,8 +3530,7 @@ static void makeDefeaturing(Gui::Command* cmd)
     std::vector<std::string> subNames = selection[0].getSubNames();
     for (const auto& name : subNames) {
         if (name.substr(0, 4) != "Face") {
-            QMessageBox::warning(
-                Gui::getMainWindow(),
+            PartDesignGui::wrongPick(
                 QObject::tr("Wrong Selection"),
                 QObject::tr("Defeaturing works only on faces")
             );
@@ -3637,24 +3625,21 @@ static void makeFacePattern(Gui::Command* cmd, const std::string& which)
     }
 
     if (selection.size() != 1) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Wrong Selection"),
             QObject::tr("Select faces from a single body")
         );
         return;
     }
     if (pcActiveBody != PartDesignGui::getBodyFor(selection[0].getObject(), false)) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Selection Outside Active Body"),
             QObject::tr("Select faces from the active body")
         );
         return;
     }
     if (!selection[0].isObjectTypeOf(Part::Feature::getClassTypeId())) {
-        QMessageBox::warning(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Wrong Object Type"),
             QObject::tr("Face patterns work only on faces")
         );
@@ -3664,8 +3649,7 @@ static void makeFacePattern(Gui::Command* cmd, const std::string& which)
     std::vector<std::string> subNames = selection[0].getSubNames();
     for (const auto& name : subNames) {
         if (name.substr(0, 4) != "Face") {
-            QMessageBox::warning(
-                Gui::getMainWindow(),
+            PartDesignGui::wrongPick(
                 QObject::tr("Wrong Selection"),
                 QObject::tr("Face patterns work only on faces")
             );
@@ -4795,8 +4779,7 @@ void CmdPartDesignMergeParts::activated(int iMsg)
         }
     }
     if (picked.size() < 2) {
-        QMessageBox::information(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Merge Parts"),
             QObject::tr("Select the part to keep (or its feature to merge after), then the parts "
                         "to merge into it.")
@@ -4915,8 +4898,7 @@ void CmdPartDesignSplit::activated(int iMsg)
         body = PartDesign::Body::findBodyOf(part);
     }
     if (!body || !tool) {
-        QMessageBox::information(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Split Part"),
             QObject::tr("Select the part to split and a plane: an origin plane, a datum plane or "
                         "a planar face.")
@@ -4979,8 +4961,7 @@ void CmdPartDesignDerived::activated(int iMsg)
     App::Document* doc = getActiveGuiDocument() ? getActiveGuiDocument()->getDocument() : nullptr;
     App::Part* studio = nullptr;
     if (!doc || !PartDesignGui::activeStudio(doc, studio)) {
-        QMessageBox::information(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Derived"),
             QObject::tr("The active part isn't in a part studio.")
         );
@@ -4989,8 +4970,7 @@ void CmdPartDesignDerived::activated(int iMsg)
     auto others = PartDesign::derivedStudios(doc);
     std::erase(others, studio);
     if (others.empty()) {
-        QMessageBox::information(
-            Gui::getMainWindow(),
+        PartDesignGui::wrongPick(
             QObject::tr("Derived"),
             QObject::tr("No other part studio of this document has a part to derive.")
         );
