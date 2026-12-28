@@ -1019,8 +1019,11 @@ class KernelCheckTest(PairPartsChecks, InteriorHoleChecks, unittest.TestCase):
         edge, as a cut's section edge is held before the refine"""
         faces = list(self.squareHoledPlate(n).Faces)
         top = [k for k, f in enumerate(faces) if len(f.Wires) > 1 and f.CenterOfMass.z > 4.9][0]
-        wire = Part.Wire([Part.LineSegment(V(1, 0.5, 5), V(2, 0.5, 5)).toShape()])
-        wire.Orientation = "Internal"
+        # the edge internal in a forward wire, as a section edge is held (an internal wire is a
+        # bad orientation to BRepCheck_Face)
+        edge = Part.LineSegment(V(1, 0.5, 5), V(2, 0.5, 5)).toShape()
+        edge.Orientation = "Internal"
+        wire = Part.Wire([edge])
         # made again on the same wires (its neighbours share their edges), with the edge added
         face = Part.Face(faces[top].Surface, faces[top].Wires)
         face.addWire(wire)
@@ -1028,7 +1031,8 @@ class KernelCheckTest(PairPartsChecks, InteriorHoleChecks, unittest.TestCase):
             face = face.reversed()
         faces[top] = face
         self.assertEqual(len(face.Wires), n * n + 2)
-        self.assertTrue(any(w.Orientation == "Internal" for w in face.Wires))
+        self.assertTrue(any(e.Orientation == "Internal" for w in face.Wires for e in w.Edges))
+        self.assertTrue(face.isValid())
         return faces
 
     def testShellWithAnInternalEdgeInSeconds(self):
