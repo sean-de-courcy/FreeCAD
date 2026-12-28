@@ -108,6 +108,7 @@ from SketcherTests.TestSketchEditSweep import (  # FreeCAD-CH, ops#1455 B1, 4b
 from SketcherTests.TestSketchEditSweep import TestSketchCarriedStart  # FreeCAD-CH, ops#1509
 from SketcherTests.TestSketchEndsPass import TestSketchEndsPass  # FreeCAD-CH, ops#1455 row 5
 from SketcherTests.TestSketchLoosePoint import TestSketchLoosePoint  # FreeCAD-CH, ops#1455
+from SketcherTests.TestSketchPointReadBack import TestSketchPointReadBack  # FreeCAD-CH, ops#1591
 from SketcherTests.TestSketchSplitOutline import TestSketchSplitOutline  # FreeCAD-CH, ops#1586
 from SketcherTests.TestSketchSideTurns import TestSketchSideTurns  # FreeCAD-CH, ops#1590
 from SketcherTests.TestSketchExternalFrames import TestSketchExternalFrames  # FreeCAD-CH, ops#1455 1b r3
