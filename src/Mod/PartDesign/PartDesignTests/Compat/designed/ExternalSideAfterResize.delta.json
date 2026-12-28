@@ -1,109 +1,109 @@
 {
- "approved": "FreeCAD Coordinator, 2026-12-28 (the text; the values are measured on train 17's build)",
+ "approved": "FreeCAD Coordinator, 2026-12-28 (the text; the values measured on train 17's build)",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
   {
    "case": "TestSketchResizedSource.testALineDrawnFromItsOtherEndStays",
    "integration": "right",
-   "here": "open: to be measured on train 17's build",
+   "here": "unchanged",
    "note": "a guard"
   },
   {
    "case": "TestSketchResizedSource.testALineRolledAboutItselfIsNotMarked",
    "integration": "right",
-   "here": "open: to be measured on train 17's build",
+   "here": "unchanged",
    "note": "a guard"
   },
   {
    "case": "TestSketchResizedSource.testALineSwungAboutItsEndTakesItsSide",
    "integration": "right",
-   "here": "open: to be measured on train 17's build",
+   "here": "unchanged",
    "note": "a guard"
   },
   {
    "case": "TestSketchResizedSource.testALineWhoseEndsChangePlacesStays",
    "integration": "right",
-   "here": "open: to be measured on train 17's build",
+   "here": "unchanged",
    "note": "a guard"
   },
   {
    "case": "TestSketchResizedSource.testAPadReversedStays",
    "integration": "right",
-   "here": "open: to be measured on train 17's build",
+   "here": "unchanged",
    "note": "a guard"
   },
   {
    "case": "TestSketchResizedSource.testASideThatCannotBeToldIsMarked",
-   "integration": "the side can't be told, and nothing says so (1 of 2 checks)",
-   "here": "open: to be measured on train 17's build"
+   "integration": "the side can't be told, and nothing says so (2 of 4 checks)",
+   "here": "the same place, now with a mark and a warning"
   },
   {
    "case": "TestSketchResizedSource.testASolidRemadeTheOtherWayRoundIsMarked",
    "integration": "the side can't be told, and nothing says so (1 of 2 checks)",
-   "here": "open: to be measured on train 17's build"
+   "here": "the same place, now with a mark and a warning"
   },
   {
    "case": "TestSketchResizedSource.testATurnOverInsideTheShapeIsNotSeen",
    "integration": "right",
-   "here": "open: to be measured on train 17's build",
+   "here": "unchanged",
    "note": "a guard"
   },
   {
    "case": "TestSketchResizedSource.testAcceptedThenTurnedOverAgainIsMarkedAgain",
    "integration": "the side can't be told, and nothing says so (2 of 4 checks)",
-   "here": "open: to be measured on train 17's build"
+   "here": "the same place, now with a mark and a warning"
   },
   {
    "case": "TestSketchResizedSource.testAcrossAReopen",
    "integration": "wrong: the circle is up to 10 mm from its place at 6 of 18 checks, with no message about it",
-   "here": "open: to be measured on train 17's build"
+   "here": "right: in its place at all 18 checks"
   },
   {
    "case": "TestSketchResizedSource.testAcrossAnUndo",
    "integration": "wrong: the circle is up to 10 mm from its place at 6 of 21 checks, with no message about it",
-   "here": "open: to be measured on train 17's build"
+   "here": "right: in its place at all 21 checks"
   },
   {
    "case": "TestSketchResizedSource.testAnUndoneTurnOverIsNoTurnOver",
    "integration": "the side can't be told, and nothing says so (1 of 4 checks)",
-   "here": "open: to be measured on train 17's build"
+   "here": "the same place, now with a mark and a warning"
   },
   {
    "case": "TestSketchResizedSource.testNothingHeldToItIsNotMarked",
    "integration": "right",
-   "here": "open: to be measured on train 17's build",
+   "here": "unchanged",
    "note": "a guard"
   },
   {
    "case": "TestSketchResizedSource.testResizedAndTurnedInItsPlaneInOneStep",
    "integration": "wrong: the circle is up to 10 mm from its place at 3 of 16 checks, with the mark of a turned line",
-   "here": "open: to be measured on train 17's build"
+   "here": "right: in its place at all 16 checks"
   },
   {
    "case": "TestSketchResizedSource.testResizedAndTurnedOverInOneStep",
    "integration": "wrong: the circle is up to 10 mm from its place at 8 of 24 checks, with no message about it",
-   "here": "open: to be measured on train 17's build"
+   "here": "right: in its place at all 24 checks"
   },
   {
    "case": "TestSketchResizedSource.testResizedThenTurnedOver",
    "integration": "wrong: the circle is up to 10 mm from its place at 8 of 32 checks, with no message about it",
-   "here": "open: to be measured on train 17's build"
+   "here": "right: in its place at all 32 checks"
   },
   {
    "case": "TestSketchResizedSource.testTheMarkGoesWhenTheSourceIsBack",
    "integration": "the side can't be told, and nothing says so (1 of 3 checks)",
-   "here": "open: to be measured on train 17's build"
+   "here": "the same place, now with a mark and a warning"
   },
   {
    "case": "TestSketchResizedSource.testTheMarkOutlivesAReopen",
-   "integration": "the side can't be told, and nothing says so (2 of 3 checks)",
-   "here": "open: to be measured on train 17's build"
+   "integration": "the side can't be told, and nothing says so (2 of 4 checks)",
+   "here": "the same place, now with a mark and a warning"
   },
   {
    "case": "TestSketchResizedSource.testTheSketchTurnedOverIsNotItsSource",
    "integration": "right",
-   "here": "open: to be measured on train 17's build",
+   "here": "unchanged",
    "note": "a guard"
   }
  ],

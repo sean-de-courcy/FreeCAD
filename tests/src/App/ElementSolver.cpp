@@ -16421,6 +16421,22 @@ TEST(SolveOwner, farEndCrossedInPiecesBreaks)
                                  {{crossed, FlushPocket::line(10, 14)}, {piece(crossed, 9, "CUT", 1, 'E'), above}});
     EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
     EXPECT_EQ(outcome.element, "Edge1");
+    EXPECT_FALSE(outcome.farEndAlone);
+    //   nor is the edge where the same wall ends on another pocket's wall. It runs along the tool, so
+    //   it takes nothing away; one that leans could be the end on a slanted plate, and does
+    for (const double lean : {0.0, 0.5}) {
+        const auto corner = section({}, {generated({sketchEdge(2, 6)}, 8, "XTR", 'F'),
+                                         generated({wall}, 9, "XTR", 'F')},
+                                    9, "CUT", 0, 'E', {"GEN"});
+        auto up = fingerprint('E', "Line", 10, Base::Vector3d(10, 10, 5), Base::Vector3d(lean, 0, 1));
+        up.sides = sidesOf({Base::Vector3d(1, 0, 0), Base::Vector3d(0, 1, 0)});
+        outcome = FlushPocket::solve(FlushPocket::farEnd(wall, 'E'),
+                                     FlushPocket::line(10, 14),
+                                     {{crossed, FlushPocket::line(10, 14)}, {corner, up}});
+        EXPECT_EQ(outcome.status, SolveStatus::Resolved) << describe(outcome);
+        EXPECT_EQ(outcome.element, "Edge1");
+        EXPECT_EQ(outcome.farEndAlone, lean == 0.0);
+    }
     //   nor is a piece saved as one: its name is no whole far end
     outcome = FlushPocket::solve(piece(FlushPocket::farEnd(wall, 'E'), 9, "CUT", 0, 'E'),
                                  FlushPocket::line(10, 14),
