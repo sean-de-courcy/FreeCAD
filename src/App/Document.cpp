@@ -236,6 +236,36 @@ bool followsFrom(const DocumentObject* input, const std::string& text)
         || text.ends_with(" links to '" + label + "', which has an error");
 }
 
+// FreeCAD-CH (ops#1593): the sketch that @p obj is a hidden working copy of, or null. A transferred
+// document has such copies, made to give a feature every region of a sketch: never shown, without
+// imprints, as many lines and constraints as the sketch, whose dimensions drive the copy's. By these,
+// not by its label. The user never made it, and its faults are the sketch's
+const DocumentObject* hiddenCopyOf(const DocumentObject* obj)
+{
+    const auto sketch = Base::Type::fromName("Sketcher::SketchObject");  // bad if not loaded
+    if (sketch.isBad() || !obj->isDerivedFrom(sketch) || obj->Visibility.getValue()) {
+        return nullptr;
+    }
+    const auto* noImprint = freecad_cast<PropertyBool*>(obj->getPropertyByName("DisableImprinting"));
+    if (!noImprint || !noImprint->getValue()) {
+        return nullptr;
+    }
+    const auto size = [](const DocumentObject* of, const char* name) {
+        const auto* list = freecad_cast<PropertyLists*>(of->getPropertyByName(name));
+        return list ? list->getSize() : -1;
+    };
+    std::vector<DocumentObject*> drivers;
+    obj->ExpressionEngine.getLinks(drivers);
+    for (const auto* driver : drivers) {
+        if (driver && driver != obj && driver->isDerivedFrom(sketch)
+            && size(driver, "Geometry") == size(obj, "Geometry")
+            && size(driver, "Constraints") == size(obj, "Constraints")) {
+            return driver;
+        }
+    }
+    return nullptr;
+}
+
 // What got worse in a recompute, for the one message it gives (ops#1455, ops#1434)
 class Worse
 {
@@ -6493,6 +6523,15 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
     // down: the first recompute after it says what it left. An object of another document a link
     // reaches has its texts and its last state there
     Worse worse;
+    std::set<const DocumentObject*> named;
+    const auto tellsNow = [](const DocumentObject* obj) {
+        const Document* doc = obj->getDocument();
+        if (obj->isError()) {
+            return Tells::Failed;
+        }
+        const char* warning = doc ? doc->getWarningDescription(obj) : nullptr;
+        return warning ? whatItTells(withoutPlacedApart(warning)) : Tells::Other;
+    };
     for (auto it : topoSortedObjects) {
         if (testStatus(Status::IgnoreErrorOnRecompute)) {
             break;
@@ -6520,8 +6559,19 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         }
         auto& known = owner->d->_ProblemKnown;
         const auto last = known.find(it);
-        if (static_cast<int>(now) > (last == known.end() ? 0 : last->second)) {
+        const int before = last == known.end() ? 0 : last->second;
+        if (now != Tells::Other && static_cast<int>(now) > before) {
+            // A hidden copy's fault that its sketch has too is the sketch's (ops#1593): silent
+            // where this recompute names the sketch, and as long as the sketch has it still. Kept
+            // as a negative level: once the sketch is fixed, the copy's is news
+            const bool covered = before < 0 && static_cast<int>(now) <= -before;
+            const auto* original = hiddenCopyOf(it);
+            if (original && (covered || named.contains(original)) && tellsNow(original) == now) {
+                known[it] = -static_cast<int>(now);
+                continue;
+            }
             worse.add(it, now, text);
+            named.insert(it);
         }
         if (now == Tells::Other) {
             known.erase(it);
