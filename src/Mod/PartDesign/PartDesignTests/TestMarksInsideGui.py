@@ -253,15 +253,15 @@ class TestMarksInsideGui(unittest.TestCase):
         self.assertEqual(shown, ["Fillet"])
 
     def testTheSamePlacePreferenceRedrawsTheRowsAbove(self):
-        """M7: a normal warning's mark stays whatever the preference; the tip is said once however
-        often the marks are read again."""
+        """M7: the fillet's edge is found again in the same place, so its mark goes with the
+        preference, in the rows above it too, and comes back with it."""
         body = models.body(self.doc)
         self.guessed(body)
         self.open(False)
         for on in (False, True):
             self.view.SetBool("ShowSamePlaceWarnings", on)
             pump()
-            self.assertEqual(self.inside(), "Inside: 1 warning (Fillet)")
+            self.assertEqual(self.inside(), "Inside: 1 warning (Fillet)" if on else "")
 
     def testAClosedDocumentShowsWhatItHolds(self):
         body = models.body(self.doc)

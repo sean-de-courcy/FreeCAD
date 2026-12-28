@@ -899,7 +899,8 @@ void CmdPartDesignMoveTip::activated(int iMsg)
         return;
     }
     else if (!body) {
-        PartDesignGui::wrongPick(
+        QMessageBox::warning(
+            nullptr,
             QObject::tr("Selection error"),
             QObject::tr(
                 "Could not determine a body for the selected feature '%s'.",
@@ -1228,7 +1229,8 @@ void CmdPartDesignMoveFeature::activated(int iMsg)
     }
 
     if (target_bodies.empty()) {
-        PartDesignGui::wrongPick(
+        QMessageBox::warning(
+            Gui::getMainWindow(),
             QObject::tr("Features cannot be moved"),
             QObject::tr("There are no other bodies to move to")
         );

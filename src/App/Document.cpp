@@ -6394,9 +6394,10 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         auto now = Tells::Other;
         std::string text;
         if (it->isError()) {
-            const char* why = owner->getErrorDescription(it);
+            // this recompute's own text first: the other document's may be of an earlier failure
+            const char* why = failedNow.contains(it) ? getErrorDescription(it) : nullptr;
             if (!why) {
-                why = getErrorDescription(it);
+                why = owner->getErrorDescription(it);
             }
             text = why ? why : "failed";
             if (!text.ends_with("has an error")) {

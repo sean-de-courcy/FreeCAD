@@ -6594,11 +6594,13 @@ void DocumentItem::updateDocumentIcon()
             0,
             BitmapFactory().merge(base, insideMarkPixmap(level), BitmapFactoryInst::TopRight)
         );
-        setToolTip(0, insideText(nullptr, isExpanded()));  // the row has no other
+        // setBaseIcon() has just set the row's own tip (a read-only file's) or none
+        const QString tip = toolTip(0);
+        const QString inside = insideText(nullptr, isExpanded());
+        setToolTip(0, tip.isEmpty() ? inside : tip + QLatin1Char('\n') + inside);
     }
     else {
         setBaseIcon(0, base);
-        setToolTip(0, {});
     }
 }
 

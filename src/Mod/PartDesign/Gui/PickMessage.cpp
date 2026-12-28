@@ -22,6 +22,7 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <QLabel>
 #include <QMessageBox>
 #include <QStatusBar>
 
@@ -33,7 +34,10 @@
 void PartDesignGui::wrongPick(const QString& title, const QString& text)
 {
     auto* window = Gui::getMainWindow();
-    if (Gui::ForkKeymap::isOnshape() && window && window->statusBar()->isVisibleTo(window)) {
+    // the label showMessage() writes to: the status bar's menu can hide it alone
+    const auto* line = window ? window->statusBar()->findChild<QLabel*>(QStringLiteral("actionLabel"))
+                              : nullptr;
+    if (Gui::ForkKeymap::isOnshape() && line && line->isVisibleTo(window)) {
         window->showMessage(text.simplified(), 10000);
         return;
     }

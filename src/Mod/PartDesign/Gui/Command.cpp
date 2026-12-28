@@ -247,7 +247,8 @@ void UnifiedDatumCommand(Gui::Command& cmd, Base::Type type, std::string name)
                     }
                 }
                 else {
-                    PartDesignGui::wrongPick(
+                    QMessageBox::information(
+                        Gui::getMainWindow(),
                         QObject::tr("Invalid Selection"),
                         QObject::tr("There are no attachment modes that fit selected objects. Select something else.")
                     );
@@ -1647,7 +1648,8 @@ void prepareProfileBased(
     }
 
     if (sketches.empty()) {
-        PartDesignGui::wrongPick(
+        QMessageBox::warning(
+            Gui::getMainWindow(),
             QObject::tr("No sketch to work on"),
             QObject::tr("No sketch is available in the document")
         );
@@ -3013,7 +3015,8 @@ bool dressupGetSelected(
                 leave(it.getObject(), it.getSubNames());
                 continue;
             }
-            PartDesignGui::wrongPick(
+            QMessageBox::warning(
+                Gui::getMainWindow(),
                 QObject::tr("Wrong selection"),
                 QObject::tr("Shape of the selected part is empty")
             );
@@ -4970,7 +4973,8 @@ void CmdPartDesignDerived::activated(int iMsg)
     auto others = PartDesign::derivedStudios(doc);
     std::erase(others, studio);
     if (others.empty()) {
-        PartDesignGui::wrongPick(
+        QMessageBox::information(
+            Gui::getMainWindow(),
             QObject::tr("Derived"),
             QObject::tr("No other part studio of this document has a part to derive.")
         );

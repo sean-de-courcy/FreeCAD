@@ -229,7 +229,7 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
 
     def testAWrongPickIsALineInTheStatusBar(self):
         """ops#1455: "Set tip" with nothing selected: Onshape's keymap says it in the status bar,
-        with nothing to click away; FreeCAD's keymap, or a hidden status bar, opens the window."""
+        with nothing to click away; FreeCAD's keymap, or a hidden line, opens the window."""
         text = "Select exactly one Part Design feature or a body"
         bar = Gui.getMainWindow().statusBar()
         self.keymap("Onshape")
@@ -238,13 +238,14 @@ class TestSelectionHygieneGui(ResultBoxGuiCase):
         pump(0.3)
         self.assertEqual(self.modals, [])
         self.assertIn(text, self.status())
-        shown = not bar.isHidden()
-        self.addCleanup(bar.setVisible, shown)
-        bar.setVisible(False)
+        # hidden alone, as the status bar's menu does
+        line = bar.findChild(QtWidgets.QLabel, "actionLabel")
+        self.addCleanup(line.setVisible, True)
+        line.setVisible(False)
         Gui.runCommand("PartDesign_MoveTip")
         self.assertTrue(waitFor(lambda: self.modals), "said nowhere")
         self.assertIn(text, self.modals[0])
-        bar.setVisible(True)
+        line.setVisible(True)
         self.modals.clear()
         self.keymap("FreeCAD")
         Gui.runCommand("PartDesign_MoveTip")

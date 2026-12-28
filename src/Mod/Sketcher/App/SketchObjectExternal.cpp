@@ -5772,15 +5772,16 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     bool typesRepaired = false;  // a full rebuild decided an undecided link's type
     // A projection that failed. Where the sketch says so itself (its warning or error names the
     // reference), the line goes to the log (ops#1455)
-    const auto reportFailedProjection = [this](const std::string& ref, const char* why) {
+    const auto reportFailedProjection = [this](const std::string& ref, const std::string& sub, const char* why) {
         const auto* doc = getDocument();
-        std::string element = ref.substr(ref.find_last_of(".;?") + 1);
+        // as the texts name it: `Edge3`, not the mapped name the key holds
+        std::string element = sub.substr(sub.find_last_of(".;?") + 1);
         const auto names = [&element](const char* text, const std::string& before) {
             return text && !element.empty()
                 && boost::regex_search(text, boost::regex(before + element + "\\b"));
         };
         if (!std::ranges::all_of(element, [](unsigned char c) { return std::isalnum(c); })) {
-            element.clear();  // a mapped name, which no text says
+            element.clear();
         }
         if (doc
             && ((isError() && names(doc->getErrorDescription(this), "\\b"))
@@ -6486,16 +6487,16 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
         try {
             build();
         } catch (Base::Exception &e) {
-            reportFailedProjection(key, e.what());
+            reportFailedProjection(key, SubElement, e.what());
             continue;
         } catch (Standard_Failure &e) {
-            reportFailedProjection(key, e.GetMessageString());
+            reportFailedProjection(key, SubElement, e.GetMessageString());
             continue;
         } catch (std::exception &e) {
-            reportFailedProjection(key, e.what());
+            reportFailedProjection(key, SubElement, e.what());
             continue;
         } catch (...) {
-            reportFailedProjection(key, "Unknown exception");
+            reportFailedProjection(key, SubElement, "Unknown exception");
             continue;
         }
         if (geos.empty()) {
