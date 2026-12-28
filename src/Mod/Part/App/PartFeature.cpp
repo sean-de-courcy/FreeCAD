@@ -1508,7 +1508,13 @@ bool elementEdgesAt(
                 continue;
             }
             const TopoDS_Shape edge = shape.getSubShape(TopAbs_EDGE, index);
-            for (const gp_Dir& direction : directionsAway(TopoDS::Edge(edge), TopoDS::Vertex(sub))) {
+            const auto directions = directionsAway(TopoDS::Edge(edge), TopoDS::Vertex(sub));
+            if (directions.empty()) {
+                // An edge without a direction there: the others alone would pass for a corner
+                edges.clear();
+                return false;
+            }
+            for (const gp_Dir& direction : directions) {
                 edges.emplace_back("Edge" + std::to_string(index), toVector(direction.XYZ()));
             }
         }

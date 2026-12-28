@@ -4754,9 +4754,10 @@ std::optional<Data::ElementFingerprint::Corner> elementCorner(const GeoFeature* 
     if (named[0].first == named[1].first || named[1].first == named[2].first) {
         return std::nullopt;
     }
-    // Flat within the solver's angle tolerance: a smooth seam's two halves, an edge that touches
-    // the face. The sign says nothing there
-    constexpr double flat = 1e-6;
+    // Flat: a smooth seam's two halves, an edge that touches the face. The sign says nothing there.
+    // Computed curves give up to 1e-12 for such a seam, an edge 1e-6 deep in a wall of radius 10 gives
+    // 4e-4 (scripts/crossing_seam_noise_1455.py of the ops repository)
+    constexpr double flat = 1e-4;
     const double turn = (named[0].second % named[1].second) * named[2].second;
     if (!(std::abs(turn) > flat)) {
         return std::nullopt;
