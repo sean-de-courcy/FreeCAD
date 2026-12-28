@@ -286,23 +286,33 @@ class TestJoinedHalvesInSketch(unittest.TestCase):
 
     # several pieces -------------------------------------------------------------------------------
     def testThreePieces(self):
-        """Two notches of their own: two pieces join first, then all three."""
+        """Two notches of their own: two pieces join first, then all three. No edge is the whole one
+        while a notch still cuts it, so the two lines are reported lost and stay where they were, as
+        before; when all have joined they are found. Parted one notch at a time, both are guessed on
+        the piece they are in, and then each comes back to its own."""
         self.plate([(8, 12)], [(25, 30)])
         parted = (0, 8), (12, 25), (30, 40)
         self.use(*parted)
         first, second = self.notches
         self.depth(SHALLOW, first)
-        self.checkLines({0: (0, 25), 1: (0, 25), 2: (30, 40)})
+        used = self.used()
+        self.assertEqual(
+            [used[self.ids[k]] for k in range(3)], [(0, 8, True), (12, 25, True), (30, 40, False)]
+        )
+        self.assertIn("Missing edge", self.user.getStatusString())
         self.depth(SHALLOW, second)
         self.checkJoined(0, 1, 2)
         self.depth(THROUGH, second)
+        self.assertTrue(self.user.isValid(), self.user.getStatusString())
+        self.assertIn("Guessed edge", self.user.getStatusString())
+        self.checkLines({0: (0, 25), 1: (0, 25)})
         self.depth(THROUGH, first)
         self.checkParted(*parted)
 
     def testAPieceBetweenTwoCutsOfOneProfile(self):
         """The middle piece has the walls of one tool at both ends: turned over, the profile has them
-        on its other side, so at another size it is reported broken, not guessed; the end pieces
-        come back."""
+        on its other side, so at another size it doesn't come back by its name. It is a guess, the
+        piece at the middle of the whole edge, and the sketch says so; the end pieces come back."""
         self.plate([(8, 12), (25, 30)])
         self.use((0, 8), (12, 25), (30, 40))
         self.join()
@@ -311,8 +321,9 @@ class TestJoinedHalvesInSketch(unittest.TestCase):
         used = self.used()
         self.assertEqual(used[self.ids[0]], (0, 9, False))
         self.assertEqual(used[self.ids[2]], (30, 40, False))
-        self.assertTrue(used[self.ids[1]][2], "the middle piece is guessed")
-        self.assertFalse(self.user.isValid() and "Warning" not in self.user.State)
+        self.assertEqual(used[self.ids[1]], (13, 25, False))
+        self.assertIn("Warning", self.user.State)
+        self.assertIn("Guessed edge", self.user.getStatusString())
 
     def checkRightOrLost(self, *halves):
         """Each used line is on its own half, or reported lost: never on another."""

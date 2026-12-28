@@ -16,7 +16,7 @@
   {
    "case": "TestJoinedHalvesInSketch.testAPieceBetweenTwoCutsOfOneProfile",
    "integration": "all three pieces broken",
-   "here": "the end pieces come back; the middle one, at another size, stays broken"
+   "here": "the end pieces come back; the middle one, at another size, is a guess with a warning: the piece at the middle of the whole edge, which can be another one than its own"
   },
   {
    "case": "TestJoinedHalvesInSketch.testDeleteTheFirst, testDeleteTheSecond",
