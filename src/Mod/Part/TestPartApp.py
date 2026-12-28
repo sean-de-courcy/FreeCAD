@@ -130,6 +130,7 @@ from parttests.ReferenceFingerprintTest import ReferenceFingerprintTest, Referen
 from parttests.InternNamesTest import InternNamesTest, InternNamesDefaultTest
 from parttests.ForkReleaseTest import ForkReleaseTest
 from parttests.CompatCheckTest import CompatCheckTest
+from parttests.CompatLaterTest import CompatLaterTest, OlderResultsTest, OpenAsSavedTest
 from parttests.AttachAcrossContainersTest import AttachAcrossContainersTest
 from parttests.TestPartMirror import TestPartMirroringRegression
 from parttests.CompoundFilterTest import CompoundFilterTest
