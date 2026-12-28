@@ -295,37 +295,6 @@ class TestCardFormsGui(unittest.TestCase):
         fc.pump()
         self.assertEqual(self.panel.mode.currentIndex(), 0, "the tick chose another entry at the kept index")
 
-    def testAnUntitledFormTakesItsInnerTitle(self):
-        """A Python form with no window title (the joint dialog's): no header names it, so the
-        card's title is the first window title inside its box, never Designer's "Form"; an
-        object in edit names it first (ops#1442)"""
-        from chshell import util
-
-        def untitled(inner):
-            panel = Panel(self.obj)
-            panel.form.setWindowTitle("")
-            child = QtWidgets.QWidget(panel.form)
-            child.setWindowTitle(inner)
-            panel.form.layout().insertWidget(0, child)
-            return panel
-
-        del forms.SPECS[KEY]
-        for inner, edited, want in (("Inner", None, "Inner"), ("Form", None, ""), ("Inner", "Edited", "Edited")):
-            self.panel = untitled(inner)
-            saved = util.in_edit
-            if edited:
-                self.obj.Label = edited
-                util.in_edit = lambda: self.obj
-            try:
-                Gui.Control.showDialog(self.panel)
-                fc.wait_for(lambda: fc.panel() is not None)
-                fc.pump(0.6)
-                self.assertEqual(fc.card().grip.text, want, (inner, edited))
-            finally:
-                util.in_edit = saved
-                Gui.Control.closeDialog()
-                fc.pump()
-
     # ------------------------------------------------------------------- nothing is lost
     def testAControlNoRowPlacesIsUnderMore(self):
         """A shown control the spec forgets is listed, logged and shown under More"""

@@ -1385,35 +1385,6 @@ def _headers(panel):
     return out
 
 
-GENERIC_TITLES = ("Form", "Dialog", "Widget", "MainWindow")  # Designer's defaults: no title
-
-
-def inner_title(panel):
-    """For a dialog no header names (a Python form without a title): the first window title one
-    of its first box's widgets carries (the `.ui` the form loaded, "Joint"), Designer's defaults
-    skipped; "" for none. Kept on the box: the card asks four times a second."""
-    for area in util.descendants(panel, QtWidgets.QScrollArea):
-        column = area.widget()
-        if column is None:
-            return ""
-        boxes = util.descendants(column, QtWidgets.QWidget, direct=True)
-        if not boxes:
-            return ""
-        box = min(boxes, key=lambda w: w.y())
-        kept = box.property("chshellInnerTitle")
-        if kept is not None:
-            return kept
-        title = ""
-        for w in [box] + util.descendants(box, QtWidgets.QWidget):
-            text = w.windowTitle().replace("&", "").strip()
-            if text and text not in GENERIC_TITLES:
-                title = text
-                break
-        box.setProperty("chshellInnerTitle", title)
-        return title
-    return ""
-
-
 def tidy(panel):
     """Called while a dialog shows. Returns the dialog's title: the first box's header, which
     the card shows on its own top edge instead. Pick lists get the height of what they hold."""
