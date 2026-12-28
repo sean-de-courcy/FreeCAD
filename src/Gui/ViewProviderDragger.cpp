@@ -434,6 +434,10 @@ Base::Placement ViewProviderDragger::getObjectPlacement() const
 
 Base::Placement ViewProviderDragger::getDraggerPlacement() const
 {
+    if (!transformDragger) {
+        // FreeCAD-CH (ops#1529): no drag, as when Python reads a link's DraggingPlacement
+        return draggerPlacement;
+    }
     const double translationStep = transformDragger->translationIncrement.getValue();
     const int xSteps = transformDragger->translationIncrementCountX.getValue();
     const int ySteps = transformDragger->translationIncrementCountY.getValue();
@@ -470,6 +474,11 @@ Base::Placement ViewProviderDragger::getOriginalDraggerPlacement() const
 
 void ViewProviderDragger::setDraggerPlacement(const Base::Placement& placement)
 {
+    if (!transformDragger) {
+        // FreeCAD-CH (ops#1529): no drag: kept for the next one
+        draggerPlacement = placement;
+        return;
+    }
     transformDragger->translation.setValue(Base::convertTo<SbVec3f>(placement.getPosition()));
     transformDragger->rotation.setValue(Base::convertTo<SbRotation>(placement.getRotation()));
 

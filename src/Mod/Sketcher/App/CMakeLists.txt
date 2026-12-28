@@ -127,6 +127,7 @@ SOURCE_GROUP("Python" FILES ${Python_SRCS})
 SET(PlaneGCS_SRCS
     planegcs/GCS.cpp
     planegcs/GCS.h
+    planegcs/PivotSearch.h
     planegcs/Util.h
     planegcs/Geo.cpp
     planegcs/Geo.h

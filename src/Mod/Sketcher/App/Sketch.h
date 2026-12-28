@@ -95,19 +95,6 @@ public:
      *         with the parameters as they were. The datums are at their set up values either way.
      */
     int solveByContinuation(const std::map<const Constraint*, double>& from);
-    /** FreeCAD-CH (ops#1512): after a successful solve(), whether the solution is the one the drawn
-     * figure reaches when the external geometry goes from its old place to the new one without a jump
-     * (GCS::System::followMovedParameters). If another, the solver takes that one.
-     *
-     * @param externalsBefore the external lines, points and circles that moved, as they were, by GeoId.
-     * @param datumsBefore the dimensions that changed since the drawn geometry was solved, with the
-     *        values it was solved with.
-     * @param accept asked with the other solution in place; false puts the first one back.
-     * @return whether the solver now holds another solution.
-     */
-    bool followExternals(const std::map<int, const Part::Geometry*>& externalsBefore,
-                         const std::map<const Constraint*, double>& datumsBefore,
-                         const std::function<bool()>& accept);
     /// FreeCAD-CH (ops#656): sets the whole sketch up again after solveHolding(); with @p solved,
     /// finishes the solve as solve() does. Returns GCS::Success when that finish succeeded.
     int endHolding(bool solved);
@@ -205,12 +192,42 @@ public:
     {
         return skippedConstraints;
     }
+    /// FreeCAD-CH (ops#1455): see GCS::System::setDependentTogether; lasts until set again
+    void setDependentTogether(bool together)
+    {
+        dependentTogether = together;
+        GCSsys.setDependentTogether(together);
+    }
     /// FreeCAD-CH (ops#1455, B2): the next setUpSketch diagnoses with at most one equation left
     /// out per dependent group (SketchObject::solve's retry only, cleared before it returns)
     void setRedundancyByEquation(bool byEquation)
     {
         redundancyByEquation = byEquation;
         GCSsys.setRedundancyByEquation(byEquation);
+    }
+    /// FreeCAD-CH (ops#1471): when a set-up gives a Tangent at a third point held on both of its curves
+    /// (buildTangentContactPoints, (v)), not only at an end of one of them. UnlessMet: not when every
+    /// such Tangent is met as drawn to the edge form's bar, though not at the point
+    enum class HeldTangents
+    {
+        UnlessMet,
+        Always,
+        Never
+    };
+    void setTangentsAtHeldPoints(HeldTangents when)
+    {
+        heldTangents = when;
+    }
+    /// whether the last setUpSketch asked for such a Tangent at its point (one drawn over 45 degrees
+    /// off, or a concentric pair, is given in the edge form all the same)
+    bool hasTangentAtHeldPoint() const
+    {
+        return tangentAtHeldPointFound;
+    }
+    /// whether it found such Tangents and left them in the edge form, met as drawn
+    bool hasHeldTangentMetAsDrawn() const
+    {
+        return heldTangentMetAsDrawn;
     }
 
     // Inline methods
@@ -715,9 +732,13 @@ private:
     std::vector<int> Conflicting;
     std::set<int> skippedConstraints;
     bool redundancyByEquation = false;
+    bool dependentTogether = false;
     /// FreeCAD-CH (ops#1453): the edge-to-edge Tangents whose curves already share a held point,
     /// with the solver point their tangency is given at. Built once per setUpSketch.
     std::map<const Constraint*, int> tangentContactPoints;
+    HeldTangents heldTangents = HeldTangents::UnlessMet;  // ops#1471, never reset by clear()
+    bool tangentAtHeldPointFound = false;                 // set by buildTangentContactPoints()
+    bool heldTangentMetAsDrawn = false;                   // the same
     void buildTangentContactPoints(
         const std::vector<Constraint*>& constraintList,
         const std::vector<bool>& unenforceableConstraints
@@ -746,8 +767,6 @@ private:
     std::vector<double*> Parameters;        // with memory allocation
     std::vector<double*> DrivenParameters;  // with memory allocation
     std::vector<double*> FixParameters;     // with memory allocation
-    // FreeCAD-CH (ops#1512): the values of Parameters as set up, before any solve
-    std::vector<double> parametersAsSetUp;
     std::vector<double> MoveParameters, InitParameters;
     std::vector<GCS::Point> Points;
     std::vector<GCS::Line> Lines;

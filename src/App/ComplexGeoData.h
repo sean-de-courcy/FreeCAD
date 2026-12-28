@@ -470,18 +470,6 @@ public:
     std::vector<std::pair<MappedName, ElementIDRefs>>
     getElementMappedNames(const IndexedName& element, bool needUnmapped = false) const;
 
-    /** The second names of \a element (ElementMap::addAlias(), ops#1506): the names of the source
-     * elements it comes from where its own names don't say so. None of the other functions gives
-     * them: an alias is evidence for the reference solver, never a name.
-     */
-    std::vector<MappedName> getElementAliases(const IndexedName& element) const;
-
-    /// The elements with a second name, in order.
-    std::vector<IndexedName> getAliasedElements() const;
-
-    /// Give \a element the second name \a alias.
-    void addElementAlias(const IndexedName& element, const MappedName& alias);
-
     /**
      * @brief Hash the child element map postfixes.
      *

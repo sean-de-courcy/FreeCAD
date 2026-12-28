@@ -29,6 +29,8 @@
 #include <Eigen/QR>
 #include <iostream>
 
+#include "PivotSearch.h"
+
 using namespace Eigen;
 
 // minimizes ( 0.5 * x^T * H * x + g^T * x ) under the condition ( A*x + c = 0 )

@@ -150,6 +150,8 @@ private:
     // FreeCAD-CH (ops#1455, B2): diagnose with the one-equation contest as the first trial; set by
     // SketchObject::solve only for its retry after a solution misses the 1e-7 bar, never reset by clear()
     bool redundancyByEquation = false;
+    // FreeCAD-CH (ops#1455): a dependent group is solved with all its equations but true repeats
+    bool dependentTogether = false;
 
     // FreeCAD-CH (ops#1455): a diagnosis makes no trial solve when the dependent groups contradict
     // each other to first order (contradictsToFirstOrder()). Only while Sketch::solveHolding() diagnoses a rung
@@ -671,30 +673,6 @@ public:
         setReference();
     }
 
-    /** FreeCAD-CH (ops#1512): takes the drawn solution along while parameters that are not unknowns
-     * (a used edge's ends, a changed dimension) go from an old value to the one they have now, in a
-     * straight line and without a jump. A plain solve starts from the drawn figure against the new
-     * values and can end on another solution, which no constraint tells apart: a point at a distance
-     * from an edge's end has two places.
-     *
-     * To be called at a solution. Each connected part of the system that uses a moved parameter is
-     * followed on its own, with a bound on the work that does not depend on the machine's speed. Where
-     * the end is another solution than the current one, seen in @p compared, that part takes it; every
-     * other part keeps its values to the last bit, as does one that cannot be followed.
-     *
-     * @param moved the parameters that moved, each with its old value.
-     * @param references how many of them, the first ones, are references: only the parts of the
-     *                   system that one of these holds are followed.
-     * @param drawn the unknowns' values that solved the system before the move.
-     * @param compared the unknowns that say where a figure is. Those with freedom left don't count.
-     * @return whether a part took another solution. The subsystems are not told: initSolution() before
-     *         the next solve.
-     */
-    bool followMovedParameters(const std::vector<std::pair<double*, double>>& moved,
-                               std::size_t references,
-                               const std::map<double*, double>& drawn,
-                               const SET_pD& compared);
-
     int solve(bool isFine = true, Algorithm alg = DogLeg, bool isRedundantsolving = false);
     int solve(VEC_pD& params, bool isFine = true, Algorithm alg = DogLeg, bool isRedundantsolving = false);
     int solve(
@@ -762,6 +740,16 @@ public:
         return !(hasDiagnosis && partiallyRedundantTags.empty());
     }
 
+    // FreeCAD-CH (ops#1455): the diagnosis asks whether everything solves together, instead of leaving
+    // one equation out of each dependent group and checking it afterwards. A line that ends where a
+    // circle is widest is dependent only as drawn: when the circle moves along the line, the equation
+    // left out misses by a second-order amount (d^2/2r), though the whole has a solution. The groups
+    // are then no conflict, and only the equations that hold without being asked for stay out, as
+    // repeats.
+    void setDependentTogether(bool together)
+    {
+        dependentTogether = together;
+    }
     void setRedundancyByEquation(bool byEquation)
     {
         redundancyByEquation = byEquation;

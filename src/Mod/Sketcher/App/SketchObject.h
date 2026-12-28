@@ -556,6 +556,11 @@ public:
      * returns the DoF of such a geometry.
      */
     int setUpSketch();
+    /// FreeCAD-CH (ops#1303): how often this sketch set its solver up without a solve
+    int solverSetUpCountForTesting() const
+    {
+        return solverSetUpCount;
+    }
 
     /** Performs a full analysis of the addition of additional constraints without adding them to
      * the sketch object */
@@ -1385,7 +1390,9 @@ protected:
     // migration functions
     void migrateSketch();
     /// Derive the signed-constraint orientations of a legacy sketch from its stored geometry.
-    /// Must be called once the external geometry of the sketch is available.
+    /// Must be called once the external geometry of the sketch is available. Writes the
+    /// constraints only when an orientation changed or the solver is not set up on them yet
+    /// (FreeCAD-CH, ops#1303: the write sets the solver up a second time at every open).
     void migrateConstraintOrientations();
 
     /// FreeCAD-CH (ops#1525): true, with a message, when the constraints are withheld (one of them
@@ -1440,16 +1447,9 @@ protected:
     /// closed as drawn and whose mirrored twin is tied, solve again with that corner tied in the
     /// solver only. True: the solver holds the closed solution of the sketch's own constraints.
     /// False: nothing opened (`kept` empty), or refused (`kept`: the solution just found, internal
-    /// then external geometry, for the caller to write; the solver is set up at it).
-    /// `fromSolution` (ops#1512): the solution just found is not what a solve of the drawing gives,
-    /// so the tied solve starts from it. \a newcomer as for solveLadder()
-    bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept,
-                          int newcomer,
-                          bool fromSolution);
-    /// FreeCAD-CH (ops#1512): after a plain solve in execute(): when the external geometry moved and
-    /// the drawn figure, taken along without a jump, ends on another solution, the solver takes that
-    /// one. True: it did. False: the solution as it was found.
-    bool followMovedReferences(const std::vector<std::unique_ptr<Part::Geometry>>& before);
+    /// then external geometry, for the caller to write; the solver is set up at it)
+    /// \a newcomer as for solveLadder()
+    bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept, int newcomer);
 
     // retrieves whether a geometry blocked state corresponds to this constraint
     // returns true of the constraint is of Block type, false otherwise
@@ -1651,9 +1651,15 @@ private:
     bool lastSolvedAroundConflict {false};
     std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
     bool lastSolveAccepted {false};   // FreeCAD-CH (ops#1455 PR 4)
-    /// FreeCAD-CH (ops#1512): the external geometry from before its rebuild, lent to the next solve()
+    /// FreeCAD-CH (ops#1455): the external geometry from before its rebuild, lent to the next solve()
     std::vector<std::unique_ptr<Part::Geometry>> externalsBeforeRebuild;
     void keepSolveVerdictHonest();     // FreeCAD-CH (ops#1455 PR 4)
+    /// FreeCAD-CH (ops#1303): set by setUpSketch(), unless the constraints are withheld; cleared by
+    /// a solve and by every write of the geometry, the external geometry or the constraints. Only
+    /// for the restore: the trial set-ups of diagnoseAdditionalConstraints() and of a drag don't
+    /// clear it
+    bool solverSetUpIsCurrent {false};
+    int solverSetUpCount {0};
     /// FreeCAD-CH (ops#658): the driving datums the written geometry was last solved with, by
     /// constraint index, each with what it constrains (type, then geometry and position of its
     /// three elements; another constraint at that index has no entry): where a continuation
@@ -1662,6 +1668,12 @@ private:
     // FreeCAD-CH (ops#1455): NewcomerScope's state. Never saved
     int newcomerScopes {0};    // how many are open, one in another
     int newcomerAdds {0};      // the constraints added since the outer one opened
+    /// FreeCAD-CH (ops#1471): how the next solve() gives a Tangent at a third held point
+    Sketch::HeldTangents pendingHeldTangents {Sketch::HeldTangents::UnlessMet};
+    /// how the solve before gave it, when only an arc passing a half turn kept its solution from being
+    /// taken: the next solve() goes back to it if the edge form fails too
+    std::optional<Sketch::HeldTangents> pendingPastHalfTurn;
+    bool pendingSweepsMayPass {false};  // the next solve() is that going back
     int pendingNewcomer {-1};  // the constraint the next solve() takes as the user's, or -1
     bool firstDatum {false};   // FirstDatumScope: the next setDatum() is the user's first value
     // FreeCAD-CH (ops#1523): the same as the file was saved, until the first solve

@@ -1415,9 +1415,6 @@ static std::string elementFingerprint(App::DocumentObject* feature,
         App::SolverSiteTimer codeTimer(App::SolverSite::FpCodeSiblings);
         fingerprint.codeSiblings = elementCodeSiblings(geo, elementName.oldName.c_str());
     }
-    // The name of the source element it comes from, where its own names don't hold it (ops#1506):
-    // what the solver looks for when those names are gone
-    fingerprint.source = elementSourceName(geo, elementName.oldName.c_str());
     // The corner of a vertex where an edge goes through a face (ops#1455): the solver's test for the
     // same crossing moved along a round wall
     fingerprint.corner = elementCorner(geo, elementName.oldName.c_str());
@@ -1674,11 +1671,7 @@ bool PropertyLinkBase::_updateElementFingerprints(App::DocumentObject* feature,
             if (old.ends.empty()) {
                 now.ends.clear();
             }
-            // Likewise the second name (ops#1506)
-            if (old.source.empty()) {
-                now.source.clear();
-            }
-            // And the corner (ops#1455), held as it was: a binder still to be made again from a
+            // The corner (ops#1455), held as it was: a binder still to be made again from a
             // support already made has none, and the record would lose the one it was saved with
             now.corner = old.corner;
             compareTimer.reset();

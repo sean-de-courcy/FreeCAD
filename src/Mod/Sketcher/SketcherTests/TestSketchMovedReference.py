@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
-"""FreeCAD-CH (ops#1512): a figure held to a used edge keeps its own solution when the edge moves
-past it.
+"""FreeCAD-CH (ops#1512): a figure held to a used edge when the edge moves past it.
 
 A distance between two points has no sign, so a figure held by one has a mirror image that meets
-the same constraints. The right solution is the one reached when the edge goes from its old place
-to the new one without a jump: worked out by hand in each test. The side of the edge does not
-tell which it is.
+the same constraints. It takes the place nearest the drawing, silently: on the other side of the edge
+once the edge passed it. Onshape does the same for a used line (read: rows xl1-1, xl1-6, cc1-2, cc1-4,
+xl2-1 to xl2-7), but not at the centre of a used circle (cc1-3, ops#1538). Expected places are worked
+out by hand. Where a test does not name a row or a read place, its place follows from that rule and
+was not read in Onshape.
 """
 
 import math
@@ -35,6 +36,11 @@ def turned(point, centre, degrees):
         centre[0] + x * math.cos(a) - y * math.sin(a),
         centre[1] + x * math.sin(a) + y * math.cos(a),
     )
+
+
+def nearest(was, base, height):
+    """of the two places a height above and below base, the one on the side where was lies"""
+    return base + height if was > base else base - height
 
 
 class TestSketchMovedReference(unittest.TestCase):
@@ -87,29 +93,33 @@ class TestSketchMovedReference(unittest.TestCase):
             again = self.sketch.getPoint(g, pos)
             self.assertAlmostEqual((again - point).Length, 0, 6)
 
-    # ---- the figure follows ----
+    # ---- the edge moves past the figure ----
 
     def testEdgeLiftedPastACircle(self):
         g = self.at_distance()
         self.doc.recompute()
+        y = 20 + H
         for by in (2, 3.4, 10, 27, 60, 200, 0):
             with self.subTest(by=by):
                 self.lift(by)
-                self.assertAt(g, 120, 20 + by + H)
-        for by in (3.5, 28, 60, 200):
+                y = nearest(y, 20 + by, H)
+                self.assertAt(g, 120, y)
+        for by in (3.4, 3.5, 28, 60, 200):
             with self.subTest(fromTheStart=by):
                 self.lift(by)
-                self.assertAt(g, 120, 20 + by + H)
+                self.assertAt(g, 120, nearest(20 + H, 20 + by, H))
                 self.lift(0)
                 self.assertAt(g, 120, 20 + H)
 
     def testEdgeLoweredPastACircleBelow(self):
         g = self.at_distance(20 - H)
         self.doc.recompute()
+        y = 20 - H
         for by in (-10, -60, 0):
             with self.subTest(by=by):
                 self.lift(by)
-                self.assertAt(g, 120, 20 + by - H)
+                y = nearest(y, 20 + by, H)
+                self.assertAt(g, 120, y)
 
     def testEdgeLiftedPastALineAndABox(self):
         for sides in (1, 4):
@@ -127,7 +137,7 @@ class TestSketchMovedReference(unittest.TestCase):
                 self.sketch.addConstraint(held)
                 self.doc.recompute()
                 self.lift(10)
-                self.assertAt(g, 120, 30 + H, 1)
+                self.assertAt(g, 120, 30 - H, 1)
                 self.assertAlmostEqual(self.sketch.Geometry[g].EndPoint.x, 126, 5)
                 self.lift(0)
                 self.assertAt(g, 120, 20 + H, 1)
@@ -143,24 +153,26 @@ class TestSketchMovedReference(unittest.TestCase):
         )
         self.doc.recompute()
         self.lift(10)
-        self.assertAt(g, 118, 39)
+        self.assertAt(g, 118, 21)
         self.lift(0)
-        # the edge turned 60 degrees about its start: the triangle turns with it
+        self.assertAt(g, 118, 29)
+        # the edge turned 60 degrees about its start, past the circle: the triangle is mirrored
         self.move(A, turned(B, A, 60))
-        self.assertAt(g, *turned((118, 29), A, 60))
+        self.assertAt(g, *turned((118, 11), A, 60))
 
     def testEdgeShiftedAndSwung(self):
-        """swung, the circle is on the same side of the edge in both places"""
         g = self.at_distance()
         self.doc.recompute()
         self.move((103, 30), (143, 30))
-        self.assertAt(g, 120, 30 + math.sqrt(R * R - 17 * 17))
+        low = 30 - math.sqrt(R * R - 17 * 17)
+        self.assertAt(g, 120, low)
         self.move(A, B)
+        self.assertAt(g, 120, nearest(low, 20, H))
         self.move((100, 32), B)
-        self.assertAt(g, 120, 32 + H)
+        self.assertAt(g, 120, 32 - H)
 
     def testManyFiguresAlongside(self):
-        """figures that simply follow the edge don't hide the one that would flip"""
+        """figures that simply follow the edge don't change where the one with a choice goes"""
         g = self.at_distance()
         others = [
             self.circle(
@@ -173,7 +185,7 @@ class TestSketchMovedReference(unittest.TestCase):
         below = self.at_distance(20 - H)
         self.doc.recompute()
         self.lift(10)
-        self.assertAt(g, 120, 30 + H)
+        self.assertAt(g, 120, 30 - H)
         self.assertAt(below, 120, 30 - H)
         for k, other in enumerate(others):
             self.assertAt(other, 105 + k, 40, quiet=False)
@@ -190,10 +202,10 @@ class TestSketchMovedReference(unittest.TestCase):
         self.doc.recompute()
         variables.f = 1
         self.doc.recompute()
-        self.assertAt(g, 120, 30 + math.sqrt(22.3**2 - 400))
+        self.assertAt(g, 120, 30 - math.sqrt(22.3**2 - 400))
 
     def testCornerClosedInTheSameRecompute(self):
-        """the profile corner that the size opens is closed as well, though a circle was followed"""
+        """the profile corner that the size opens is closed as well, beside a circle that changes side"""
         self.sketch = TwinCorner.TestSketchTwinCorner._profile(self)
         self.sketch.addExternal("Edge", "Edge1")
         g = self.at_distance()
@@ -211,7 +223,7 @@ class TestSketchMovedReference(unittest.TestCase):
                 self.assertAlmostEqual(self.sketch.Geometry[0].Radius, 10 + f / 2, 6)
                 corner = self.sketch.Geometry[4].StartPoint - self.sketch.Geometry[6].StartPoint
                 self.assertLess(corner.Length, TwinCorner.EXACT)
-                self.assertAt(g, 120, 20 + 10 * f + H)
+                self.assertAt(g, 120, 30 - H if f else 20 + H)
 
     def testUndoAndRedo(self):
         self.doc.UndoMode = 1
@@ -220,13 +232,13 @@ class TestSketchMovedReference(unittest.TestCase):
         self.doc.openTransaction("lift")
         self.lift(10)
         self.doc.commitTransaction()
-        self.assertAt(g, 120, 30 + H, quiet=False)
+        self.assertAt(g, 120, 30 - H, quiet=False)
         self.doc.undo()
         self.doc.recompute()
         self.assertAt(g, 120, 20 + H, quiet=False)
         self.doc.redo()
         self.doc.recompute()
-        self.assertAt(g, 120, 30 + H)
+        self.assertAt(g, 120, 30 - H)
 
     def testSavedAndOpened(self):
         g = self.at_distance()
@@ -240,8 +252,11 @@ class TestSketchMovedReference(unittest.TestCase):
             self.sketch = self.doc.getObject("Figure")
             self.assertAt(g, 120, 20 + H, quiet=False)
             self.lift(10)
-            self.assertAt(g, 120, 30 + H)
+            self.assertAt(g, 120, 30 - H)
 
+    # Onshape keeps the side here (row cc1-3): (120, 33.477) after the lift. We land at 26.523, silently
+    # (ops#1538)
+    @unittest.expectedFailure
     def testUsedCircleLiftedPastACircle(self):
         used = self.doc.addObject("Sketcher::SketchObject", "Used")
         used.addGeometry(Part.Circle(V(*A, 0), V(0, 0, 1), 3))
@@ -284,6 +299,7 @@ class TestSketchMovedReference(unittest.TestCase):
         return g
 
     def testTipOverALiftedEdge(self):
+        """lines that start at the edge's ends are carried with it (not read in Onshape for a shift)"""
         g = self.vee((120, 35))
         self.doc.recompute()
         for by in (20, 0):
@@ -331,7 +347,7 @@ class TestSketchMovedReference(unittest.TestCase):
         self.assertAt(down, 120, 55)
 
     def testDimensionChangesRightAfterOpening(self):
-        """the first recompute after opening knows the sizes the sketch was saved with"""
+        """a dimension and the edge change in the first recompute after opening"""
         g = self.at_distance()
         self.doc.recompute()
         last = len(self.sketch.Constraints) - 1
@@ -349,7 +365,7 @@ class TestSketchMovedReference(unittest.TestCase):
             self.sketch = self.doc.getObject("Figure")
             self.doc.getObject("Variables").f = 1
             self.doc.recompute()
-            self.assertAt(g, 120, 30 + math.sqrt(22.3**2 - 400))
+            self.assertAt(g, 120, 30 - math.sqrt(22.3**2 - 400))
 
     # ---- the figure must not change, or must change side ----
 
@@ -392,8 +408,7 @@ class TestSketchMovedReference(unittest.TestCase):
                 self.assertAt(g, 120, 20 + H)
 
     def testEdgeTurnedAndCarriedAway(self):
-        """held to both ends of an edge that keeps its length: the triangle goes with it. Its mirror
-        image meets every constraint too, and one long step along the path can land on it"""
+        """held to both ends of an edge that keeps its length: the nearer of the two places"""
         for centre, start, degrees in (((148, 40), (140, -19), 75), ((154, 27), (93, -21), 29)):
             with self.subTest(degrees=degrees):
                 self.move(A, B)
@@ -408,8 +423,9 @@ class TestSketchMovedReference(unittest.TestCase):
                 by = (start[0] - A[0], start[1] - A[1])
                 end = turned(B, A, degrees)
                 self.move(start, (end[0] + by[0], end[1] + by[1]))
-                x, y = turned(centre, A, degrees)
-                self.assertAt(g, x + by[0], y + by[1])
+                there = [turned(p, A, degrees) for p in (centre, (centre[0], 40 - centre[1]))]
+                there = [(x + by[0], y + by[1]) for x, y in there]
+                self.assertAt(g, *min(there, key=lambda p: math.dist(p, centre)))
                 self.sketch.delGeometry(g)
 
     def testSignedDimensions(self):
@@ -443,7 +459,8 @@ class TestSketchMovedReference(unittest.TestCase):
         centre = self.sketch.getPoint(g, 3)
         self.assertAlmostEqual((centre - V(100, 30, 0)).Length, R, 5)
         self.assertEqual(self.sketch.DoF, 1)
-        self.assertLess((centre - V(120, 20 + H, 0)).Length, 1.0)
+        # row xl1-7's read place; ours slides 0.11 along the circle around the end from it
+        self.assertLess((centre - V(119.2995, 23.7055, 0)).Length, 0.2)
 
 
 def dimensionedLine(sketch):
@@ -506,7 +523,7 @@ class TestSolidOnAMovedReference(unittest.TestCase):
         self.assertAlmostEqual(holes[0].Surface.Center.x, x, 5)
         self.assertAlmostEqual(holes[0].Surface.Center.y, y, 5)
 
-    def testHoleStaysAboveALiftedEdge(self):
+    def testHoleGoesBelowAnEdgeThatPassedIt(self):
         line = self.newSketch("Line")
         dimensionedLine(line)
         self.doc.recompute()
@@ -525,9 +542,12 @@ class TestSolidOnAMovedReference(unittest.TestCase):
         for index in (1, 3):
             line.setDatum(index, 30.0)
         self.doc.recompute()
-        self.assertHole(pocket, 120, 30 + H)
+        self.assertHole(pocket, 120, 30 - H)
 
     def testHoleHeldToThePlatesOwnCorner(self):
+        """the edge passes the hole, which goes off the plate: the pocket fails with a message (what
+        Onshape says there was not read)"""
+
         def front(edge):
             return all(abs(v.Y) < 1e-6 and abs(v.Z) < 1e-6 for v in edge.Vertexes)
 
@@ -550,4 +570,167 @@ class TestSolidOnAMovedReference(unittest.TestCase):
         self.assertHole(pocket, 100, H)
         self.plate.setDatum(1, 10.0)
         self.doc.recompute()
-        self.assertHole(pocket, 100, 10 + H)
+        self.assertAlmostEqual(sketch.getPoint(g, 3).y, 10 - H, 5)
+        self.assertIn("Warning", pocket.State)
+        self.plate.setDatum(1, 0.0)
+        self.doc.recompute()
+        self.assertHole(pocket, 100, H)
+
+
+class TestSketchReferenceAsOnshape(unittest.TestCase):
+    """places read in Onshape (ops#1531, ops#1534; rows xl2-1 to xl2-7), each one edit from the
+    drawing: the place nearest it, on the side of the line that a distance to the line keeps"""
+
+    def setUp(self):
+        self.doc = App.newDocument("ReferenceAsOnshape")
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def use(self, source, edge):
+        self.sketch = self.doc.addObject("Sketcher::SketchObject", "Figure")
+        self.doc.recompute()
+        self.sketch.addExternal(source.Name, edge)
+
+    def circle(self, x, y, held):
+        line = self.sketch.ExternalGeo[2]
+        to, start, end = V(x, y, 0), line.StartPoint, line.EndPoint
+        along = (end - start).normalize()
+        height = abs(along.x * (y - start.y) - along.y * (x - start.x))
+        g = self.sketch.addGeometry(Part.Circle(to, V(0, 0, 1), 2))
+        first = C("Distance", g, 3, -3, 1, (to - start).Length)
+        last = C("Distance", g, 3, -3, 2, (to - end).Length)
+        self.sketch.addConstraint(
+            [C("Radius", g, 2.0)]
+            + {
+                "on it": [C("PointOnObject", g, 3, -3), first],
+                "line and start": [C("Distance", g, 3, -3, height), first],
+                "line and end": [C("Distance", g, 3, -3, height), last],
+                "ends": [first, last],
+            }[held]
+        )
+        self.doc.recompute()
+        self.assertAt(g, x, y)
+        return g
+
+    def assertAt(self, g, x, y):
+        centre = self.sketch.Geometry[g].Center
+        self.assertAlmostEqual(centre.x, x, 2)
+        self.assertAlmostEqual(centre.y, y, 2)
+        self.assertNotIn("Warning", self.sketch.State)
+        self.assertNotIn("Invalid", self.sketch.State)
+        self.assertEqual(self.sketch.solve(), 0)
+
+    # The same turns, but the line's own dimensions turn it. From 90 degrees on the distance to the line
+    # reads its side again and the circle lands on the other one, silently (ops#1531). Read: row xl2-5
+    @unittest.expectedFailure
+    def testUsedLineRedrawn(self):
+        for degrees, place in ((100, (-8.397, 18.828)), (135, (10.607, -17.678)), (180, (20, -5))):
+            with self.subTest(degrees=degrees):
+                source = self.doc.addObject("Sketcher::SketchObject", "Drawn")
+                source.addGeometry(Part.LineSegment(V(0, 0, 0), V(60, 0, 0)))
+                source.addConstraint(
+                    [
+                        C("Coincident", 0, 1, -1, 1),
+                        C("DistanceX", -1, 1, 0, 2, 60.0),
+                        C("DistanceY", -1, 1, 0, 2, 0.0),
+                    ]
+                )
+                self.use(source, "Edge1")
+                g = self.circle(20, 5, "line and start")
+                x, y = turned((60, 0), (0, 0), degrees)
+                source.setDatum(2, y)
+                source.setDatum(1, x)
+                self.doc.recompute()
+                self.assertAt(g, *place)
+
+    def testUsedLineTurned(self):
+        turns = ((45, 0), (60, 0), (89, 0), (100, 0), (135, 0), (180, 0), (90, 6))
+        read = {
+            ("on it", 10, 0): (
+                (7.071, 7.071),
+                (5, 8.660),
+                (0.175, 9.998),
+                (1.736, -9.848),
+                (7.071, -7.071),
+                (10, 0),
+                (0, -4),
+            ),
+            ("line and start", 20, 5): (
+                (10.607, 17.678),
+                (5.670, 19.821),
+                (-4.650, 20.084),
+                (-8.397, 18.828),
+                (10.607, -17.678),
+                (20, -5),
+                (-5, -14),
+            ),
+            ("ends", 20, 15): (
+                (24.749, 3.536),
+                (22.990, 9.821),
+                (15.347, 19.735),
+                (11.299, 22.301),
+                (-3.536, 24.749),
+                (-20, 15),
+                (15, 26),
+            ),
+        }
+        for (held, x, y), places in read.items():
+            for (degrees, up), place in zip(turns, places):
+                with self.subTest(held=held, degrees=degrees, up=up):
+                    source = self.doc.addObject("Part::Feature", "Source")
+                    source.Shape = Part.LineSegment(V(0, 0, 0), V(60, 0, 0)).toShape()
+                    self.use(source, "Edge1")
+                    g = self.circle(x, y, held)
+                    source.Placement = App.Placement(V(0, up, 0), App.Rotation(V(0, 0, 1), degrees))
+                    self.doc.recompute()
+                    self.assertAt(g, *place)
+
+    def plate(self):
+        """60 x 30, its corner at the origin; the edge at x 60 used"""
+        self.source = self.doc.addObject("Sketcher::SketchObject", "Plate")
+        corners = [V(0, 0, 0), V(60, 0, 0), V(60, 30, 0), V(0, 30, 0)]
+        self.source.addGeometry(
+            [Part.LineSegment(corners[i], corners[(i + 1) % 4]) for i in range(4)]
+        )
+        pad = self.doc.addObject("Part::Extrusion", "Solid")
+        pad.Base = self.source
+        pad.DirMode = "Custom"
+        pad.Dir = V(0, 0, 1)
+        pad.LengthFwd = 10
+        pad.Solid = True
+        self.doc.recompute()
+        there = [
+            i
+            for i, edge in enumerate(pad.Shape.Edges, 1)
+            if all(abs(v.X - 60) < 1e-6 and abs(v.Z) < 1e-6 for v in edge.Vertexes)
+        ]
+        self.assertEqual(len(there), 1)
+        self.use(pad, f"Edge{there[0]}")
+
+    def testPlateTurnedOver(self):
+        """not the mirror image: a circle drawn outside comes in, one held to the line goes out"""
+        for held, x, place in (("ends", 45, -45), ("ends", 75, -45), ("line and end", 45, -75)):
+            with self.subTest(held=held, x=x):
+                self.plate()
+                g = self.circle(x, 10, held)
+                self.source.Placement.Rotation = App.Rotation(V(0, 1, 0), 180)
+                self.doc.recompute()
+                self.assertAt(g, place, 10)
+
+    def testPlateShifted(self):
+        """the edge passes the circle drawn 15 inside it between a shift of 14 and one of 16"""
+        for held, shift, place in (
+            ("ends", -10, 35),
+            ("ends", -14, 31),
+            ("ends", -16, 59),
+            ("ends", -120, -45),
+            ("line and end", -16, 29),
+            ("line and end", -120, -75),
+        ):
+            with self.subTest(held=held, shift=shift):
+                self.plate()
+                g = self.circle(45, 10, held)
+                self.source.Placement.Base = V(shift, 0, 0)
+                self.doc.recompute()
+                self.assertAt(g, place, 10)

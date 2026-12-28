@@ -894,3 +894,32 @@ class TestSketchTrimOrphan(unittest.TestCase):
         self.sk.setDatum(self._index("q"), App.Units.Quantity("54 mm"))
         self.assertNotEqual(self.sk.solve(), 0)
         self.assertNotEqual(list(self.sk.ConflictingConstraints), [])
+
+    # The retry without the points solves from another start than the drawing. What the sketch says of itself after it
+    # (the degrees of freedom, the repeats, a reference dimension) is that solve's, as a solve of the result says it.
+    def testRetrySaysWhatItSolved(self):
+        for width in (36.0, 34.0, 31.0, 30.0):
+            with self.subTest(width=width):
+                self._cutCorner()
+                self._named(ref=C("Distance", 4, 1, 4, 2, self.sk.Geometry[4].length()))
+                self.sk.setDriving(self._index("ref"), False)
+                self.sk.setDatum(self._index("w"), App.Units.Quantity(width, App.Units.Length))
+                # read before anything solves again
+                said = (self.sk.DoF, list(self.sk.RedundantConstraints), list(self.sk.ConflictingConstraints))
+                self.assertAlmostEqual(self._get("ref").Value, self.sk.Geometry[4].length(), delta=1e-6)
+                self._healthy()
+                self.assertEqual(
+                    said, (self.sk.DoF, list(self.sk.RedundantConstraints), list(self.sk.ConflictingConstraints))
+                )
+            self.sk.deleteAllGeometry()
+
+    # An edit no geometry can meet (the line further off than the dimensioned point): the sketch stays as drawn, and a
+    # reference dimension with the drawing's value, not one of the tried solutions'.
+    def testRefusedEditKeepsTheReference(self):
+        self._cutCorner()
+        self._named(ref=C("Distance", 4, 1, 4, 2, self.sk.Geometry[4].length()))
+        self.sk.setDriving(self._index("ref"), False)
+        self.assertEqual(self.sk.solve(), 0)
+        self.sk.setDatum(self._index("q"), App.Units.Quantity("54 mm"))
+        self.assertNotEqual(list(self.sk.ConflictingConstraints), [])
+        self.assertAlmostEqual(self._get("ref").Value, self.sk.Geometry[4].length(), delta=1e-6)

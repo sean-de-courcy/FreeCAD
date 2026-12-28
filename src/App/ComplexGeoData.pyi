@@ -134,14 +134,6 @@ class ComplexGeoData(Persistence):
         """
         ...
 
-    @constmethod
-    def getElementAliases(self, name: str, /) -> list[str]:
-        """
-        Return the second names of an element (`Face3`): the names of the source elements it comes
-        from where its own names don't say so. No other function gives them.
-        """
-        ...
-
     BoundBox: Final[BoundBox] = ...
     """Get the bounding box (BoundBox) of the complex geometric data."""
 

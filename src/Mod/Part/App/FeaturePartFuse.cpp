@@ -187,16 +187,7 @@ App::DocumentObjectExecReturn* MultiFuse::execute()
             FCBRepAlgoAPIHelper::checkLostTools(&mkFuse);
 
             TopoShape res = makeTopoShape(false);
-            // With second names for the faces OCCT left without history (ops#1303, ops#1506)
-            const MapperMaker madeBy(mkFuse);
-            const MapperOrphanFaces mapper(
-                madeBy,
-                shapes,
-                mkFuse.Shape(),
-                [&mkFuse](const TopoDS_Shape& s) { return mkFuse.IsDeleted(s) != Standard_False; },
-                false
-            );
-            res = res.makeShapeWithElementMap(mkFuse.Shape(), mapper, shapes, OpCodes::Fuse);
+            res = res.makeShapeWithElementMap(mkFuse.Shape(), MapperMaker(mkFuse), shapes, OpCodes::Fuse);
             for (const auto& it2 : shapes) {
                 history.push_back(buildHistory(mkFuse, TopAbs_FACE, res.getShape(), it2.getShape()));
             }

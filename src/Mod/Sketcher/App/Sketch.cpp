@@ -186,6 +186,8 @@ void Sketch::clear()
 
     internalAlignmentGeometryMap.clear();
     tangentContactPoints.clear();
+    tangentAtHeldPointFound = false;
+    heldTangentMetAsDrawn = false;
 
     // deleting the geometry copied into this sketch
     for (auto geom : Geoms) {
@@ -370,6 +372,7 @@ int Sketch::setUpSketch(
     GCSsys.declareUnknowns(Parameters);
     GCSsys.declareDrivenParams(DrivenParameters);
     GCSsys.setRedundancyByEquation(redundancyByEquation);  // FreeCAD-CH (ops#1455, B2)
+    GCSsys.setDependentTogether(dependentTogether);
     GCSsys.initSolution(defaultSolverRedundant);
 
     // Post-analysis
@@ -436,12 +439,6 @@ int Sketch::setUpSketch(
     GCSsys.getDependentParams(pDependentParametersList);
 
     calculateDependentParametersElements();
-
-    parametersAsSetUp.clear();
-    parametersAsSetUp.reserve(Parameters.size());
-    for (const double* param : Parameters) {
-        parametersAsSetUp.push_back(*param);
-    }
 
     if (debugMode == GCS::Minimal || debugMode == GCS::IterationLevel) {
         Base::TimeElapsed end_time;
@@ -3507,7 +3504,20 @@ void Sketch::buildTangentContactPoints(
     //  (iv)  the other curve is external and the chain holds an external point lying on it
     //        (judged here, at each set-up).
     // The first held end wins: the first curve's start, its end, then the second curve's.
+    // FreeCAD-CH (ops#1471, notes/fillet-runon-arc-in-pieces-1471.md D0): with no such end,
+    //  (v)   the first point of a PointOnObject on one of the curves that (i)-(iv) hold on the
+    //        other: a circle through an outside vertex that lies on the outside line it touches.
+    // The angle at such a point is far sharper than the edge form's gap: a circle that slid along the
+    // line by s crosses it by s^2 / 2r and is s / r off at the point. A sketch solved before (v) can be
+    // saved so, and there an edit of something else must not move the circle, nor find it unmet. So
+    // when each of these Tangents is met as drawn to the edge form's bar, but not at the point, they
+    // stay in the edge form (HeldTangents::UnlessMet; SketchObject::solve asks for the point when that
+    // does not solve). Outside geometry that moved leaves one unmet as drawn: it is given at the point.
+    // A point that an endpoint-to-curve Tangent or Perpendicular alone holds on a curve is not looked
+    // for: such a pair keeps the edge form.
     tangentContactPoints.clear();
+    tangentAtHeldPointFound = false;
+    heldTangentMetAsDrawn = false;
 
     const int geoCount = static_cast<int>(Geoms.size());
     const int pointCount = static_cast<int>(Points.size());
@@ -3632,6 +3642,30 @@ void Sketch::buildTangentContactPoints(
         return false;
     };
 
+    // the gap or overlap the edge form of the Tangent sees between two curves as drawn
+    auto edgeMiss = [&](int first, int second) {
+        if (Geoms[first].type == Line) {
+            std::swap(first, second);
+        }
+        auto radiusOf = [this](int curve) {
+            const GeoDef& def = Geoms[curve];
+            return def.type == Arc ? *Arcs[def.index].rad : *Circles[def.index].rad;
+        };
+        const int centre = Geoms[first].midPointId;
+        if (Geoms[second].type == Line) {
+            return std::abs(distanceToCurve(centre, second) - radiusOf(first));
+        }
+        const GCS::Point& c1 = Points[centre];
+        const GCS::Point& c2 = Points[Geoms[second].midPointId];
+        const double apart = std::hypot(*c1.x - *c2.x, *c1.y - *c2.y);
+        const double r1 = radiusOf(first);
+        const double r2 = radiusOf(second);
+        return std::min(std::abs(apart - (r1 + r2)), std::abs(apart - std::abs(r1 - r2)));
+    };
+
+    std::vector<std::pair<const Constraint*, int>> atThirdPoint;  // (v)
+    bool metAsDrawn = true;
+    bool metAtThePoint = true;
     for (size_t i : tangents) {
         const Constraint* constr = constraintList[i];
         const int first = toIndex(constr->First);
@@ -3647,7 +3681,38 @@ void Sketch::buildTangentContactPoints(
         if (contact >= 0) {
             tangentContactPoints.emplace(constr, contact);
         }
+        else if (heldTangents != HeldTangents::Never) {
+            // never a centre of the pair: held on a curve too, it is no place the curves touch
+            auto isCentreOf = [&](int point, int curve) {
+                const int centre = Geoms[curve].type == Line ? -1 : Geoms[curve].midPointId;
+                return centre >= 0 && centre < pointCount && root(centre) == root(point);
+            };
+            for (const auto& [point, onCurve] : onObject) {
+                if ((onCurve == first || onCurve == second) && !isCentreOf(point, first)
+                    && !isCentreOf(point, second)
+                    && heldOn(point, onCurve == first ? second : first)) {
+                    constexpr double bar = 1e-7;  // what a repeated constraint may miss by (ops#656)
+                    const double angle = GCSsys.calculateAngleViaPoint(
+                        *getGCSCurveByGeoId(first), *getGCSCurveByGeoId(second), Points[point]);
+                    metAsDrawn = metAsDrawn && distanceToCurve(point, first) <= bar
+                        && distanceToCurve(point, second) <= bar && edgeMiss(first, second) <= bar;
+                    metAtThePoint = metAtThePoint
+                        && std::abs(std::remainder(angle, std::numbers::pi)) <= bar;
+                    atThirdPoint.emplace_back(constr, point);
+                    break;
+                }
+            }
+        }
     }
+    if (atThirdPoint.empty()) {
+        return;
+    }
+    if (heldTangents == HeldTangents::UnlessMet && metAsDrawn && !metAtThePoint) {
+        heldTangentMetAsDrawn = true;
+        return;
+    }
+    tangentAtHeldPointFound = true;
+    tangentContactPoints.insert(atThirdPoint.begin(), atThirdPoint.end());
 }
 
 int Sketch::addTangentAtContactPoint(
@@ -5578,118 +5643,6 @@ int Sketch::solveByContinuation(const std::map<const Constraint*, double>& from)
                             Base::TimeElapsed::diffTime(start_time, end_time).c_str());
     }
     return solved ? GCS::Success : GCS::Failed;
-}
-
-bool Sketch::followExternals(const std::map<int, const Part::Geometry*>& externalsBefore,
-                             const std::map<const Constraint*, double>& datumsBefore,
-                             const std::function<bool()>& accept)
-{
-    // not in a drag, nor where OCCT computes a part of the geometry (B-splines) and is read back
-    if (isInitMove || resolveAfterGeometryUpdated || parametersAsSetUp.size() != Parameters.size()) {
-        return false;
-    }
-    std::vector<std::pair<double*, double>> moved;
-    const auto note = [&moved](double* param, double old) {
-        const auto known = std::find_if(moved.begin(), moved.end(), [param](const auto& other) {
-            return other.first == param;
-        });
-        if (*param != old && known == moved.end()) {
-            moved.emplace_back(param, old);
-        }
-    };
-    for (const auto& [id, before] : externalsBefore) {
-        const int geoId = checkGeoId(id);
-        if (geoId < 0 || geoId >= int(Geoms.size()) || !Geoms[geoId].external) {
-            return false;
-        }
-        const GeoDef& def = Geoms[geoId];
-        const auto* line = freecad_cast<const Part::GeomLineSegment*>(before);
-        const auto* circle = freecad_cast<const Part::GeomCircle*>(before);
-        const auto* point = freecad_cast<const Part::GeomPoint*>(before);
-        if (line && def.type == Line) {
-            const GCS::Line& now = Lines[def.index];
-            note(now.p1.x, line->getStartPoint().x);
-            note(now.p1.y, line->getStartPoint().y);
-            note(now.p2.x, line->getEndPoint().x);
-            note(now.p2.y, line->getEndPoint().y);
-        }
-        else if (circle && def.type == Circle) {
-            const GCS::Circle& now = Circles[def.index];
-            note(now.center.x, circle->getCenter().x);
-            note(now.center.y, circle->getCenter().y);
-            note(now.rad, circle->getRadius());
-        }
-        else if (point && def.type == Point) {
-            const GCS::Point& now = Points[def.startPointId];
-            note(now.x, point->getPoint().x);
-            note(now.y, point->getPoint().y);
-        }
-        else {
-            return false;
-        }
-    }
-    if (moved.empty()) {
-        return false;
-    }
-    const std::size_t references = moved.size();  // the dimensions come after them
-    for (const ConstrDef& def : Constrs) {
-        const auto old = datumsBefore.find(def.constr);
-        if (old == datumsBefore.end() || !def.driving || !def.value) {
-            continue;
-        }
-        if (def.secondvalue || !std::isfinite(old->second)) {
-            return false;  // Snell's law keeps its own form of the datum, as in solveByContinuation()
-        }
-        note(def.value, old->second);
-    }
-
-    // where the figures are: their points and radii (an arc's angles repeat every full turn)
-    GCS::SET_pD places;
-    for (const GeoDef& def : Geoms) {
-        if (def.external) {
-            continue;
-        }
-        for (int id : {def.startPointId, def.midPointId, def.endPointId}) {
-            if (id >= 0 && id < int(Points.size())) {
-                places.insert(Points[id].x);
-                places.insert(Points[id].y);
-            }
-        }
-        if (def.type == Circle) {
-            places.insert(Circles[def.index].rad);
-        }
-        else if (def.type == Arc) {
-            places.insert(Arcs[def.index].rad);
-        }
-    }
-    std::map<double*, double> drawn;
-    std::vector<double> solution;
-    solution.reserve(Parameters.size());
-    for (std::size_t i = 0; i < Parameters.size(); ++i) {
-        drawn.emplace(Parameters[i], parametersAsSetUp[i]);
-        solution.push_back(*Parameters[i]);
-    }
-    if (!GCSsys.followMovedParameters(moved, references, drawn, places)) {
-        return false;
-    }
-    bool accepted = false;
-    try {
-        accepted = updateGeometry() && accept();
-    }
-    catch (const Base::Exception&) {  // refused: the first solution stands
-    }
-    catch (const Standard_Failure&) {
-    }
-    if (accepted) {
-        updateNonDrivingConstraints();
-        return true;
-    }
-    for (std::size_t i = 0; i < Parameters.size(); ++i) {
-        *Parameters[i] = solution[i];
-    }
-    updateGeometry();
-    updateNonDrivingConstraints();  // a trial solve in accept() writes its own values there
-    return false;
 }
 
 int Sketch::solveHolding(
