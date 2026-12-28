@@ -1064,6 +1064,9 @@ App::DocumentObjectExecReturn* SketchObject::execute()
 
     // FreeCAD-CH (ops#1486): before anything below can end the recompute: the geometry is written
     std::string turnedNotes = settleTurnedMarks();
+    if (standing) {
+        standing->turned = figureStateNow().turned;  // ops#1551: the marks as this recompute leaves them
+    }
 
     // this is not necessary for sketch representation in edit mode, unless we want to trigger an
     // update of the objects that depend on this sketch (like pads)
@@ -2616,6 +2619,7 @@ SketchObject::FigureState SketchObject::figureStateNow() const
             state.structure.push_back(c->getPosIdAsInt(i));
         }
         state.sides.push_back(c->Orientation.getFlags());
+        state.turned.push_back(c->turned);
     }
     state.figure = 1469598103934665603ULL;
     for (const Part::Geometry* geo : getInternalGeometry()) {
@@ -2641,7 +2645,7 @@ bool SketchObject::liesAsIn(const RememberedFigure& figure) const
 }
 
 void SketchObject::writeFigure(const std::vector<std::unique_ptr<Part::Geometry>>& figure,
-                               const std::vector<ConstraintOrientations>& sides)
+                               const FigureState& state)
 {
     Base::StateLocker lock(managedoperation, true);
     std::vector<Part::Geometry*> curves;
@@ -2659,14 +2663,18 @@ void SketchObject::writeFigure(const std::vector<std::unique_ptr<Part::Geometry>
     values.setValues(std::move(curves));
     Geometry.moveValues(std::move(values));
 
-    std::map<const Constraint*, ConstraintOrientation> wanted;
+    std::map<const Constraint*, std::size_t> indices;
     const std::vector<Constraint*>& constraints = Constraints.getValues();
-    for (std::size_t i = 0; i < constraints.size() && i < sides.size(); ++i) {
-        wanted.emplace(constraints[i], sides[i]);
+    for (std::size_t i = 0; i < constraints.size() && i < state.sides.size(); ++i) {
+        indices.emplace(constraints[i], i);
     }
     Constraints.changeOrientations([&](const Constraint& c) {
-        const auto it = wanted.find(&c);
-        return it == wanted.end() ? c.Orientation : it->second;
+        const auto it = indices.find(&c);
+        return it == indices.end() ? c.Orientation : ConstraintOrientation(state.sides[it->second]);
+    });
+    Constraints.changeTurned([&](const Constraint& c) {
+        const auto it = indices.find(&c);
+        return it == indices.end() ? c.turned : state.turned[it->second];
     });
 }
 
@@ -2701,6 +2709,14 @@ void SketchObject::forgetFiguresIfEdited()
     const FigureState now = figureStateNow();
     if (now.structure == standing->structure && now.sides == standing->sides
         && now.figure == standing->figure) {
+        for (std::size_t i = 0; i < now.turned.size() && i < standing->turned.size(); ++i) {
+            if (standing->turned[i].isSet && !now.turned[i].isSet) {
+                for (RememberedFigure& one : figures) {
+                    one.state.turned[i] = {};
+                }
+            }
+        }
+        standing->turned = now.turned;
         return;
     }
     figures.clear();
@@ -2733,7 +2749,10 @@ bool SketchObject::returnToFigure()
                 return false;  // nothing returns, or a value set again: an edit (ops#1557)
             }
         }
-        else if (ofInputs(*standing) == figures.end()) {
+        else if (const auto known = ofInputs(*standing); known != figures.end()) {
+            known->state.turned = standing->turned;
+        }
+        else {
             RememberedFigure left;
             left.state = *standing;
             left.geometry = copiesOf(getInternalGeometry());
@@ -2785,10 +2804,7 @@ bool SketchObject::solveFromFigure(const RememberedFigure& figure)
     // all that a refused attempt has to leave as it was
     const GeometryCopies drawn = copiesOf(getInternalGeometry());
     const std::vector<double> values = constraintValues();
-    std::vector<ConstraintOrientations> sides;
-    for (const Constraint* c : Constraints.getValues()) {
-        sides.push_back(c->Orientation.getFlags());
-    }
+    const FigureState before = figureStateNow();
     auto externals = std::exchange(externalsBeforeRebuild, {});
     const auto datums = lastSolvedDatums;
     const auto fileDatums = savedDatums;
@@ -2800,7 +2816,7 @@ bool SketchObject::solveFromFigure(const RememberedFigure& figure)
 
     bool solved = false;
     try {
-        writeFigure(figure.geometry, figure.state.sides);
+        writeFigure(figure.geometry, figure.state);
         // no dimension was changed from this figure: nothing to ramp, to keep or to turn
         lastSolvedDatums.clear();
         noteSavedDatums();
@@ -2809,7 +2825,7 @@ bool SketchObject::solveFromFigure(const RememberedFigure& figure)
             && (!lastSolvedAroundConflict || (figure.state.heldAsSaved && lastSolveHeld))
             && liesAsIn(figure);
         if (solved) {
-            writeFigure(figure.geometry, figure.state.sides);
+            writeFigure(figure.geometry, figure.state);
             writeReferences(figure.values);
         }
     }
@@ -2825,7 +2841,7 @@ bool SketchObject::solveFromFigure(const RememberedFigure& figure)
                             getFullLabel().c_str());
         return true;
     }
-    writeFigure(drawn, sides);
+    writeFigure(drawn, before);
     writeReferences(values);
     externalsBeforeRebuild = std::move(externals);
     lastSolvedDatums = datums;

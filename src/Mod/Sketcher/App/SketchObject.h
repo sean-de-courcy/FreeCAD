@@ -1483,6 +1483,7 @@ protected:
         std::map<long, std::string> seenFrom;    ///< by Id: how the source of a used line is seen (getEndNames)
         std::vector<long> structure;  ///< which constraints and curves there are, those not in force too
         std::vector<ConstraintOrientations> sides;  ///< of each constraint
+        std::vector<TurnedMark> turned;  ///< of each constraint: ops#1486's mark, which goes with the figure
         std::uint64_t figure {0};     ///< of the curves' places and sizes, to the bit
         bool heldAsSaved {false};     ///< ops#1557: with settledInputs
         bool clean {false};           ///< all constraints hold (or are held as saved), nothing used is missing
@@ -1507,11 +1508,12 @@ protected:
     /// Whether each curve lies where \a figure has it, within 1e-7
     bool liesAsIn(const RememberedFigure& figure) const;
     /// Writes the places and sizes of \a figure into the curves as they are now (their Ids, construction
-    /// and other extensions stay), and \a sides into the constraints
+    /// and other extensions stay), and the sides and the turned marks of \a state into the constraints
     void writeFigure(const std::vector<std::unique_ptr<Part::Geometry>>& figure,
-                     const std::vector<ConstraintOrientations>& sides);
+                     const FigureState& state);
     /// Forgets the figures when something else than a solve moved a curve, turned a side, or added or
-    /// removed a curve or a constraint since the last one. Before the used geometry is rebuilt
+    /// removed a curve or a constraint since the last one. Before the used geometry is rebuilt. A turned
+    /// mark that is gone since then was seen to by the user: it is taken from every figure
     void forgetFiguresIfEdited();
     /// Keeps the figure the last solve left if the inputs have changed since, then puts back the one
     /// that belongs to them now. True: it is the sketch's solution, solved and written

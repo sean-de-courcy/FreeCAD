@@ -167,6 +167,22 @@ class TestSketchExternalFrames(unittest.TestCase):
         else:
             self.assertIn("Warning", sk.State)
 
+    def testATurnMadeAgainIsMarkedAgain(self):
+        """turned, back and turned again: the circle where it was the first time (ops#1551), marked as then"""
+        f, sk, i = self._model(None, None, self._lineSource(V(0, 0, 0), V(10, 0, 0)))
+        self._draw(f, V(10, 5, 0), V(0, 5, 0))
+        self.doc.recompute()
+        there = V(sk.Geometry[i].Center)
+        marked = sk.getTurnedConstraints()
+        self.assertEqual([sk.Constraints[k].Type for k in marked], ["Distance"])
+        self._draw(f, V(0, 0, 0), V(10, 0, 0))
+        self.doc.recompute()
+        self._draw(f, V(10, 5, 0), V(0, 5, 0))
+        self.doc.recompute()
+        self.assertLess((sk.Geometry[i].Center - there).Length, 1e-6)
+        self.assertEqual(sk.getTurnedConstraints(), marked)
+        self.assertEqual(sk.getStatusString().count("ExternalEdge1 turned past 90 degrees"), 1)
+
     def _beside(self, remade, *edges):
         """The circle of _circle() on the first of these edges, each its own source and all of them used:
         the others hold a line of the sketch by their ends. A remade source is drawn anew at each move.

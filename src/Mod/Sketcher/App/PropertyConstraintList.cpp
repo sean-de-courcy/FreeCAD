@@ -160,13 +160,23 @@ void PropertyConstraintList::changeOrientations(
     hasSetValue();
 }
 
+namespace
+{
+bool isSameMark(const TurnedMark& a, const TurnedMark& b)
+{
+    return a.isSet == b.isSet && a.from.has_value() == b.from.has_value()
+        && (!a.from
+            || (a.from->first == b.from->first && a.from->second == b.from->second
+                && a.from->side.toUnderlyingType() == b.from->side.toUnderlyingType()));
+}
+}  // namespace
+
 void PropertyConstraintList::changeTurned(const std::function<TurnedMark(const Constraint&)>& changed)
 {
     std::vector<std::pair<Constraint*, TurnedMark>> changes;
     for (Constraint* constr : _lValueList) {
         TurnedMark wanted = changed(*constr);
-        if (wanted.isSet != constr->turned.isSet
-            || wanted.from.has_value() != constr->turned.from.has_value()) {
+        if (!isSameMark(wanted, constr->turned)) {
             changes.emplace_back(constr, std::move(wanted));
         }
     }

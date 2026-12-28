@@ -999,6 +999,58 @@ class TestSketchSaddleStart(unittest.TestCase):
         self.doc.recompute()
         self._marked(sk)
 
+    # T41 (ops#1551): a figure that comes back brings its mark, unless that was accepted
+    def testT41MarkComesBackWithItsFigure(self):
+        turn, sk = self._guessed()
+        there = _ends(sk, 0)
+        for _ in range(2):
+            turn(0)
+            self._unmarked(sk)
+            for got, x in zip(_ends(sk, 0), (10, 0)):
+                self.assertAt(got, x, 0)
+            turn(90)
+            self._marked(sk)
+            for got, want in zip(_ends(sk, 0), there):
+                self.assertAt(got, want.x, want.y)
+            self._again(sk)
+            self._marked(sk)
+
+    def testT41bAcceptedMarkStaysAway(self):
+        for returned in (False, True):
+            with self.subTest(returned=returned):
+                turn, sk = self._guessed()
+                there = _ends(sk, 0)
+                if returned:
+                    turn(0)
+                    turn(90)
+                    self._marked(sk)
+                sk.acceptTurnedConstraints(sk.getTurnedConstraints())
+                self.doc.recompute()
+                self._unmarked(sk)
+                turn(0)
+                turn(90)
+                self._unmarked(sk)
+                for got, want in zip(_ends(sk, 0), there):
+                    self.assertAt(got, want.x, want.y)
+
+    def testT41cAcceptedAtAnotherValue(self):
+        """marked at two radii of a circle beside it, accepted at the second: gone at the first too"""
+        for accepted in (False, True):
+            with self.subTest(accepted=accepted):
+                _, sk = self._guessed()
+                sk.addGeometry(Part.Circle(V(30, 30, 0), V(0, 0, 1), 3))
+                radius = sk.addConstraint(C("Radius", 1, 3))
+                self.doc.recompute()
+                self._marked(sk)
+                sk.setDatum(radius, 4)
+                self.doc.recompute()
+                self._marked(sk)
+                if accepted:
+                    sk.acceptTurnedConstraints(sk.getTurnedConstraints())
+                sk.setDatum(radius, 3)
+                self.doc.recompute()
+                (self._unmarked if accepted else self._marked)(sk)
+
     # T39: two lines on one edge have a mark each; the text follows the line's number
     def testT39TwoLinesOnOneEdge(self):
         second = (
