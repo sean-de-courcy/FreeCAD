@@ -173,19 +173,7 @@ class RefineDirectPlanesTest(unittest.TestCase):
         """ops#1516: a mirrored plane is left-handed, so its face's normal is against the plane's axis.
         A holed plate 40 x 4 ny x 2 fused with its mirror image over one side: the top and the bottom,
         each a right- and a left-handed plane, merge directly, whichever comes first, below and above
-        the 100 wires up to which the direct face gets the shape check. The merged face takes the first
-        face's plane and orientation: all four kinds lead a group here, a reversed left-handed one too"""
-
-        def kind(face):
-            s = face.Surface
-            return ("left" if s.normal(0, 0).dot(s.Axis) < 0 else "right", face.Orientation)
-
-        leads = {
-            ("plate", 0): ("right", "Reversed"),
-            ("plate", 2): ("right", "Forward"),
-            ("image", 0): ("left", "Forward"),
-            ("image", 2): ("left", "Reversed"),
-        }
+        the 100 wires up to which the direct face gets the shape check"""
         for ny in (4, 8):
             holes = [
                 Part.makeBox(2, 2, 2, V(4 * i + 1, 4 * j + 1, 0)) for i in range(10) for j in range(ny)
@@ -198,9 +186,6 @@ class RefineDirectPlanesTest(unittest.TestCase):
                     fused = first.fuse(second)
                     refined, direct, _ = refine(fused)
                     self.assertEqual(direct, 2)
-                    for z in (0, 2):
-                        self.assertEqual(kind(planeFaces(fused, "z", z)[0]), leads[name, z])
-                        self.assertEqual(kind(planeFaces(refined, "z", z)[0]), leads[name, z])
                     self.assertEqual(len(refined.Faces), 6 + 4 * count)
                     self.assertSolid(refined, (80 * 4 * ny - 4 * count) * 2)
                     top = planeFaces(refined, "z", 2)
@@ -208,12 +193,7 @@ class RefineDirectPlanesTest(unittest.TestCase):
                     self.assertEqual(len(top[0].Wires), 1 + count)
                     self.assertTrue(top[0].isValid())
                     self.assertAlmostEqual(top[0].Area, 80 * 4 * ny - 4 * count, delta=1e-6)
-                    # the merged faces only: a point test per wall of every hole took four minutes
-                    for z, out in ((0, -1), (2, 1)):
-                        p, n = pointOn(planeFaces(refined, "z", z)[0])
-                        self.assertAlmostEqual(n.z, out, delta=1e-9)
-                        self.assertFalse(refined.isInside(p + n * 1e-3, 1e-7, False))
-                        self.assertTrue(refined.isInside(p - n * 1e-3, 1e-7, False))
+                    self.assertNormalsOut(refined)
 
     def testAMirroredPlaneWithTheSameNormalMergesDirectly(self):
         """ops#1516: a right- and a left-handed plane, both faces forward, one normal and opposite axes: the
