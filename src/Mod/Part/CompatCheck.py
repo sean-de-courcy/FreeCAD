@@ -1034,6 +1034,30 @@ RESULT_CHANGES = [
         "file saved with such an edge lost, the feature has it again once it is recomputed "
         "(ops#1584)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1540",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Groove",
+            "PartDesign::Line",
+            "PartDesign::Pad",
+            "PartDesign::Plane",
+            "PartDesign::Pocket",
+            "PartDesign::Point",
+            "PartDesign::Revolution",
+            "Sketcher::SketchObject",
+        ),
+        "text": "a reference to a straight edge between two flat faces is kept when a cut is moved "
+        "so that one of the two faces gets a new name, if the edge still covers all of its old "
+        "stretch. Before, the reference broke with an error. An edge that got shorter still "
+        "breaks. Opening a file changes nothing but a reference saved broken this way, which can "
+        "come back at its next recompute (ops#1540)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
