@@ -766,10 +766,11 @@ namespace
 // The Pad or Pocket with this ID when it is a plain prism, the only extrudes whose edges' directions
 // were read in both programs: by length or through all, no taper, along the sketch's normal; nullptr
 // otherwise. A symmetric Pocket is out: Onshape's runs by a switch FreeCAD does not have. Sketcher
-// does not link PartDesign, so the properties are read by name.
+// does not link PartDesign, so the properties are read by name; the type is looked up each time, since
+// it is bad until PartDesign is loaded, which can be after the first call (ops#1486).
 const App::DocumentObject* plainPrism(const App::DocumentObject* feature)
 {
-    static const Base::Type extrudeType = Base::Type::fromName("PartDesign::FeatureExtrude");
+    const Base::Type extrudeType = Base::Type::fromName("PartDesign::FeatureExtrude");
     if (!feature || extrudeType.isBad() || !feature->isDerivedFrom(extrudeType)) {
         return nullptr;
     }
@@ -934,8 +935,9 @@ int SketchObject::externalEdgeSense(int geoId) const
     if (!feature || !element || std::strcmp(element.getType(), "Edge") != 0) {
         return 0;
     }
-    // other objects (a Part::Mirroring) can keep a Pad's names on edges no rule was read on
-    static const Base::Type partDesignFeature = Base::Type::fromName("PartDesign::Feature");
+    // other objects (a Part::Mirroring) can keep a Pad's names on edges no rule was read on. Looked up
+    // each time, as in plainPrism()
+    const Base::Type partDesignFeature = Base::Type::fromName("PartDesign::Feature");
     if (!source->isDerivedFrom<SketchObject>() && !source->isDerivedFrom<Part::BodyBase>()
         && (partDesignFeature.isBad() || !source->isDerivedFrom(partDesignFeature))) {
         return 0;
