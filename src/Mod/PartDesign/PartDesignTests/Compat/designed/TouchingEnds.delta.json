@@ -117,6 +117,16 @@
    "case": "TestSketchTouchingEnd.testNoEditNoMove",
    "here": "unchanged",
    "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testLargeEditsOneAfterAnother",
+   "here": "right: on its place",
+   "integration": "the end up to 9e-5 mm beside its place"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testALineTurnsAfterAnEdit",
+   "here": "right: the edit is applied and the line turns",
+   "integration": "wrong: constraints left out, with a warning"
   }
  ],
  "format": 1,

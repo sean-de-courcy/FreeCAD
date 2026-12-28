@@ -392,3 +392,34 @@ class TestSketchTouchingCorner(unittest.TestCase):
             self.assertAlmostEqual(s.getPoint(2, 1).x, x, delta=1e-9)
             now = [(g.StartPoint, g.EndPoint, g.Center, g.Radius) for g in s.Geometry[:2]]
             self.assertEqual(now, disc)  # to the bit
+
+    # --- before constraints are left out
+
+    def testALineTurnsAfterAnEdit(self):
+        """ops#1523: nothing free, so the slanted line can only turn when the width takes its ends
+        past each other. A touching end on its place must not stand in the way"""
+        co, si, q = math.cos(math.radians(55)), math.sin(math.radians(55)), 43.0
+        s = self.halfCircle(10.0)
+        w, h = 44.0, 26.0
+        right, top = (q - w * co) / si, (q - h * si) / co
+        ends = [(0, 0, w, 0), (w, 0, w, right), (w, right, top, h), (top, h, 0, h), (0, h, 0, 0)]
+        s.addGeometry([line(*e) for e in ends], False)
+        s.addConstraint([C("Coincident", 4 + i, 2, 4 + (i + 1) % 5, 1) for i in range(5)])
+        s.addConstraint([C("Horizontal", 4), C("Horizontal", 7), C("Vertical", 5), C("Vertical", 8)])
+        s.addConstraint([C("Coincident", 4, 1, -1, 1), C("Distance", -1, 1, 6, q)])
+        angle = s.addConstraint(C("Angle", 6, math.radians(145)))
+        s.addConstraint(C("Distance", 8, h))
+        width = s.addConstraint(C("Distance", 4, 1, 4, 2, w))
+        self.doc.recompute()
+        self.assertTrue(s.isValid())
+        for cy, x in ((22.0, 34.0), (25.0, 44.0), (25.0, 31.0), (22.0, 44.0)):
+            with self.subTest(cy=cy, width=x):
+                self.edit(s, cy=cy)
+                s.setDatum(width, App.Units.Quantity(x, App.Units.Length))
+                self.doc.recompute()
+                self.assertTrue(s.isValid())
+                self.assertEqual(s.ConflictingConstraints, [])
+                d = s.getPoint(6, 2) - s.getPoint(6, 1)
+                length = (h - (q - x * co) / si) / co
+                self.assertAlmostEqual(d.y * si - d.x * co, length, delta=1e-5)
+                self.assertEqual(s.Constraints[angle].HalfTurn, length < 0)

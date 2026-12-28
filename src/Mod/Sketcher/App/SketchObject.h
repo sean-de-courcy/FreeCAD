@@ -1469,8 +1469,9 @@ protected:
     /// FreeCAD-CH (ops#1523): when a changed dimension takes the ends of a line with an Angle past each
     /// other, solves with that line turned round. True: the solver holds that solution, the lines are
     /// in its getTurnedLines() and writeTurnedLines() is due with the geometry. False: no such line,
-    /// or refused, with the solver set up as before
-    bool solveTurningLines();
+    /// or refused, with the solver set up as before. \a from: the drawing, which the solver is set up
+    /// at, or the figure next to it that it is set up at instead
+    bool solveTurningLines(const std::vector<Part::Geometry*>& from);
     /// FreeCAD-CH (ops#1523): writes what the turned lines mean for their constraints
     void writeTurnedLines();
     /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was

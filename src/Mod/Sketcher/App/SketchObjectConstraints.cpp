@@ -3183,7 +3183,7 @@ static bool isAnotherValue(double remembered, double now)
 // the HalfTurn flag, and the sides read against it are exchanged. Only where a changed dimension is
 // all that is missed as drawn: after an added constraint or a moved model the drawing says nothing
 // about the way there.
-bool SketchObject::solveTurningLines()
+bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from)
 {
     const std::vector<Constraint*>& constraints = Constraints.getValues();
     const auto isLine = [this](int geoId) {
@@ -3254,11 +3254,11 @@ bool SketchObject::solveTurningLines()
             constraint->setValue(value);
         }
         solvedSketch.setTurnedLines({});
-        solvedSketch.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount());
+        solvedSketch.setUpSketch(from, constraints, getExternalGeometryCount());
     };
     // from where the test's path ends, so that the solve does not look for another way there
     auto solvesTurned = [&]() {
-        std::vector<Part::Geometry*> start = getCompleteGeometry();
+        std::vector<Part::Geometry*> start = from;
         for (std::size_t i = 0; i < turned->geometry.size() && i < start.size(); ++i) {
             start[i] = turned->geometry[i].get();
         }
@@ -3458,7 +3458,8 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 }
             }
         };
-        if (updateGeoAfterSolving && err == 0 && lastDoF > 0 && newcomer < 0 && solveTurningLines()) {
+        if (updateGeoAfterSolving && err == 0 && lastDoF > 0 && newcomer < 0
+            && solveTurningLines(getCompleteGeometry())) {
             lastSolverStatus = 0;
             byContinuation = true;  // as the ramp: a plain solve does not repeat it
         }
@@ -3603,7 +3604,8 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // though the whole has a solution. Accepted only if every driving constraint holds to 1e-7 and
     // the figure is the drawn one (no curve collapsed, no angle met by shrinking, no side changed)
     bool together = false;  // solved so: a plain solve from there repeats it, not from the drawing
-    auto trySolveTogether = [&]() {
+    // \a from: the drawing, or next to it (solvesBeside, below)
+    auto trySolveTogether = [&](const std::vector<Part::Geometry*>& from) {
         struct FlagOff
         {
             Sketch& sketch;
@@ -3615,7 +3617,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         solvedSketch.setDependentTogether(true);
         solvedSketch.setSkippedConstraints({});
         const int dof = solvedSketch.setUpSketch(
-            getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
+            from, Constraints.getValues(), getExternalGeometryCount());
         if (dof < 0 || solvedSketch.hasMalformedConstraints() || solvedSketch.hasConflicts()) {
             return false;
         }
@@ -3707,7 +3709,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
             return false;
         }
         try {
-            return trySolveTogether();
+            return trySolveTogether(getCompleteGeometry());
         }
         catch (...) {
             solverNeedsUpdate = true;  // left as the trial had it
@@ -3749,30 +3751,81 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         const int dof = solvedSketch.setUpSketch(
             getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
         if (dof != 0 || solvedSketch.hasMalformedConstraints() || solvedSketch.hasConflicts()
-            || !solveTurningLines()) {
+            || !solveTurningLines(getCompleteGeometry())) {
             return false;
         }
         lastSolverStatus = 0;
         way = Found::OtherWay;  // a plain solve does not repeat it
         return true;
     };
+    // FreeCAD-CH (ops#1557 case 1): from an end that lies on its touching point the solver can see a
+    // conflict that is not there, since the equations repeat to first order. So before anything is
+    // left out, once more from the drawing with these ends a little beside it, to one side and to the
+    // other: all together, or with a line turned round (ops#1523)
+    auto solvesBeside = [&]() {
+        if (held) {
+            return false;
+        }
+        const std::vector<Part::Geometry*> drawn = getCompleteGeometry();
+        const auto groups =
+            endsOnTheirPlace(drawn, getExternalGeometryCount(), Constraints.getValues());
+        if (groups.empty()) {
+            return false;
+        }
+        const auto solvesFrom = [&](const std::vector<Part::Geometry*>& from) {
+            if (trySolveTogether(from)) {
+                return true;
+            }
+            if (!updateGeoAfterSolving || newcomer >= 0) {
+                return false;
+            }
+            solvedSketch.setSkippedConstraints({});
+            const int dof = solvedSketch.setUpSketch(
+                from, Constraints.getValues(), getExternalGeometryCount());
+            if (dof != 0 || solvedSketch.hasMalformedConstraints() || solvedSketch.hasConflicts()
+                || !solveTurningLines(from)) {  // nothing free, as turnsWithNothingFree() asks
+                return false;
+            }
+            lastSolverStatus = 0;
+            together = true;  // the ends are beside their place: to be put on it, as after the other
+            return true;
+        };
+        try {
+            // a tenth of how far from its place an end misses the curves by the solver's bar
+            for (const double shift : {0.05, -0.05}) {
+                if (solvesFrom(pointersTo(besideTheirPlace(drawn, groups, shift)))) {
+                    way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
+                    return true;
+                }
+            }
+        }
+        catch (const Base::Exception&) {  // refused, as if it had not been tried
+            solverNeedsUpdate = true;
+        }
+        catch (const Standard_Failure&) {
+            solverNeedsUpdate = true;
+        }
+        return false;
+    };
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
             if ((!held && retryFromTurnedStart(lastConflicting)) || solveTogether() || solvesAtThePoint()
-                || solveAroundConflict(lastConflicting)) {
+                || solvesBeside() || solveAroundConflict(lastConflicting)) {
                 err = 0;
             }
         }
         else if ((err == -2 || err == -1) && lastHasRedundancies) {
-            if (solveTogether() || solvesAtThePoint() || solveAroundConflict(lastRedundant)) {
+            if (solveTogether() || solvesAtThePoint() || solvesBeside()
+                || solveAroundConflict(lastRedundant)) {
                 err = 0;
             }
         }
         else if (err == -1) {
             // no convergence and no diagnosis: a conflict the rank test at the drawn parameters
             // does not see (Horizontal + Angle 30 on a line drawn at 10 degrees); pass 2 finds it
-            if (solvesAtThePoint() || turnsWithNothingFree() || solveAroundConflict({})) {
+            if (solvesAtThePoint() || turnsWithNothingFree() || solvesBeside()
+                || solveAroundConflict({})) {
                 err = 0;
             }
         }
@@ -3877,7 +3930,7 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 lastSolverStatus = 0;
                 way = Found::OtherWay;  // a plain solve does not repeat it
             }
-            else if (!turnsWithNothingFree() && !solveAroundConflict({})) {
+            else if (!turnsWithNothingFree() && !solvesBeside() && !solveAroundConflict({})) {
                 solvedSketch.setSkippedConstraints({});
                 solvedSketch.setUpSketch(
                     getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());

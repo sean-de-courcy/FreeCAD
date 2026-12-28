@@ -141,6 +141,21 @@ class TestSketchTouchingEnd(unittest.TestCase):
             self.doc.removeObject("Corner")
             self.doc.removeObject("Frame")
 
+    def testLargeEditsOneAfterAnother(self):
+        """each starts from the exact place, where the equations repeat to first order"""
+        for r in (10.0, 45.0):
+            frame, s = self.cutCorner(r)
+            for size in (200.0, 100.0, 95.0, 400.0, 100.0, 1000.0, 100.0):
+                with self.subTest(r=r, size=size):
+                    self.edit(frame, "size", size, s)
+                    self.assertCorner(s, size, r, "large")
+            for r2 in (r / 2, r, r * 1.05, r):
+                with self.subTest(r=r, r2=r2):
+                    self.edit(s, "r", r2)
+                    self.assertCorner(s, 100.0, r2, "large radius")
+            self.doc.removeObject("Corner")
+            self.doc.removeObject("Frame")
+
     # --- a line's end held on a full circle where it touches: no arc's angle to set
 
     def testLineEndOnACircle(self):
