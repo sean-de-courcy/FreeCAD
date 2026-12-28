@@ -1965,8 +1965,10 @@ static bool everyConstraintHolds(const std::vector<Constraint*>& constraints, co
 // it used to end so without a word. It keeps its size and its side of the line instead, where the sketch
 // allows that: solved from the circle put there, its radius held, and then once more without that. Used
 // lines count from their place before the edit (\a before). False, with the solution as it was, where no
-// circle has shrunk or that is no solution. The bar for a shrunk circle is not that of collapsesACurve():
-// a radius of 0.0005 is a legal dimension. Only a solution that the plain solve found.
+// circle has shrunk or that is no solution. Moved a little along the line too, the circle ends small
+// rather than as a point, so what counts is a tenth of its size and a line past its centre as drawn. A
+// radius that something else decides is no shrinking: held, it conflicts, and the solution stands. Only a
+// solution that the plain solve found.
 static bool keepsShrunkCircles(const SketchObject& sketch,
                                Sketch& solver,
                                const std::vector<std::unique_ptr<Part::Geometry>>& before,
@@ -2042,23 +2044,49 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
     };
     const auto kept = solution();
     // the circles that have shrunk, with the size they are drawn with
-    std::map<int, double> shrunk;
     const auto shrunkIn = [&](const std::vector<std::unique_ptr<Part::Geometry>>& solved) {
         std::map<int, double> found;
         const int count = std::min(sketch.getHighestCurveIndex() + 1, static_cast<int>(solved.size()));
         for (int id = 0; id < count; ++id) {
             const auto* drawn = dynamic_cast<const Part::GeomCircle*>(sketch.getGeometry(id));
             const auto* now = dynamic_cast<const Part::GeomCircle*>(solved[id].get());
-            if (drawn && now && drawn->getRadius() >= 1e-3 && now->getRadius() < 1e-7) {
+            if (drawn && now && drawn->getRadius() >= 1e-3
+                && now->getRadius() < 0.1 * drawn->getRadius()) {
                 found.emplace(id, drawn->getRadius());
             }
         }
         return found;
     };
-    shrunk = shrunkIn(kept);
-    if (std::none_of(sides.begin(), sides.end(), [&](const Side& side) {
-            return shrunk.contains(side.circle);
-        })) {
+    const std::map<int, double> shrunk = shrunkIn(kept);
+    // how far each circle as drawn has to go to touch the line where that is now, from its side
+    struct Way
+    {
+        Base::Vector3d normal;
+        double length;
+    };
+    std::map<int, Way> ways;  // the longest one where a circle touches several lines
+    bool past = false;
+    for (const Side& side : sides) {
+        const auto size = shrunk.find(side.circle);
+        if (size == shrunk.end()) {
+            continue;
+        }
+        const Base::Vector3d from = solver.getPoint(side.line, PointPos::start);
+        Base::Vector3d normal = normalOf(from, solver.getPoint(side.line, PointPos::end));
+        if (normal * side.normal < 0.0) {
+            normal = normal * -1.0;
+        }
+        const auto* circle = static_cast<const Part::GeomCircle*>(sketch.getGeometry(side.circle));
+        const double off = normal * (circle->getCenter() - from);
+        past = past || off < 1e-5
+            || static_cast<const Part::GeomCircle*>(kept[side.circle].get())->getRadius() < 1e-7;
+        const Way way {normal, size->second - off};
+        const auto [known, isNew] = ways.emplace(side.circle, way);
+        if (!isNew && known->second.length < way.length) {
+            known->second = way;
+        }
+    }
+    if (!past) {
         return false;
     }
 
@@ -2079,23 +2107,11 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
     // the start: as drawn, each of them put where it touches the line from its side
     std::vector<Part::Geometry*> start = sketch.getCompleteGeometry();
     std::vector<std::unique_ptr<Part::GeomCircle>> placed;  // outlive the solver's use of them
-    std::set<int> isPlaced;
-    for (const Side& side : sides) {
-        const auto size = shrunk.find(side.circle);
-        if (size == shrunk.end() || !isPlaced.insert(side.circle).second) {
-            continue;
-        }
-        const Part::GeomLineSegment* line = lineAt(side.line);
-        Base::Vector3d normal = normalOf(line->getStartPoint(), line->getEndPoint());
-        if (normal * side.normal < 0.0) {
-            normal = normal * -1.0;
-        }
-        const auto* drawn = static_cast<const Part::GeomCircle*>(start[side.circle]);
-        const Base::Vector3d centre = drawn->getCenter();
-        const double off = normal * (centre - line->getStartPoint());
+    for (const auto& [id, way] : ways) {
+        const auto* drawn = static_cast<const Part::GeomCircle*>(start[id]);
         placed.emplace_back(static_cast<Part::GeomCircle*>(drawn->clone()));
-        placed.back()->setCenter(centre + normal * (size->second - off));
-        start[side.circle] = placed.back().get();
+        placed.back()->setCenter(drawn->getCenter() + way.normal * way.length);
+        start[id] = placed.back().get();
     }
     // the sizes, after the sketch's own constraints so that the indices stay
     std::vector<std::unique_ptr<Constraint>> sizes;
@@ -2142,6 +2158,10 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
                 return true;
             }
         }
+    }
+    catch (const Base::Exception&) {  // refused: the solution stands
+    }
+    catch (const Standard_Failure&) {
     }
     catch (...) {
         goBack();  // the solver points at the sizes above, which end here

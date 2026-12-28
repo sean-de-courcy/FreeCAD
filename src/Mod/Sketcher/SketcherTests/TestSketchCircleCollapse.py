@@ -43,6 +43,7 @@ class TestSketchCircleCollapse(unittest.TestCase):
                 C("DistanceY", -1, 1, 0, 2, 0.0),
             ]
         )
+        self.e = 5
         self.d = a.addConstraint(C("DistanceX", -1, 1, 0, 2, 0.0))
         self.doc.recompute()
         [vertex] = [
@@ -61,15 +62,18 @@ class TestSketchCircleCollapse(unittest.TestCase):
         self.assertCircle(RADIUS, RADIUS)
         return s
 
-    def move(self, d):
+    def move(self, d, e=None):
+        """P to (d, e)"""
+        if e is not None:
+            self.a.setDatum(self.e, App.Units.Quantity("%.9g mm" % e))
         self.a.setDatum(self.d, App.Units.Quantity("%.9g mm" % d))
         self.doc.recompute()
 
-    def assertCircle(self, x, radius, warned=False):
+    def assertCircle(self, x, radius, warned=False, y=0.0):
         circle = self.s.Geometry[0]
         self.assertAlmostEqual(circle.Radius, radius, delta=1e-6)
         self.assertAlmostEqual(circle.Center.x, x, delta=1e-6)
-        self.assertAlmostEqual(circle.Center.y, 0.0, delta=1e-6)
+        self.assertAlmostEqual(circle.Center.y, y, delta=1e-6)
         self.assertEqual("Warning" in self.s.State, warned, self.s.getStatusString())
         self.assertEqual(self.s.ConflictingConstraints, [])
         self.assertEqual(self.s.RedundantConstraints, [])
@@ -88,8 +92,54 @@ class TestSketchCircleCollapse(unittest.TestCase):
     def testFreeCircleKeepsItsSizePastTheCentre(self):
         """Holds if Onshape keeps it too (row i1503-2)."""
         self.build()
+        for d in (2.6, 3, 6):
+            with self.subTest(d=d):
+                self.move(d)
+                self.assertCircle(d + RADIUS, RADIUS)
+                self.move(0)
+                self.assertCircle(RADIUS, RADIUS)
+
+    def testMovedAlongTheLineToo(self):
+        """P slides along the line as well: the solver's least change is a small circle, not a point."""
+        self.build()
+        for d, e in ((3, 0.01), (3, 0.1), (6, 0.01), (6, 0.1), (6, 0.5), (6, -0.1)):
+            with self.subTest(d=d, e=e):
+                self.move(d, e)
+                self.assertCircle(d + RADIUS, RADIUS, y=e)
+                self.move(0, 0)
+                self.assertCircle(RADIUS, RADIUS)
+
+    def testTwoEqualCircles(self):
+        """The second circle touches no line and shrinks with the first."""
+        s = self.build()
+        s.addGeometry(Part.Circle(V(20, 20, 0), V(0, 0, 1), RADIUS))
+        s.addConstraint(C("Equal", 0, 1))
+        self.doc.recompute()
         self.move(3)
         self.assertCircle(3 + RADIUS, RADIUS)
+        self.assertAlmostEqual(s.Geometry[1].Radius, RADIUS, delta=1e-6)
+
+    def testOwnLineThroughThePointFirst(self):
+        """Tangent first to a line of its own from P, whose direction follows, then to the used one."""
+        s = self.build()
+        s.delConstraint(1)
+        s.addGeometry(Part.LineSegment(V(0, 0, 0), V(0, 5, 0)))
+        s.addConstraint([C("Coincident", 1, 1, -4, 1), C("Distance", 1, 5.0), C("Tangent", 0, 1)])
+        s.addConstraint(C("Tangent", 0, -3))
+        self.doc.recompute()
+        self.move(3)
+        self.assertCircle(3 + RADIUS, RADIUS)
+
+    def testUndoIsOneStep(self):
+        s = self.build(C("Block", 0))
+        self.doc.openTransaction("move")
+        self.move(3)
+        self.doc.commitTransaction()
+        self.assertCircle(3 + RADIUS, RADIUS)
+        self.doc.undo()
+        self.doc.recompute()
+        self.assertCircle(RADIUS, RADIUS)
+        self.assertEqual(s.solve(), 0)
 
     def testNothingIsAddedToTheSketch(self):
         """The radius is held for a trial only."""
@@ -118,10 +168,13 @@ class TestSketchCircleCollapse(unittest.TestCase):
                 self.move(0)
 
     def testASmallRadiusIsLegal(self):
-        """A radius set to 0.0005, and the circle that is Equal to it, are not collapsed."""
+        """A radius set to 0.0005, and the circle that is Equal to it, are not collapsed. The first one
+        touches a line."""
         s = self.doc.addObject("Sketcher::SketchObject", "Small")
         for x in (0, 10):
             s.addGeometry(Part.Circle(V(x, 0, 0), V(0, 0, 1), RADIUS))
+        s.addGeometry(Part.LineSegment(V(-RADIUS, -10, 0), V(-RADIUS, 10, 0)))
+        s.addConstraint([C("Block", 2), C("Tangent", 0, 2)])
         s.addConstraint(C("Equal", 0, 1))
         k = s.addConstraint(C("Radius", 0, RADIUS))
         self.doc.recompute()
@@ -129,5 +182,5 @@ class TestSketchCircleCollapse(unittest.TestCase):
         self.doc.recompute()
         self.assertEqual(s.solve(), 0)
         self.assertNotIn("Warning", s.State)
-        for circle in s.Geometry:
+        for circle in s.Geometry[:2]:
             self.assertAlmostEqual(circle.Radius, 0.0005, delta=1e-9)
