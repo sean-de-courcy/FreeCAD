@@ -671,30 +671,6 @@ public:
         setReference();
     }
 
-    /** FreeCAD-CH (ops#1512): takes the drawn solution along while parameters that are not unknowns
-     * (a used edge's ends, a changed dimension) go from an old value to the one they have now, in a
-     * straight line and without a jump. A plain solve starts from the drawn figure against the new
-     * values and can end on another solution, which no constraint tells apart: a point at a distance
-     * from an edge's end has two places.
-     *
-     * To be called at a solution. Each connected part of the system that uses a moved parameter is
-     * followed on its own, with a bound on the work that does not depend on the machine's speed. Where
-     * the end is another solution than the current one, seen in @p compared, that part takes it; every
-     * other part keeps its values to the last bit, as does one that cannot be followed.
-     *
-     * @param moved the parameters that moved, each with its old value.
-     * @param references how many of them, the first ones, are references: only the parts of the
-     *                   system that one of these holds are followed.
-     * @param drawn the unknowns' values that solved the system before the move.
-     * @param compared the unknowns that say where a figure is. Those with freedom left don't count.
-     * @return whether a part took another solution. The subsystems are not told: initSolution() before
-     *         the next solve.
-     */
-    bool followMovedParameters(const std::vector<std::pair<double*, double>>& moved,
-                               std::size_t references,
-                               const std::map<double*, double>& drawn,
-                               const SET_pD& compared);
-
     int solve(bool isFine = true, Algorithm alg = DogLeg, bool isRedundantsolving = false);
     int solve(VEC_pD& params, bool isFine = true, Algorithm alg = DogLeg, bool isRedundantsolving = false);
     int solve(

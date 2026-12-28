@@ -771,7 +771,7 @@ names it.
 | `fix/i1471-overhang-cut-surplus` | fix | ops#1471 | - | `cand/train10` `6968c97033` | (fork PR 848) | never (fork fix; the fallback's trims are the fork's own: a lip's round beside a corner, a false "fills a recess", the last rounds under an overhang) |
 | `fix/i1455-region-grown-pick` | fix | ops#1455 | - | `cand/train10` `6968c97033` | (fork PR 828) | never (fork fix; an edge on a pad's cap keeps its reference when the sketch region gains an edge) |
 | `fix/i1455-piece-border` | fix | ops#1455 | - | fork PR 828 | (fork PR 847) | never (fork fix; a sketch keeps its piece of a cut edge when the border to the next piece moves into it) |
-| `fix/i1512-moved-reference` | fix | ops#1512 | - | `cand/train10` `6968c97033` | (fork PR 846) | never (fork fix; a figure stays on its side of a used edge that moves past it) |
+| `fix/i1512-moved-reference` | fix | ops#1512 | - | `cand/train10` `6968c97033` | (fork PR 846) | never (taken out again, ops#1512: Onshape takes the place nearest the drawing) |
 | `fix/i1455-first-order-check` | fix | ops#1455 | - | `cand/train10` `6968c97033` | (fork PR 848) | never (fork fix; a changed dimension skips the trial solve of dimensions that plainly contradict each other) |
 | `fix/i1460-orphan-alias` | fix | ops#1506 | - | `cand/train10` `6968c97033` | (fork PR 848) | never (fork fix; a face a boolean leaves without history gets its source's name as a second name, which only the solver's lookup by source reads; replaces fork PR 777; saved names unchanged) |
 | `fix/i1471-kink-on-1460` | fix | ops#1471 | - | `fix/i1460-orphan-alias` | (fork PR 848) | never (fork fix; the exact construction over a slight corner is the fork's own: asked again with the wider scope when the plain request refuses) |

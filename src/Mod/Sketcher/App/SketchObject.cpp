@@ -389,10 +389,6 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     bool oriented = false;
 
     // setup and diagnose the sketch
-    std::vector<std::unique_ptr<Part::Geometry>> referencesBefore;
-    for (const Part::Geometry* geo : ExternalGeo.getValues()) {
-        referencesBefore.emplace_back(geo->clone());
-    }
     std::string externalError;
     try {
         rebuildExternalGeometry(std::nullopt, false, turnedOver, &oriented);
@@ -441,13 +437,6 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     auto withExternalError = [&externalError](std::string msg) {
         return externalError.empty() ? msg : externalError + "\n" + msg;
     };
-
-    // FreeCAD-CH (ops#1512): with the references' old places the solve can tell the drawn figure's own
-    // solution from its mirror image past a moved edge. Not for a sketch turned over: its references
-    // are mirrored, which is no way they went
-    if (externalError.empty() && !turnedOver) {
-        externalsBeforeRebuild = std::move(referencesBefore);
-    }
 
     // This includes a regular solve including full geometry update, except when an error
     // ensues

@@ -1440,16 +1440,9 @@ protected:
     /// closed as drawn and whose mirrored twin is tied, solve again with that corner tied in the
     /// solver only. True: the solver holds the closed solution of the sketch's own constraints.
     /// False: nothing opened (`kept` empty), or refused (`kept`: the solution just found, internal
-    /// then external geometry, for the caller to write; the solver is set up at it).
-    /// `fromSolution` (ops#1512): the solution just found is not what a solve of the drawing gives,
-    /// so the tied solve starts from it. \a newcomer as for solveLadder()
-    bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept,
-                          int newcomer,
-                          bool fromSolution);
-    /// FreeCAD-CH (ops#1512): after a plain solve in execute(): when the external geometry moved and
-    /// the drawn figure, taken along without a jump, ends on another solution, the solver takes that
-    /// one. True: it did. False: the solution as it was found.
-    bool followMovedReferences(const std::vector<std::unique_ptr<Part::Geometry>>& before);
+    /// then external geometry, for the caller to write; the solver is set up at it)
+    /// \a newcomer as for solveLadder()
+    bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept, int newcomer);
 
     // retrieves whether a geometry blocked state corresponds to this constraint
     // returns true of the constraint is of Block type, false otherwise
@@ -1651,8 +1644,6 @@ private:
     bool lastSolvedAroundConflict {false};
     std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
     bool lastSolveAccepted {false};   // FreeCAD-CH (ops#1455 PR 4)
-    /// FreeCAD-CH (ops#1512): the external geometry from before its rebuild, lent to the next solve()
-    std::vector<std::unique_ptr<Part::Geometry>> externalsBeforeRebuild;
     void keepSolveVerdictHonest();     // FreeCAD-CH (ops#1455 PR 4)
     /// FreeCAD-CH (ops#658): the driving datums the written geometry was last solved with, by
     /// constraint index, each with what it constrains (type, then geometry and position of its

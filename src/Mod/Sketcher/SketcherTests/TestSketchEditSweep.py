@@ -814,8 +814,9 @@ class TestSketchTrimBranch(_EditSweepCase):
         sk.setDatum("r", _q(8))
         self._arcAt(sk, (math.sqrt(60), 8), (math.sqrt(60), 0))
 
-    # After one turn of 89 degrees the solve alone puts the arc on the other side of P, where it is tangent to M
-    # too, with no message (ops#1455): the sketch follows the moved edge there (ops#1512).
+    # Not Trim's: after one turn of 89 degrees (75 is right) the solve puts the arc on the other side of P, where
+    # it is tangent to M too, with no message (ops#1455). Onshape never does; ops#1509 turns the sketch with its edges.
+    @unittest.expectedFailure
     def testArcCutByTheTangentLineWideTurn(self):
         sk, ids = self._third()
         sk.addConstraint(Sketcher.Constraint("Tangent", 0, 2, ids["M"]))

@@ -437,12 +437,6 @@ int Sketch::setUpSketch(
 
     calculateDependentParametersElements();
 
-    parametersAsSetUp.clear();
-    parametersAsSetUp.reserve(Parameters.size());
-    for (const double* param : Parameters) {
-        parametersAsSetUp.push_back(*param);
-    }
-
     if (debugMode == GCS::Minimal || debugMode == GCS::IterationLevel) {
         Base::TimeElapsed end_time;
 
@@ -5578,118 +5572,6 @@ int Sketch::solveByContinuation(const std::map<const Constraint*, double>& from)
                             Base::TimeElapsed::diffTime(start_time, end_time).c_str());
     }
     return solved ? GCS::Success : GCS::Failed;
-}
-
-bool Sketch::followExternals(const std::map<int, const Part::Geometry*>& externalsBefore,
-                             const std::map<const Constraint*, double>& datumsBefore,
-                             const std::function<bool()>& accept)
-{
-    // not in a drag, nor where OCCT computes a part of the geometry (B-splines) and is read back
-    if (isInitMove || resolveAfterGeometryUpdated || parametersAsSetUp.size() != Parameters.size()) {
-        return false;
-    }
-    std::vector<std::pair<double*, double>> moved;
-    const auto note = [&moved](double* param, double old) {
-        const auto known = std::find_if(moved.begin(), moved.end(), [param](const auto& other) {
-            return other.first == param;
-        });
-        if (*param != old && known == moved.end()) {
-            moved.emplace_back(param, old);
-        }
-    };
-    for (const auto& [id, before] : externalsBefore) {
-        const int geoId = checkGeoId(id);
-        if (geoId < 0 || geoId >= int(Geoms.size()) || !Geoms[geoId].external) {
-            return false;
-        }
-        const GeoDef& def = Geoms[geoId];
-        const auto* line = freecad_cast<const Part::GeomLineSegment*>(before);
-        const auto* circle = freecad_cast<const Part::GeomCircle*>(before);
-        const auto* point = freecad_cast<const Part::GeomPoint*>(before);
-        if (line && def.type == Line) {
-            const GCS::Line& now = Lines[def.index];
-            note(now.p1.x, line->getStartPoint().x);
-            note(now.p1.y, line->getStartPoint().y);
-            note(now.p2.x, line->getEndPoint().x);
-            note(now.p2.y, line->getEndPoint().y);
-        }
-        else if (circle && def.type == Circle) {
-            const GCS::Circle& now = Circles[def.index];
-            note(now.center.x, circle->getCenter().x);
-            note(now.center.y, circle->getCenter().y);
-            note(now.rad, circle->getRadius());
-        }
-        else if (point && def.type == Point) {
-            const GCS::Point& now = Points[def.startPointId];
-            note(now.x, point->getPoint().x);
-            note(now.y, point->getPoint().y);
-        }
-        else {
-            return false;
-        }
-    }
-    if (moved.empty()) {
-        return false;
-    }
-    const std::size_t references = moved.size();  // the dimensions come after them
-    for (const ConstrDef& def : Constrs) {
-        const auto old = datumsBefore.find(def.constr);
-        if (old == datumsBefore.end() || !def.driving || !def.value) {
-            continue;
-        }
-        if (def.secondvalue || !std::isfinite(old->second)) {
-            return false;  // Snell's law keeps its own form of the datum, as in solveByContinuation()
-        }
-        note(def.value, old->second);
-    }
-
-    // where the figures are: their points and radii (an arc's angles repeat every full turn)
-    GCS::SET_pD places;
-    for (const GeoDef& def : Geoms) {
-        if (def.external) {
-            continue;
-        }
-        for (int id : {def.startPointId, def.midPointId, def.endPointId}) {
-            if (id >= 0 && id < int(Points.size())) {
-                places.insert(Points[id].x);
-                places.insert(Points[id].y);
-            }
-        }
-        if (def.type == Circle) {
-            places.insert(Circles[def.index].rad);
-        }
-        else if (def.type == Arc) {
-            places.insert(Arcs[def.index].rad);
-        }
-    }
-    std::map<double*, double> drawn;
-    std::vector<double> solution;
-    solution.reserve(Parameters.size());
-    for (std::size_t i = 0; i < Parameters.size(); ++i) {
-        drawn.emplace(Parameters[i], parametersAsSetUp[i]);
-        solution.push_back(*Parameters[i]);
-    }
-    if (!GCSsys.followMovedParameters(moved, references, drawn, places)) {
-        return false;
-    }
-    bool accepted = false;
-    try {
-        accepted = updateGeometry() && accept();
-    }
-    catch (const Base::Exception&) {  // refused: the first solution stands
-    }
-    catch (const Standard_Failure&) {
-    }
-    if (accepted) {
-        updateNonDrivingConstraints();
-        return true;
-    }
-    for (std::size_t i = 0; i < Parameters.size(); ++i) {
-        *Parameters[i] = solution[i];
-    }
-    updateGeometry();
-    updateNonDrivingConstraints();  // a trial solve in accept() writes its own values there
-    return false;
 }
 
 int Sketch::solveHolding(
