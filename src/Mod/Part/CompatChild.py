@@ -44,6 +44,10 @@ def applySettings(App, settings):
     )
 
 
+class NotTheCopies(Exception):
+    """A link led out of the copies: that file can hold newer results"""
+
+
 def compare(job):
     import FreeCAD as App
 
@@ -60,6 +64,11 @@ def compare(job):
             for doc in App.listDocuments().values()
         ):
             App.openDocument(copies[place])
+    known = {CompatCheck._canonical(copy) for copy in copies.values()}
+    for doc in App.listDocuments().values():
+        if doc.FileName and CompatCheck._canonical(doc.FileName) not in known:
+            name = os.path.basename(doc.FileName)
+            raise NotTheCopies(f"it links to '{name}' by a path that leads to the file itself")
     for doc in App.listDocuments().values():
         if doc.FileName and doc.Name in CompatCheck.reports:
             reports[CompatCheck._canonical(doc.FileName)] = CompatCheck.reports[doc.Name]
@@ -86,10 +95,13 @@ def main():
         with open(os.environ["FREECAD_COMPARE_JOB"], encoding="utf-8") as fh:
             job = json.load(fh)
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        documents = compare(job)
+        try:
+            result = {"documents": compare(job)}
+        except NotTheCopies as e:
+            result = {"error": str(e)}
         temp = job["report"] + ".tmp"
         with open(temp, "w", encoding="utf-8") as fh:
-            json.dump({"documents": documents}, fh, default=str)
+            json.dump(result, fh, default=str)
         os.replace(temp, job["report"])
         code = 0
     except BaseException:

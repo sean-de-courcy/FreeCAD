@@ -360,9 +360,12 @@ class Comparison:
             return None
         try:
             with open(os.path.join(self.folder, "report.json"), encoding="utf-8") as fh:
-                return json.load(fh)["documents"]
+                report = json.load(fh)
+            if "error" not in report:
+                return report["documents"]
         except (OSError, ValueError, KeyError):
             raise OSError(f"the second process ended without a report (exit code {code})") from None
+        raise OSError(report["error"])
 
     def stop(self):
         """Ends it, if it still runs, and removes its folder"""

@@ -1466,6 +1466,19 @@ def _olderResults(doc):
     return get(doc) if get else None
 
 
+def _heldResults(doc):
+    """[(release, file)]: the older results `doc` holds, and those it was opened with where a recompute
+    of everything has replaced them since (Watch.ended): the user still wants to know what changed"""
+    ended = _watch.ended.get(doc.Name) if _watch is not None else None
+    held = [_olderResults(doc), ended if ended and ended[1] else None]
+    return [marked for marked in held if marked]
+
+
+def heldFile(doc):
+    """The older file ("<SHA-256>:<size>") `doc` was opened from with older results, or None"""
+    return next((file for _release, file in _heldResults(doc) if file), None)
+
+
 def _limitSeconds():
     """How long the check at an open may take (ops#1556). Without a GUI nobody waits for the
     window, and the rebuilds count on the check: always, unless the parameter says otherwise"""
@@ -1552,14 +1565,17 @@ def _comparedBefore(file):
     return entry
 
 
-def _endMark(doc, entry):
+def _endMark(doc, entry, recomputed=False):
     """`doc`'s older results were compared: are they this build's too? Then the document stops
-    telling of them. Its first save still keeps the file as it was where today's check would"""
+    telling of them. Its first save still keeps the file as it was where today's check would.
+    `recomputed`: the mark had ended before, and an undo doesn't bring it back any more"""
     quiet = entry.get("quiet") is True
     if entry.get("verdict") != "same" and not quiet:
         return False
     _flag(doc, "OlderResults", "")
-    if _watch is not None and doc.Name in _watch.left:
+    if recomputed:
+        _watch.ended.pop(doc.Name, None)
+    elif _watch is not None and doc.Name in _watch.left:
         _watch.endAsCompared(doc)
     else:
         App.setOlderResults(doc, 0)
@@ -1579,21 +1595,22 @@ def _keepBeside(doc, path):
         return  # none to keep, or a copy written elsewhere (saveCopy)
     if _keptBeside.get(doc.Name) == (file, folder):
         return
-    sha256, size = file.split(":")
     try:
+        sha256, size = file.split(":")
         if CompatLater.findOldFile(path, sha256, int(size)) is None:
             old = _oldFile(doc)
             if old is None:
                 return
             _copySet(os.path.join(folder, f"legacy-before-{_folderTag()}"), [(old, _release)])
         _keptBeside[doc.Name] = (file, folder)
-    except OSError as e:
+    except (OSError, ValueError) as e:
         _warn(f"the file with the older results could not be kept beside '{path}' ({e})")
 
 
-def _oldFile(doc):
-    """The file with the older results `doc` holds, wherever it is, or None"""
-    _release, file = _olderResults(doc)
+def _oldFile(doc, file=None):
+    """The file with the older results `doc` holds, wherever it is, or None. `file`: what tells it,
+    where the document itself doesn't any more"""
+    file = file or _olderResults(doc)[1]
     if not file:
         return None
     sha256, size = file.split(":")
@@ -2982,11 +2999,12 @@ def _filesToCompare(doc):
     for other in CompatLater.readBy(doc):
         if not other.FileName:
             raise OSError(f"'{other.Label}', which it reads, is in no file")
-        marked = _olderResults(other)
-        if not marked:
+        held = _heldResults(other)
+        if not held:
             plain.append(other)
             continue
-        source = _oldFile(other)
+        marked = next((m for m in held if m[1]), held[0])
+        source = _oldFile(other, marked[1])
         if source is None:
             raise OSError(
                 f"the file with the older results of '{other.Label}' was not found"
@@ -3012,23 +3030,33 @@ def _filesToCompare(doc):
     return files
 
 
+def _tryKey(doc, marked):
+    """What _tried holds for it: pasted objects bring no file, and are refused once per document"""
+    return marked[1] or doc.Name
+
+
 def _toCompare(doc):
-    """The document's older results (_olderResults()) if they are still to be compared by themselves:
+    """The document's older results (_heldResults()) if they are still to be compared by themselves:
     not tried in this session, not compared before"""
-    marked = None if getattr(doc, "Temporary", False) else _olderResults(doc)
-    return None if not marked or marked[1] in _tried or _comparedBefore(marked[1]) else marked
+    if getattr(doc, "Temporary", False):
+        return None
+    for marked in _heldResults(doc):
+        if _tryKey(doc, marked) not in _tried and not _comparedBefore(marked[1]):
+            return marked
+    return None
 
 
 def waitingToCompare():
     """The open documents that the next compareLater() takes, for the note while another one runs"""
-    return [name for name, doc in App.listDocuments().items() if _toCompare(doc)]
+    found = {name: _toCompare(doc) for name, doc in App.listDocuments().items()}
+    return [name for name, marked in found.items() if marked and marked[1]]
 
 
 def compareLater(asked=False):
     """Starts the comparison of the open documents that show an older release's results and were not
     compared yet: by itself once a session for each, with enough memory free. `asked`: the active
-    document's and those it reads from, in any case. Returns (the CompatLater.Comparison or None, {document name: None, or why it is not
-    compared}); its poll() ends in adopt()."""
+    document's and those it reads from, in any case. Returns (the CompatLater.Comparison or None,
+    {document name: None, or why it is not compared}); its poll() ends in adopt()."""
     answers = {}
     files = {}
     main = []
@@ -3040,12 +3068,12 @@ def compareLater(asked=False):
             marked = _toCompare(doc)
         if not marked:
             continue
-        _tried.add(marked[1])
+        _tried.add(_tryKey(doc, marked))
         try:
             files.update(_filesToCompare(doc))
             main.append(doc.FileName)
             answers[doc.Name] = None
-        except OSError as e:
+        except (OSError, ValueError) as e:
             answers[doc.Name] = str(e)
     if not main:
         return None, answers
@@ -3080,8 +3108,10 @@ def compareLater(asked=False):
 def adopt(documents):
     """The second process's reports (CompatLater.Comparison.poll()): remembers them, and ends the
     mark of a document whose older results are this build's too. One with others gets its report
-    in `reports`, as after a check at the open, with "later". Returns the names of these, and
-    {name: why} of the documents that were not compared, or not in full."""
+    in `reports`, as after a check at the open, with "later", also where it was recomputed since.
+    A difference nobody was told, its document closed meanwhile, is not remembered: the next open
+    compares it again. Returns the names of these, and {name: why} of the documents that were not
+    compared, or not in full."""
     data = _loadCache() or {"format": 1, "entries": {}}
     compared = data.setdefault("compared", {})
     speed = _speed(data)
@@ -3096,25 +3126,26 @@ def adopt(documents):
             continue
         entry = {k: v for k, v in entry.items() if k not in ("path", "size", "mtime", "copy")}
         compared.pop(found["sha256"], None)
-        compared[found["sha256"]] = entries[found["sha256"]] = entry
-    for sha256 in list(compared)[: max(0, len(compared) - CACHE_LIMIT)]:
-        del compared[sha256]
-    data["speed"] = speed
-    _writeCache(data)
+        entries[found["sha256"]] = entry
+    untold = {s for s, e in entries.items() if e.get("verdict") == "differ" and e.get("quiet") is not True}
+    _remember(data, {s: e for s, e in entries.items() if s not in untold}, speed)
     differ = []
     missed = {}
+    seen = set()
+    told = {}
     reported = {found["sha256"]: found.get("report") or {} for found in documents}
     for doc in App.listDocuments().values():
-        marked = _olderResults(doc)
-        sha256 = marked[1].split(":")[0] if marked else None
-        if sha256 not in reported:
+        held = [(m, m[1].split(":")[0]) for m in _heldResults(doc)]
+        marked, sha256 = next(((m, s) for m, s in held if s in reported), (None, None))
+        if marked is None:
             continue
+        seen.add(sha256)
         entry = entries.get(sha256)
         if entry is None:
             missed[doc.Name] = "the second process could not check it"
             continue
         try:
-            _adoptOne(doc, marked[0], entry, reported[sha256])
+            _adoptOne(doc, marked, entry, reported[sha256])
         except Exception as e:
             missed[doc.Name] = f"{type(e).__name__}: {e}"
             continue
@@ -3122,15 +3153,32 @@ def adopt(documents):
             missed[doc.Name] = f"{buildName()} {PARTLY}"
         if reports.get(doc.Name, {}).get("later"):
             differ.append(doc.Name)
+            told[sha256] = entry
+    if told:
+        _remember(_loadCache() or {"format": 1, "entries": {}}, told, speed)
+    closed = untold - seen
+    _tried.difference_update([file for file in _tried if file.split(":")[0] in closed])
     return differ, missed
 
 
-def _adoptOne(doc, release, entry, report):
+def _remember(data, entries, speed):
+    """Writes `entries` {SHA-256 of an older file: what it was compared with} into the cache's `data`"""
+    compared = data.setdefault("compared", {})
+    compared.update(entries)
+    for sha256 in list(compared)[: max(0, len(compared) - CACHE_LIMIT)]:
+        del compared[sha256]
+    data["speed"] = speed
+    _writeCache(data)
+
+
+def _adoptOne(doc, marked, entry, report):
+    release, file = marked
+    recomputed = marked != _olderResults(doc)
     path = doc.FileName
-    old = _oldFile(doc)
+    old = _oldFile(doc, file)
     onDisk = bool(old and path) and _canonical(old) == _canonical(path)
     key = fileKey(path) if onDisk else None
-    if _endMark(doc, entry):
+    if _endMark(doc, entry, recomputed):
         copy = None
         App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': compared, {buildName()}'s results are the same\n")
     elif entry.get("verdict") == "differ":
@@ -3147,6 +3195,7 @@ def _adoptOne(doc, release, entry, report):
             "path": _canonical(path),
             "copy": copy,
             "later": True,
+            "recomputed": recomputed,
             "lines": [],
             "edits": documentState(doc),
         }

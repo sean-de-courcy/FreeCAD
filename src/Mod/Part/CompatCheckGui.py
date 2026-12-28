@@ -103,6 +103,7 @@ def afterOpen():
     """Shows each open document's new report once (see the module's docstring): one dialog for
     all the documents of this open that compute differently."""
     differ = []
+    asSaved = []
     for name, report in list(CompatCheck.reports.items()):
         if report.get("shown"):
             continue
@@ -127,6 +128,8 @@ def afterOpen():
         elif verdict == "legacy":
             message = App.getCompatFlag(doc, "LegacyCopy") or (lines[0] if lines else "")
             _notify(doc, message)
+        elif verdict == "not compared":
+            asSaved.append((name, report))
         elif verdict in ("not checked", CompatCheck.SAME_IN_PART) and (
             lines or CompatCheck.notCarriedThrough(doc.FileName)
         ):
@@ -144,13 +147,19 @@ def afterOpen():
         dialog.exec()
         if dialog.reopen:
             _reopen(dialog.reopen)
-    compareLater()
+    named = compareLater()
+    for name, report in asSaved:  # neither in the note nor told why: tried or compared before
+        doc = _current(name, report)
+        if doc is not None and name not in named and not report.get("told"):
+            report["told"] = True
+            lines = report.get("lines") or []
+            _notify(doc, lines[0] if lines else _translate("shown as saved, not compared with this build"))
 
 
 # The comparison beside the program (ops#1556): the one running, the timer that asks for its end,
 # and the dialog on what it found, which has no parent call to hold it
 _comparison = None
-_comparing = []  # the names of the documents it is for
+_comparing = {}  # {name: the older file} of the documents it is for
 _timer = None
 _note = None  # the note's label while it is in the status bar
 _found = None
@@ -160,22 +169,36 @@ NOTE = "CompatCheckComparing"
 
 
 def _showNote():
+    """The note (_setNote()), whose failure must not end the comparison it tells of"""
+    try:
+        return _setNote()
+    except Exception as e:
+        App.Console.PrintLog(f"Upgrade check: no note in the status bar ({type(e).__name__}: {e})\n")
+        return set()
+
+
+def _setNote():
     """Says in the status bar what is being compared and what waits for it, while that is so: the
     documents still open, by their labels. Taken out, not hidden, at the end: the status bar shows
-    every item again when another one is added. Returns whether the user can see it"""
+    every item again when another one is added. Returns the names of the documents that the user can
+    see there"""
     global _note
     from PySide import QtWidgets
 
     window = Gui.getMainWindow()
     documents = App.listDocuments()
-    now = [documents[n].Label for n in _comparing if n in documents] if _comparison else []
-    waiting = [documents[n].Label for n in CompatCheck.waitingToCompare()] if _comparison else []
-    if not now and not waiting:
+    names, others = [], []
+    if _comparison is not None:
+        names = [n for n, f in _comparing.items() if n in documents and _holds(documents[n], f)]
+        others = CompatCheck.waitingToCompare()
+    if not names and not others:
         if _note is not None:
+            note, _note = _note, None
             window.removeStatusBarItem(NOTE)
-            _note.deleteLater()
-            _note = None
-        return False
+            note.deleteLater()
+        return set()
+    now = [documents[n].Label for n in names]
+    waiting = [documents[n].Label for n in others]
     short = lambda names: names[0] + (f" (+{len(names) - 1})" if len(names) > 1 else "")
     parts, full = [], []
     if now:
@@ -186,7 +209,7 @@ def _showNote():
         text = _translate("Waiting to be compared") + ": "
         parts.append(text + short(waiting))
         full.append(text + ", ".join(waiting))
-    full.append(_translate("Shown as saved until then. You can go on working."))
+    full.append(_translate("You can go on working. A difference is told at the end."))
     if _note is None:
         _note = QtWidgets.QLabel()
         _note.setTextFormat(QtCore.Qt.PlainText)
@@ -195,42 +218,59 @@ def _showNote():
         )
     _note.setText("; ".join(parts))
     _note.setToolTip("\n".join(full))
-    return window.statusBar().isVisible()
+    return {*names, *others} if window.statusBar().isVisible() else set()
+
+
+def _holds(doc, file):
+    """Whether `doc` is still the one opened from the older `file`: another one can have its name"""
+    return file is not None and any(held == file for _release, held in CompatCheck._heldResults(doc))
 
 
 def compareLater(asked=False):
     """Starts it for the documents that need it (CompatCheck.compareLater); one at a time, the next
-    after its end. `asked`: by the command, whatever the memory."""
+    after its end. `asked`: by the command, whatever the memory. Returns the names of the documents
+    that the user was told of, by the note or in an entry"""
     global _comparison, _comparing, _timer
     if _comparison is not None:
         if asked:
             _notify(App.ActiveDocument, _translate("another comparison is still running"))
-        _showNote()
-        return
+        return _showNote()
     _comparison, answers = CompatCheck.compareLater(asked)
-    _comparing = [name for name, why in answers.items() if why is None]
-    seen = _showNote()
-    for name, why in answers.items():
-        doc = App.listDocuments().get(name)
-        if doc is None:
-            continue
-        if why is None:
-            text = _translate("shown as saved; compared with this build in the background")
-            if seen:  # the note says it: nothing that pops up
-                App.Console.PrintMessage(f"{doc.Label}: {text}\n")
-            else:
-                _notify(doc, text)
-        else:
-            _notifyNotCompared(doc, why)
-    if _comparison is not None:
+    if _comparison is not None:  # first of all: whatever fails below, its end is seen
         if _timer is None:
             _timer = QtCore.QTimer()
             _timer.timeout.connect(_look)
             atexit.register(stopComparing)
         _timer.start(POLL_MS)
+    documents = App.listDocuments()
+    answers = {name: why for name, why in answers.items() if name in documents}
+    _comparing = {n: CompatCheck.heldFile(documents[n]) for n, why in answers.items() if why is None}
+    seen = _showNote()
+    for name, why in answers.items():
+        doc = documents[name]
+        if name in CompatCheck.reports:
+            CompatCheck.reports[name]["told"] = True
+        if why is not None:
+            _notifyNotCompared(doc, why)
+            continue
+        text = _translate("compared with this build in the background")
+        if App.getOlderResults(doc):
+            text = _translate("shown as saved; compared with this build in the background")
+        if name in seen:  # the note says it: nothing that pops up
+            App.Console.PrintMessage(f"{doc.Label}: {text}\n")
+        else:
+            _notify(doc, text)
+    return set(answers)
 
 
 def _notifyNotCompared(doc, why):
+    if not App.getOlderResults(doc):  # a recompute of everything replaced them meanwhile
+        _notify(
+            doc,
+            _translate("recomputed in this build; not compared with the results it was saved with")
+            + f" ({why})",
+        )
+        return
     if CompatCheck.PARTLY in why:  # another time ends the same
         _notify(doc, _translate("shown as saved") + f": {why}")
         return
@@ -252,10 +292,14 @@ def stopComparing():
     global _comparison
     if _timer is not None:
         _timer.stop()
-    if _comparison is not None:
-        _comparison.stop()
-        _comparison = None
-        _showNote()
+    ended, _comparison = _comparison, None
+    if ended is None:
+        return
+    try:
+        ended.stop()
+    except Exception as e:
+        App.Console.PrintLog(f"Upgrade check: the second process: {type(e).__name__}: {e}\n")
+    _showNote()
 
 
 def _look():
@@ -266,19 +310,24 @@ def _look():
     why = None
     try:
         documents = _comparison.poll() if _comparison is not None else []
-    except OSError as e:
-        documents, why = [], str(e)
+    except Exception as e:
+        documents, why = [], str(e) or type(e).__name__
     if documents is None:
         _showNote()  # one closed, opened or renamed meanwhile
         return
     stopComparing()
     items = []
-    differ, missed = CompatCheck.adopt(documents)
-    if why:
-        missed = dict.fromkeys(_comparing, why)
+    try:
+        differ, missed = CompatCheck.adopt(documents)
+    except Exception as e:
+        differ, missed, why = [], {}, f"{type(e).__name__}: {e}"
+    for name, file in _comparing.items():  # none ends without a word but the same results
+        doc = App.listDocuments().get(name)
+        if doc is not None and name not in differ and name not in missed and _holds(doc, file):
+            missed[name] = why or _translate("no result")
     for name, reason in missed.items():
         doc = App.listDocuments().get(name)
-        if doc is not None and App.getOlderResults(doc):
+        if doc is not None:
             _notifyNotCompared(doc, reason)
     for name in differ:
         doc = App.getDocument(name)
@@ -317,7 +366,14 @@ def _summaryText(doc, report):
         parts.append(_translate("Why:") + "\n" + "\n".join(f"- {t}" for t in explained))
     else:
         parts.append(_translate("Not explained by a listed change: please report it."))
-    if report.get("later"):
+    if report.get("recomputed"):
+        parts.append(
+            _translate(
+                "Compared in the background: the document was recomputed meanwhile and shows this "
+                "build's results."
+            )
+        )
+    elif report.get("later"):
         parts.append(
             _translate(
                 "Compared in the background: the document still shows the results it was saved with. "

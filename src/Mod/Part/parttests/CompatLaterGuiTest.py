@@ -151,7 +151,100 @@ class CompatLaterGuiTest(unittest.TestCase):
         window.addStatusBarItem(QtWidgets.QLabel("x"), id="CompatLaterProbe")
         window.removeStatusBarItem("CompatLaterProbe")
         self.assertIsNone(self._note(), "it came back")
-        self.assertEqual(self.told, [])
+        self.assertEqual(len(self.told), 1, self.told)  # recomputed meanwhile, and no result
+        self.assertIn("not compared with the results it was saved with", self.told[0])
+
+    def testADifferenceAfterARecomputeOfEverything(self):
+        """The document shows this build's results by then: the user is told what changed all the same"""
+        path = self._saved(length=12)
+        with open(path, "rb") as fh:
+            old = fh.read()
+        doc, _report = self._open(path)
+        CompatCheckGui.afterOpen()
+        doc.getObject("Box").touch()
+        doc.recompute()
+        self.assertIsNone(App.getOlderResults(doc))
+        self._polled()
+        self.assertIn(doc.Label, self._note() or "")
+        self._waited()
+        self.assertIsNone(self._note())
+        self.assertEqual(len(self.told), 1, self.told)
+        found = CompatCheckGui._found
+        self.addCleanup(found.dialog.close)
+        self.assertEqual(found.table.item(0, 0).text(), "Box")
+        self.assertIn("was recomputed meanwhile", found.text.text())
+        self.assertNotIn("still shows", found.text.text())
+        with open(CompatCheck.reports[doc.Name]["copy"], "rb") as fh:
+            self.assertEqual(fh.read(), old)
+
+    def testRecomputedWhileItWaits(self):
+        """It keeps its turn"""
+        self._held()
+        self._open(self._saved("OpenAsSavedFirst"))
+        CompatCheckGui.afterOpen()
+        second, _report = self._open(self._saved("OpenAsSavedSecond"))
+        CompatCheckGui.afterOpen()
+        second.getObject("Box").touch()
+        second.recompute()
+        self.assertIsNone(App.getOlderResults(second))
+        self._polled()
+        self.assertRegex(self._note(), f"Waiting.*{second.Label}")
+
+    def testAnotherDocumentUnderTheNameIsNotNamed(self):
+        self._held()
+        doc, _report = self._open(self._saved())
+        CompatCheckGui.afterOpen()
+        name = doc.Name
+        App.closeDocument(name)
+        self.assertEqual(App.newDocument(name).Name, name)
+        self._polled()
+        self.assertIsNone(self._note())
+
+    def testTheComparisonOutlivesItsNote(self):
+        """Whatever fails about the note: the result is told"""
+
+        def failing():
+            raise RuntimeError("no label")
+
+        self._patch(CompatCheckGui, "_setNote", failing)
+        self._open(self._saved(length=12))
+        CompatCheckGui.afterOpen()
+        self.assertEqual(len(self.told), 1, self.told)
+        self.assertIn("in the background", self.told[0])
+        self._waited()
+        self.addCleanup(CompatCheckGui._found.dialog.close)
+        self.assertEqual(len(self.told), 2, self.told)
+
+    def testAFailureToTakeTheResultIsSaid(self):
+        def failing(documents):
+            raise ValueError("odd report")
+
+        self._patch(CompatCheck, "adopt", failing)
+        held = self._held()
+        self._open(self._saved())
+        CompatCheckGui.afterOpen()
+        held.end = []
+        self._waited()
+        self.assertIsNone(self._note())
+        self.assertEqual(len(self.told), 1, self.told)
+        self.assertIn("odd report", self.told[0])
+
+    def testOpenedAgainAfterAFailure(self):
+        """It is not tried again in this session: each open says that it is not compared"""
+        held = self._held()
+        path = self._saved()
+        doc, _report = self._open(path)
+        CompatCheckGui.afterOpen()
+        held.end = OSError("no")
+        self._waited()
+        self.assertEqual(len(self.told), 1, self.told)
+        App.closeDocument(doc.Name)
+        self._open(path)
+        CompatCheckGui.afterOpen()
+        CompatCheckGui.afterOpen()
+        self.assertIsNone(self._note())
+        self.assertEqual(len(self.told), 2, self.told)
+        self.assertIn("has not been compared", self.told[1])
 
     def testAClosedDocumentIsNamedNoMore(self):
         held = self._held()

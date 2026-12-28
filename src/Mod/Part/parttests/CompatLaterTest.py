@@ -225,6 +225,14 @@ class OlderResultsTest(unittest.TestCase):
     def setUp(self):
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix="olderresults-"))
         self.addCleanup(self._close)
+        # Without the check, which ends the mark of a model recomputed as a whole
+        before = os.environ.get("FREECAD_COMPAT_CHECK")
+        os.environ["FREECAD_COMPAT_CHECK"] = "0"
+        self.addCleanup(
+            lambda: os.environ.pop("FREECAD_COMPAT_CHECK")
+            if before is None
+            else os.environ.update(FREECAD_COMPAT_CHECK=before)
+        )
 
     @staticmethod
     def _close():
@@ -444,15 +452,13 @@ class OpenAsSavedTest(unittest.TestCase):
         for limit in (-1, 0):
             with self.subTest(limit=limit):
                 self._limit(limit)
-                doc = App.openDocument(path)
-                answer = CompatCheck.snapshot(doc)
-                report = dict(CompatCheck.reports[doc.Name])
-                CompatCheck.finish([], [])
+                cache = os.path.join(self.dir, f"cache{limit}", "cache.json")
+                self._patch(CompatCheck, "cachePath", lambda cache=cache: cache)
+                doc, report = self._open(path)
                 if limit:
-                    self.assertEqual(answer, CompatCheck.CHECK)
+                    self.assertEqual(report["verdict"], "differ")
                     self.assertIsNone(App.getOlderResults(doc))
                 else:
-                    self.assertEqual(answer, CompatCheck.SKIP)
                     self.assertEqual(report["verdict"], "not compared")
                     now = (real(), f"{hashlib.sha256(data).hexdigest()}:{len(data)}")
                     self.assertEqual(App.getOlderResults(doc), now)
@@ -496,11 +502,13 @@ class OpenAsSavedTest(unittest.TestCase):
 
     # -- the comparison in a second process (a real FreeCADCmd: seconds each)
 
-    def _compare(self, asked=True):
+    def _compare(self, asked=True, meanwhile=None):
         """Runs it to its end; the names of the documents that differ"""
         comparison, answers = CompatCheck.compareLater(asked)
         self.assertIsNotNone(comparison, answers)
         self.addCleanup(comparison.stop)
+        if meanwhile:
+            meanwhile()
         end = time.monotonic() + 100
         documents = comparison.poll()
         while documents is None and time.monotonic() < end:
@@ -564,9 +572,84 @@ class OpenAsSavedTest(unittest.TestCase):
         doc, report = self._open(path)  # the saved file: known by the older one's bytes
         self.assertEqual(report["verdict"], "differ, warned before")
 
-    def testADocumentAndTheOneItReads(self):
-        """A part and the document that links to it, in folders of their own, opened together:
-        compared together, the link holds among the copies"""
+    def testRecomputedMeanwhile(self):
+        """The mark is gone by the end: a difference is reported, the old file kept"""
+        path = self._saved(length=12)
+        old = self._bytes(path)
+        doc, _report = self._open(path)
+
+        def recompute():
+            doc.getObject("Box").touch()
+            doc.recompute()
+            self.assertIsNone(App.getOlderResults(doc))
+
+        self.assertEqual(self._compare(meanwhile=recompute), [doc.Name])
+        report = CompatCheck.reports[doc.Name]
+        self.assertTrue(report["recomputed"])
+        self.assertEqual(list(report["objects"]), ["Box"])
+        self.assertEqual(self._bytes(report["copy"]), old)
+        self.assertIsNone(App.getOlderResults(doc), "it shows this build's results")
+
+    def testTheSameResultsAfterARecompute(self):
+        """An undo doesn't bring the mark back: these were this build's results all along"""
+        doc, _report = self._open(self._saved())
+        doc.UndoMode = 1
+
+        def recompute():
+            doc.openTransaction("All")
+            doc.getObject("Box").Length = 15
+            doc.recompute()
+            doc.commitTransaction()
+
+        self.assertEqual(self._compare(meanwhile=recompute), [])
+        self.assertIsNone(App.getOlderResults(doc))
+        doc.undo()
+        self.assertEqual(doc.getObject("Box").Length.Value, 10)
+        self.assertIsNone(App.getOlderResults(doc))
+
+    def testADifferenceNobodySawIsComparedAgain(self):
+        """Its document was closed: the next open may not say that the user was warned"""
+        path = self._saved(length=12)
+        doc, _report = self._open(path)
+        self.assertEqual(self._compare(meanwhile=lambda: App.closeDocument(doc.Name)), [])
+        doc, report = self._open(path)
+        self.assertEqual(report["verdict"], "not compared")
+        self.assertEqual(CompatCheck.waitingToCompare(), [doc.Name])
+
+    def testAnOddMarkIsNoFailure(self):
+        """The attribute is text in a file: anything can be in it"""
+        doc, _report = self._open(self._saved())
+        App.setOlderResults(doc, 3, "without a size")
+        comparison, answers = CompatCheck.compareLater()
+        self.assertIsNone(comparison)
+        self.assertIsNotNone(answers[doc.Name])
+
+    def testALinkThatLeavesTheCopies(self):
+        """An absolute path leads the second process to the file itself, which can have been saved
+        since: no comparison then"""
+        path = self._pair()
+        temp = path + ".tmp"
+        found = []
+
+        def absolute(match):
+            found.append(match[0])
+            return f'file="{self.dir.replace(os.sep, "/")}/OpenAsSavedPart.FCStd"'
+
+        with zipfile.ZipFile(path) as source, zipfile.ZipFile(temp, "w") as target:
+            for item in source.infolist():
+                data = source.read(item.filename)
+                if item.filename == "Document.xml":
+                    text = data.decode("utf-8")
+                    data = re.sub(r'file="[^"]*OpenAsSavedPart.FCStd"', absolute, text).encode("utf-8")
+                target.writestr(item, data)
+        os.replace(temp, path)
+        self.assertTrue(found)
+        App.openDocument(path)
+        with self.assertRaisesRegex(OSError, "OpenAsSavedPart.FCStd.*the file itself"):
+            self._compare()
+
+    def _pair(self):
+        """A part and the document that links to it, in folders of their own; the latter's path"""
         part = self._saved("OpenAsSavedPart", length=12)
         doc = App.openDocument(part)
         top = App.newDocument("OpenAsSavedTop")
@@ -587,7 +670,11 @@ class OpenAsSavedTest(unittest.TestCase):
         self._older(path)
         CompatCheck.reports.clear()
         CompatCheck._tried.clear()
-        top = App.openDocument(path)
+        return path
+
+    def testADocumentAndTheOneItReads(self):
+        """Opened together: compared together, the link holds among the copies"""
+        top = App.openDocument(self._pair())
         self.assertEqual(len([d for d in App.listDocuments().values() if App.getOlderResults(d)]), 2)
         self.assertEqual(sorted(self._compare()), ["OpenAsSavedPart", "OpenAsSavedTop"])
         self.assertIn("Offset", CompatCheck.reports[top.Name]["objects"])
@@ -674,7 +761,7 @@ class OpenAsSavedTest(unittest.TestCase):
     def testTheOldFileIsGone(self):
         path = self._saved()
         doc, _report = self._open(path)
-        self._patch(CompatCheck, "_oldFile", lambda doc: None)
+        self._patch(CompatCheck, "_oldFile", lambda doc, file=None: None)
         comparison, answers = CompatCheck.compareLater(asked=True)
         self.assertIsNone(comparison)
         self.assertIn("was not found", answers[doc.Name])
