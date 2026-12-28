@@ -543,6 +543,49 @@ class CompatCheckTest(unittest.TestCase):
         self.assertIn("computes differently", log2)
         self.assertEqual([t for t in explained2 if t.startswith("fork-2.4.1: ")], [], explained2)
 
+    def testAnEarlierBuildOfTheSameReleaseIsNamed(self):
+        """A release number that was never tagged has its successor's name (21 and 22 are
+        fork-2.4.5, as 23 is). A file saved by such a build, whose fillet computes differently, is
+        "saved by an earlier build of" that release, at the first open, at the next one and in the
+        copy's record; an older release's file, and this build's own number, keep their names."""
+        # Arrange
+        def moveTool(doc):
+            doc.getObject("Tool").Placement.Base = App.Vector(5, 3, 1)
+            doc.getObject("Tool").Height = 3
+
+        build = App.getForkRelease()
+        tags = {**CompatCheck.RELEASE_TAGS, build - 2: "fork-9.8", build - 1: "fork-9.9"}
+        tags[build] = "fork-9.9"
+        path = self._saved(name="CompatCheckSameName", release=build - 1)
+        older = self._saved(name="CompatCheckOlderName", release=build - 2)
+        CompatCheck.beforeRecompute = moveTool
+
+        with mock.patch.object(CompatCheck, "RELEASE_TAGS", tags):
+            # Act
+            names = [CompatCheck.savedBy(r) for r in (build - 2, build - 1, build)]
+            doc, log = self._open(path)
+            App.closeDocument(doc.Name)
+            again, log2 = self._open(path)
+            other, log3 = self._open(older)
+            with open(
+                os.path.join(self._legacyFolder(path), CompatCheck.LEGACY_RECORD), encoding="utf-8"
+            ) as fh:
+                record = fh.read()
+
+        # Assert
+        self.assertEqual(names, ["fork-9.8", "an earlier build of fork-9.9", "fork-9.9"])
+        for text in (log, log2):
+            self.assertRegex(
+                text,
+                r"'CompatCheckSameName' \(saved by an earlier build of fork-9\.9\) computes "
+                r"differently in fork-9\.9",
+            )
+        self.assertIn("warned before", log2)
+        self.assertIn("\tsaved by an earlier build of fork-9.9\t", record)
+        self.assertRegex(
+            log3, r"\(saved by fork-9\.8\) computes differently in fork-9\.9", "an older release"
+        )
+
     def testSavedTouchedIsNotCompared(self):
         """A tool made wider and saved without a recompute gives no difference. Its own shape follows
         its radius at once, so it counts as compared; the cut's does not, and one line of the log

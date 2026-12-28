@@ -61,7 +61,8 @@ SKIP, CHECK, LEGACY = 0, 1, 2
 # The beta, fork-0.7.0: files of earlier releases are not checked (decision 58)
 BETA_RELEASE = 8
 
-# The tag of each release number (ForkRelease.h), appended by the release routine (WORKFLOW 6)
+# The tag of each release number (ForkRelease.h), appended by the release routine (WORKFLOW 6). A
+# number whose release was never tagged has the name of the release that brought its changes
 RELEASE_TAGS = {
     8: "fork-0.7.0",
     9: "fork-0.8.1",
@@ -76,8 +77,8 @@ RELEASE_TAGS = {
     18: "fork-2.4.0",
     19: "fork-2.4.1",
     20: "fork-2.4.2",
-    21: "fork-2.4.3",
-    22: "fork-2.4.4",
+    21: "fork-2.4.5",
+    22: "fork-2.4.5",
     23: "fork-2.4.5",
 }
 
@@ -819,6 +820,15 @@ def releaseName(release):
     return f"release {release}"
 
 
+def savedBy(release):
+    """The release that saved a file, as the user knows it. An earlier build under this build's own
+    name (its number was never tagged) is called that, or a difference would be one between
+    fork-2.4.5 and fork-2.4.5."""
+    build = App.getForkRelease()
+    name = releaseName(release)
+    return f"an earlier build of {name}" if release < build and name == releaseName(build) else name
+
+
 def buildName():
     """This build's release as the user knows it: its tag, or its number and commit."""
     release = App.getForkRelease()
@@ -1287,9 +1297,9 @@ def snapshot(doc):
             release = App.getForkRelease(doc)
             what = "shown as saved (reopened without the check)" if asSaved else "a legacy copy"
             message = (
-                f"{what}: it shows the file as {releaseName(release)} saved it, and recomputes "
+                f"{what}: it shows the file as {savedBy(release)} saved it, and recomputes "
                 f"in this build's code. To edit it with the old results, open it in "
-                f"{releaseName(release)}'s build; Save As to another folder makes it a file of "
+                f"{savedBy(release)}; Save As to another folder makes it a file of "
                 f"its own, checked at its next open"
             )
             reports[doc.Name] = {
@@ -1842,7 +1852,7 @@ def _warnedBefore(doc, state, objects):
     repeated; the copy is made again only when it is gone, at finish() (with every file of the
     open, as the first copy was). The line names the objects, and finish() writes the record in the
     document again, which was lost if the first open was closed without saving (ops#1550)."""
-    old = releaseName(state["release"])
+    old = savedBy(state["release"])
     new = buildName()
     state["warned"] = True
     state["warnedOf"] = sorted({*objects, *state.get("folded", ())})
@@ -1892,7 +1902,7 @@ def _quietBefore(doc, state, objects):
         copy=state["copy"],
     )
     _tell(
-        f"'{doc.Label}' (saved by {releaseName(state['release'])}): {len(objects)} objects are the "
+        f"'{doc.Label}' (saved by {savedBy(state['release'])}): {len(objects)} objects are the "
         f"same shape in {buildName()}, only divided or stored differently (found at an "
         f"earlier open; shown as saved, not recomputed)",
         doc.Name,
@@ -2062,7 +2072,7 @@ def _finishOne(doc, state):
         )
     # Still unchecked: what the limit stopped or couldn't be read now, or then and is left out now
     unchecked = limitedClosure | set(unread) | (state.get("limitedBefore", set()) & set(notCompared))
-    old = releaseName(state["release"])
+    old = savedBy(state["release"])
     new = buildName()
     matters = [n for n in sorted(found) if n not in folded]
     # Nothing to tell the user: none of the objects compared differs in more than how its shape is
@@ -2330,7 +2340,7 @@ def _copySet(folder, files):
     with open(os.path.join(folder, LEGACY_RECORD), "a", encoding="utf-8") as fh:
         for path, release in files:
             fh.write(
-                f"{os.path.basename(copies[path])}\tsaved by {releaseName(release)}\t"
+                f"{os.path.basename(copies[path])}\tsaved by {savedBy(release)}\t"
                 f"copied {stamp} by {buildName()}\n"
             )
     return copies
@@ -2418,7 +2428,7 @@ def keepBeforeSave(path):
     what = "did not compare every object" if pending.get("left") else "was not carried through"
     if copy:
         _warn(
-            f"the check of '{os.path.basename(path)}' (saved by {releaseName(pending['release'])}) "
+            f"the check of '{os.path.basename(path)}' (saved by {savedBy(pending['release'])}) "
             f"{what}: the file as it was is kept as {copy}"
         )
         return ""
@@ -2435,7 +2445,7 @@ def keepBeforeSave(path):
     if quiet:
         return (
             f"{buildName()} divides or stores its shapes differently than "
-            f"{releaseName(pending['release'])}, which saved it, and {why}. Save again to replace it"
+            f"{savedBy(pending['release'])}, which saved it, and {why}. Save again to replace it"
         )
     return f"its check against {buildName()} {what}, and {why}. Save again to replace it"
 

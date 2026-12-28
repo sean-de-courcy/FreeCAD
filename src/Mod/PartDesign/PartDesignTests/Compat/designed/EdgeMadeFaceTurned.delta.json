@@ -43,7 +43,7 @@
    "PartDesign::Thickness",
    "Sketcher::SketchObject"
   ],
-  "release": "fork-2.4.4",
+  "release": "fork-2.4.5",
   "text": "A reference to a face that a boolean named from its edges no longer goes silently to the neighbouring face when an edit gives that one the name: it goes to the flat face that covers the old one, with a warning; a face that turned or became another kind of surface keeps the reference, with a warning (ops#1546)."
  },
  "releaseNote": "A reference to a cut face no longer moves silently to the neighbouring face when a later edit gives that face its name: it finds the old face, or stays, and says so.",
