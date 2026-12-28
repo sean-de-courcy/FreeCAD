@@ -908,6 +908,10 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         if (marksKnown) {
             std::ranges::set_difference(
                 getTurnedConstraints(), markedBefore, std::back_inserter(justMarked));
+            // (ops#1574: a source turned over whose line keeps its direction looks like one shifted)
+            std::erase_if(justMarked, [this](int index) {
+                return Constraints.getValues()[static_cast<std::size_t>(index)]->turned.left;
+            });
         }
         if (!justMarked.empty()) {
             // (not motion itself: after an undo only the earlier places tell of a source turned over)
@@ -2999,6 +3003,9 @@ void SketchObject::onUndoRedoFinished()
     }
     figureReturned = known;
     noteSolvedFigure();
+    for (auto& [ref, seen] : externalFramesSeen) {
+        seen.undone = true;  // what is armed below is of this state
+    }
     // FreeCAD-CH (ops#1570): the frames this state was built from, or the next rebuild can't tell a
     // source that turns over from one that turns
     armExternalLineage(/*afterUndo*/ true);
