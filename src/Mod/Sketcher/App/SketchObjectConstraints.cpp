@@ -255,8 +255,9 @@ static bool turnsATiedPoint(const SketchObject& sketch,
 // its ends, or an arc went from the short way round to the long way (or back) with no Angle of its
 // own. Unsigned distances hold on both sides, so the constraints do not tell. Cautious: it also
 // says so of an edit that rightly takes a point across. Internal lines, arcs, circles and points.
-// `onIt`: drawn or solved this near the divide is on no side (mm)
-static bool leavesTheDrawnSide(const SketchObject& sketch, const Sketch& solved, double onIt = 1e-5)
+// `onIt`: drawn or solved this near the divide is on no side (mm). `sweeps`: whether arcs are asked
+static bool leavesTheDrawnSide(
+    const SketchObject& sketch, const Sketch& solved, double onIt = 1e-5, bool sweeps = true)
 {
     const int count = std::min(sketch.getHighestCurveIndex() + 1, solved.getGeometrySize());
     const auto pointsOf = [&](int geoId) -> std::vector<PointPos> {
@@ -323,7 +324,7 @@ static bool leavesTheDrawnSide(const SketchObject& sketch, const Sketch& solved,
                 }
             }
         }
-        for (int geoId = 0; geoId < count; ++geoId) {
+        for (int geoId = 0; sweeps && geoId < count; ++geoId) {
             if (sweepAsked.count(geoId)
                 || !dynamic_cast<const Part::GeomArcOfCircle*>(sketch.getGeometry(geoId))) {
                 continue;
@@ -2635,8 +2636,12 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     lastSolveAccepted = false;
     solvedSketch.setSkippedConstraints({});
     solvedSketch.setRedundancyByEquation(false);  // FreeCAD-CH (ops#1455, B2)
-    solvedSketch.setTangentsAtHeldPoints(
-        std::exchange(pendingHeldTangents, Sketch::HeldTangents::UnlessMet));  // ops#1471
+    // ops#1471: how a Tangent at a third held point is given (below, pointFails)
+    const Sketch::HeldTangents heldTangents =
+        std::exchange(pendingHeldTangents, Sketch::HeldTangents::UnlessMet);
+    const auto pastHalfTurn = std::exchange(pendingPastHalfTurn, std::nullopt);
+    const bool sweepsMayPass = std::exchange(pendingSweepsMayPass, false);
+    solvedSketch.setTangentsAtHeldPoints(heldTangents);
 
     // if updateGeoAfterSolving=false, the solver information is updated, but the Sketch is nothing
     // updated. It is useful to avoid triggering an OnChange when the goeometry did not change but
@@ -2847,12 +2852,21 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // FreeCAD-CH (ops#1471): the angle at a held point is sharper than the edge form: a circle of
     // radius 20 that crosses a line by 1e-9 meets the edge form's bar and is 1e-5 rad off at the point.
     // So a sketch that does not solve cleanly with it is solved from the start in the edge form,
-    // exactly as it was before that rule: none is newly refused. The other way round, one that was left
-    // in the edge form because it was met as drawn is tried at the point when it does not solve.
-    // At most three attempts: Always gives no Tangent met as drawn, Never neither of the two.
-    const bool pointFails = tangentAtHeldPoint
+    // exactly as it was before that rule. The other way round, one that was left in the edge form
+    // because it was met as drawn is tried at the point when it does not solve.
+    // An arc that passes a half turn may have flipped or only grown, and the constraints do not tell.
+    // The edge form decides: what it solves stands. When it fails too (it is degenerate once an earlier
+    // solve at the point has levelled the arc), the solution at the point is taken after all: the
+    // constraints hold, no curve collapsed, and no point changed its side of a line.
+    // At most four attempts, and a fifth if the last does not repeat the solution put aside: Always
+    // gives no Tangent met as drawn, Never neither of the two, and sweepsMayPass stays set once it is.
+    const bool pointFailsButForSweeps = tangentAtHeldPoint
         && (err != 0 || !everyConstraintHolds(Constraints.getValues(), solvedSketch)
-            || collapsesACurve(*this, solvedSketch) || leavesTheDrawnSide(*this, solvedSketch));
+            || collapsesACurve(*this, solvedSketch)
+            || leavesTheDrawnSide(*this, solvedSketch, 1e-5, false));
+    const bool onlyPastHalfTurn = tangentAtHeldPoint && !pointFailsButForSweeps && !sweepsMayPass
+        && leavesTheDrawnSide(*this, solvedSketch);
+    const bool pointFails = pointFailsButForSweeps || onlyPastHalfTurn;
     if (pointFails || (heldTangentMetAsDrawn && err != 0)) {
         for (const auto& [constraint, value] : referencesBefore) {
             constraint->setValue(value);
@@ -2861,6 +2875,10 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         pendingNewcomer = newcomer;
         pendingHeldTangents = pointFails ? Sketch::HeldTangents::Never
                                          : Sketch::HeldTangents::Always;
+        if (onlyPastHalfTurn) {
+            pendingPastHalfTurn = heldTangents;
+        }
+        pendingSweepsMayPass = sweepsMayPass;
         return solve(updateGeoAfterSolving);
     }
 
@@ -2990,23 +3008,29 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
     // for a repeated constraint that contradicts the others (a redundant one that does not hold).
     // The diagnosis above is kept: it names the constraints the marks show.
     bool solvedAsIs = err == 0 && !byContinuation && !byEquation;
+    // ops#1471: the solution at the held point that was put aside, before anything is left out
+    bool backToThePoint = false;
+    auto solvesAtThePoint = [&]() {
+        backToThePoint = pastHalfTurn.has_value();
+        return backToThePoint;
+    };
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
-            if (retryFromTurnedStart(lastConflicting) || solveTogether()
+            if (retryFromTurnedStart(lastConflicting) || solveTogether() || solvesAtThePoint()
                 || solveAroundConflict(lastConflicting)) {
                 err = 0;
             }
         }
         else if ((err == -2 || err == -1) && lastHasRedundancies) {
-            if (solveTogether() || solveAroundConflict(lastRedundant)) {
+            if (solveTogether() || solvesAtThePoint() || solveAroundConflict(lastRedundant)) {
                 err = 0;
             }
         }
         else if (err == -1) {
             // no convergence and no diagnosis: a conflict the rank test at the drawn parameters
             // does not see (Horizontal + Angle 30 on a line drawn at 10 degrees); pass 2 finds it
-            if (solveAroundConflict({})) {
+            if (solvesAtThePoint() || solveAroundConflict({})) {
                 err = 0;
             }
         }
@@ -3082,6 +3106,17 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
                 lastSolverStatus = solvedSketch.solve();
             }
         }
+    }
+
+    if (backToThePoint) {
+        for (const auto& [constraint, value] : references) {
+            constraint->setValue(value);
+        }
+        externalsBeforeRebuild = std::move(externalsBefore);
+        pendingNewcomer = newcomer;
+        pendingHeldTangents = *pastHalfTurn;
+        pendingSweepsMayPass = true;
+        return solve(updateGeoAfterSolving);
     }
 
     // FreeCAD-CH (ops#1512): only over a plain solution or the B2 retry's

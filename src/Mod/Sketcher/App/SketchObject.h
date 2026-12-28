@@ -1677,6 +1677,10 @@ private:
     int newcomerAdds {0};      // the constraints added since the outer one opened
     /// FreeCAD-CH (ops#1471): how the next solve() gives a Tangent at a third held point
     Sketch::HeldTangents pendingHeldTangents {Sketch::HeldTangents::UnlessMet};
+    /// how the solve before gave it, when only an arc passing a half turn kept its solution from being
+    /// taken: the next solve() goes back to it if the edge form fails too
+    std::optional<Sketch::HeldTangents> pendingPastHalfTurn;
+    bool pendingSweepsMayPass {false};  // the next solve() is that going back
     int pendingNewcomer {-1};  // the constraint the next solve() takes as the user's, or -1
     bool firstDatum {false};   // FirstDatumScope: the next setDatum() is the user's first value
     // FreeCAD-CH (ops#1523): the same as the file was saved, until the first solve
