@@ -26,6 +26,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -535,10 +536,11 @@ bool isRigidCopy(const std::vector<Part::Geometry*>& now, const GeometryCopies& 
 /// The one rigid motion in the sketch's plane that took every reference the driving constraints use
 /// from \a before (the external geometry before its rebuild) to where it is now; nothing when they
 /// did not move, moved apart or changed size, and where the carried sketch is not the one to take.
-/// \a sourceMoves: how each link's source moved, for those that kept their shape.
+/// \a sourceMoves: how each link's source moved, for those that kept their shape. \a toCarry: only where
+/// Onshape carries the sketch; false asks for the motion alone
 std::optional<Base::Placement> motionOfReferences(
     const SketchObject& sketch, const GeometryCopies& before,
-    const std::map<std::string, Base::Placement>& sourceMoves)
+    const std::map<std::string, Base::Placement>& sourceMoves, bool toCarry = true)
 {
     const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
     std::set<int> used;
@@ -672,7 +674,7 @@ std::optional<Base::Placement> motionOfReferences(
     // sketch held in these ways is carried: points on points, at an angle, of equal length,
     // and a curve tangent to an edge with an end tied to a reference (T1 to T3), also with a point of
     // it on that edge
-    if (std::abs(angle) > rightAngle - 1e-6) {
+    if (toCarry && std::abs(angle) > rightAngle - 1e-6) {
         auto isExternal = [](int geoId) {
             return geoId <= GeoEnum::RefExt && geoId != GeoEnum::GeoUndef;
         };
@@ -801,6 +803,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     // setup and diagnose the sketch
     const GeometryCopies referencesBefore = copiesOf(ExternalGeo.getValues());
     const auto sourcesBefore = externalFramesSeen;
+    const std::vector<int> markedBefore = getTurnedConstraints();
     std::string externalError;
     try {
         rebuildExternalGeometry(std::nullopt, false, turnedOver, &oriented);
@@ -859,20 +862,44 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     // ensues
     std::optional<Base::Placement> motion;
     GeometryCopies drawn;
+    // FreeCAD-CH (ops#1455): the constraints the rebuild just marked, since it read their sides again,
+    // and the motion that would make those sides right
+    std::vector<int> justMarked;
+    std::optional<Base::Placement> turn;
     if (externalError.empty() && !turnedOver) {
-        std::map<std::string, Base::Placement> sourceMoves;
-        for (const auto& [ref, now] : externalFramesSeen) {
-            const auto was = sourcesBefore.find(ref);
-            if (was != sourcesBefore.end()
-                && ((!now.sub.IsNull() && !was->second.sub.IsNull()
-                     && now.sub.TShape() == was->second.sub.TShape())
-                    || (now.digests && was->second.digests && *now.digests == *was->second.digests))) {
-                sourceMoves.emplace(ref, now.frame * was->second.frame.inverse());
+        auto movesFrom = [this](const std::map<std::string, ExternalFrameSeen>& before) {
+            std::map<std::string, Base::Placement> sourceMoves;
+            for (const auto& [ref, now] : externalFramesSeen) {
+                const auto was = before.find(ref);
+                if (was != before.end()
+                    && ((!now.sub.IsNull() && !was->second.sub.IsNull()
+                         && now.sub.TShape() == was->second.sub.TShape())
+                        || (now.digests && was->second.digests
+                            && *now.digests == *was->second.digests))) {
+                    sourceMoves.emplace(ref, now.frame * was->second.frame.inverse());
+                }
+            }
+            return sourceMoves;
+        };
+        const std::map<std::string, Base::Placement> sourceMoves = movesFrom(sourcesBefore);
+        motion = motionOfReferences(*this, referencesBefore, sourceMoves);
+        std::ranges::set_difference(
+            getTurnedConstraints(), markedBefore, std::back_inserter(justMarked));
+        if (!justMarked.empty()) {
+            turn = motion ? motion : motionOfReferences(*this, referencesBefore, sourceMoves, false);
+            if (!turn) {  // an undo since: the sketch stands where its references were seen before that
+                turn = motionOfReferences(
+                    *this, referencesBefore, movesFrom(externalFramesEarlier), false);
             }
         }
-        motion = motionOfReferences(*this, referencesBefore, sourceMoves);
-        if (motion) {
+        if (motion || turn) {
             drawn = copiesOf(Geometry.getValues());
+        }
+    }
+    for (const auto& [ref, was] : sourcesBefore) {
+        const auto now = externalFramesSeen.find(ref);
+        if (now == externalFramesSeen.end() || !(now->second.frame == was.frame)) {
+            externalFramesEarlier[ref] = was;
         }
     }
     // the references' old places, for the solve to see what they moved past (ops#1455). Not for a
@@ -936,6 +963,19 @@ App::DocumentObjectExecReturn* SketchObject::execute()
                                     getFullLabel().c_str(),
                                     Base::toDegrees(turnOf(*motion)));
             }
+        }
+    }
+
+    // FreeCAD-CH (ops#1455): a sketch that ended as drawn, carried along with its references, is right:
+    // its sides were read again as they were, and there is nothing to check
+    if (turn && err == 0 && !lastSolvedAroundConflict) {
+        GeometryCopies image;
+        for (const auto& geo : drawn) {
+            image.emplace_back(geo->clone());
+            image.back()->transform(turn->toMatrix());
+        }
+        if (samePlaces(Geometry.getValues(), image, 1e-5)) {
+            acceptTurnedConstraints(justMarked);
         }
     }
 

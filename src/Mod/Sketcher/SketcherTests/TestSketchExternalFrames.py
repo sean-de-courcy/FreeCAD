@@ -166,6 +166,101 @@ class TestSketchExternalFrames(unittest.TestCase):
         else:
             self.assertIn("Warning", sk.State)
 
+    def _beside(self, remade, *edges):
+        """The circle of _circle() on the first of these edges, each its own source and all of them used:
+        the others hold a line of the sketch by their ends. A remade source is drawn anew at each move.
+        Returns the sketch and a function that moves the sources of the given indexes"""
+        App.closeDocument(self.doc.Name)
+        self.doc = App.newDocument("SketchExternalFrames")  # tearDown closes it
+        sources = [
+            self.doc.addObject("Part::Line" if remade else "Part::Feature", "Src") for _ in edges
+        ]
+
+        def move(placement, which=range(len(edges))):
+            for index in which:
+                a, b = edges[index]
+                if remade:
+                    self._draw(sources[index], placement.multVec(a), placement.multVec(b))
+                elif sources[index].Shape.isNull():
+                    sources[index].Shape = Part.LineSegment(a, b).toShape()
+                else:
+                    sources[index].Placement = placement
+
+        move(App.Placement())
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        for source in sources:
+            sk.addExternal(source.Name, "Edge1")
+        self._circle(sk, -3)
+        for index in range(1, len(edges)):
+            geoId = sk.addGeometry(Part.LineSegment(*edges[index]))
+            sk.addConstraint(
+                [C("Coincident", geoId, end, -3 - index, end) for end in (1, 2)]
+            )
+        self.doc.recompute()
+        self.assertEqual((sk.getStatusString(), sk.DoF), ("Valid", 0))
+        return sk, move
+
+    LONE = ((V(0, 0, 0), V(10, 0, 0)),)
+    PAIR = (*LONE, (V(-5, 12, 0), V(3, 14, 0)))
+    ABOUT = V(7, 3, 0)
+
+    def _turnBy(self, deg):
+        return App.Placement(V(), App.Rotation(Z, deg), self.ABOUT)
+
+    def testATurnTheSketchFollowsIsNotMarked(self):
+        """Two references re-made in one turned place, and back: the sketch turned with them, which is
+        right, so nothing asks to check it (ops#1455). Where it did not end there, it is marked."""
+        for deg in (100, 120, 150, 180, -135):
+            with self.subTest(turn=deg):
+                sk, move = self._beside(True, *self.PAIR)
+                drawn = V(sk.Geometry[0].Center)
+                for placement in (self._turnBy(deg), App.Placement()):
+                    move(placement)
+                    self.doc.recompute()
+                    at = sk.Geometry[0].Center
+                    if (at - placement.multVec(drawn)).Length < 1e-6:
+                        self.assertEqual(sk.getStatusString(), "Valid")
+                        self.assertEqual(sk.getTurnedConstraints(), [])
+                    else:
+                        self.assertEqual(len(sk.getTurnedConstraints()), 1)
+
+    def testAnUndoThenAnotherTurnIsNotMarked(self):
+        """With no recompute between: the source's last seen place is the undone one. A source that only
+        moves is known to have turned, a lone one too."""
+        for name, edges in (("lone", self.LONE), ("pair", self.PAIR)):
+            with self.subTest(edges=name):
+                sk, move = self._beside(False, *edges)
+                drawn = V(sk.Geometry[0].Center)
+                self.doc.UndoMode = 1
+                self.doc.openTransaction("turn")
+                move(self._turnBy(135))
+                self.doc.recompute()
+                self.doc.commitTransaction()
+                self.assertEqual(sk.getStatusString(), "Valid")
+                self.doc.undo()
+                move(self._turnBy(120))
+                self.doc.recompute()
+                self._assertAt(sk, 0, self._turnBy(120).multVec(drawn), name)
+                self.assertEqual(sk.getStatusString(), "Valid")
+                self.assertEqual(sk.getTurnedConstraints(), [])
+
+    def testATurnThatCanBeNoneIsMarked(self):
+        """What reads as a turn but need not be one stays marked: a lone line re-made, two on one
+        carrier (turned over they look the same), and one of two that turned alone."""
+        inline = (*self.LONE, (V(14, 0, 0), V(20, 0, 0)))
+        for name, edges, which in (
+            ("lone", self.LONE, (0,)),
+            ("one carrier", inline, (0, 1)),
+            ("alone", self.PAIR, (0,)),
+        ):
+            with self.subTest(edges=name):
+                sk, move = self._beside(True, *edges)
+                move(self._turnBy(150), which)
+                self.doc.recompute()
+                self.assertEqual(len(sk.getTurnedConstraints()), 1)
+                self.assertIn("turned past 90 degrees", sk.getStatusString())
+
     def _rePicked(self, kind):
         """A sketch on Edge1 of two lines, which then turns: the circle at a signed Distance of _circle(),
         or a line held along the edge from its far end. Marked. Returns the other line, the sketch and
