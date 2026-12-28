@@ -10,6 +10,7 @@ import unittest
 
 import FreeCAD as App
 import Import
+import Part
 
 
 class GltfExportTest(unittest.TestCase):
@@ -68,3 +69,30 @@ class GltfExportTest(unittest.TestCase):
         first = self.export([torus])
         self.assertEqual(len(first), 1)
         self.assertEqual(self.export([torus]), first)
+
+    def testPartlyMeshed(self):
+        """Of two cylinders in one shape one has a mesh, a coarse one: both are in the file, and the
+        document's shape keeps the mesh it had"""
+        meshed = Part.makeCylinder(7, 9)
+        bare = Part.makeCylinder(7, 9, App.Vector(40, 0, 0))
+        feature = self.doc.addObject("Part::Feature", "Both")
+        feature.Shape = Part.Compound([meshed, bare])
+        feature.Shape.Solids[0].tessellate(2.0)
+        before = [solid.BoundBox for solid in feature.Shape.Solids]
+
+        boxes = self.export([feature])
+
+        sides = sorted(high - low for low, high in zip(*boxes[0]))
+        self.assertEqual(len(boxes), 1)
+        self.assertAlmostEqual(sides[2] / sides[0], 54 / 9, delta=0.2)
+        for solid, box in zip(feature.Shape.Solids, before):
+            for side in ("XLength", "YLength", "ZLength"):
+                self.assertAlmostEqual(getattr(solid.BoundBox, side), getattr(box, side), delta=1e-9)
+
+    def testAWireBesideASolid(self):
+        """A shape without faces neither stops the export nor empties it"""
+        wire = self.doc.addObject("Part::Feature", "Wire")
+        wire.Shape = Part.makePolygon([App.Vector(), App.Vector(5, 0, 0), App.Vector(5, 5, 0)])
+        box = self.doc.addObject("Part::Box", "Box")
+        self.doc.recompute()
+        self.assertEqual(len(self.export([wire, box])), 1)
