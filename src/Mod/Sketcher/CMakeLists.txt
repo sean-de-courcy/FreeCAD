@@ -120,6 +120,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchReleaseGui.py
           SketcherTests/TestSketchNewcomerGui.py
           SketcherTests/TestSketchHeldAsSavedGui.py
+          SketcherTests/TestSketchTallViewGui.py
           SketcherTests/TestSketchDxfGui.py
     )
 endif(BUILD_GUI)

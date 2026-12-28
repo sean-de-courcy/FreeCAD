@@ -88,6 +88,7 @@ from SketcherTests.TestSketchHeldAsSavedGui import TestSketchHeldAsSavedGui  # F
 from SketcherTests.TestSketchNewcomerGui import TestSketchNewcomerGui  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchSaddleStartGui import TestSketchSaddleStartGui  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTurnedMarkGui import TestSketchTurnedMarkGui  # FreeCAD-CH, ops#1455
+from SketcherTests.TestSketchTallViewGui import TestSketchTallViewGui  # FreeCAD-CH, ops#1580
 
 # Use the module so that code checkers don't complain (flake8)
 (
@@ -154,6 +155,7 @@ from SketcherTests.TestSketchTurnedMarkGui import TestSketchTurnedMarkGui  # Fre
     and TestSketchHeldAsSavedGui
     and TestSketchNewcomerGui
     and TestSketchTurnedMarkGui
+    and TestSketchTallViewGui
     and TestSketchQuietCutsGui
     and TestSketchQuietPicksGui
     else False
