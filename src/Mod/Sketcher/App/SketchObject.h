@@ -1640,7 +1640,7 @@ private:
     std::map<std::string, ExternalFrameSeen> externalFramesSeen;
     /// FreeCAD-CH (ops#1455): the frame each link was seen in before the one in externalFramesSeen, where
     /// an undo can have put the sketch's external geometry back to. Only to tell a side that is right
-    /// from one that is a guess (execute()), never to compute one. Transient.
+    /// from one that is a guess (execute()), never to compute one. Without the whole shapes. Transient.
     std::map<std::string, ExternalFrameSeen> externalFramesEarlier;
     /// The Ids of the external geometry link @p ref gave
     std::vector<long> idsOf(const std::string& ref) const;

@@ -537,10 +537,12 @@ bool isRigidCopy(const std::vector<Part::Geometry*>& now, const GeometryCopies& 
 /// from \a before (the external geometry before its rebuild) to where it is now; nothing when they
 /// did not move, moved apart or changed size, and where the carried sketch is not the one to take.
 /// \a sourceMoves: how each link's source moved, for those that kept their shape. \a toCarry: only where
-/// Onshape carries the sketch; false asks for the motion alone
+/// Onshape carries the sketch; false asks for the motion alone. \a mustKnow: believes a turn only where
+/// \a sourceMoves shows it for every reference, never from the points
 std::optional<Base::Placement> motionOfReferences(
     const SketchObject& sketch, const GeometryCopies& before,
-    const std::map<std::string, Base::Placement>& sourceMoves, bool toCarry = true)
+    const std::map<std::string, Base::Placement>& sourceMoves, bool toCarry = true,
+    bool mustKnow = false)
 {
     const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
     std::set<int> used;
@@ -662,7 +664,7 @@ std::optional<Base::Placement> motionOfReferences(
                     known = false;  // a point or a circle, which may shift with the turn and not spin
                 }
             }
-            if (!known && !believed) {
+            if (!known && (mustKnow || !believed)) {
                 return std::nullopt;
             }
         }
@@ -803,6 +805,8 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     // setup and diagnose the sketch
     const GeometryCopies referencesBefore = copiesOf(ExternalGeo.getValues());
     const auto sourcesBefore = externalFramesSeen;
+    // (withheld constraints read as none: their old marks would look new)
+    const bool marksKnown = !Constraints.isWithheld();
     const std::vector<int> markedBefore = getTurnedConstraints();
     std::string externalError;
     try {
@@ -883,13 +887,17 @@ App::DocumentObjectExecReturn* SketchObject::execute()
         };
         const std::map<std::string, Base::Placement> sourceMoves = movesFrom(sourcesBefore);
         motion = motionOfReferences(*this, referencesBefore, sourceMoves);
-        std::ranges::set_difference(
-            getTurnedConstraints(), markedBefore, std::back_inserter(justMarked));
+        if (marksKnown) {
+            std::ranges::set_difference(
+                getTurnedConstraints(), markedBefore, std::back_inserter(justMarked));
+        }
         if (!justMarked.empty()) {
             turn = motion ? motion : motionOfReferences(*this, referencesBefore, sourceMoves, false);
-            if (!turn) {  // an undo since: the sketch stands where its references were seen before that
+            // An undo since: the sketch stands where its references were seen before that. Only on what
+            // the sources show: the first try may have refused one that turned over
+            if (!turn) {
                 turn = motionOfReferences(
-                    *this, referencesBefore, movesFrom(externalFramesEarlier), false);
+                    *this, referencesBefore, movesFrom(externalFramesEarlier), false, true);
             }
         }
         if (motion || turn) {
@@ -899,9 +907,14 @@ App::DocumentObjectExecReturn* SketchObject::execute()
     for (const auto& [ref, was] : sourcesBefore) {
         const auto now = externalFramesSeen.find(ref);
         if (now == externalFramesSeen.end() || !(now->second.frame == was.frame)) {
-            externalFramesEarlier[ref] = was;
+            ExternalFrameSeen& earlier = externalFramesEarlier[ref];
+            earlier = was;
+            earlier.whole.Nullify();  // not read, and it would keep the source's old shape alive
         }
     }
+    std::erase_if(externalFramesEarlier, [&](const auto& entry) {  // of links that are gone
+        return !externalFramesSeen.contains(entry.first) && !sourcesBefore.contains(entry.first);
+    });
     // the references' old places, for the solve to see what they moved past (ops#1455). Not for a
     // sketch turned over: its references are mirrored, which is no way they went
     auto lendReferences = [&]() {
