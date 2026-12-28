@@ -613,4 +613,12 @@ AppExport void reportReferenceMigration();
  */
 AppExport bool reboundInPlace(DocumentObject* obj, const std::string& sub, const GuessRecord& guess);
 
+/** Whether the flat face a guess holds is also the one face with its original's source's name
+ * (ops#1545), on the original's plane and not away from where it was: the guess is right, and needs no
+ * warning. \a guess is a `tier2`, `tier3` or `geometric` record with the original's fingerprint. From
+ * the saved record and the current shape alone, as reboundInPlace(): the record stays a guess, a later
+ * solve reads it as before, and the warning is back once the names no longer agree.
+ */
+AppExport bool confirmedBySource(DocumentObject* obj, const std::string& sub, const GuessRecord& guess);
+
 }  // namespace App

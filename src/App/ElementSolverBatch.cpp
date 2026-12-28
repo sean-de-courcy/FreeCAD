@@ -4811,6 +4811,68 @@ bool solveElementReferences(DocumentObject* feature,
     return changed;
 }
 
+bool confirmedBySource(DocumentObject* obj, const std::string& sub, const GuessRecord& guess)
+{
+    if ((guess.kind != "tier2" && guess.kind != "tier3" && guess.kind != "geometric")
+        || guess.origName.empty() || guess.origFingerprint.empty()
+        || indexType(guess.origIndex) != "Face" || !obj || !obj->isAttachedToDocument()
+        || Data::hasMissingElement(sub.c_str())) {
+        return false;
+    }
+    // Coincident twins, a twin bound by its place (reboundInPlace()): a choice by rank or place
+    if (std::any_of(guess.alternatives.begin(), guess.alternatives.end(), [](const auto& alternative) {
+            return alternative.role == "place" || alternative.role == "renamed";
+        })) {
+        return false;
+    }
+    const auto saved = Data::ElementFingerprint::fromString(guess.origFingerprint);
+    if (!saved.isValid() || saved.kind != "Plane" || !saved.center) {
+        return false;
+    }
+    ElementNamePair elementName;
+    GeoFeature* geo = nullptr;
+    const char* element = nullptr;
+    if (!GeoFeature::resolveElement(
+            obj,
+            sub.c_str(),
+            elementName,
+            false,
+            GeoFeature::Normal,
+            nullptr,
+            &element,
+            &geo
+        )
+        || !geo || !element || !element[0] || indexType(elementName.oldName) != "Face") {
+        return false;
+    }
+    Data::ElementFingerprint now;
+    if (!geo->getElementFingerprint(elementName.oldName.c_str(), now)) {
+        return false;
+    }
+    double diagonal = 0.0;
+    if (const auto prop = geo->getPropertyOfGeometry()) {
+        if (const auto data = prop->getComplexData()) {
+            diagonal = data->getBoundBox().CalcDiagonalLength();
+        }
+    }
+    double gap = Data::SolveInput().gap;
+    Data::GeometryTolerances tolerances;
+    double continuationDistance = Data::SolveInput().continuationDistance;
+    readTolerances(gap, tolerances, continuationDistance);
+    // The place first, the names after it: they cost a pass over the map
+    if (!onSavedFace(geo, elementName.oldName, saved, now, diagonal, tolerances, continuationDistance)) {
+        return false;
+    }
+    const auto aliases = aliasesOf(geo, "Face");
+    if (aliases.empty() && saved.source.empty()) {
+        return false;
+    }
+    std::map<std::string, std::string> forms;
+    const auto found =
+        faceBySource(plainName(guess.origName), saved.source, poolOf(geo, "Face", forms), aliases);
+    return found && *found == elementName.oldName;
+}
+
 bool reboundInPlace(DocumentObject* obj, const std::string& sub, const GuessRecord& guess)
 {
     if ((guess.kind != "tier2" && guess.kind != "tier3") || guess.origFingerprint.empty() || !obj

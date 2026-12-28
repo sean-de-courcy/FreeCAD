@@ -336,3 +336,37 @@ class TestFaceFoundBySource(unittest.TestCase):
         self.move(CORNER)
         if not self.warnings():
             self.assertEqual(self.sub(), self.flat(7))
+
+    def guessed(self, first, face, then):
+        """A reader's row kind and the text of its owner after the edit from first to then."""
+        self.move(first)
+        self.reader = self.doc.addObject("App::FeaturePython", "Reader")
+        self.reader.addProperty("App::PropertyLinkSubList", "Refs")
+        self.take(face())
+        self.move(then)
+        self.assertTrue(self.warnings(), "the model no longer makes a guess")
+        self.assertNotIn("?", self.sub())
+        return self.reader.getStatusString()
+
+    def testConfirmedGuessHasNoWarning(self):
+        """The solver finds the face by geometry, and it has the source's name: nothing to check."""
+        for z in (0, 5):
+            with self.subTest(z=z):
+                text = self.guessed(CORNER, lambda: self.flat(z), OTHER_CORNER)
+                self.assertEqual(self.sub(), self.flat(z))
+                self.assertEqual(text, "Valid")
+            self.tearDown()
+            self.start()
+
+    def testWrongGuessKeepsItsWarning(self):
+        """The corner's wall, gone with the corner: the guess is another face, and says so."""
+
+        def wall():
+            return next(
+                f"Face{i + 1}"
+                for i, f in enumerate(self.cut.Shape.Faces)
+                if abs(f.CenterOfMass.y - 6) < 1e-6 and f.CenterOfMass.x > 90
+            )
+
+        text = self.guessed(CORNER, wall, ((55, -1, 3), (50, 6, 10)))
+        self.assertNotEqual(text, "Valid")
