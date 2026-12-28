@@ -5371,8 +5371,8 @@ std::string vertexNameHash(const Part::TopoShape& source, const TopoDS_Shape& ve
 }
 
 // FreeCAD-CH (ops#1531): the vertices @p line runs between, start first, and which way up the sketch
-// sees the source: the source's axis nearest the sketch's normal and its sign, the sub-shape's own
-// location included (ExternalGeometryExtension::getEndNames). While that stays, the line turned; else
+// sees the source: the source's axis nearest the sketch's normal and its sign, the location of the
+// solid the edge is in included (ExternalGeometryExtension::getEndNames). While that stays, the line turned; else
 // its ends were exchanged or the sketch turned over. @p sub is the link's sub-shape, @p sourceEdge
 // the edge's mapped name when that is a face, @p toSketch takes the source's coordinates to the
 // sketch's. Empty unless both ends are named, and differently
@@ -5427,9 +5427,13 @@ std::string endNamesOf(const Part::TopoShape& source,
     if (startName.empty() || endName.empty() || startName == endName) {
         return {};
     }
-    // the sub-shape's whole location: a compound's child turned over by its own Placement counts too
+    // The whole location of the solid the edge is in: a compound's child turned over by its own Placement
+    // counts too. Not the edge's own: an extrusion's edge keeps the location of the sketch it was made
+    // from, and that sketch turned over turns the line. Outside a solid it is the edge's
+    const TopoDS_Shape solid = source.findAncestorShape(edge, TopAbs_SOLID);
+    const TopLoc_Location location = solid.IsNull() ? sub.Location() : solid.Location();
     const Base::Rotation seen = toSketch.getRotation()
-        * Base::Placement(Part::TopoShape::convert(sub.Location().Transformation())).getRotation();
+        * Base::Placement(Part::TopoShape::convert(location.Transformation())).getRotation();
     int axis = 0;
     double up = 0.0;
     for (int i = 0; i < 3; ++i) {
