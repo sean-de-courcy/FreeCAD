@@ -736,6 +736,7 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
         for solid in (False, True):
             for degrees, place in (
                 (89, (-4.650, 20.084)),
+                (90, (-5, 20)),
                 (100, (-8.397, 18.828)),
                 (135, (10.607, -17.678)),
                 (180, (20, -5)),
@@ -745,6 +746,55 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
                     g = self.besideTheLine()
                     self.turn(degrees)
                     self.assertAt(g, *place)
+
+    def testUsedLineRedrawnAndBack(self):
+        """typing the old value back gives the drawing back from 135 and 180. From 89, 90 and 100 it does
+        not, a known limit: (-20, 5) is nearer to where the circle is then. Onshape's record says "back
+        exact" (row xl2-5; whether a value typed back gives the drawing back: ops#1551)"""
+        for solid in (False, True):
+            for degrees, x in ((89, -20), (90, -20), (100, -20), (135, 20), (180, 20)):
+                with self.subTest(solid=solid, degrees=degrees):
+                    self.redrawn(solid)
+                    g = self.besideTheLine()
+                    self.turn(degrees)
+                    self.turn(0)
+                    self.assertAt(g, x, 5)
+
+    def testEdgeTurnedRoundInItsOwnSketch(self):
+        """the cut corner of TestSketchEdgeThroughZero, narrowed until the cut edge's ends have passed each
+        other (ops#1523), and a second sketch's circle 5 from that edge. It takes the edge's other side.
+        Not read in Onshape: row I6, (35, 34.090) as here or (35, 21.882)"""
+        co, si = math.cos(math.radians(55)), math.sin(math.radians(55))
+        width, height, away = 44.0, 26.0, 43.0
+        right, top = (away - width * co) / si, (away - height * si) / co
+        corners = [(0, 0), (width, 0), (width, right), (top, height), (0, height)]
+        source = self.doc.addObject("Sketcher::SketchObject", "Cut")
+        source.addGeometry(
+            [Part.LineSegment(V(*corners[i], 0), V(*corners[(i + 1) % 5], 0)) for i in range(5)]
+        )
+        source.addConstraint([C("Coincident", i, 2, (i + 1) % 5, 1) for i in range(5)])
+        source.addConstraint([C("Horizontal", 0), C("Horizontal", 3), C("Vertical", 1)])
+        source.addConstraint([C("Vertical", 4), C("Coincident", 0, 1, -1, 1)])
+        driven = source.addConstraint(C("Distance", 0, 1, 0, 2, width))
+        source.addConstraint([C("Distance", -1, 1, 2, away), C("Angle", 2, math.radians(145))])
+        self.doc.recompute()
+        there = [
+            i
+            for i, edge in enumerate(source.Shape.Edges, 1)
+            if all(abs(v.X * co + v.Y * si - away) < 1e-6 for v in edge.Vertexes)
+        ]
+        self.assertEqual(len(there), 1)
+        self.use(source, f"Edge{there[0]}")
+        g = self.sketch.addGeometry(Part.Circle(V(35, 21.882, 0), V(0, 0, 1), 2))
+        self.sketch.addConstraint(
+            [C("Radius", g, 2.0), C("DistanceX", -1, 1, g, 3, 35), C("Distance", g, 3, -3, 5.0)]
+        )
+        self.doc.recompute()
+        self.assertAt(g, 35, 21.882)
+        for value, y in ((34, 34.090), (44, 21.882)):
+            source.setDatum(driven, value)
+            self.doc.recompute()
+            self.assertAt(g, 35, y)
 
     def testUsedLineRedrawnOnOtherPlanes(self):
         """the same with both sketches upright, or tilted"""
@@ -759,8 +809,9 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
                 self.turn(135)
                 self.assertAt(g, 10.607, -17.678)
 
-    def drawnTheOtherWay(self, beside):
-        """the used line between two others, deleted and drawn again from its other end"""
+    def drawnTheOtherWay(self, beside, longer=0, y=5):
+        """the used line between two others, deleted and drawn again from its other end; longer: that
+        end also moved, before the sketch that uses the line is computed again"""
         source = self.doc.addObject("Sketcher::SketchObject", "Drawn")
         for a, b, helper in (
             ((0, -10), (0, 0), beside),
@@ -781,9 +832,17 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
         source.delGeometry(1)
         source.addGeometry(Part.LineSegment(V(60, 0, 0), V(0, 0, 0)))
         source.addConstraint([C("Coincident", 2, 1, 1, 1), C("Coincident", 2, 2, 0, 2)])
+        if longer:
+            source.addConstraint(
+                [
+                    C("Coincident", 2, 2, -1, 1),
+                    C("DistanceX", -1, 1, 2, 1, 60.0 + longer),
+                    C("DistanceY", -1, 1, 2, 1, 0.0),
+                ]
+            )
         self.doc.recompute()
-        self.assertGreater(self.sketch.ExternalGeo[2].StartPoint.x, 59)
-        self.assertAt(g, 40, 5)
+        self.assertAlmostEqual(self.sketch.ExternalGeo[2].StartPoint.x, 60 + longer, 5)
+        self.assertAt(g, 40 + longer, y)
 
     def testUsedLineDrawnTheOtherWay(self):
         """not a turn: the side is read again from where the figure is. With helper lines beside it the
@@ -791,6 +850,13 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
         for beside in (False, True):
             with self.subTest(beside=beside):
                 self.drawnTheOtherWay(beside)
+
+    def testUsedLineDrawnTheOtherWayAndMoved(self):
+        """a known limit, not the wanted place: with the old line's name and other places for its ends the
+        new line can't be told from one that turned, so the figure goes to its other side"""
+        for beside, y in ((False, 5), (True, -5)):
+            with self.subTest(beside=beside):
+                self.drawnTheOtherWay(beside, longer=1, y=y)
 
     def testUsedLinesEndsTypedOver(self):
         """nor is that one, or it can't be told from a turn about the middle"""
@@ -849,6 +915,16 @@ class TestSketchReferenceAsOnshape(unittest.TestCase):
         self.turn(0, longer=1)
         self.assertLess(self.sketch.ExternalGeo[2].EndPoint.x, -60)
         self.assertAt(g, 20, 5)
+
+    def testBothSketchesTurnedOverWithTheLineRedrawn(self):
+        """turned over together they see each other as before: only the line's own turn counts"""
+        self.redrawn(False)
+        g = self.besideTheLine()
+        over = App.Placement(V(0, 0, 0), App.Rotation(V(0, 1, 0), 180))
+        self.source.Placement = over
+        self.sketch.Placement = over
+        self.turn(135)
+        self.assertAt(g, 10.607, -17.678)
 
     def testAnotherLineTheOtherWay(self):
         """really exchanged ends: the same place drawn from the other end leaves the figure there"""

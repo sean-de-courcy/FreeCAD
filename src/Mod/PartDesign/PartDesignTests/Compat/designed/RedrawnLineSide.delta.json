@@ -35,13 +35,33 @@
   },
   {
    "case": "TestSketchReferenceAsOnshape.testUsedLineDrawnTheOtherWay",
-   "here": "as before where the ends changed places exactly. Not tested: redrawn from the other end and also moved in the same recompute, the line counts as turned and the figure goes to the other side",
+   "here": "as before: the ends changed places exactly",
    "integration": "the side is read again: (40, 5)"
   },
   {
    "case": "TestSketchReferenceAsOnshape.testUsedLinesEndsTypedOver",
    "here": "as before",
    "integration": "the side is read again: (40, 5)"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineRedrawnAndBack",
+   "here": "back at the drawing from 135 and 180. New and wrong, a known limit: turned to 100 degrees and back, the circle ends at (-20, 5), on the right side of the line but beyond its start, silently; right would be (20, 5). From 89 and 90 the same, as before (ops#1551)",
+   "integration": "from 89 and 90 the same (-20, 5); from 100, where the turn itself went wrong, back at the drawing; from 135 (20, -5); from 180 the drawing, which it never left"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testEdgeTurnedRoundInItsOwnSketch",
+   "here": "the circle goes to the other side of an edge that turned round in its own sketch (ops#1523): (35, 34.090); not read in Onshape (row I6)",
+   "integration": "the circle stays: (35, 21.882)"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineDrawnTheOtherWayAndMoved",
+   "here": "a known limit: redrawn from the other end with helper lines beside it and also moved in the same recompute, the line counts as turned: (41, -5), silently",
+   "integration": "the side is read again: (41, 5)"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testBothSketchesTurnedOverWithTheLineRedrawn",
+   "here": "right",
+   "integration": "to be measured"
   }
  ],
  "format": 1,
