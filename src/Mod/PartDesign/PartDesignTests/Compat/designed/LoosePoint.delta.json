@@ -1,0 +1,100 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchLoosePoint.testTheCornerPassesTheSplitPoint",
+   "here": "right: solved, the split point slides along its line, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testTwoSplitPointsOnOneLine",
+   "here": "right: solved, the split point slides along its line, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testALineThatSplitCut",
+   "here": "right: solved, the split point slides along its line, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testTheEditBackInTheFileOpenedAgain",
+   "here": "right: solved, both ways",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testAFilletKeepsItsSide",
+   "here": "right: solved, the split point slides along its line, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testASlotKeepsItsEnds",
+   "here": "right: solved, the split point slides along its line, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testARingBetweenTwoArcs",
+   "here": "right: solved, the split point slides along its line, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testAnArmBetweenTwoCircles",
+   "here": "right: solved, the split point slides along its line, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testAPieceWithItsOwnLength",
+   "here": "right: solved, the split point slides along its line, every dimension met",
+   "integration": "the edit is left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testAnEditThatPassesNothingLeavesThePointWhereItIs",
+   "here": "unchanged",
+   "integration": "right: solved, the point stays"
+  },
+  {
+   "case": "TestSketchLoosePoint.testAPointWithADimensionIsStillRefused",
+   "here": "unchanged",
+   "integration": "right: left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testAPointOnAFixedLineIsStillRefused",
+   "here": "unchanged",
+   "integration": "right: left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testAnArmKeepsItsCrossings",
+   "here": "unchanged",
+   "integration": "right: left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testALineThatWouldTurnIsStillRefused",
+   "here": "unchanged",
+   "integration": "right: left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testAnArmKeepsItsCrossingsByTheNextLine",
+   "here": "unchanged",
+   "integration": "right: left out, with a warning"
+  },
+  {
+   "case": "TestSketchLoosePoint.testAnEditThatSolvesKeepsItsFigure",
+   "here": "unchanged",
+   "integration": "right: solved, the point stays"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1455",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1455",
+  "objectTypes": [
+   "Sketcher::SketchObject (a line that Split cut, when a changed dimension moves an end of the line past the cut)"
+  ],
+  "release": "26",
+  "text": "The point where the line was cut slides along it and every dimension is met. Before, the dimension was left out with a warning and the figure stayed as it was. Nothing changes when a file is opened or recomputed without an edit, also not in a file saved with a dimension left out. A file that is only opened and recomputed meets this only if the recompute gives a dimension another value than the saved one: from an expression, a spreadsheet or a linked file."
+ },
+ "releaseNote": "Changing a dimension so far that a corner passes a point where the line was split now works: the point slides along the line. Before, the dimension was refused.",
+ "why": "notes/loose-point-slides-1455.md in the ops repo. Whether Onshape slides the point too is not read yet (rows ls1-1 to ls1-3), so the texts do not name Onshape. No test has run on a build with this change yet; the new tests are red on train 16 and green with the change emulated. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases. The entry in CompatCheck.py (records: LoosePoint) has to wait for the release number 26, which CompatCheckTest asks for."
+}

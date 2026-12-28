@@ -224,6 +224,20 @@ public:
     {
         return skippedConstraints;
     }
+    /// FreeCAD-CH (ops#1455, notes/loose-point-slides-1455.md): a point that the next setUpSketch holds
+    /// at a share of the way from one point to another, along the axis their drawn line is nearer to
+    struct HeldShare
+    {
+        std::pair<int, PointPos> point;
+        std::pair<int, PointPos> from;
+        std::pair<int, PointPos> to;
+        double share = 0.0;
+    };
+    /// Until set again. The tags of these equations follow those of the sketch's constraints
+    void setHeldShares(std::vector<HeldShare> shares)
+    {
+        heldShares = std::move(shares);
+    }
     /// FreeCAD-CH (ops#1455): see GCS::System::setDependentTogether; lasts until set again
     void setDependentTogether(bool together)
     {
@@ -782,6 +796,8 @@ private:
     std::vector<int> Conflicting;
     std::set<int> skippedConstraints;
     std::set<int> turnedLines;  // ops#1523, never reset by clear()
+    std::vector<HeldShare> heldShares;  // ops#1455, never reset by clear()
+    void addHeldShares();
     bool redundancyByEquation = false;
     bool dependentTogether = false;
     /// FreeCAD-CH (ops#1453): the edge-to-edge Tangents whose curves already share a held point,

@@ -1014,6 +1014,15 @@ RESULT_CHANGES = [
         "could end up on the other side of the edge; where the side can't be told, "
         "its constraint gets a mark and the sketch a warning (ops#1574)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LoosePoint",),
+        "text": "an edited dimension that takes a corner past a point where the line was split "
+        "now moves that point along the line; the dimension was left out with a warning and "
+        "the figure stayed as it was (ops#1455)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

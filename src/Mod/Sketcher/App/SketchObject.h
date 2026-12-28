@@ -1568,6 +1568,9 @@ protected:
     /// \a sided (ops#1455): lines without an Angle too, where a distance is measured from them. Only
     /// for an edit that did not solve: it is another figure than a plain solve finds
     bool solveTurningLines(const std::vector<Part::Geometry*>& from, bool sided = false);
+    /// FreeCAD-CH (ops#1523): whether changed dimensions, and nothing else, are missed where the solver
+    /// stands: after an added constraint or a moved model the drawing says nothing about the way there
+    bool missesOnlyChangedDimensions() const;
     /// FreeCAD-CH (ops#1523): writes what the turned lines mean for their constraints
     void writeTurnedLines();
     /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was
