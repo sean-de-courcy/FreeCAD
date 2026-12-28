@@ -1,0 +1,80 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineRedrawn",
+   "here": "right (row xl2-5)",
+   "integration": "wrong at 100, 135 and 180 degrees: on the other side of the line, silently; right at 89"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineRedrawnOnOtherPlanes",
+   "here": "right",
+   "integration": "wrong"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testPlateTurnedOverUnderItsLongEdge",
+   "here": "right (row xl2-8), the plate's sketch turned; as before where the solid is turned by its own Placement (not read), whether or not its frame decides the link",
+   "integration": "wrong: above the line, silently"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineRedrawnAfterOpening",
+   "here": "right with the names in the file; without them as before",
+   "integration": "wrong"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testSketchTurnedOverWithItsLineRedrawn",
+   "here": "right",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testAnotherLineTheOtherWay",
+   "here": "right",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineDrawnTheOtherWay",
+   "here": "as before: the ends changed places exactly",
+   "integration": "the side is read again: (40, 5)"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLinesEndsTypedOver",
+   "here": "as before",
+   "integration": "the side is read again: (40, 5)"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineRedrawnAndBack",
+   "here": "back at the drawing from 135 and 180. New and wrong, a known limit: turned to 100 degrees and back, the circle ends at (-20, 5), on the right side of the line but beyond its start, silently; right would be (20, 5). From 89 and 90 the same, as before (ops#1551)",
+   "integration": "from 89 and 90 the same (-20, 5); from 100, where the turn itself went wrong, back at the drawing; from 135 (20, -5); from 180 the drawing, which it never left"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testEdgeTurnedRoundInItsOwnSketch",
+   "here": "the circle goes to the other side of an edge that turned round in its own sketch (ops#1523): (35, 34.090); not read in Onshape (row I6)",
+   "integration": "the circle stays: (35, 21.882)"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testUsedLineDrawnTheOtherWayAndMoved",
+   "here": "a known limit: redrawn from the other end with helper lines beside it and also moved in the same recompute, the line counts as turned: (41, -5), silently",
+   "integration": "the side is read again: (41, 5)"
+  },
+  {
+   "case": "TestSketchReferenceAsOnshape.testBothSketchesTurnedOverWithTheLineRedrawn",
+   "here": "right",
+   "integration": "wrong: (17.678, -10.607), on the other side of the line, silently"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1531",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1531",
+  "objectTypes": [
+   "Sketcher::SketchObject (a signed Distance or Tangent on a projected line)"
+  ],
+  "release": "23",
+  "text": "A dimension or tangency to a projected line keeps its side when the line's own sketch or solid turns it by 90 degrees or more, or the plate it bounds is turned over by its sketch; the figure went to the other side of the line with no message. It needs the names of the line's ends, which a sketch saves from its next recompute on; without them it is solved as before (ops#1531)."
+ },
+ "releaseNote": "A figure dimensioned to a projected line stays on its side when a dimension turns that line by 90 degrees or more.",
+ "why": "ops#1531 (notes/sketcher-external-ramp-1512.md in the ops repo). No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}

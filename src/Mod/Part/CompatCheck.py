@@ -644,6 +644,17 @@ RESULT_CHANGES = [
         "(ops#1509, fork PR 819)",
     },
     {
+        "release": 23,
+        "issue": "ops#1531",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("RedrawnLineSide",),
+        "text": "a dimension or tangency to a projected line keeps its side when the line's own sketch "
+        "or solid turns it by 90 degrees or more, or the plate it bounds is turned over by its "
+        "sketch; the figure went to the other side of the line with no message. It needs the "
+        "names of the line's ends, which a sketch saves from its next recompute on; without "
+        "them it is solved as before (ops#1531)",
+    },
+    {
         "release": 21,
         "issue": "ops#1471",
         "types": ("Sketcher::SketchObject",),
