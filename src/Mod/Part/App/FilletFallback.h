@@ -937,6 +937,8 @@ PartExport std::vector<std::string> contractVerdict(const std::string& measures,
  * which it consumes. \a result must have passed checkDressUp(): it is not checked whole again. Empty when it meets the definition, when nothing was left (variable radius, a
  * chamfer, a shape not built by makeElementFillet) or when the measure could not run; else the
  * feature's error. Never throws. With FREECAD_CH_FILLET_CONTRACT set, a "verdict" line is appended.
+ * The fillet features call it on what they return; TopoShape.makeFillet() does not yet (ops#1303:
+ * the measure misreads some designed rounds, so the Python API's enforcement waits for their fix).
  */
 PartExport std::string contractUnmet(const TopoDS_Shape& result);
 
@@ -1255,6 +1257,32 @@ PartExport void noteMitred(std::shared_ptr<const Data::MakerReplacements> map);
 
 /// The note made on this thread since the last call (null if none), which it clears
 PartExport std::shared_ptr<const Data::MakerReplacements> takeMitred();
+
+/** ops#1303 step 9 PR 2 (ops#990's road, shared): a constant-radius fillet of radius \a radius on
+ * \a edges of \a base whose OCCT result a check refused (the dress-up contract's verdict,
+ * Part::lostMaterial()), built once more under a RefusedResultScope, so that the exact
+ * construction is asked with its wider scope. Only where \a recorder (the caller's, around the
+ * first build) saw no construction build: a result the construction built is refused for good.
+ * The rebuild stands only where the construction built it and it passes the same checks as the
+ * first build: Part::checkDressUp() (the base's loose parts kept with \a keepLooseParts), the
+ * contract's verdict (contractUnmet(), consuming the rebuild's context), Part::filledPocket(),
+ * Part::lostMaterial() unless the construction rolled on, and \a more where given (\a op: the
+ * first build's op code). \a rebuilt is
+ * the caller's empty shape, named as the caller names its results; where the rebuild stands it
+ * holds it, \a mitred holds its mitre map, and it returns true; else both are left as they were.
+ * A failed rebuild is no error; the checks throw as they do on the first build (time limit, Esc).
+ */
+PartExport bool rebuildRefused(
+    TopoShape& rebuilt,
+    const TopoShape& base,
+    const std::vector<TopoShape>& edges,
+    double radius,
+    const Recorder& recorder,
+    bool keepLooseParts,
+    std::shared_ptr<const Data::MakerReplacements>& mitred,
+    const char* op,
+    const std::function<bool(const TopoShape&)>& more = {}
+);
 
 /** A fillet feature's transient map of what its last build replaced (ops#1374, takeMitred()),
  * tied to the exact shape it set as its Shape: valid only while the feature holds that shape
