@@ -416,6 +416,34 @@ class PartTestBSplineSurface(unittest.TestCase):
         self.assertAlmostEqual(bs.bounds()[1], 1.0)
         self.assertAlmostEqual(bs.bounds()[3], 1.0)
 
+    def testIsSameComparesEveryKnot(self):
+        """ops#1552: the V knots were counted by the U knots: more of those threw, fewer left the
+        last V knots out"""
+
+        def surface(uKnots, vKnots):
+            found = Part.BSplineSurface()
+            found.buildFromPolesMultsKnots(
+                [
+                    [App.Vector(u, v, 0) for v in range(len(vKnots))]
+                    for u in range(len(uKnots))
+                ],
+                [2] + [1] * (len(uKnots) - 2) + [2],
+                [2] + [1] * (len(vKnots) - 2) + [2],
+                uKnots,
+                vKnots,
+                False,
+                False,
+                1,
+                1,
+            )
+            return found
+
+        moreU = surface([0, 1, 2, 3], [0, 1])
+        self.assertTrue(moreU.isSame(surface([0, 1, 2, 3], [0, 1]), 1e-7, 1e-7))
+        moreV = surface([0, 1], [0, 1, 2, 3])
+        self.assertTrue(moreV.isSame(surface([0, 1], [0, 1, 2, 3]), 1e-7, 1e-7))
+        self.assertFalse(moreV.isSame(surface([0, 1], [0, 1, 2, 4]), 1e-7, 1e-7))
+
 
 class PartTestNormals(unittest.TestCase):
     def setUp(self):

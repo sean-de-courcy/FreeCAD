@@ -25,6 +25,8 @@
 
 import os
 import re
+import subprocess
+import sys
 import math
 import unittest
 import tempfile
@@ -35,6 +37,81 @@ import Sketcher
 import TestSketcherApp
 from PartDesignTests import TestNamingDump as dump
 from PartDesignTests.Scenarios import harness, models
+
+
+def _freecadCmd():
+    names = ("FreeCADCmd.exe", "FreeCADCmd") if sys.platform == "win32" else ("FreeCADCmd",)
+    if os.path.basename(sys.executable).lower().startswith("freecadcmd"):
+        return sys.executable
+    for folder in ("bin", "MacOS", ""):
+        for name in names:
+            path = os.path.join(App.getHomePath(), folder, name)
+            if os.path.isfile(path):
+                return path
+    raise FileNotFoundError("FreeCADCmd next to " + App.getHomePath())
+
+
+# testTurnAfterAPartReference's child: a reference to a Part box before PartDesign is loaded, then
+# a square bar whose corners a round cut leaves at the bottom, turned a half turn by its sketches
+_PART_REFERENCE_FIRST = """\
+import os, sys, traceback
+out = []
+try:
+    import FreeCAD as App, Part
+    V = App.Vector
+    doc = App.newDocument("Bare")
+    doc.addObject("Part::Box", "Box")
+    doc.recompute()
+    sketch = doc.addObject("Sketcher::SketchObject", "Sketch")
+    sketch.addExternal("Box", "Edge1")
+    doc.recompute()
+    out.append("PartDesign first: %s" % ("PartDesign" in sys.modules))
+    import PartDesign
+    doc = App.newDocument("Bar")
+    body = doc.addObject("PartDesign::Body", "Body")
+    plane = next(o for o in body.Origin.OriginFeatures if o.Role == "XY_Plane")
+    def sketch(name, *curves):
+        result = body.newObject("Sketcher::SketchObject", name)
+        result.AttachmentSupport = [(plane, "")]
+        result.MapMode = "FlatFace"
+        for curve in curves:
+            result.addGeometry(curve, False)
+        return result
+    p = [V(-10, -10, 0), V(10, -10, 0), V(10, 10, 0), V(-10, 10, 0)]
+    base = sketch("Base", *[Part.LineSegment(p[i], p[(i + 1) % 4]) for i in range(4)])
+    pad = body.newObject("PartDesign::Pad", "Pad")
+    pad.Profile, pad.Length = base, 20
+    cut = sketch("Cut", Part.Circle(V(0, 0, 0), V(0, 0, 1), 11))
+    pocket = body.newObject("PartDesign::Pocket", "Pocket")
+    pocket.Profile, pocket.Length, pocket.Reversed = cut, 5, True
+    doc.recompute()
+    holder = doc.addObject("App::FeaturePython", "Holder")
+    was = {}
+    for i, face in enumerate(pocket.Shape.Faces):
+        name = "Face%d" % (i + 1)
+        holder.addProperty("App::PropertyLinkSub", name)
+        setattr(holder, name, (pocket, [name]))
+        was[name] = face.CenterOfMass
+    doc.recompute()
+    out.append("faces: %d" % len(was))
+    turn = App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 180))
+    base.AttachmentOffset = turn
+    cut.AttachmentOffset = turn
+    doc.recompute()
+    wrong = []
+    for name, center in was.items():
+        now = getattr(holder, name)[1][0]
+        if "?" in now:
+            continue  # broken, and its owner says so
+        if pocket.Shape.getElement(now).CenterOfMass.distanceToPoint(turn.multVec(center)) > 1e-4:
+            wrong.append(name)
+    out.append("silently elsewhere: %s" % wrong)
+except Exception:
+    out.append(traceback.format_exc())
+with open(os.environ["TNP_TEST_OUT"], "w", encoding="utf-8") as fh:
+    fh.write("\\n".join(out))
+os._exit(0)
+"""
 
 
 class TestTopologicalNamingProblem(unittest.TestCase):
@@ -3798,6 +3875,30 @@ class TestTopologicalNamingProblem(unittest.TestCase):
             return name
 
         self.assertBodyNamesMaplessTip("V2", expectedName, tipNames=26)
+
+    def testTurnAfterAPartReference(self):
+        """The first reference of a session, to a Part shape and made before PartDesign is loaded,
+        does not leave PartDesign's features unknown to the solver until the program ends: with a
+        part turned onto itself no reference may stay silently on the face now at its old place."""
+        with tempfile.TemporaryDirectory() as folder:
+            script = os.path.join(folder, "child.py")
+            out = os.path.join(folder, "out.txt")
+            home = os.path.join(folder, "home")
+            os.mkdir(home)
+            with open(script, "w", encoding="utf-8") as fh:
+                fh.write(_PART_REFERENCE_FIRST)
+            subprocess.run(
+                [_freecadCmd(), script],
+                env=dict(os.environ, TNP_TEST_OUT=out, FREECAD_USER_HOME=home),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=300,
+                check=False,
+            )
+            with open(out, encoding="utf-8") as fh:
+                got = fh.read().splitlines()
+        self.assertEqual(got, ["PartDesign first: False", "faces: 14", "silently elsewhere: []"])
 
     def tearDown(self):
         """Clean up our test, optionally preserving the test document"""

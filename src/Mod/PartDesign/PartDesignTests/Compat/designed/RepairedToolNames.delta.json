@@ -1,0 +1,35 @@
+{
+ "approved": "pending: FreeCAD Coordinator (c909)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestRepairedToolNames.testSameNames",
+   "here": "the same names whether the Boolean repairs the tool or not",
+   "integration": "the repaired tool's face, the edge it makes and a vertex are named anew"
+  },
+  {
+   "case": "TestRepairedToolNames.testEditAndBack",
+   "here": "the reference stays on the edge, no guess",
+   "integration": "on the edge, warned (tier 2)"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1552",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1552",
+  "objectTypes": [
+   "PartDesign::Boolean",
+   "PartDesign::Chamfer",
+   "PartDesign::Draft",
+   "PartDesign::Fillet",
+   "PartDesign::Thickness",
+   "Sketcher::SketchObject"
+  ],
+  "release": "23",
+  "text": "A boolean that has to repair a tool keeps the names of the faces the repair leaves as they were, so a value typed back brings the old names back; a reference saved on a name the repair had changed stays on the same edge or face, with a warning until the guess is accepted or the reference picked again; a lost reference to a B-spline face can be found again by its surface (ops#1552)."
+ },
+ "releaseNote": "Typing a value back no longer renames edges of a cut whose tool FreeCAD had to repair: fillets and sketches keep their picks.",
+ "why": "ops#1552. makeElementBoolean() repaired an invalid input with TopoShape::fix(), which names a rebuilt face from its edges; the edges it makes in the result change with it. It now repairs with fixKeepingNames(). That gave up on B-spline faces (GeomBSplineSurface::isSame() counted the V knots by the U knots and threw) and on faces with a zero-length edge: both fixed. No geometry changes. A file saved with a name the repair had made: measured on the designed case saved by train 13's build, a reference to the edge and one to the face stay where they were after a recompute and follow a later edit; the edge's warning is the same-place one, the face's the normal one. The warning stays through recomputes and through saving and reopening. Accept (Accept guess in the reference field's menu) ends it for good, also after saving, reopening and a later edit; picking the reference again replaces it. It is kept on purpose: the old and the new name of the face share no origin, and a quiet wrong pick would be worse. The comparison of two B-spline surfaces is shared: a search for a lost face by its geometry threw on a surface with more U than V knots, and now finds it; with fewer, surfaces that differ only in their last V knots are no longer the same."
+}

@@ -18340,7 +18340,19 @@ TopoShape& TopoShape::makeElementBoolean(
     for (std::size_t k = 0; k < checked.size(); ++k) {
         if (!(*validity)[k]) {
             allValid = false;
-            fixedInputs[checked[k]].fix();
+            // Whether an input needs the repair can hang on its last digits (a sketch solved again
+            // from its last solution): the faces the repair leaves as they were keep their names,
+            // else the edges they make here change theirs (ops#1552)
+            TopoShape& input = fixedInputs[checked[k]];
+            if (elementMapPolicy != ElementMapPolicy::Drop && input.hasElementMap()
+                && input.getHistoryAlgorithm() == App::HistoryAlgorithm::V2) {
+                TopoShape before(input.Tag, input.Hasher, input.getHistoryAlgorithm());
+                before.makeElementCopy(input);
+                fixKeepingNames(input, before);
+            }
+            else {
+                input.fix();
+            }
         }
     }
 

@@ -78,6 +78,7 @@ RELEASE_TAGS = {
     20: "fork-2.4.2",
     21: "fork-2.4.3",
     22: "fork-2.4.4",
+    23: "fork-2.4.5",
 }
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
@@ -464,6 +465,24 @@ RESULT_CHANGES = [
         "it (ops#1455)",
     },
     {
+        "release": 23,
+        "issue": "ops#1552",
+        "types": (
+            "PartDesign::Boolean",
+            "PartDesign::Chamfer",
+            "PartDesign::Draft",
+            "PartDesign::Fillet",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("RepairedToolNames",),
+        "text": "a boolean that has to repair a tool keeps the names of the faces the repair leaves "
+        "as they were, so a value typed back brings the old names back; a reference saved on a "
+        "name the repair had changed stays on the same edge or face, with a warning until the "
+        "guess is accepted or the reference picked again; a lost reference to a B-spline face can "
+        "be found again by its surface",
+    },
+    {
         "release": 22,
         "issue": "ops#1546",
         "types": (
@@ -644,6 +663,17 @@ RESULT_CHANGES = [
         "(ops#1509, fork PR 819)",
     },
     {
+        "release": 23,
+        "issue": "ops#1531",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("RedrawnLineSide",),
+        "text": "a dimension or tangency to a projected line keeps its side when the line's own sketch "
+        "or solid turns it by 90 degrees or more, or the plate it bounds is turned over by its "
+        "sketch; the figure went to the other side of the line with no message. It needs the "
+        "names of the line's ends, which a sketch saves from its next recompute on; without "
+        "them it is solved as before (ops#1531)",
+    },
+    {
         "release": 21,
         "issue": "ops#1471",
         "types": ("Sketcher::SketchObject",),
@@ -652,6 +682,14 @@ RESULT_CHANGES = [
         "to touches it at that point after an edit, where it came back up to some micrometres "
         "across it with a warning; the tangency is no longer listed as redundant, and one that is met "
         "as saved, though not at the point, is solved as before (ops#1471)",
+    },
+    {
+        "release": 23,
+        "issue": "ops#1557",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("HeldAsSaved",),
+        "text": "a sketch saved with constraints left out keeps its drawing, with a warning that says "
+        "how to apply them, until something it depends on is changed (ops#1557)",
     },
     {
         "release": 21,
@@ -679,6 +717,15 @@ RESULT_CHANGES = [
         "records": ("LongArcEdgeOn",),
         "text": "the used line of an arc over half a turn, seen edge-on, spans the arc, where it lay "
         "at the arc's opening; what is tied to either end of that line moves with it (ops#1547)",
+    },
+    {
+        "release": 23,
+        "issue": "ops#1539",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("ShrunkCircle",),
+        "text": "a circle that touches a line keeps its size and its side when an edit moves the line past "
+        "its centre and nothing decides its radius; it shrank to a point, or nearly, with no "
+        "message (ops#1539)",
     },
 ]
 
@@ -952,6 +999,19 @@ def _recordHeld(doc, only=None, failed=None):
     shapes = {}
     rec = _reduced(CompatRecord.record(doc, names=False, shapes=shapes, only=only, failed=failed))
     return _withUsedLines(rec, doc), shapes
+
+
+def _remakeLines(doc, shapes):
+    """The endless edge of a datum line that a release before fork-1.0.5 wrote can't be read
+    (ops#956). The open makes it anew from the line's placement (`Line::onDocumentRestored`), but
+    only after the snapshot: made here the same way, or every such line counts as changed. The
+    placement is the shape's own, since the saved shapes can be shown again (`_showSavedResults`)."""
+    for name, shape in shapes.items():
+        obj = doc.getObject(name)
+        if shape.isNull() and obj.TypeId == "PartDesign::Line":
+            edge = Part.Line(App.Vector(), App.Vector(0, 0, 1)).toShape()
+            edge.Placement = obj.Placement
+            shapes[name] = edge
 
 
 def _digests(shapes):
@@ -1293,6 +1353,7 @@ def snapshot(doc):
                 state["partialBuild"] = cached.get("build")
         state["unread"] = {}
         state["before"], state["beforeShapes"] = _recordHeld(doc, only, state["unread"])
+        _remakeLines(doc, state["beforeShapes"])
         state["beforeDigests"] = _digests(state["beforeShapes"])
         return CHECK
     except Exception as e:  # never "same" on a failure: not checked
@@ -1910,6 +1971,16 @@ def _warnUnread(doc, unread):
 
 
 def _finishOne(doc, state):
+    # Before anything is solved or measured: nothing of it would be used, and after an Esc the
+    # window doesn't react until it is done (ops#1556)
+    if state.get("halted"):
+        _report(doc.Name, verdict="not checked")
+        _warn(
+            f"'{doc.Label}' not checked: its recompute was stopped. Closed without saving, it is "
+            f"checked again at its next open; a save keeps the file as it was first",
+            doc.Name,
+        )
+        return
     _solveAssemblies(doc)
     before = state["before"]
     unread = dict(state.get("unread", {}))
@@ -1924,14 +1995,6 @@ def _finishOne(doc, state):
     )
     # how many shapes the recompute changed (measured): the tests read it
     _report(doc.Name, measured=len(state["measured"]))
-    if state.get("halted"):
-        _report(doc.Name, verdict="not checked")
-        _warn(
-            f"'{doc.Label}' not checked: its recompute was stopped. Closed without saving, it is "
-            f"checked again at its next open; a save keeps the file as it was first",
-            doc.Name,
-        )
-        return
     notCompared = dict(state.get("notCompared", {}))
     limited = state.get("limited")
     if limited is None:

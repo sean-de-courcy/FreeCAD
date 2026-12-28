@@ -246,10 +246,10 @@ class TestSketchExternalFrames(unittest.TestCase):
                 self.assertEqual(sk.getStatusString(), "Valid")
                 self.assertEqual(sk.getTurnedConstraints(), [])
 
-    def testASourceTurnedOverAfterAnUndoIsMarked(self):
+    def testASourceTurnedOverAfterAnUndoIsFollowed(self):
         """The line the circle is at a distance from turns over across itself, and another one goes half
-        round in the plane: by their ends both went round. After an undo the circle goes along with that,
-        to the wrong side; the line's places before the undone turns tell, so the mark stays"""
+        round in the plane: by their ends both went round. Its place before the undone turns tells that the
+        line turned over (ops#1570), so the circle goes with it, and there is nothing to check"""
         half = App.Placement(V(), App.Rotation(Z, 180), V(6, 19, 0))
         # about an axis across the line, and on along that axis
         over = App.Placement(V(-2, 8, 0), App.Rotation(V(-2, 8, 0), 180), V(7, 15, 0))
@@ -269,9 +269,9 @@ class TestSketchExternalFrames(unittest.TestCase):
                 move(half)
                 move(over, (0,))
                 self.doc.recompute()
-                self._assertAt(sk, 0, half.multVec(drawn), name)
-                self.assertEqual(len(sk.getTurnedConstraints()), 1)
-                self.assertIn("turned past 90 degrees", sk.getStatusString())
+                self._assertAt(sk, 0, flat(over.multVec(drawn)), name)
+                self.assertEqual(sk.getTurnedConstraints(), [])
+                self.assertEqual(sk.getStatusString(), "Valid")
 
     def testATurnThatCanBeNoneIsMarked(self):
         """What reads as a turn but need not be one stays marked: a lone line re-made, two on one

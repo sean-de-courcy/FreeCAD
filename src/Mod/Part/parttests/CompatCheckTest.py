@@ -276,6 +276,86 @@ class CompatCheckTest(unittest.TestCase):
         self.assertNotIn("Checked 'CompatCheckModel'", log2, "the cache skips the second check")
         self.assertNotIn("ForkCH.Upgrade", "".join(again.Meta.keys()))
 
+    def _savedLine(self, moved=None):
+        """A datum line as a release before fork-1.0.5 saved it: the ends of its endless edge as
+        numbers of 101 digits, which can't be read back (ops#956). `moved`: attributes of its
+        placement in the file that are not what its attachment gives."""
+        doc = App.newDocument("CompatCheckLine")
+        body = doc.addObject("PartDesign::Body", "Body")
+        line = body.newObject("PartDesign::Line", "Line")
+        axis = [o for o in body.Origin.OutList if o.Role == "X_Axis"][0]
+        line.AttachmentSupport, line.MapMode = [(axis, "")], "ObjectZ"
+        line.AttachmentOffset.Base = App.Vector(3, 0, 0)
+        doc.recompute()
+        brep = line.Shape.exportBrepToString()
+        path = os.path.join(self.dir, "CompatCheckLine.FCStd")
+        doc.saveAs(path)
+        App.closeDocument(doc.Name)
+        brep, count = re.subn(r"\b2e\+100\b", "2" + 100 * "0" + ".000000000000000", brep)
+        self.assertEqual(count, 2)
+
+        def edit(text):
+            text, count = re.subn(r'file="Line\.Shape\.\w+"', 'file="Line.Shape.brp"', text)
+            self.assertEqual(count, 1)
+            if moved:
+                start = text.index('<Object name="Line"')
+                place = text.index("<PropertyPlacement ", text.index('name="Placement"', start))
+                self.assertLess(place, text.index("</Object>", start))
+                end = text.index("/>", place)
+                text = text[:place] + f"<PropertyPlacement {moved}" + text[end:]
+            return text
+
+        _editDocumentXml(path, edit)
+        temp = path + ".tmp"
+        with zipfile.ZipFile(path) as zin, zipfile.ZipFile(temp, "w") as zout:
+            for item in zin.infolist():
+                if re.fullmatch(r"Line\.Shape\.(bin|brp)", item.filename):
+                    zout.writestr("Line.Shape.brp", brep)
+                else:
+                    zout.writestr(item, zin.read(item.filename))
+        os.replace(temp, path)
+        _setRelease(path, 13)
+        return path
+
+    def _openLine(self, moved=None):
+        """Opens it; returns the document, the report and the saved shape the check took"""
+        taken = []
+        real = CompatCheck.snapshot
+
+        def seen(doc):
+            line = doc.getObject("Line")
+            self.assertTrue(line.Shape.isNull(), "read after all: this tests nothing")
+            answer = real(doc)
+            taken.append((CompatCheck._state[doc.Name]["beforeShapes"]["Line"], line.Placement))
+            return answer
+
+        with mock.patch.object(CompatCheck, "snapshot", seen):
+            doc, _log = self._open(self._savedLine(moved))
+        return doc, CompatCheck.reports[doc.Name], *taken[0]
+
+    def testADatumLineThatCannotBeRead(self):
+        """It is the same line once opened, so nothing is reported (ops#1530)"""
+        doc, report, shape, placement = self._openLine()
+        self.assertEqual(report["verdict"], "same", report)
+        # the saved shape can be shown again: the line then stays where it is
+        line = doc.getObject("Line")
+        self.assertGreater(line.Placement.Base.Length, 1)
+        self.assertTrue(line.Placement.isSame(placement, 1e-9))
+        line.Shape = shape
+        self.assertTrue(line.Placement.isSame(placement, 1e-9), line.Placement)
+
+    def testADatumLineThatCannotBeReadAndMoved(self):
+        """Its place and its direction are compared all the same"""
+        for moved in (
+            'Px="0" Py="7" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"',
+            'Px="3" Py="0" Pz="0" Q0="0.6" Q1="0" Q2="0" Q3="0.8"',
+        ):
+            with self.subTest(moved=moved):
+                doc, report, _shape, _placement = self._openLine(moved)
+                self.assertEqual(report["verdict"], "differ")
+                self.assertRegex(report["objects"]["Line"], "(?i)placement")
+                App.closeDocument(doc.Name)
+
     def testResultChangeIsReportedAndCopied(self):
         """The stand-in change: "differ" with the cut, the fillet and the tool listed, the cut's
         volume down by pi; the copy is the file's bytes; LEGACY.txt and Meta are written; the next
@@ -1285,11 +1365,22 @@ class CompatCheckTest(unittest.TestCase):
         # gives its message that meaning
         self.addCleanup(setattr, CompatCheck, "ABORT_STATUSES", CompatCheck.ABORT_STATUSES)
         CompatCheck.ABORT_STATUSES = CompatCheck.ABORT_STATUSES + ("stopped by the test",)
+        # Nothing is solved or measured for a check that says nothing (ops#1556)
+        worked = []
+        for name in ("_solveAssemblies", "_measure"):
+            self.addCleanup(setattr, CompatCheck, name, getattr(CompatCheck, name))
+
+            def spy(*args, _name=name, _inner=getattr(CompatCheck, name)):
+                worked.append(_name)
+                return _inner(*args)
+
+            setattr(CompatCheck, name, spy)
 
         # Act
         doc, log = self._open(path)
 
         # Assert
+        self.assertEqual(worked, [])
         self.assertEqual(CompatCheck.reports[doc.Name]["verdict"], "not checked")
         self.assertIn("its recompute was stopped", log)
         self.assertNotIn("computes differently", log)

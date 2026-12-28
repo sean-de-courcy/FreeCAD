@@ -1456,6 +1456,28 @@ protected:
     /// FreeCAD-CH (ops#1455): puts the entity a just added constraint moves where Onshape puts it;
     /// true when that solved the sketch, false with the solver as it was
     bool placeNewcomer(const std::vector<Constraint*>& constraints, int newcomer);
+    /// FreeCAD-CH (ops#1557): what a solve goes by, to tell whether anything was changed: the
+    /// constraints in force, and where the outside geometry they name lies
+    struct SolveInputs
+    {
+        struct Rule
+        {
+            std::vector<long> what;  // type, orientation, alignment, then each element, its position
+                                     // and the Id of outside geometry
+            double value;            // of a dimension, a Tangent or a Perpendicular, else 0
+            std::string text;        // of a Text: what it says and how
+        };
+        std::vector<Rule> rules;
+        /// by Id: the kind, and the points and sizes that say where it lies
+        std::map<long, std::pair<std::string, std::vector<Base::Vector3d>>> outside;
+
+        bool isSame(const SolveInputs& other) const;
+    };
+    SolveInputs solveInputs() const;
+    /// Whether nothing was changed since settledInputs were noted; empties them once something was
+    bool inputsAreSettled();
+    /// Whether each curve lies where the other list has it, at the same size, within 1e-7
+    static bool liesTheSame(const std::vector<Part::Geometry*>& a, const std::vector<Part::Geometry*>& b);
     /// the ladder's rungs in order, each saying what may move; false if it does not apply
     bool ladderRungs(const std::vector<Constraint*>& constraints,
                      std::vector<std::function<bool(int geoId, PointPos pos, int index)>>& rungs,
@@ -1611,8 +1633,10 @@ private:
     /// still matches (the link's Ids, lines, other geometry and sides) becomes a pending record
     /// and frame seen, and its link is trusted; the first rebuild that reads the sources
     /// decides with it when the sources' digests are the saved ones. Any other entry, an entry
-    /// of another version, a paste or a sketch saved in error arms nothing
-    void armExternalLineage();
+    /// of another version, a paste or a sketch saved in error arms nothing.
+    /// @p afterUndo (ops#1570): the same after an undo, a redo or an abort (onUndoRedoFinished()), where
+    /// the records are of the step undone: also for a link still trusted, and no property is written
+    void armExternalLineage(bool afterUndo = false);
     /// The records and frames seen restored from ExternalLineage, and their links' trust, gone
     /// (a rebuild while the document is restoring)
     bool dropPendingLineage();
@@ -1620,10 +1644,13 @@ private:
     /// recorded sides a frame may decide. A link's Ids go in when addExternal creates it in this
     /// session, and one leaves when a rebuild that does not decide its link writes a side on a
     /// constraint touching it (the turn-over inversion, a re-read) or changes the link's
-    /// geometry. None comes back: Ids are never given twice, and undo, redo and an abort keep
-    /// this set. Links present at open never get in, since a saved side may be a wrong fallback
+    /// geometry. Ids are never given twice, and undo, redo and an abort keep this set; one comes
+    /// back only with an entry of ExternalLineage that holds after them (ops#1570). Links present at open never get in, since a saved side may be a wrong fallback
     /// of an earlier session. A link is trusted when all its Ids are here. Transient.
     std::set<long> trustedExternalIds;
+    /// FreeCAD-CH (ops#1570): the Ids whose trust came back with an undo, and how many steps could be
+    /// redone then. With fewer left the step that lost the trust is redone, and it goes again. Transient.
+    std::map<long, int> trustedByUndo;
     /// Per link, the sub-shape and frame the last rebuild read, whatever the fingerprint, and
     /// the sides it left: the evidence that a link the next rebuild does not decide did not
     /// turn over (a turn-over about the line itself leaves the line as it was). Transient.
@@ -1715,6 +1742,10 @@ private:
     bool firstDatum {false};   // FirstDatumScope: the next setDatum() is the user's first value
     // FreeCAD-CH (ops#1523): the same as the file was saved, until the first solve
     std::vector<std::pair<std::array<int, 7>, double>> savedDatums;
+    /// FreeCAD-CH (ops#1557): the inputs of a drawing that came as it is: from the file, or by an undo,
+    /// a redo or an aborted step. Never noted after a solve, never saved. None once an input changed
+    std::optional<SolveInputs> settledInputs;
+    bool lastSolveHeld {false};  // the last solve kept what the drawing misses as it came
 
     std::vector<int> lastConflicting;
     std::vector<int> lastRedundant;

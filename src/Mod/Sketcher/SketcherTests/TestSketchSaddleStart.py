@@ -10,6 +10,8 @@
 import itertools
 import math
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -24,6 +26,45 @@ C = Sketcher.Constraint
 def _ends(sk, geo):
     g = sk.Geometry[geo]
     return g.StartPoint, g.EndPoint
+
+
+def _freecadCmd():
+    names = ("FreeCADCmd.exe", "FreeCADCmd") if sys.platform == "win32" else ("FreeCADCmd",)
+    if os.path.basename(sys.executable).lower().startswith("freecadcmd"):
+        return sys.executable
+    for folder in ("bin", "MacOS", ""):
+        for name in names:
+            path = os.path.join(App.getHomePath(), folder, name)
+            if os.path.isfile(path):
+                return path
+    raise FileNotFoundError("FreeCADCmd next to " + App.getHomePath())
+
+
+# T29's child: a bare Part edge turned before PartDesign is loaded, then a Pad's edge
+_PART_EDGE_FIRST = """\
+import os, sys, traceback
+out = []
+try:
+    import FreeCAD as App
+    from SketcherTests.TestSketchSaddleStart import C, TestSketchSaddleStart, _ends
+    test = TestSketchSaddleStart("testT3ExternalTurn")
+    test.setUp()
+    src, sk = test._external()
+    out.append("PartDesign first: %s" % ("PartDesign" in sys.modules))
+    test._turn(src, 90)
+    out.append("bare: %s" % ("Warning" in sk.State))
+    profile, pad = test._pad()
+    sk = test._onXZ(pad, (0, 0), (10, 0))
+    test._hold(sk, (0, 0), (10, 0), 1, 1, C("Parallel", 0, -3))
+    test._turnPad(profile, 90)
+    end = _ends(sk, 0)[1]
+    out.append("pad: %s %.6f %.6f" % ("Warning" in sk.State, end.x + 0.0, end.y + 0.0))
+except Exception:
+    out.append(traceback.format_exc())
+with open(os.environ["SADDLE_START_TEST_OUT"], "w", encoding="utf-8") as fh:
+    fh.write("\\n".join(out))
+os._exit(0)
+"""
 
 
 class TestSketchSaddleStart(unittest.TestCase):
@@ -1430,3 +1471,30 @@ class TestSketchSaddleStart(unittest.TestCase):
             self.assertAt(_ends(s2, 1)[1], 18, 0)
         finally:
             os.remove(path)
+
+    # T29 (ops#1486): the first used edge of a session read before PartDesign is loaded does not leave
+    # every Pad's edge unknown until the program ends
+    def testT29PartEdgeBeforePartDesign(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = os.path.join(folder, "child.py")
+            out = os.path.join(folder, "out.txt")
+            home = os.path.join(folder, "home")
+            os.mkdir(home)
+            with open(script, "w", encoding="utf-8") as fh:
+                fh.write(_PART_EDGE_FIRST)
+            env = dict(os.environ, SADDLE_START_TEST_OUT=out, FREECAD_USER_HOME=home)
+            subprocess.run(
+                [_freecadCmd(), script],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=300,
+                check=False,
+            )
+            with open(out, encoding="utf-8") as fh:
+                got = fh.read().splitlines()
+        self.assertEqual(
+            got,
+            ["PartDesign first: False", "bare: True", "pad: False 0.000000 10.000000"],
+        )

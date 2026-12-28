@@ -47,6 +47,8 @@ from SketcherTests.TestSketchD4Solve import TestSketchDatumAtScale, TestSketchAn
 from SketcherTests.TestSketchExternalTypes import TestSketchExternalTypes
 from SketcherTests.TestSketchExternalTypes import TestSketchImplicitExternals  # ops#634
 from SketcherTests.TestSketchWithheldConstraints import TestSketchWithheldConstraints  # ops#1525
+from SketcherTests.TestSketchHeldAsSaved import TestSketchHeldAsSaved  # FreeCAD-CH, ops#1557
+from SketcherTests.TestSketchAbortedStep import TestSketchAbortedStep  # FreeCAD-CH, ops#1555
 from SketcherTests.TestSketchExternalArcToCircle import TestSketchExternalArcToCircle  # ops#1464
 from SketcherTests.TestSketchCarbonCopyElements import TestSketchCarbonCopyElements
 from SketcherTests.TestSketchCarbonCopyElements import TestCarbonCopySelfReference
@@ -84,6 +86,7 @@ from SketcherTests.TestSketchMovedReference import (  # FreeCAD-CH, ops#1512, op
 from SketcherTests.TestSketchRepeats import TestSketchRepeats  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTwinCorner import TestSketchTwinCorner  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTrimDimensions import TestSketchTrimDimensions  # FreeCAD-CH, ops#1455 4a
+from SketcherTests.TestSketchCircleCollapse import TestSketchCircleCollapse  # FreeCAD-CH, ops#1539
 from SketcherTests.TestSketchEdgeThroughZero import TestSketchEdgeThroughZero  # FreeCAD-CH, ops#1523
 from SketcherTests.TestSketchLongArcEdgeOn import (  # FreeCAD-CH, ops#1547
     TestSketchLongArcEdgeOn,
@@ -99,6 +102,7 @@ from SketcherTests.TestSketchEditSweep import (  # FreeCAD-CH, ops#1455 B1, 4b
 )
 from SketcherTests.TestSketchEditSweep import TestSketchCarriedStart  # FreeCAD-CH, ops#1509
 from SketcherTests.TestSketchExternalFrames import TestSketchExternalFrames  # FreeCAD-CH, ops#1455 1b r3
+from SketcherTests.TestSketchFramesAfterUndo import TestSketchFramesAfterUndo  # FreeCAD-CH, ops#1570
 from SketcherTests.TestSketchSolveRepeatable import TestSketchSolveRepeatable  # FreeCAD-CH, ops#940
 from SketcherTests.TestSketchPattern import (  # FreeCAD-CH, Onshape's sketch patterns
     TestSketchCircularPattern,
