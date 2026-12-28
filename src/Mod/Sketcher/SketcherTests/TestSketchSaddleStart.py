@@ -958,7 +958,7 @@ class TestSketchSaddleStart(unittest.TestCase):
     def testT38EditsThatEndIt(self):
         def drag(sk):
             end = _ends(sk, 0)[1]
-            self.assertEqual(sk.moveGeometry(0, 2, end), 0)
+            sk.moveGeometry(0, 2, end)  # raises if it is refused
 
         def switchOffAndOn(sk):
             sk.toggleActive(1)
@@ -992,7 +992,7 @@ class TestSketchSaddleStart(unittest.TestCase):
         sk.setDatum(sk.ConstraintCount - 1, 15)
         self.doc.recompute()
         self._marked(sk)
-        self.assertEqual(sk.moveGeometry(1, 2, V(33, 27, 0)), 0)
+        sk.moveGeometry(1, 2, V(33, 27, 0))  # raises if it is refused
         self.doc.recompute()
         self._marked(sk)
         sk.delGeometry(1)

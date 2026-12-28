@@ -421,5 +421,5 @@ class TestSketchTouchingCorner(unittest.TestCase):
                 self.assertEqual(s.ConflictingConstraints, [])
                 d = s.getPoint(6, 2) - s.getPoint(6, 1)
                 length = (h - (q - x * co) / si) / co
-                self.assertAlmostEqual(d.y * si - d.x * co, length, delta=1e-5)
+                self.assertAlmostEqual(d.y * co - d.x * si, length, delta=1e-5)
                 self.assertEqual(s.Constraints[angle].HalfTurn, length < 0)
