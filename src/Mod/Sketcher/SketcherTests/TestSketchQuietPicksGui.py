@@ -244,6 +244,16 @@ class TestSketchQuietPicksGui(QuietTestCase):
 
     # --- FreeCAD's keymap: as before, but the untrue second text ---
 
+    def test_a_command_outside_the_constraints_is_a_hint_line_too(self):
+        """Raising the degree of a line, which is no B-spline; under FreeCAD's keymap, a bubble."""
+        self.start_edit()
+        self.assert_quiet("Sketcher_BSplineIncreaseDegree", "Edge1")
+        self.assertIn("not a B-spline", self.hint())
+        self.use_freecad_keymap()
+        new = self.new_bubbles(lambda: self.run_on("Sketcher_BSplineIncreaseDegree", "Edge1"))
+        self.assertEqual(len(new), 1, new)
+        self.assertIn("not a B-spline", new[0])
+
     def test_freecad_keymap_keeps_one_bubble(self):
         self.sketch.addConstraint(Sketcher.Constraint("Horizontal", 0))
         self.use_freecad_keymap()
