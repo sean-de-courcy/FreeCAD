@@ -2754,6 +2754,7 @@ void ViewProviderSketch::commitDragMove(double x, double y)
     // FreeCAD-CH (ops#1455): a drag that moved nothing (a line held at an end) leaves no undo step
     if (getSketchObject()->Constraints.getSize() == constraintsBefore
         && isUnmoved(before, getSketchObject()->Geometry.getValues())) {
+        const auto keepingItsPast = getSketchObject()->givingUpAnIdleMove();
         getDocument()->abortCommand();
     }
     else {

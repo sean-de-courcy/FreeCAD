@@ -2615,6 +2615,12 @@ bool saysTurnedOver(const std::string& a, const std::string& b)
     return one[2] != other[2] || (one[0] == other[1] && one[1] == other[0]);
 }
 
+/// Whether the same sides are marked as left behind by a source that turned over (ops#1574)
+bool sameLeftBehind(const std::vector<TurnedMark>& a, const std::vector<TurnedMark>& b)
+{
+    return std::ranges::equal(a, b, {}, &TurnedMark::left, &TurnedMark::left);
+}
+
 void addToHash(std::uint64_t& hash, double value)
 {
     const double plain = value + 0.0;  // -0 is 0
@@ -2864,6 +2870,11 @@ bool SketchObject::returnToFigure(FigureState now)
     if (found == figures.end()) {
         return false;
     }
+    // The source turned over since, or back, where the inputs don't tell: the figure's marks would take
+    // away a mark the user has not seen to, or bring one back (ops#1574)
+    if (!sameLeftBehind(found->state.turned, now.turned)) {
+        return false;
+    }
     if (solveFromFigure(*found)) {
         return true;
     }
@@ -2945,6 +2956,18 @@ bool SketchObject::solveFromFigure(const RememberedFigure& figure)
     return false;
 }
 
+bool SketchObject::isStandingFigure() const
+{
+    if (!standing) {
+        return false;
+    }
+    const FigureState now = figureStateNow();
+    return now.structure == standing->structure && now.sides == standing->sides
+        && now.figure == standing->figure && sameLeftBehind(now.turned, standing->turned)
+        && std::ranges::equal(now.turned, standing->turned, {}, &TurnedMark::isSet, &TurnedMark::isSet)
+        && standing->hasSameInputs(now);
+}
+
 void SketchObject::onUndoRedoFinished()
 {
     // upon undo/redo, PropertyConstraintList does not have updated valid geometry keys, which
@@ -2960,19 +2983,6 @@ void SketchObject::onUndoRedoFinished()
     // prevents solve() from working before such a recompute in case it is redoing an operation with
     // invalid data.
     Constraints.checkConstraintIndices(getHighestCurveIndex(), -getExternalGeometryCount());
-    // FreeCAD-CH (ops#1455 1b): the frames recorded belong to the state undone; an undo can
-    // leave ExternalGeo bit-identical (a line on the turn-over's axis), so drop them. The
-    // trusted Ids stay: a link distrusted before the undo stays so after it; a frame seen stays
-    // evidence only while the sides it was seen with are all still there (the rebuild checks it)
-    externalFrameRecords.clear();
-    // FreeCAD-CH (ops#1570): the step that lost a link's trust is redone, and its state has none
-    std::erase_if(trustedByUndo, [this](const auto& entry) {
-        const bool redone = getDocument()->getAvailableRedos() < entry.second;
-        if (redone) {
-            trustedExternalIds.erase(entry.first);
-        }
-        return redone;
-    });
     // An undone mark never lowers the IDs given (ops#526 D2)
     geoLastId = std::max<long>(geoLastId, _GeoLastId.getValue());
     syncGeoLastId();
@@ -3019,7 +3029,25 @@ void SketchObject::onUndoRedoFinished()
     }
 
     acceptGeometry();
-    settledInputs = solveInputs();  // FreeCAD-CH (ops#1557): this state came back as it was
+    // FreeCAD-CH (ops#1455): a drag that moved nothing is given up: no source was read in that step
+    const bool stands = isStandingFigure();
+    const bool idle = stepMovedNothing && stands;
+    if (!idle) {
+        // FreeCAD-CH (ops#1455 1b): the frames recorded belong to the state undone; an undo can
+        // leave ExternalGeo bit-identical (a line on the turn-over's axis), so drop them. The
+        // trusted Ids stay: a link distrusted before the undo stays so after it; a frame seen stays
+        // evidence only while the sides it was seen with are all still there (the rebuild checks it)
+        externalFrameRecords.clear();
+        // FreeCAD-CH (ops#1570): the step that lost a link's trust is redone, and its state has none
+        std::erase_if(trustedByUndo, [this](const auto& entry) {
+            const bool redone = getDocument()->getAvailableRedos() < entry.second;
+            if (redone) {
+                trustedExternalIds.erase(entry.first);
+            }
+            return redone;
+        });
+        settledInputs = solveInputs();  // FreeCAD-CH (ops#1557): this state came back as it was
+    }
     synchroniseGeometryState();
     // FreeCAD-CH (ops#1523): the values last solved are of the step undone: this state's own count, as on
     // opening a file, or a width that comes back in conflict looks edited and turns a line
@@ -3029,17 +3057,22 @@ void SketchObject::onUndoRedoFinished()
         Base::StateLocker pausing(figuresPaused, true);
         solve();
     }
-    // FreeCAD-CH (ops#1551): back in a figure that is remembered, or in one without a past
+    // FreeCAD-CH (ops#1551): back in a figure that is remembered, or in one without a past. Or still in
+    // the one it stood in, the step undone having changed none of it: its past is the same (ops#1455)
+    const bool returnedBefore = stands && standing->returned;
     const FigureState now = figureStateNow();
     const bool known = std::ranges::any_of(figures, [&](const RememberedFigure& one) {
         return one.state.structure == now.structure && one.state.sides == now.sides
             && one.state.hasSameInputs(now) && liesAsIn(one);
     });
-    if (!known) {
+    if (!known && !stands) {
         figures.clear();
     }
-    figureReturned = known;
+    figureReturned = known || returnedBefore;
     noteSolvedFigure();
+    if (idle) {
+        return;
+    }
     for (auto& [ref, seen] : externalFramesSeen) {
         seen.undone = true;  // what is armed below is of this state
     }

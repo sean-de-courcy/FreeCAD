@@ -50,8 +50,13 @@ class TestSketchResizedSource(unittest.TestCase):
             source = body.newObject("PartDesign::Pad", "Src")
             source.Profile = profile
             source.Length = 10
-        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.addObject("Sketcher::SketchObject", "Sketch")
         self.doc.recompute()
+        self._holdTo(source)
+
+    def _holdTo(self, source):
+        """the circle, at 5 from the source's edge"""
+        sk = self.doc.Sketch
         edge = next(
             i + 1
             for i, e in enumerate(source.Shape.Edges)
@@ -280,6 +285,28 @@ class TestSketchResizedSource(unittest.TestCase):
         self._place("pad", OVER)
         self._isAt(17, marked=1)
         self._looks(0, 12, 0, 10)
+
+    def testAValueTypedBackKeepsTheMark(self):
+        """ops#1551: a mirrored box, the mirror's plane changed and the Body turned over in one step so that
+        it looks unmoved. Its vertices have no names of their own that tell, and the figure the first value
+        had is from before, without the mark"""
+        box = self.doc.addObject("Part::Box", "Box")
+        box.Length, box.Width, box.Height = 30, 12, 10
+        mirror = self.doc.addObject("Part::Mirroring", "Mirror")
+        mirror.Source = box
+        mirror.Normal = V(0, 0, 1)
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = mirror
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        self.doc.recompute()
+        self._holdTo(body.Group[0])
+        sk.setDatum(2, 8)
+        self._isAt(20)
+        mirror.Normal = V(0, 1, 0)
+        self._place("pad", OVER)
+        self._isAt(20, marked=1)
+        sk.setDatum(2, 5)
+        self._isAt(17, marked=1)
 
     def testTheMarkOutlivesAReopen(self):
         """It says the same after the file is opened, and still goes when the source is turned back"""

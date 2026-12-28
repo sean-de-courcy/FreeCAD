@@ -350,6 +350,21 @@ class TestSketchValueBack(unittest.TestCase):
         self.type("length", 20)
         self.assertPlaces(s, drawn)
 
+    def testAMoveGivenUpInBetween(self):
+        """ops#1455: a step that only moved a curve, given up at the second value"""
+        s = self.chain()
+        self.values(s, length=(6, 20.0))
+        self.doc.UndoMode = 1
+        drawn = self.places(s)
+        self.type("length", 24)
+        there = self.places(s)
+        self.doc.openTransaction("move")
+        s.moveGeometry(0, 2, V(-10, 20))
+        self.doc.abortTransaction()
+        self.assertPlaces(s, there)
+        self.type("length", 20)
+        self.assertPlaces(s, drawn)
+
     def testMoreValuesThanAreKept(self):
         """nine values, then the second one: the oldest but one, just when the next has to go"""
         s = self.chain()
