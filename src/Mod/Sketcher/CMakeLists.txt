@@ -104,6 +104,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchEditModifiedGui.py
           SketcherTests/TestSketchReleaseGui.py
           SketcherTests/TestSketchNewcomerGui.py
+          SketcherTests/TestSketchHeldAsSavedGui.py
           SketcherTests/TestSketchDxfGui.py
     )
 endif(BUILD_GUI)
