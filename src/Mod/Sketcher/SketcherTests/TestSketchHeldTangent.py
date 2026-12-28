@@ -247,6 +247,123 @@ class TestSketchHeldTangent(unittest.TestCase):
         r = self._radius(1.005, 2)
         self._assertCircle(sk, 0, V(r - 0.005, 0, 0), r)
 
+    def testArcGrowsPastAHalfTurn(self):
+        """An arc held at V alone, its radius and both ends free. As the wall moves out the arc grows
+        past a half turn: no flip, so no warning. The first move of a pair settles the arc; fork-2.4.0
+        solved the second one of those pairs and warned at the single moves."""
+        for angles, moves in (
+            ((122.7, 262.6), (0.001, -1.2)),
+            ((122.7, 262.6), (-1.2,)),
+            ((122.7, 262.6), (-5,)),
+            ((122.7, 300), (0.001, -1.2)),
+            ((122.7, 300), (0.001, -0.15)),
+            ((130, 262.6), (0.001, -1.5)),
+            ((130, 262.6), (-5,)),
+        ):
+            with self.subTest(angles=angles, moves=moves):
+                sk = self._sketch((1, 2))
+                sk.delGeometry(0)
+                first, last = [math.radians(a) for a in angles]
+                circle = Part.Circle(V(2.5, 0, 0), V(0, 0, 1), 2.5)
+                sk.addGeometry(Part.ArcOfCircle(circle, first, last), False)
+                sk.addConstraint([C("PointOnObject", -4, 1, 0), C("Tangent", -3, 0)])
+                for x in moves:
+                    self._move(self.wall, App.Placement(V(x, 0, 0), App.Rotation()))
+                    self._assertClean(sk)
+                    self.assertEqual(sk.DoF, 3)
+                    arc = sk.Geometry[0]
+                    self._assertCircle(sk, 0, V(x + arc.Radius, 0, 0), arc.Radius)
+                sweep = arc.LastParameter - arc.FirstParameter
+                self.assertGreater(sweep, last - first)
+                if moves[-1] != -0.15:  # there it is only just over
+                    self.assertGreater(sweep, math.pi)
+            self._again()
+
+    def testArcWithHeldEndsDoesNotFlip(self):
+        """Arcs held at V whose ends lie on outside curves. At V the solver also finds the figure with
+        an end on the far crossing of its line, or with the two ends past each other: it meets every
+        constraint, but the arc has flipped to the long way round. The short way is kept."""
+
+        def lineThrough(p, x, y):
+            to = p - V(x, y, 0)
+            return Part.LineSegment(V(x, y, 0), V(x, y, 0) + to * (7 / to.Length)).toShape()
+
+        def circleThrough(p, x, y):
+            return Part.Circle(V(x, y, 0), V(0, 0, 1), (p - V(x, y, 0)).Length).toShape()
+
+        base = Part.Circle(V(2.5, 0, 0), V(0, 0, 1), 2.5)
+        wall = Part.LineSegment(V(0, -5, 0), V(0, -1, 0)).toShape()
+        round_ = Part.Circle(V(-4, 0, 0), V(0, 0, 1), 4).toShape()
+        for angles, fixed, touched, starts, endsOn, ends, move in (
+            ((153.9, 268.1), True, wall, (2.69, 2.86), lineThrough, (5.42, -2.53), V(-1.5, -1.05)),
+            ((114.8, 191.1), False, round_, (-1.55, 2.4), circleThrough, (2.3, 1.5), V(-3, 0, 0)),
+        ):
+            with self.subTest(angles=angles):
+                first, last = [math.radians(a) for a in angles]
+                outside = [
+                    self._feature("Touched", touched),
+                    self._feature("Vertex", Part.Vertex(V(0, 0, 0))),
+                    self._feature("Starts", circleThrough(base.value(first), *starts)),
+                    self._feature("Ends", endsOn(base.value(last), *ends)),
+                ]
+                sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+                self.doc.recompute()
+                for feature in outside:
+                    sk.addExternal(feature.Name, "Vertex1" if feature.Name == "Vertex" else "Edge1")
+                sk.addGeometry(Part.ArcOfCircle(base, first, last), False)
+                sk.addConstraint(
+                    [
+                        C("PointOnObject", -4, 1, 0), C("Tangent", -3, 0),
+                        C("PointOnObject", 0, 1, -5), C("PointOnObject", 0, 2, -6),
+                    ]
+                    + ([C("Radius", 0, 2.5)] if fixed else [])
+                )
+                self.doc.recompute()
+                self._assertClean(sk)
+                self._move(outside[:2], App.Placement(move, App.Rotation()))
+                self._assertClean(sk)
+                arc = sk.Geometry[0]
+                self.assertLess(abs((arc.Center - move).Length - arc.Radius), EXACT)
+                self.assertLess(arc.LastParameter - arc.FirstParameter, math.pi)
+            self._again()
+
+    def testAnotherArcGrowsPastAHalfTurn(self):
+        """The circle held at V and Q, and apart from it an arc through three outside points. One
+        edit moves the wall with V and takes the arc's middle point out, so that the arc grows past a
+        half turn: its three points give it, and the circle's tangency must not end in a warning."""
+        for wall, middle in ((-0.3, -3), (0, -3)):
+            with self.subTest(wall=wall, middle=middle):
+                sk = self._tangentCircle((1, 2))
+                a = Part.ArcOfCircle(
+                    Part.Circle(V(30, 0, 0), V(0, 0, 1), 5), math.radians(100), math.radians(260)
+                )
+                start, end = a.StartPoint, a.EndPoint
+                points = [
+                    self._feature(name, Part.Vertex(p))
+                    for name, p in (("A", start), ("B", end), ("M", V(25, 0, 0)))
+                ]
+                for feature in points:
+                    sk.addExternal(feature.Name, "Vertex1")
+                sk.addGeometry(a, False)
+                sk.addConstraint(
+                    [
+                        C("Coincident", 1, 1, -6, 1), C("Coincident", 1, 2, -7, 1),
+                        C("PointOnObject", -8, 1, 1),
+                    ]
+                )
+                self._move(self.wall, App.Placement(V(0.001, 0, 0), App.Rotation()))
+                self._assertClean(sk)
+                for feature in self.wall:
+                    feature.Placement = App.Placement(V(wall, 0, 0), App.Rotation())
+                self._move(points[2:], App.Placement(V(middle, 0, 0), App.Rotation()))
+                self._assertClean(sk)
+                r = self._radius(1 - wall, 2)
+                self._assertCircle(sk, 0, V(r + wall, 0, 0), r)
+                x = 25 + middle
+                r = ((start.x - x) ** 2 + start.y**2) / (2 * (start.x - x))
+                self._assertCircle(sk, 1, V(x + r, 0, 0), r)
+            self._again()
+
     def testCircleInsideAnOutsideCircle(self):
         """The outside circle, radius 8 about (8, 0), has the inside one within it, touching at V."""
         ring = self._feature("Ring", Part.Circle(V(8, 0, 0), V(0, 0, 1), 8).toShape())
