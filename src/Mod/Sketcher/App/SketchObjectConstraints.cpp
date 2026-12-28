@@ -3313,6 +3313,9 @@ static bool isAnotherValue(double remembered, double now)
 // the HalfTurn flag, and the sides read against it are exchanged. Only where a changed dimension is
 // all that is missed as drawn: after an added constraint or a moved model the drawing says nothing
 // about the way there.
+// An edit of the line's own distance is another matter (ops#1551): it moves the line itself, and what
+// is free follows. There the line first keeps its drawn length, and turns only if it cannot: else the
+// outline crosses itself on the way back from an edit that had moved the free height.
 bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, bool sided)
 {
     const std::vector<Constraint*>& constraints = Constraints.getValues();
@@ -3328,6 +3331,8 @@ bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, b
         return false;
     }
     bool changed = false;
+    std::set<int> movedLines;  // whose own distance changed
+    bool onlyOwnDistances = true;
     const auto& known = lastSolvedDatums.empty() ? savedDatums : lastSolvedDatums;
     const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
     for (std::size_t i = 0; i < constraints.size(); ++i) {
@@ -3347,6 +3352,12 @@ bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, b
             return false;
         }
         changed = true;
+        if (c->Type == Distance && c->SecondPos == PointPos::none && isLine(c->Second)) {
+            movedLines.insert(c->Second);  // from a point or a circle
+        }
+        else {
+            onlyOwnDistances = false;
+        }
     }
     if (!changed) {
         return false;
@@ -3379,29 +3390,63 @@ bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, b
             references.emplace_back(c, c->getValue());
         }
     }
+    // every line that turns has moved by its own distance, nothing else was edited, and none turns back
+    // Not when sided: such a call comes after a failed solve and only turns; its direction check would
+    // refuse a kept length
+    const bool movedItself = !sided && lastDoF > 0 && onlyOwnDistances
+        && std::ranges::all_of(turned->geoIds, [&](int geoId) { return movedLines.count(geoId) > 0; })
+        && std::ranges::none_of(constraints, [&](const Constraint* c) {
+               return isLineAngle(c) && c->Orientation.testFlag(ConstraintOrientations::HalfTurn)
+                   && turned->geoIds.count(c->First) != turned->geoIds.count(c->Second);
+           });
+    // the drawn lengths, after the sketch's own constraints so that the indices stay
+    std::vector<std::unique_ptr<Constraint>> lengths;
+    std::vector<Constraint*> withLengths = constraints;
+    if (movedItself) {
+        for (int geoId : turned->geoIds) {
+            const auto* line = static_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
+            auto length = std::make_unique<Constraint>();
+            length->Type = Sketcher::Distance;
+            length->First = geoId;
+            length->setValue((line->getEndPoint() - line->getStartPoint()).Length());
+            withLengths.push_back(length.get());
+            lengths.push_back(std::move(length));
+        }
+    }
     auto setUpAsDrawn = [&]() {
         for (const auto& [constraint, value] : references) {
             constraint->setValue(value);
         }
         solvedSketch.setTurnedLines({});
-        solvedSketch.setUpSketch(from, constraints, getExternalGeometryCount());
-    };
-    // from where the test's path ends, so that the solve does not look for another way there
-    auto solvesTurned = [&]() {
-        std::vector<Part::Geometry*> start = from;
-        for (std::size_t i = 0; i < turned->geometry.size() && i < start.size(); ++i) {
-            start[i] = turned->geometry[i].get();
+        try {
+            solvedSketch.setUpSketch(from, constraints, getExternalGeometryCount());
         }
-        solvedSketch.setTurnedLines(turned->geoIds);
+        catch (...) {
+            // half set up it may still point at the lengths above, which end here
+            solvedSketch.clear();
+            solverNeedsUpdate = true;
+            throw;
+        }
+    };
+    auto isSetUp = [this](int dof) {
+        return dof >= 0 && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts()
+            && !solvedSketch.hasRedundancies();
+    };
+    auto solvesFrom = [&](const std::vector<std::unique_ptr<Part::Geometry>>& path,
+                          const std::function<bool()>& accepted = {}) {
+        std::vector<Part::Geometry*> start = from;
+        for (std::size_t i = 0; i < path.size() && i < start.size(); ++i) {
+            start[i] = path[i].get();
+        }
         const int dof = solvedSketch.setUpSketch(start, constraints, getExternalGeometryCount());
-        if (dof < 0 || solvedSketch.hasMalformedConstraints() || solvedSketch.hasConflicts()
-            || solvedSketch.hasRedundancies() || solvedSketch.solve() != 0
+        if (!isSetUp(dof) || solvedSketch.solve() != 0
             || !everyConstraintHolds(constraints, solvedSketch)
             || collapsesACurve(*this, solvedSketch)
             || meetsAnAngleByShrinking(*this, solvedSketch).level != Shrunk::No
             || !blockedCurvesStay(*this, solvedSketch, [this](int geoId) {
                    return getGeometry(geoId);
-               })) {
+               })
+            || (accepted && !accepted())) {
             return false;
         }
         // the sides are exchanged for lines that run the other way: one that does not is a figure
@@ -3418,13 +3463,73 @@ bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, b
         retrieveSolverDiagnostics();
         return true;
     };
+    // No line may run the other way for it, or the outline would cross itself after all. One that does so
+    // on the test's path too is no price of the kept length: a side that an earlier edit took past its
+    // other end comes back.
+    auto noOtherLineTurns = [&]() {
+        std::vector<std::unique_ptr<Part::Geometry>> now;
+        for (Part::Geometry* geo : solvedSketch.extractGeometry()) {
+            now.emplace_back(geo);
+        }
+        for (int geoId = 0; geoId <= getHighestCurveIndex() && geoId < static_cast<int>(now.size()); ++geoId) {
+            const auto* drawn = dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
+            const auto reversed = [&](const std::vector<std::unique_ptr<Part::Geometry>>& geos) {
+                const auto* line = geoId < static_cast<int>(geos.size())
+                    ? dynamic_cast<const Part::GeomLineSegment*>(geos[geoId].get())
+                    : nullptr;
+                return line
+                    && (drawn->getEndPoint() - drawn->getStartPoint())
+                           * (line->getEndPoint() - line->getStartPoint()) < 0.0;
+            };
+            if (drawn && reversed(now) && (turned->geoIds.count(geoId) || !reversed(turned->geometry))) {
+                return false;
+            }
+        }
+        return true;
+    };
+    auto keepsTheLengths = [&]() {
+        int dof = solvedSketch.setUpSketch(from, withLengths, getExternalGeometryCount());
+        if (solvedSketch.hasRedundancies()) {
+            // a length that follows from another one held (two lines mirrored) is not asked for twice
+            const std::vector<int> repeated = solvedSketch.getRedundant();
+            for (auto tag = static_cast<int>(withLengths.size()); tag > static_cast<int>(constraints.size()); --tag) {
+                if (std::ranges::find(repeated, tag) != repeated.end()) {
+                    withLengths.erase(withLengths.begin() + (tag - 1));
+                }
+            }
+            if (withLengths.size() == constraints.size()) {
+                return false;
+            }
+            dof = solvedSketch.setUpSketch(from, withLengths, getExternalGeometryCount());
+        }
+        if (!isSetUp(dof) || (solveLadder(withLengths) != 0 && solvedSketch.solve() != 0)
+            || !everyConstraintHolds(withLengths, solvedSketch)) {
+            return false;
+        }
+        std::vector<std::unique_ptr<Part::Geometry>> placed;
+        for (Part::Geometry* geo : solvedSketch.extractGeometry()) {
+            placed.emplace_back(geo);
+        }
+        return solvesFrom(placed, noOtherLineTurns);
+    };
+    // from where the test's path ends, so that the solve does not look for another way there
+    auto solvesTurned = [&]() {
+        solvedSketch.setTurnedLines(turned->geoIds);
+        return solvesFrom(turned->geometry);
+    };
     try {
+        if (movedItself) {
+            if (keepsTheLengths()) {
+                return true;
+            }
+            setUpAsDrawn();
+        }
         if (solvesTurned()) {
             return true;
         }
     }
     catch (...) {
-        setUpAsDrawn();
+        setUpAsDrawn();  // the solver points at the lengths above, which end here
         throw;
     }
     setUpAsDrawn();
