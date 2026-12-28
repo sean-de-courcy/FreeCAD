@@ -66,6 +66,7 @@ ElementUpToPathFunction elementUpToPathFunction = nullptr;
 MakerReplacementsFunction makerReplacementsFunction = nullptr;
 MakerWitnessFunction makerWitnessFunction = nullptr;
 ElementEndFacesFunction elementEndFacesFunction = nullptr;
+ElementSoleEdgeFunction elementSoleEdgeFunction = nullptr;
 ElementEdgesAtFunction elementEdgesAtFunction = nullptr;
 
 struct MigrationCounts
@@ -646,6 +647,11 @@ void setElementHintsFunction(ElementHintsFunction function)
 void setElementEndFacesFunction(ElementEndFacesFunction function)
 {
     elementEndFacesFunction = function;
+}
+
+void setElementSoleEdgeFunction(ElementSoleEdgeFunction function)
+{
+    elementSoleEdgeFunction = function;
 }
 
 void setElementEdgesAtFunction(ElementEdgesAtFunction function)
@@ -3846,6 +3852,9 @@ bool solveElementReferences(DocumentObject* feature,
             }
             return found->second;
         };
+        input.soleEdgeOf = [geo](const std::string& index) {
+            return elementSoleEdge(geo, index.c_str());
+        };
         input.cornerOf = [geo](const std::string& index) {
             return elementCorner(geo, index.c_str());
         };
@@ -4946,6 +4955,43 @@ measureEndFaces(const GeoFeature* geo, const char* element, bool keepBare)
 std::vector<std::vector<std::uint64_t>> elementEndFaces(const GeoFeature* geo, const char* element)
 {
     return measureEndFaces(geo, element, false);
+}
+
+std::optional<std::vector<std::uint64_t>> elementSoleEdge(const GeoFeature* geo, const char* element)
+{
+    const PropertyComplexGeoData* prop = geo ? geo->getPropertyOfGeometry() : nullptr;
+    const Data::ComplexGeoData* data = prop ? prop->getComplexData() : nullptr;
+    if (!data || !element || !elementSoleEdgeFunction) {
+        return std::nullopt;
+    }
+    const auto edgeNames = data->getElementMappedNames(Data::IndexedName(element));
+    if (std::none_of(edgeNames.begin(), edgeNames.end(), [](const auto& mapped) {
+            return Data::isClosedTwinName(plainName(mapped.first.toString()));
+        })) {
+        return std::nullopt;
+    }
+    std::vector<std::string> faces;
+    if (!elementSoleEdgeFunction(geo, element, faces) || (!faces.empty() && faces.size() != 2)) {
+        return std::nullopt;
+    }
+    std::vector<std::uint64_t> digests;
+    for (const auto& face : faces) {
+        std::vector<std::string> names;
+        for (const auto& mapped : data->getElementMappedNames(Data::IndexedName(face.c_str()))) {
+            names.push_back(plainName(mapped.first.toString()));
+        }
+        if (names.empty() || !std::all_of(names.begin(), names.end(), [](const auto& name) {
+                return Data::isNameWithoutOrder(name);
+            })) {
+            return std::nullopt;
+        }
+        digests.push_back(Data::ElementFingerprint::namesDigest(std::move(names)));
+    }
+    std::sort(digests.begin(), digests.end());
+    if (!Data::ElementFingerprint::validSoleEdge(digests)) {
+        return std::nullopt;
+    }
+    return digests;
 }
 
 std::optional<Data::ElementFingerprint::Corner> elementCorner(const GeoFeature* geo, const char* element)

@@ -1422,6 +1422,11 @@ static std::string elementFingerprint(App::DocumentObject* feature,
                 fingerprint.ends = elementEndFaces(geo, elementName.oldName.c_str());
             }
         }
+        // A piece of a closed edge, named by its order from the seam, a lone one too (later steps
+        // took the others): what shows it without that order (ops#1560)
+        if (fingerprint.type == 'E') {
+            fingerprint.soleEdge = elementSoleEdge(geo, elementName.oldName.c_str());
+        }
         fingerprint.twinCount = count;
     }
     twinTimer.reset();
@@ -1686,6 +1691,10 @@ bool PropertyLinkBase::_updateElementFingerprints(App::DocumentObject* feature,
             // file would write the whole record from the model still to be recomputed
             if (old.ends.empty()) {
                 now.ends.clear();
+            }
+            // Likewise the soleEdge (ops#1560)
+            if (!old.soleEdge) {
+                now.soleEdge.reset();
             }
             // The corner (ops#1455), held as it was: a binder still to be made again from a
             // support already made has none, and the record would lose the one it was saved with
