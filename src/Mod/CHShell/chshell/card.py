@@ -346,7 +346,7 @@ class Card(QtWidgets.QFrame):
         inner = scroll.widget()
         want = inner.sizeHint().height()
         lay = inner.layout()
-        if lay is not None:
+        if isinstance(lay, QtWidgets.QLayout):  # see fit()
             # the stretch at the bottom of the action panel is not content
             want = max(lay.minimumSize().height(), min(want, lay.sizeHint().height()))
         total = want + 8
@@ -411,11 +411,14 @@ class Card(QtWidgets.QFrame):
             panel = self.tv.currentWidget()
             for scroll in util.descendants(panel, QtWidgets.QScrollArea) if panel is not None else ():
                 inner = scroll.widget()
-                if inner is None or inner.layout() is None:
+                # by its Python type too: a wrapper left at a freed address can come back for the
+                # layout made there, as a widget's, and minimumSize() through it reads freed memory
+                lay = inner.layout() if inner is not None else None
+                if not isinstance(lay, QtWidgets.QLayout):
                     continue
                 around = self.width() - scroll.viewport().width()
                 if 0 <= around < 80:
-                    need = max(need, inner.layout().minimumSize().width() + around)
+                    need = max(need, lay.minimumSize().width() + around)
                 break
             # a dialog's card only grows (a scroll bar that comes and goes must not make the
             # card breathe); the next dialog starts from the user's width again
