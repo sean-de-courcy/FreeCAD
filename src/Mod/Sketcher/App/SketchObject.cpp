@@ -1265,11 +1265,36 @@ void SketchObject::buildShape()
         delete geo;
     }
 
+    // FreeCAD-CH (ops#1576): two links on the halves of an edge that has joined each give the whole
+    // edge: it goes into the profile once
+    std::map<std::string, std::string> joined;  // the reference of such geometry -> its element's
+    std::map<std::string, int> onElement;
+    for (std::size_t i = 0; i < externalGeoRef.size(); ++i) {
+        auto [it, added] = joined.emplace(externalGeoRef[i], elementKeyOf(static_cast<int>(i)));
+        if (added) {
+            ++onElement[it->second];
+        }
+    }
+    std::erase_if(joined, [&](const auto& link) { return onElement[link.second] < 2; });
+    std::vector<std::pair<std::string, const Part::Geometry*>> onceOnly;
+
     for (int i = 2; i < ExternalGeo.getSize(); ++i) {
         auto geo = ExternalGeo[i];
         auto egf = ExternalGeometryFacade::getFacade(geo);
         if (!egf->testFlag(ExternalGeometryExtension::Defining)) {
             continue;
+        }
+        const auto twin = joined.find(egf->getRef());
+        if (twin != joined.end()) {
+            if (std::any_of(onceOnly.begin(), onceOnly.end(), [&](const auto& used) {
+                    return used.first == twin->second
+                        && used.second->isSame(*geo,
+                                               Precision::Confusion(),
+                                               Precision::Angular());
+                })) {
+                continue;
+            }
+            onceOnly.emplace_back(twin->second, geo);
         }
 
         auto indexedName = Data::IndexedName::fromConst("ExternalEdge", i - 1);
@@ -2246,6 +2271,7 @@ void SketchObject::onExternalGeoChanged()
     auto itShadow = shadows.begin();
     // the types stay parallel to the links (ops#140)
     std::vector<long> types;
+    std::vector<int> oldEntries;
     int entry = -1;
     for (const auto& i : externalGeoRef) {
         ++entry;
@@ -2254,6 +2280,7 @@ void SketchObject::onExternalGeoChanged()
             ++itSub;
             ++itShadow;
             types.push_back(externalType(entry));
+            oldEntries.push_back(entry);
             continue;
         }
 
@@ -2277,7 +2304,7 @@ void SketchObject::onExternalGeoChanged()
     if (ExternalTypes.getValues() != types) {
         ExternalTypes.setValues(types);
     }
-    ExternalGeometry.setValues(std::move(objs), std::move(subs), std::move(shadows));
+    ExternalGeometry.setValues(std::move(objs), std::move(subs), std::move(shadows), oldEntries);
 }
 
 void SketchObject::onExternalGeometryChanged()
@@ -2882,6 +2909,10 @@ void SketchObject::onUndoRedoFinished()
     // upon undo/redo, PropertyConstraintList does not have updated valid geometry keys, which
     // results in empty constraint lists when using getValues
     //
+    // FreeCAD-CH (ops#1576): the links come back before their records, and the geometry in its own
+    // turn: which geometry is whose is known only now
+    updateGeometryRefs();
+
     // The sketch will also have invalid vertex indices, requiring a call to rebuildVertexIndex
     //
     // Historically this was "solved" by issuing a recompute, which is absolutely unnecessary and

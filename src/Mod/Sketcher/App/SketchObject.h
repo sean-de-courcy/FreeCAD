@@ -433,7 +433,8 @@ public:
      * `kinds` (parallel to `ids`, as externalGeometryKind gave them; ops#264). Returns how many
      * were replaced. With `typeGuessed` (externalTypeUndecided when it was parked), or parked
      * geometry that waits (TypeGuessed, TypeUndecided), the link still waits for its type
-     * (ops#287).
+     * (ops#287). `records` are the link's own; with another link on the same element they tell its
+     * geometry from the other's (ops#1576).
      */
     int unparkExternalGeometry(App::DocumentObject* obj,
                                const std::string& sub,
@@ -441,7 +442,8 @@ public:
                                int type,
                                const std::vector<long>& ids,
                                const std::vector<int>& kinds = {},
-                               bool typeGuessed = false);
+                               bool typeGuessed = false,
+                               const App::ElementRecords& records = {});
     /// Whether entry `entry`'s type is still a guess that waits to be decided (ops#287): its key
     /// waits, or any of its geometry was built from a guess (TypeGuessed) or is saved geometry an
     /// open couldn't tell the type from (TypeUndecided)
@@ -1869,9 +1871,18 @@ private:
     bool externalLinksWithTypes = false;
 
     // Sets the links and their types (ExternalTypes is parallel to the links by index, ops#140).
+    // `oldEntries` says which old link each one is (-1: new, with its `records`): two links on one
+    // element look the same (ops#1576). Without it they are paired by their elements.
     void setExternalLinksAndTypes(std::vector<App::DocumentObject*> objs,
                                   std::vector<std::string> subs,
-                                  std::vector<long> types);
+                                  std::vector<long> types,
+                                  const std::vector<int>& oldEntries = {},
+                                  std::vector<App::ElementRecords> records = {});
+    // The reference of a link's geometry by the element it holds: `<object>.<mapped name>`
+    std::string elementKeyOf(int entry) const;
+    // The one by the piece its record names, for a link held on a whole element since the pieces
+    // joined; empty if it has no such record (ops#1576)
+    std::string pieceKeyOf(int entry, const App::GuessRecord& guess) const;
     // The entries after the links' types: a list saved before ops#140 whose repair on open
     // couldn't tell every link's type keeps them, so that a later open still repairs it. Empty
     // otherwise (a new sketch's list holds one entry and no links).

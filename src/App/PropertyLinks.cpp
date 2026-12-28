@@ -358,9 +358,15 @@ static Rewrite keepRewritten(const std::vector<App::DocumentObject*>& oldObjs,
                              const std::vector<PropertyLinkBase::ShadowSub>& shadows,
                              std::vector<ElementRecords>& records,
                              std::vector<std::string>& fingerprints,
-                             const std::vector<std::string>* oldFroms = nullptr)
+                             const std::vector<std::string>* oldFroms = nullptr,
+                             const std::vector<int>* oldEntries = nullptr)
 {
     auto rewrite = pairRewrite(oldObjs, oldSubs, oldShadows, objs, subs, shadows, records);
+    if (oldEntries && oldEntries->size() == subs.size()) {
+        // The caller knows which old entry each one is (ops#1576)
+        rewrite.pairs = *oldEntries;
+        rewrite.rejected.assign(subs.size(), false);
+    }
     std::vector<std::string> originals(oldSubs.size());
     for (std::size_t j = 0; j < oldSubs.size(); ++j) {
         originals[j] = pieceOf(oldFroms, records, j);
@@ -5348,6 +5354,15 @@ void PropertyLinkSubList::setValues(std::vector<DocumentObject*>&& lValue,
                                     std::vector<std::string>&& lSubNames,
                                     std::vector<ShadowSub>&& ShadowSubList)
 {
+    setValues(std::move(lValue), std::move(lSubNames), std::move(ShadowSubList), {});
+}
+
+void PropertyLinkSubList::setValues(std::vector<DocumentObject*>&& lValue,
+                                    std::vector<std::string>&& lSubNames,
+                                    std::vector<ShadowSub>&& ShadowSubList,
+                                    const std::vector<int>& oldEntries,
+                                    std::vector<ElementRecords>&& records)
+{
     auto parent = freecad_cast<App::DocumentObject*>(getContainer());
     for (auto obj : lValue) {
         verifyObject(obj, parent);
@@ -5390,7 +5405,17 @@ void PropertyLinkSubList::setValues(std::vector<DocumentObject*>&& lValue,
                                  lSubNames,
                                  ShadowSubList,
                                  _Records,
-                                 _Fingerprints);
+                                 _Fingerprints,
+                                 nullptr,
+                                 oldEntries.empty() ? nullptr : &oldEntries);
+    if (!records.empty() && oldEntries.size() == lSubNames.size()) {
+        _Records.resize(lSubNames.size());
+        for (std::size_t i = 0; i < oldEntries.size() && i < records.size(); ++i) {
+            if (oldEntries[i] < 0) {
+                _Records[i] = std::move(records[i]);
+            }
+        }
+    }
     _lValueList = std::move(lValue);
     _lSubList = std::move(lSubNames);
     if (ShadowSubList.size() == _lSubList.size()) {

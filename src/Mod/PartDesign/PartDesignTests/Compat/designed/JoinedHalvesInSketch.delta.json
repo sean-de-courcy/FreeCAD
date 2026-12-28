@@ -1,0 +1,68 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestJoinedHalvesInSketch.testBothHalves, testReopenedWhileJoined, testUndoAndRedo, testThreePieces",
+   "integration": "joined: both used lines lost, and still lost when the edge is in two again",
+   "here": "joined: each used line is on the whole edge, warned; in two again: each on its own half, no warning"
+  },
+  {
+   "case": "TestJoinedHalvesInSketch.testTheNotchMovedWhileJoined, testOneHalfAloneTheNotchMoved, testTheHalvesChangePlacesInSize",
+   "integration": "broken (split into 2 pieces)",
+   "here": "each on its own half at its new size, no warning"
+  },
+  {
+   "case": "TestJoinedHalvesInSketch.testAPieceBetweenTwoCutsOfOneProfile",
+   "integration": "all three pieces broken",
+   "here": "the end pieces come back; the middle one, at another size, stays broken"
+  },
+  {
+   "case": "TestJoinedHalvesInSketch.testDeleteTheFirst, testDeleteTheSecond",
+   "integration": "deleting one lost line deletes both",
+   "here": "the other stays, and is on its own half when the edge is in two again"
+  },
+  {
+   "case": "TestJoinedHalvesInSketch.testCarbonCopyWhileJoined, testMovedAboveTheNotchAndBackWhileJoined",
+   "integration": "one line for the two halves, or both lost",
+   "here": "each half keeps its line"
+  },
+  {
+   "case": "TestJoinedHalvesInSketch.testUsedAsProfile",
+   "integration": "the joined edge and the two lost halves in the sketch's shape",
+   "here": "the joined edge once"
+  },
+  {
+   "case": "TestJoinedHalvesInSketch.testOneHalfAlone",
+   "integration": "solves",
+   "here": "the same"
+  },
+  {
+   "case": "TestJoinedHalvesInSketch.testUnconstrainedHalves",
+   "integration": "joined: one line for both halves; in two again: one on each",
+   "here": "joined: two lines, each its half's; in two again: the same"
+  },
+  {
+   "case": "TestJoinedHalvesInSketch.testTheCutFromTheEdgesOwnSketch",
+   "integration": "joined: both used lines lost",
+   "here": "joined: each used line is on the whole edge; in two again: each on its own half at its new size, no warning"
+  },
+  {
+   "case": "TestJoinedHalvesInSketch.testTheProfileDrawnAgain, testTheProfileTurnedOver, testOneOfTwoCutsTurnedOver, and the copy in testCopiedWhileJoined",
+   "integration": "each used line is on its own half or reported lost",
+   "here": "the same: never on another half"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1576",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1576",
+  "objectTypes": "Sketcher::SketchObject; for the half at another size every type with an edge reference; to be listed before approval",
+  "release": "to be set by the train",
+  "text": "When an edit joins the pieces of a cut edge and a later one parts them, references to the pieces return to them, also at another size, and a sketch that uses several of them keeps the geometry and constraints of each (ops#1576)."
+ },
+ "releaseNote": "A sketch that uses both halves of a cut edge keeps its lines when an edit joins the halves and a later one parts them.",
+ "why": "ops#1576. Two links on halves that join hold one element, and the sketch kept its geometry by the element's name: both lines were lost for good. Each link's saved record names its own half, and the geometry now goes by that. The half returns by its exact name at any size where the name lists the edge's own corner or faces of two makers. Accepting the guess while two links share the edge keeps a silent record. No new file data. A file saved with the lines already lost stays as it is. Draft: the code is not built and the tests have not run on it."
+}
