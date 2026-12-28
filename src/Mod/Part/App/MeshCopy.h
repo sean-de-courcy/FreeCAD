@@ -4,7 +4,7 @@
 
 #include <vector>
 
-#include <Poly_Triangulation.hxx>
+#include <Standard_Transient.hxx>
 #include <TopoDS_Shape.hxx>
 
 #include <Mod/Part/PartGlobal.h>
@@ -18,8 +18,8 @@ struct PartExport MeshRecord
     TopoDS_Shape shape;
     double deflection = -1.0;
     double angle = -1.0;
-    /// The faces' triangulations, in TopExp::MapShapes order
-    std::vector<Handle(Poly_Triangulation)> meshes;
+    /// The faces' triangulations, then the edges' own polygons, in TopExp::MapShapes order
+    std::vector<Handle(Standard_Transient)> meshes;
     /// How many of its faces got another shape's mesh (copyMesh())
     int copiedFaces = 0;
 
@@ -44,7 +44,8 @@ struct MeshCopy
  * surface, tolerance and flags, and each of its edges' curves, ranges, flags and vertices, are equal
  * number for number, 0 and -0 apart. A trimmed 2D curve counts as the curve it trims: the edge's
  * range is what is read. BRepMesh_IncrementalMesh, with the parameters `from` was meshed with,
- * keeps the copies and meshes the other faces to the edges they share with them.
+ * keeps the copies and meshes the other faces to the edges they share with them. Where a subshape has
+ * a location, it is every face or none. The copies carry no normals: a display adds its own.
  */
 PartExport MeshCopy copyMesh(const TopoDS_Shape& from, const TopoDS_Shape& to);
 
