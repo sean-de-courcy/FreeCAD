@@ -368,6 +368,7 @@ int Sketch::setUpSketch(
         // FreeCAD-CH (ops#1453): where a tangency's curves already share a held point
         buildTangentContactPoints(ConstraintList, unenforceableConstraints);
         addConstraints(ConstraintList, unenforceableConstraints);
+        addHeldShares();
     }
     clearTemporaryConstraints();
     GCSsys.declareUnknowns(Parameters);
@@ -451,6 +452,31 @@ int Sketch::setUpSketch(
     }
 
     return GCSsys.dofsNumber();
+}
+
+// FreeCAD-CH (ops#1455): linear equations, so that a chain of line pieces shrinks and grows as a whole
+void Sketch::addHeldShares()
+{
+    for (const HeldShare& held : heldShares) {
+        const int point = getPointId(held.point.first, held.point.second);
+        const int from = getPointId(held.from.first, held.from.second);
+        const int to = getPointId(held.to.first, held.to.second);
+        if (point < 0 || from < 0 || to < 0) {
+            continue;
+        }
+        const bool alongX = std::abs(*Points[to].x - *Points[from].x)
+            >= std::abs(*Points[to].y - *Points[from].y);
+        const auto coordinate = [&](int id) {
+            return alongX ? Points[id].x : Points[id].y;
+        };
+        auto* equation = new GCS::ConstraintCenterOfGravity(
+            {coordinate(point), coordinate(from), coordinate(to)},
+            {1.0 - held.share, held.share}
+        );
+        equation->setTag(++ConstraintsCounter);
+        equation->setDriving(true);
+        GCSsys.addConstraint(equation);
+    }
 }
 
 void Sketch::buildInternalAlignmentGeometryMap(const std::vector<Constraint*>& constraintList)
