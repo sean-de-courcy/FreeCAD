@@ -2105,11 +2105,11 @@ static bool keepsShrunkCircles(const SketchObject& sketch,
                - solver.getPoint(side.line, PointPos::start))
             > 0.0;
     };
-    for (Side& side : sides) {  // the side of any other circle is the one the solution has it on
-        if (!shrunk.contains(side.circle) && !isOnItsSide(side)) {
-            side.normal = side.normal * -1.0;
-        }
-    }
+    // any other circle stays on its side only where the solution has it there: one that a shrunk circle
+    // took across the line may come back with it
+    std::erase_if(sides, [&](const Side& side) {
+        return !shrunk.contains(side.circle) && !isOnItsSide(side);
+    });
 
     std::vector<std::pair<Constraint*, double>> references;  // every solve writes them
     for (Constraint* c : constraints) {
