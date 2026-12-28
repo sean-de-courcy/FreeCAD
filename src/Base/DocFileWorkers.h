@@ -81,6 +81,20 @@ private:
     std::unique_ptr<Threads> _threads;
 };
 
+/// A worker thread's stack: at least 8 MB, or the main thread's where the user gave it more
+/// (ops#1303). macOS gives a thread 512 KB if not asked, Windows 1 MB, and the readers, writers and
+/// digests of a shape call themselves once per level of a nested compound
+BaseExport std::size_t workerStackSize();
+
+/** Runs work on count threads with workerStackSize()'s stack and waits for them all (ops#1526).
+ *
+ * The calling thread only waits: on Windows its 1 MB is less than a worker's. work is the same
+ * function on every thread, so it takes its items from something they share (an atomic index).
+ * Where the system gives fewer threads, those it gives do the work; where it gives none, or not
+ * their stack, the calling thread runs work once itself. work must not throw.
+ */
+BaseExport void runOnWorkerThreads(std::size_t count, const std::function<void()>& work);
+
 /// The jobs that worker threads have finished without failing since the program started
 BaseExport std::size_t docFileWorkerMembersForTesting();
 

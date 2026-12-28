@@ -2118,6 +2118,55 @@ class CompatCheckTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(report["copy"]))
         self.assertAlmostEqual(doc.Tool.Shape.Volume, 2 * math.pi, places=6)
 
+    def testDigestsOfADeeplyNestedCompound(self):
+        """Part.shapeDigests and Part.shapeMeasures on 8 copies of a compound nested 10000 deep,
+        the same 1 mm box beside each level (ops#1526): the writer calls itself once per level,
+        and on macOS a thread with the default stack, 512 KB, crashed. Every copy has one
+        digest, the same, and the volume of its 10000 boxes. The compound is read from BREP
+        text: makeCompound() level by level takes minutes at this depth."""
+        # Arrange
+        import re
+        import Part
+
+        depth = 10000
+        box = Part.makeCompound([Part.makeBox(1, 1, 1)]).exportBrepToString()
+        head, rest = box.split("\nTShapes ", 1)
+        count, rest = rest.split("\n", 1)
+        body = rest.rsplit("\nCo\n", 1)[0]  # the box's shapes, without its compound
+        # The shapes are numbered from the end: the box's come after the depth compounds
+
+        def shift(match):
+            return match.group(1) + str(int(match.group(2)) + depth - 1)
+
+        shifted = [
+            re.sub(r"([+-])(\d+)", shift, line)
+            if re.match(r"^(?:[+-]\d+ \d+ )+\*$", line)
+            else line
+            for line in body.split("\n")
+        ]
+        levels = ["Co\n\n0100000\n+%d 0 *" % (depth + 1)]
+        levels += ["Co\n\n0100000\n+%d 0 +%d 0 *" % (k, depth + 1) for k in range(depth, 1, -1)]
+        nested = Part.Shape()
+        nested.importBrepFromString(
+            "%s\nTShapes %d\n%s\n%s\n\n+1 0\n"
+            % (head, int(count) + depth - 1, "\n".join(shifted), "\n".join(levels))
+        )
+        inner, levelCount = nested, 0
+        while inner.ShapeType == "Compound":
+            inner, levelCount = inner.SubShapes[0], levelCount + 1
+        self.assertEqual(levelCount, depth)
+
+        # Act
+        digests = Part.shapeDigests([nested] * 8)
+        measures = Part.shapeMeasures([(nested, 0)] * 8)
+
+        # Assert
+        self.assertIsNotNone(digests[0])
+        self.assertEqual(digests, [digests[0]] * 8)
+        for measure in measures:
+            self.assertIsNotNone(measure)
+            self.assertAlmostEqual(measure[0], float(depth), places=6)
+
     def testShapeEntriesAreThePropertiesValues(self):
         """CompatRecord.shapeEntries (Part.shapeMeasures, in parallel) gives exactly the entries
         the shapes' Python properties give (_shapeEntry), for each kind of centre: a filleted
