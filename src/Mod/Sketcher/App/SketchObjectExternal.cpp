@@ -7119,11 +7119,19 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     rebuildVertexIndex();
 
     for (const auto& ref : unsure) {
-        Base::Console().warning("%s: the external line from %s turned past 90 degrees or was re-made "
-                                "reversed inside its source; the sides of the constraints on it "
-                                "were read again from the sketch's place (ops#1455)\n",
-                                getFullLabel().c_str(),
-                                ref.c_str());
+        // A mark on the sketch until its next recompute; the document's recompute puts it in the
+        // report view (ops#1455)
+        const std::string text = "The external line from " + ref
+            + " turned past 90 degrees or was re-made reversed inside its source; the sides of the "
+              "constraints on it were read again from the sketch's place";
+        FC_LOG(getFullName() << ": " << text);
+        if (auto* doc = getDocument()) {
+            const char* previous = doc->getWarningDescription(this);
+            const std::string before = previous ? previous : "";
+            if (before.find(text) == std::string::npos) {
+                doc->setWarning(this, before.empty() ? text : before + "\n" + text);
+            }
+        }
     }
     orientConstraintsAfterRebuild(reversedGeoIds, decided, decidedReversed, turnedOver);
     if (oriented) {

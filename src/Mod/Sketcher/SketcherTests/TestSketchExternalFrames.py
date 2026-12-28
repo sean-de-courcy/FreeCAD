@@ -98,6 +98,24 @@ class TestSketchExternalFrames(unittest.TestCase):
                 self.doc.removeObject(sk.Name)
                 self.doc.removeObject(f.Name)
 
+    def testAnUndecidedTurnIsMarked(self):
+        """A source drawn again, reversed and off its old line: the sides are read again by the
+        earlier rule, which may be wrong, so the sketch has a warning (ops#1455: it had only a
+        line in the report view). Drawn again the same way round: none. The next recompute that
+        turns nothing takes the warning back."""
+        f, sk, i = self._model(V(0, 0, 0), V(10, 0, 0))
+        f.Shape = Part.LineSegment(V(0, 2, 0), V(10, 2, 0)).toShape()
+        self.doc.recompute()
+        self.assertNotIn("Warning", sk.State)
+        f.Shape = Part.LineSegment(V(10, 5, 0), V(0, 5, 0)).toShape()
+        self.doc.recompute()
+        self.assertIn("Warning", sk.State)
+        self.assertNotIn("Invalid", sk.State)
+        self.assertIn("turned past 90 degrees", sk.getStatusString())
+        sk.touch()
+        self.doc.recompute()
+        self.assertNotIn("Warning", sk.State)
+
     def testLineRolledAboutItself(self):
         """A single line rolled 180 degrees about itself (a datum line whose attachment flips):
         the move fixes every vertex of the source, nothing lies off the line to say the plane

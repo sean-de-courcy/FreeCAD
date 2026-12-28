@@ -211,6 +211,7 @@ if(BUILD_GUI)
         PartDesignTests/TestTaskStatusGui.py
         PartDesignTests/TestProblemNavigationGui.py
         PartDesignTests/TestMarksInsideGui.py
+        PartDesignTests/TestProblemMessagesGui.py
         PartDesignTests/TestToolbarsGui.py
         PartDesignTests/TestContextMenuGui.py
         PartDesignTests/TestMergeScopeGui.py

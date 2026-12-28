@@ -180,6 +180,36 @@ std::string placedApartLine(const DocumentObject* obj)
     return {};
 }
 
+// FreeCAD-CH (ops#1455, ops#1434): what a warning tells, read from its text, which joins the lines
+// of several sites and comes back with a saved file. Partial: something of the result is missing.
+// Unsolved: a sketch left constraints out. Other: the result is whole (a guess, the same place, a
+// note): the tree's mark and its tooltip say it, and no message interrupts. A new text that tells
+// of something lost is added here; until then it is quiet, never without its mark.
+enum class Tells
+{
+    Other = 0,
+    Unsolved = 1,
+    Partial = 2
+};
+
+Tells whatItTells(const std::string& text)
+{
+    static const boost::regex partial(
+        "computed on (\\d+ of \\d+ |the frozen geometry of )"  // ReferenceReport::describe()
+        "|Some external references are missing: "  // SketchObject, without the reference solver
+        "| isn't made at (any instance of |\\d+ of \\d+ instances)"  // FeatureTransformed
+        "|Rounds \\d+ of \\d+ parts: "  // FeatureDressUp, a step over several parts
+        "|Failed to \\w+ selections on "  // FeatureDressUp, a part passed through
+    );
+    if (boost::regex_search(text, partial)) {
+        return Tells::Partial;
+    }
+    if (text.find("Sketch could not be solved: ") != std::string::npos) {
+        return Tells::Unsolved;
+    }
+    return Tells::Other;
+}
+
 // Sets or takes back that line on every object of the document. All of them, not the recomputed
 // ones: moving a Body recomputes none of the features that read into it. Without a placed
 // container (the usual document) nothing is asked but that.
@@ -6244,6 +6274,15 @@ int Document::recompute(const std::vector<DocumentObject*>& objs,
         }
         if (ReferenceReport::isSamePlaceWarning(it) && !samePlaceShown()) {
             FC_LOG(it->getFullName() << ": " << text);
+        }
+        else if (whatItTells(text) == Tells::Other) {
+            // The report view only: the tree marks it, a closed row above it too
+            Base::Console().developerWarning(
+                std::string(),
+                "%s: %s\n",
+                it->Label.getValue(),
+                text.c_str()
+            );
         }
         else {
             Base::Console().warning("%s: %s\n", it->Label.getValue(), text.c_str());
