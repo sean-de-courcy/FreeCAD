@@ -147,6 +147,13 @@ public:
     {
         return turnedLines;
     }
+    /// FreeCAD-CH (ops#1590): lines whose length the next setUpSketch takes along X or Y in the direction
+    /// they have in its geometry (a trial), as DistanceX and DistanceY do; until set again. Only for
+    /// lines that are level or upright there and that other constraints hold so
+    void setDirectedLengths(std::set<int> geoIds)
+    {
+        directedLengths = std::move(geoIds);
+    }
     /// The orientation a constraint has once the lines of setTurnedLines() run the other way: the
     /// HalfTurn of a driving Angle, and the side of the line that a Distance or a Tangent names. The
     /// line's kind is read from the last setUpSketch
@@ -504,6 +511,8 @@ public:
      *   Parameters array, as the case may be.
      */
     int addDistanceConstraint(int geoId1, double* value, bool driving = true);
+    /// FreeCAD-CH (ops#1590): add the length of a level or upright line in the direction it has now
+    int addDirectedLengthConstraint(int geoId, double* value);
     /**
      *   add a length or distance constraint
      *
@@ -799,6 +808,7 @@ private:
     std::vector<int> Conflicting;
     std::set<int> skippedConstraints;
     std::set<int> turnedLines;  // ops#1523, never reset by clear()
+    std::set<int> directedLengths;  // ops#1590, never reset by clear()
     std::vector<HeldShare> heldShares;  // ops#1455, never reset by clear()
     void addHeldShares();
     bool redundancyByEquation = false;

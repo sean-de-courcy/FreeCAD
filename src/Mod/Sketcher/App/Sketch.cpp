@@ -2465,7 +2465,12 @@ int Sketch::addConstraint(const Constraint* constraint)
                     DrivenParameters.push_back(c.value);
                 }
 
-                rtn = addDistanceConstraint(constraint->First, c.value, c.driving);
+                if (c.driving && directedLengths.contains(constraint->First)) {  // FreeCAD-CH (ops#1590)
+                    rtn = addDirectedLengthConstraint(constraint->First, c.value);
+                }
+                else {
+                    rtn = addDistanceConstraint(constraint->First, c.value, c.driving);
+                }
             }
             break;
         case Angle:
@@ -4193,6 +4198,27 @@ int Sketch::addAngleAtPointConstraint(
         }
     }
 
+    return ConstraintsCounter;
+}
+
+// FreeCAD-CH (ops#1590): the length of a level or upright line, from its left or lower end as it is now
+int Sketch::addDirectedLengthConstraint(int geoId, double* value)
+{
+    geoId = checkGeoId(geoId);
+    if (Geoms[geoId].type != Line) {
+        return -1;
+    }
+    const GCS::Line& l = Lines[Geoms[geoId].index];
+    const double dx = *l.p2.x - *l.p1.x;
+    const double dy = *l.p2.y - *l.p1.y;
+    const bool level = std::abs(dx) > std::abs(dy);
+    double* from = level ? l.p1.x : l.p1.y;
+    double* to = level ? l.p2.x : l.p2.y;
+    if ((level ? dx : dy) < 0.0) {
+        std::swap(from, to);
+    }
+    int tag = ++ConstraintsCounter;
+    GCSsys.addConstraintDifference(from, to, value, tag, true);
     return ConstraintsCounter;
 }
 
