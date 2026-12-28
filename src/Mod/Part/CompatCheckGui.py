@@ -191,7 +191,7 @@ def _foldedText(doc, report):
         return "", ""
     objects = [doc.getObject(n) for n in names]
     labels = sorted(o.Label if o is not None else n for n, o in zip(names, objects))
-    line = _translate("%n more are the same shape, divided into other faces, edges or vertices")
+    line = _translate("%n more are the same shape, only divided or stored differently")
     return line.replace("%n", str(len(names))), "\n".join(labels)
 
 

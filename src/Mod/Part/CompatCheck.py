@@ -698,7 +698,7 @@ _opened = []
 # ("same", "same in part", "differ", "differ, warned before", "legacy", "not checked"), "lines"
 # (what the report view showed), and for a difference "objects" {name: summary line}, "copy" and "explained" (the
 # registry's texts). E2's dialog and the tests read it. "folded": the objects that are the same
-# shape, only divided into other faces, edges or vertices, which "objects" leaves out; "quiet":
+# shape, only divided or stored differently, which "objects" leaves out; "quiet":
 # nothing else differs and every object was compared, so the user is told nothing (ops#1530).
 reports = {}
 _PREFIX = "Compatibility check: "
@@ -1441,29 +1441,48 @@ def compareRecords(before, after, notCompared=()):
     return found
 
 
-def _countsOnly(lines):
+_PLACEMENT_ROW = re.compile(r"[^.\s]+\.Placement\.(base|rotation)\[\d\]")
+
+
+def _storedOnly(obj, lines):
     """Whether an object's difference lines are only counts of its own shape's faces, edges or
-    vertices."""
-    return bool(lines) and all(
-        CompatRecord.COUNTS_ROW.fullmatch(line.split(": ", 1)[0]) for line in lines
-    )
+    vertices, and, for a PartDesign feature, its own Placement: the recompute takes that from its
+    sketch or base, so it may change while the shape stays where it is (another origin of the same
+    sketch plane). Not a primitive, whose Placement is the user's or its attachment's, nor a feature
+    read by anything without a shape the check compares: a Link puts its own Placement in place of
+    the feature's and a spreadsheet cell may show it, and neither's record says that it changed."""
+    rows = [line.split(": ", 1)[0] for line in lines]
+    if (
+        obj is not None
+        and obj.isDerivedFrom("PartDesign::Feature")
+        and not obj.hasExtension("Part::AttachExtension")
+        and all(
+            reader.isDerivedFrom("Part::Feature")
+            and not reader.hasExtension("App::LinkBaseExtension")
+            for reader in obj.InList
+        )
+    ):
+        rows = [row for row in rows if not _PLACEMENT_ROW.fullmatch(row)]
+    return bool(lines) and all(CompatRecord.COUNTS_ROW.fullmatch(row) for row in rows)
 
 
 def _onlyDivided(doc, found, beforeShapes, afterShapes):
-    """Of the objects that differ (`found`) those that are the same shape, only divided into other
-    faces, edges or vertices, and what is known of the others whose counts alone differ: (set of
-    names, {name: text}). Equal counts, volume, area, centre and box don't prove it (four holes
-    turned on their circle keep them all), so Part.sameBodies compares the shapes (ops#1530)."""
+    """Of the objects that differ (`found`) those that are the same shape in the same place, only
+    divided into other faces, edges or vertices or stored at another Placement, and what is known of
+    the others `_storedOnly` picks: (set of names, {name: text}). Equal counts, volume, area, centre
+    and box don't prove it (four holes turned on their circle keep them all), so Part.sameBodies
+    compares the shapes (ops#1530)."""
     divided = set()
     known = {}
-    names = [n for n, lines in found.items() if _countsOnly(lines)]
+    names = [n for n, lines in found.items() if _storedOnly(doc.getObject(n), lines)]
     results = _sameBodies(doc, names, beforeShapes, afterShapes, SAME_BODY_SECONDS)
     for name, (same, why, distance) in results.items():
         if same:
             divided.add(name)
             continue
         if same is None:
-            text = "counts differ, not examined further"
+            counts = any(".shape.counts[" in line for line in found[name])
+            text = f"{'counts differ' if counts else 'Placement changed'}, not examined further"
         elif distance is not None and distance > CompatRecord.CROSS_PLATFORM_TOLERANCE[1]:
             text = f"shape changed, at least {distance:.2g} mm off; volume and area equal"
         else:
@@ -1535,16 +1554,24 @@ def _percent(old, new):
     return 100.0 * (new - old) / abs(old)
 
 
+def _differs(old, new):
+    """Whether two recorded values differ by more than the check's tolerance."""
+    comparison = CompatRecord._Comparison(CompatRecord.CROSS_PLATFORM_TOLERANCE)
+    comparison.value("", old, new)
+    return bool(comparison.lines)
+
+
 def summary(objName, before, after):
     """One line for an object that differs: label; volume and area in %; counts before -> after;
-    the largest box shift; references whose element moved; valid -> invalid."""
+    the largest box shift; references whose element moved; valid -> invalid; without any of these,
+    the properties. Nothing within the check's tolerance: it isn't why the object is listed."""
     e = before.get("objects", {}).get(objName, {})
     a = after.get("objects", {}).get(objName, {})
     parts = []
     es, as_ = e.get("shape") or {}, a.get("shape") or {}
     for field, label in (("volume", "volume"), ("area", "area")):
         p = _percent(es.get(field), as_.get(field))
-        if p is not None and abs(p) > 0:
+        if p is not None and _differs(es.get(field), as_.get(field)):
             parts.append(f"{label} {p:+.4g} %")
     if es.get("counts") != as_.get("counts") and (es.get("counts") or as_.get("counts")):
         parts.append(f"solids/faces/edges/vertices {es.get('counts')} -> {as_.get('counts')}")
@@ -1556,12 +1583,18 @@ def summary(objName, before, after):
     moved = []
     for ref, er in (e.get("refs") or {}).items():
         ar = (a.get("refs") or {}).get(ref)
-        if ar is None or er.get("key") != ar.get("key"):
+        if ar is None or _differs(er.get("key"), ar.get("key")):
             moved.append(f"{ref} ({er.get('sub')})")
     if moved:
         parts.append("references moved: " + ", ".join(moved[:5]) + (" ..." if len(moved) > 5 else ""))
     if e.get("invalid") is False and a.get("invalid") is True:
         parts.append("valid -> invalid")
+    if not parts:
+        ep, ap = e.get("props") or {}, a.get("props") or {}
+        changed = [p for p in sorted(ep) if p not in ap or _differs(ep[p], ap[p])]
+        if changed:
+            more = " ..." if len(changed) > 5 else ""
+            parts.append("properties changed: " + ", ".join(changed[:5]) + more)
     return "; ".join(parts) if parts else "properties changed"
 
 
@@ -1627,7 +1660,7 @@ def _quietBefore(doc, state, objects):
     )
     _tell(
         f"'{doc.Label}' (saved by {releaseName(state['release'])}): {len(objects)} objects are the "
-        f"same shape in {buildName()}, divided into other faces, edges or vertices (found at an "
+        f"same shape in {buildName()}, only divided or stored differently (found at an "
         f"earlier open; shown as saved, not recomputed)",
         doc.Name,
         quiet=True,
@@ -1650,7 +1683,7 @@ def _closeQuiet(doc, state):
 
 def _writeRecord(doc, state, copy, labels, quiet=False):
     """The record in the document of what an upgrade changed."""
-    what = "only divided differently; " if quiet else ""
+    what = "only divided or stored differently; " if quiet else ""
     kept = copy or ("kept beside the file at the first save" if quiet else "none")
     try:
         meta = dict(doc.Meta)
@@ -1868,7 +1901,7 @@ def _finishOne(doc, state):
             state["quiet"] = sorted(folded)  # finish() ends it, once every document is judged
         _tell(
             f"'{doc.Label}' (saved by {old}): {len(folded)} objects are the same shape in {new}, "
-            f"divided into other faces, edges or vertices",
+            f"only divided or stored differently",
             doc.Name,
             quiet=quiet,
         )
@@ -1919,7 +1952,7 @@ def _finishOne(doc, state):
             App.Console.PrintLog(f"{_PREFIX}    {line}\n")
     if folded:
         _warn(
-            f"  {len(folded)} more are the same shape, divided into other faces, edges or vertices",
+            f"  {len(folded)} more are the same shape, only divided or stored differently",
             doc.Name,
         )
     texts = explanations(types, state["release"])
@@ -2144,7 +2177,7 @@ def keepBeforeSave(path):
             _flag(doc, "NoLegacyCopy", why)
     if quiet:
         return (
-            f"{buildName()} divides its shapes into other faces, edges or vertices than "
+            f"{buildName()} divides or stores its shapes differently than "
             f"{releaseName(pending['release'])}, which saved it, and {why}. Save again to replace it"
         )
     return f"its check against {buildName()} {what}, and {why}. Save again to replace it"

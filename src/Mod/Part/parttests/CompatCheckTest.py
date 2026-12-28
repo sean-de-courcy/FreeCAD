@@ -1554,7 +1554,7 @@ class CompatCheckTest(unittest.TestCase):
         self.assertEqual((report["verdict"], report["quiet"]), ("differ", True))
         self.assertEqual((report["objects"], report["folded"]), ({}, ["PlateA", "PlateB"]))
         self.assertEqual(len(record), 1)
-        self.assertIn("only divided differently", record[0])
+        self.assertIn("only divided or stored differently", record[0])
         self.assertIn("PlateA", record[0])
         self.assertFalse(copiedAtOpen)
         self.assertEqual((entry["verdict"], entry["quiet"]), ("differ", True))
@@ -1724,6 +1724,153 @@ class CompatCheckTest(unittest.TestCase):
                 # Assert
                 self.assertEqual(bool(folded), expected)
 
+    def testAFeatureStoredAtAnotherPlacementIsTheSameShape(self):
+        """A PartDesign feature takes its Placement from its sketch or base: when that alone changes
+        and the shape stays where it is, it is folded (a real part's 22 features were listed after
+        their sketch planes got another origin). Not when the shape moved, nor for an object whose
+        Placement is the user's."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign is not available")
+        doc = App.newDocument("CompatCheckStored")
+        body = doc.addObject("PartDesign::Body", "Body")
+        pad = body.newObject("PartDesign::Pad", "Pad").Name
+        shown = body.newObject("PartDesign::Pad", "Shown")
+        doc.addObject("App::Link", "Link").LinkedObject = shown
+        box = body.newObject("PartDesign::AdditiveBox", "Box").Name
+        solid = doc.addObject("Part::Feature", "Solid").Name
+        group = doc.addObject("App::Part", "Group").Name
+        here = _plate(_ring(4, 6, 0))
+        up = App.Placement(App.Vector(0, 0, 40), App.Rotation())
+        above = here.copy()
+        above.Placement = up
+        # the same place, reached through another Placement
+        stored = here.transformGeometry(up.inverse().toMatrix())
+        stored.Placement = up
+        row = "{0}.Placement.base[2]: expected 40.0, got 0.0"
+        cases = [
+            ("a pad", pad, [row], stored, True),
+            ("a pad, divided", pad, [row, "{0}.shape.counts[1]: 10 -> 14"], _divided(here), True),
+            ("a pad that moved", pad, [row], above, False),
+            ("a pad with another property", pad, [row, "{0}.Length: 1 -> 2"], stored, False),
+            ("a pad a Link shows", shown.Name, [row], stored, False),
+            ("a primitive", box, [row], stored, False),
+            ("a Part object", solid, [row], stored, False),
+            ("a Body", body.Name, [row], stored, False),
+            ("a Link", "Link", [row], stored, False),
+            ("an App::Part", group, [row], stored, False),
+        ]
+
+        for name, objName, lines, after, expected in cases:
+            with self.subTest(name):
+                # Act
+                folded, _known = CompatCheck._onlyDivided(
+                    doc,
+                    {objName: [line.format(objName) for line in lines]},
+                    {objName: here},
+                    {objName: after},
+                )
+
+                # Assert
+                self.assertEqual(bool(folded), expected)
+
+    def testWhoeverReadsAFeaturesPlacementIsListed(self):
+        """A pad saved at another Placement with its shape in the same place, as the frozen sketches'
+        repair leaves them: silent alone. With something outside that reads that Placement, the
+        reader or the pad is listed, since the reader's result changes."""
+        # Arrange
+        try:
+            import PartDesign  # noqa: F401
+            import Sketcher  # noqa: F401
+        except ImportError:
+            self.skipTest("PartDesign or Sketcher is not available")
+        V = App.Vector
+
+        def nobody(doc, pad):
+            pass
+
+        def expression(doc, pad):
+            doc.addObject("Part::Box", "Reader").setExpression("Height", "Pad.Placement.Base.z + 1 mm")
+
+        def cell(doc, pad):
+            doc.addObject("Spreadsheet::Sheet", "Reader").set("A1", "=Pad.Placement.Base.z")
+
+        def origin(doc, pad):
+            sketch = doc.addObject("Sketcher::SketchObject", "Reader")
+            sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(5, 0, 0)))
+            sketch.AttachmentSupport = [(pad, "")]
+            sketch.MapMode = "ObjectXY"
+
+        def link(doc, pad):
+            doc.addObject("App::Link", "Reader").LinkedObject = pad
+
+        for read in (nobody, expression, cell, origin, link):
+            with self.subTest(read.__name__):
+                doc = App.newDocument("CompatCheckReads" + read.__name__)
+                body = doc.addObject("PartDesign::Body", "Body")
+                sketch = body.newObject("Sketcher::SketchObject", "Sketch")
+                corners = [V(0, 0, 0), V(10, 0, 0), V(10, 6, 0), V(0, 6, 0)]
+                for i, corner in enumerate(corners):
+                    sketch.addGeometry(Part.LineSegment(corner, corners[(i + 1) % 4]))
+                pad = body.newObject("PartDesign::Pad", "Pad")
+                pad.Profile, pad.Length = sketch, 4
+                doc.recompute()
+                self.assertAlmostEqual(pad.Shape.Volume, 240, places=6)
+                up = App.Placement(V(0, 0, 40), App.Rotation())
+                stored = pad.Shape.transformGeometry(up.inverse().toMatrix())
+                stored.Placement = up
+                pad.Shape = stored
+                pad.purgeTouched()
+                read(doc, pad)
+                doc.recompute()
+                self.assertEqual(pad.Placement.Base.z, 40)
+                self.assertAlmostEqual(pad.Shape.BoundBox.ZMin, 0, places=6)
+                self.assertFalse([o.Name for o in doc.Objects if "Touched" in o.State])
+                path = os.path.join(self.dir, doc.Name + ".FCStd")
+                doc.saveAs(path)
+                App.closeDocument(doc.Name)
+                _setRelease(path, App.getForkRelease() - 1)
+
+                # Act
+                doc, log = self._open(path)
+                report = CompatCheck.reports[doc.Name]
+
+                # Assert
+                self.assertEqual(report["verdict"], "differ", log)
+                self.assertAlmostEqual(doc.Pad.Placement.Base.z, 0, places=6)
+                if read is nobody:
+                    self.assertEqual((report["quiet"], report["folded"]), (True, ["Pad"]))
+                else:
+                    self.assertTrue({"Pad", "Reader"} & set(report["objects"]), log)
+
+    def testTheSummaryLeavesOutRounding(self):
+        """Volume, area and references within the check's tolerance are not why an object is listed:
+        its line names what is."""
+
+        # Arrange
+        def record(volume, x, height):
+            return {
+                "objects": {
+                    "Pad": {
+                        "shape": {"volume": volume, "area": 100.0},
+                        "refs": {"Profile[0]": {"sub": "Face1", "key": {"center": [x, 0.0, 0.0]}}},
+                        "props": {"Length": ["App::PropertyLength", height]},
+                    }
+                }
+            }
+
+        old = record(1000.0, 5.0, 10.0)
+        cases = (
+            ("rounding", record(1000.0 + 1e-10, 5.0 + 1e-13, 12.0), "properties changed: Length"),
+            ("a change", record(1010.0, 6.0, 12.0), "volume +1 %; references moved: Profile[0] (Face1)"),
+        )
+        for name, new, expected in cases:
+            with self.subTest(name):
+                # Act, Assert
+                self.assertEqual(CompatCheck.summary("Pad", old, new), expected)
+
     def testQuietNeedsEveryObjectRead(self):
         """The plates are only divided, but the box could not be read: not quiet, no window (no
         object is listed), no cache entry; a save keeps the file."""
@@ -1760,7 +1907,7 @@ class CompatCheckTest(unittest.TestCase):
 
         # Act
         with mock.patch.object(CompatCheck, "_copySet", side_effect=OSError("by the test")):
-            with self.assertRaisesRegex(Exception, "divides its shapes into other faces"):
+            with self.assertRaisesRegex(Exception, "divides or stores its shapes differently"):
                 doc.save()
             with open(path, "rb") as fh:
                 refused = fh.read()
