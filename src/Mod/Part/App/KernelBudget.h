@@ -142,11 +142,14 @@ PartExport bool runOptional(
  * fillet's exact mitre). */
 PartExport double optionalLimit();
 
-/** Whether the construction's and the dress-up checks' Booleans run on OCCT's thread pool
- * (ops#1564): yes, unless the environment variable FREECAD_CH_SERIAL_FILLET is 1, which runs them
- * serially, to compare and time the two in one build only. The pool's threads aren't counted in a
- * feature's CPU time; the calling worker takes part in the pool, so its own CPU time still follows
- * the clock while a Boolean runs, and the limit stops a feature at about the same wall time. */
+/** Whether the fillet construction's Booleans and the dress-up check's (TopoShapeRepair.cpp,
+ * runBoolean()) run on OCCT's thread pool (ops#1564): yes, unless the environment variable
+ * FREECAD_CH_SERIAL_BOOLEANS is exactly 1, which runs them serially, to compare and time the two in
+ * one build only. The feature's CPU limit doesn't count the pool's threads. The worker launching a
+ * Boolean takes jobs of its own but waits for the pool's at the end of each loop, so a feature is
+ * stopped somewhere between its limit and the clock's backstop (wallBackstop times it), having
+ * done up to the pool's size times the work; how much depends on the cores. A fault on a pool
+ * thread fails the feature as one on the worker does (macOS and Linux; not yet on Windows) */
 PartExport bool parallelBooleans();
 
 /** An exact copy of the shape, its geometry included (a binary round trip, as a file saves it),

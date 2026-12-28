@@ -1900,10 +1900,11 @@ TopoDS_Compound dressedSolids(const TopoDS_Shape& base, const TopTools_IndexedMa
 }
 
 // A non-destructive Boolean, built: one with the default would raise the shapes' tolerances in
-// place. Null where it failed. It runs on a worker under the feature's limit, which stops it with
-// its progress range (ops#1564: it ran on the feature's thread, where nothing stopped it once
-// begun), and it reads the shapes in place; the worker shares the maker, so a worker abandoned
-// after a stop never reads a maker that is gone
+// place. Null where it failed. It runs on a worker under the feature's limit, with the progress
+// range that carries a stop (ops#1564: it ran on the feature's own thread, where nothing stopped it
+// once begun, serially unless a shape check had set OCCT's default to parallel); already on a
+// worker, it runs there under that worker's limit. It reads the shapes in place; the worker
+// shares the maker, so a worker abandoned after a stop never reads a maker that is gone
 template<class Boolean>
 std::shared_ptr<Boolean> runBoolean(
     const TopoDS_Shape& object,

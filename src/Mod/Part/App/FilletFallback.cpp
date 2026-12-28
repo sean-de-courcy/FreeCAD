@@ -197,12 +197,6 @@ namespace
 {
 
 constexpr double pi = std::numbers::pi;
-/// Whether the construction's Booleans and splits run on OCCT's thread pool (ops#1564; ops#640
-/// measured the same faces, areas and volumes both ways)
-Standard_Boolean runParallel()
-{
-    return KernelBudget::parallelBooleans() ? Standard_True : Standard_False;
-}
 /// Lengths: points that are this close coincide
 constexpr double linearTolerance = 1e-7;  // Precision::Confusion()
 /// anglesVary()'s threshold where a face's normal is projected (ops#1216): above the noise of a
@@ -281,6 +275,13 @@ void stopIfCancelled()
     if (cancelScope && cancelScope->UserBreak()) {
         throw Stopped {};
     }
+}
+
+/// Whether the construction's Booleans and splits run on OCCT's thread pool
+/// (KernelBudget::parallelBooleans(), ops#1564). Each takes cancelStep(), so a stop ends it
+Standard_Boolean runParallel()
+{
+    return KernelBudget::parallelBooleans() ? Standard_True : Standard_False;
 }
 
 /// The kind of an edge's curve, for a refusal's text
@@ -1414,7 +1415,8 @@ TopoDS_Shape solidOf(const Polytope& polytope, const std::vector<TrimPlane>& pla
     cut.SetArguments(arguments);
     cut.SetTools(beyond);
     cut.SetRunParallel(runParallel());
-    cut.Build();
+    cut.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!cut.IsDone() || cut.HasErrors()) {
         refuse("building a corner piece failed");
     }
@@ -9511,7 +9513,8 @@ double trimBySurface(
         splitter.SetRunParallel(runParallel());
         splitter.SetNonDestructive(Standard_True);
     splitter.SetNonDestructive(Standard_True);
-        splitter.Build();
+        splitter.Build(cancelStep());
+        stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
         if (!splitter.IsDone() || splitter.HasErrors()) {
             refuse("splitting by an end face's surface failed");
         }
@@ -9662,7 +9665,8 @@ SurfaceReach trimContinuation(
     splitter.SetTools(tools);
     splitter.SetRunParallel(runParallel());
     splitter.SetNonDestructive(Standard_True);
-    splitter.Build();
+    splitter.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!splitter.IsDone() || splitter.HasErrors()) {
         refuse("splitting by an end face's surface failed");
     }
@@ -10926,7 +10930,8 @@ void clipRunOff(const Context& ctx, const EdgeData& data, Tool& tool, double siz
         BRepAlgoAPI_Cut cut(shape, other);
         cut.SetNonDestructive(Standard_True);
         cut.SetRunParallel(runParallel());
-        cut.Build();
+        cut.Build(cancelStep());
+        stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
         if (!cut.IsDone() || cut.HasErrors()) {
             refuse("clipping a chamfer's tool by the face beyond its run-off failed");
         }
@@ -11370,7 +11375,8 @@ Tool ellipseTool(const Context& ctx, const EdgeData& data)
         cut.SetTools(tools);
         cut.SetNonDestructive(Standard_True);
         cut.SetRunParallel(runParallel());
-        cut.Build();
+        cut.Build(cancelStep());
+        stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
         if (!cut.IsDone() || cut.HasErrors()) {
             refuse("cutting a chamfer's tool by its cylinder failed");
         }
@@ -12559,7 +12565,8 @@ Tool cylinderConeTool(const Context& ctx, const EdgeData& data)
         cut.SetTools(tools);
         cut.SetNonDestructive(Standard_True);
         cut.SetRunParallel(runParallel());
-        cut.Build();
+        cut.Build(cancelStep());
+        stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
         if (!cut.IsDone() || cut.HasErrors()) {
             refuse("cutting a chamfer's tool by its cylinder or cone failed");
         }
@@ -13962,7 +13969,8 @@ TopoDS_Shape commonOf(const TopoDS_Shape& shape, const TopoDS_Shape& other, doub
     if (fuzzy > 0) {
         common.SetFuzzyValue(fuzzy);
     }
-    common.Build();
+    common.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!common.IsDone() || common.HasErrors()) {
         refuse("intersecting a tool with the base failed");
     }
@@ -14159,7 +14167,8 @@ TopoDS_Shape partAlong(const TopoDS_Edge& edge, const TopoDS_Shape& off)
     common.SetTools(tools);
     common.SetNonDestructive(Standard_True);
     common.SetRunParallel(runParallel());
-    common.Build();
+    common.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!common.IsDone() || common.HasErrors()) {
         refuse("finding where a tangent strip runs off its face failed");
     }
@@ -15310,7 +15319,8 @@ void clipTool(Tool& tool, const TopoDS_Shape& behind)
     cut.SetTools(tools);
     cut.SetNonDestructive(Standard_True);
     cut.SetRunParallel(runParallel());
-    cut.Build();
+    cut.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!cut.IsDone() || cut.HasErrors()) {
         refuse("trimming a tool by the walls behind its strip failed");
     }
@@ -16066,7 +16076,8 @@ void trimByWedge(Tool& tool, const TopoDS_Shape& wedge, const TopoDS_Shape& base
     cut.SetTools(tools);
     cut.SetNonDestructive(Standard_True);
     cut.SetRunParallel(runParallel());
-    cut.Build();
+    cut.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!cut.IsDone() || cut.HasErrors()) {
         refuse("trimming a tool by a tight corner's wedge failed");
     }
@@ -16511,7 +16522,8 @@ bool trimByWall(
         splitter.SetTools(tools);
         splitter.SetRunParallel(runParallel());
         splitter.SetNonDestructive(Standard_True);
-        splitter.Build();
+        splitter.Build(cancelStep());
+        stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
         if (!splitter.IsDone() || splitter.HasErrors()) {
             refuse("splitting a tool by a wall's surface failed");
         }
@@ -16814,7 +16826,8 @@ void trimByTangentWalls(
         splitter.SetTools(tools);
         splitter.SetRunParallel(runParallel());
         splitter.SetNonDestructive(Standard_True);
-        splitter.Build();
+        splitter.Build(cancelStep());
+        stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
         if (!splitter.IsDone() || splitter.HasErrors()) {
             refuse("splitting a tool by a wall's surface failed");
         }
@@ -17218,7 +17231,8 @@ void trimByTangentWalls(
                 fuse.SetGlue(BOPAlgo_GlueFull);
                 fuse.SetNonDestructive(Standard_True);
                 fuse.SetRunParallel(runParallel());
-                fuse.Build();
+                fuse.Build(cancelStep());
+                stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
                 if (!fuse.IsDone() || fuse.HasErrors()) {
                     refuse("joining the cells of a tool that stay failed");
                 }
@@ -17405,7 +17419,8 @@ TopoDS_Shape applyTools(
     if (redo) {
         operation->SetFuzzyValue(redo->fuzzy);
     }
-    operation->Build();
+    operation->Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!operation->IsDone() || operation->HasErrors()) {
         refuse(cut ? "the cut failed" : "the fuse failed");
     }
@@ -19375,7 +19390,8 @@ std::vector<Tool> splitRim(const EdgeData& data, const Tool& whole)
     splitter.SetTools(halves);
     splitter.SetRunParallel(runParallel());
     splitter.SetNonDestructive(Standard_True);
-    splitter.Build();
+    splitter.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!splitter.IsDone() || splitter.HasErrors()) {
         refuse("splitting a rim's tool at its joints failed");
     }
@@ -23644,7 +23660,8 @@ TopoDS_Shape spandrelTool(
     common.SetTools(tools);
     common.SetNonDestructive(Standard_True);
     common.SetRunParallel(runParallel());
-    common.Build();
+    common.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!common.IsDone() || common.HasErrors()) {
         refuseBoolean("the ball's own round under an overhang: its common with the piece failed");
     }
@@ -24997,7 +25014,8 @@ TopoDS_Shape c2pBoolean(
     operation.SetNonDestructive(Standard_True);
     operation.SetRunParallel(runParallel());
     c2pWithinBound(what);
-    operation.Build();
+    operation.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!operation.IsDone() || operation.HasErrors()) {
         refuseBoolean("Corner2Part: " + what + " failed");
     }
@@ -25858,7 +25876,8 @@ TopoDS_Shape c2pPiece(
     splitter.SetNonDestructive(Standard_True);
     splitter.SetRunParallel(runParallel());
     c2pWithinBound(what);
-    splitter.Build();
+    splitter.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!splitter.IsDone() || splitter.HasErrors()) {
         refuseBoolean(std::string("Corner2Part: ") + what + " failed");
     }
@@ -34989,7 +35008,8 @@ bool constructMitreRunOns(
             // (review fix918-r1, L2: convex 10x to 200x); a fuzzy value of 1e-7 r builds every
             // size from 0.5x to 200x exactly, within the volume checks below
             operation.SetFuzzyValue(1e-7 * r);
-            operation.Build();
+            operation.Build(cancelStep());
+            stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
             if (!operation.IsDone() || operation.HasErrors()) {
                 refuse("the mitre run-ons' Boolean failed");
             }
@@ -35944,7 +35964,8 @@ TopoDS_Shape constructThroughWedge(
     whole.SetTools(tools);
     whole.SetNonDestructive(Standard_True);
     whole.SetRunParallel(runParallel());
-    whole.Build();
+    whole.Build(cancelStep());
+    stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     if (!whole.IsDone() || whole.HasErrors()) {
         refuse("cutting a chamfer run on through the part failed");
     }
@@ -36912,7 +36933,8 @@ void toolNotchMouth(
             cut.SetTools(cutTools);
             cut.SetNonDestructive(Standard_True);
             cut.SetRunParallel(runParallel());
-            cut.Build();
+            cut.Build(cancelStep());
+            stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
         }
         if (!cut.IsDone() || cut.HasErrors() || countSolids(cut.Shape()) != 1) {
             refuse("a notch mouth's sector less its ball's wedge is not one solid");
@@ -36953,7 +36975,8 @@ void toolNotchMouth(
             flankCut.SetTools(cutTools);
             flankCut.SetNonDestructive(Standard_True);
             flankCut.SetRunParallel(runParallel());
-            flankCut.Build();
+            flankCut.Build(cancelStep());
+            stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
         }
         if (!flankCut.IsDone() || flankCut.HasErrors() || countSolids(flankCut.Shape()) != 1) {
             refuse("a notch mouth's flank tool is not one solid");
@@ -37119,7 +37142,8 @@ void toolNotchMouth(
             splitter.SetTools(splitTools);
             splitter.SetNonDestructive(Standard_True);
             splitter.SetRunParallel(runParallel());
-            splitter.Build();
+            splitter.Build(cancelStep());
+            stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
         }
         if (!splitter.IsDone() || splitter.HasErrors()) {
             refuse("splitting a notch mouth's flank tool by its end face's surface failed");
@@ -37175,7 +37199,8 @@ void toolNotchMouth(
         fuse.SetTools(others);
         fuse.SetNonDestructive(Standard_True);
         fuse.SetRunParallel(runParallel());
-        fuse.Build();
+        fuse.Build(cancelStep());
+        stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     }
     if (!fuse.IsDone() || fuse.HasErrors() || countSolids(fuse.Shape()) != 1) {
         refuse("a notch mouth's tools do not fuse into one solid");
@@ -37443,7 +37468,8 @@ TopoDS_Shape constructNotchMouth(
             fuseAll.SetTools(others);
             fuseAll.SetNonDestructive(Standard_True);
             fuseAll.SetRunParallel(runParallel());
-            fuseAll.Build();
+            fuseAll.Build(cancelStep());
+            stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
         }
         const int solids = fuseAll.IsDone() && !fuseAll.HasErrors() ? countSolids(fuseAll.Shape()) : 0;
         if (solids < 1 || solids > static_cast<int>(n)) {
@@ -37466,7 +37492,8 @@ TopoDS_Shape constructNotchMouth(
         cutWhole.SetTools(wholeTools);
         cutWhole.SetNonDestructive(Standard_True);
         cutWhole.SetRunParallel(runParallel());
-        cutWhole.Build();
+        cutWhole.Build(cancelStep());
+        stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
     }
     if (!cutWhole.IsDone() || cutWhole.HasErrors()) {
         refuse(whole("cutting a notch mouth's round failed"));
@@ -38695,7 +38722,8 @@ TopoDS_Shape trimRunOutAtFace(
             splitter.SetTools(tools);
             splitter.SetRunParallel(runParallel());
             splitter.SetNonDestructive(Standard_True);
-            splitter.Build();
+            splitter.Build(cancelStep());
+            stopIfCancelled();  // a Boolean stopped by the cancel: the stop (ops#1564)
             if (!splitter.IsDone() || splitter.HasErrors()) {
                 return {};
             }

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -56,6 +57,9 @@
 #include <ShapeFix_ShapeTolerance.hxx>
 #include <BRep_Tool.hxx>
 #include <chrono>
+#include <thread>
+
+#include <OSD_Parallel.hxx>
 #include <Message_ProgressRange.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <GC_MakeArcOfEllipse.hxx>
@@ -5061,6 +5065,49 @@ TEST_F(FilletFallbackTest, workerFaultFailsTheFeatureWhenSwallowed)
     }
     EXPECT_NE(scope.fired().find("Illegal storage access"), std::string::npos) << scope.fired();
 }
+
+#ifndef _WIN32
+TEST_F(FilletFallbackTest, poolThreadFaultFailsTheFeature)
+{
+    // ops#1564: a fault on one of OCCT's pool threads, in a parallel loop the worker launches as a
+    // parallel Boolean does, fails the feature as a fault on the worker does, never the process
+    std::atomic<bool> onPool {false};
+    std::atomic<bool> faulted {false};
+    auto work = [&onPool, &faulted](const Message_ProgressRange& /*range*/) {
+        const std::thread::id launcher = std::this_thread::get_id();
+        OSD_Parallel::For(0, 256, [&](int /*index*/) {
+            if (std::this_thread::get_id() == launcher) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                return;
+            }
+            onPool = true;
+            if (!faulted.exchange(true)) {
+                int* volatile target = nullptr;
+                *target = 1;
+            }
+        });
+    };
+    Part::KernelBudget::Scope scope(true);
+    bool failed = false;
+    try {
+        Part::KernelBudget::run("A fault in the pool", work);
+    }
+    catch (const Base::AccessViolation&) {
+        failed = true;
+    }
+    if (!onPool) {
+        GTEST_SKIP() << "no pool thread took a job";
+    }
+    EXPECT_TRUE(failed);
+    EXPECT_NE(scope.fired().find("Illegal storage access"), std::string::npos) << scope.fired();
+    // The next call on a worker, and the pool, run as before
+    std::atomic<int> ran {0};
+    Part::KernelBudget::run("After it", [&ran](const Message_ProgressRange& /*range*/) {
+        OSD_Parallel::For(0, 64, [&ran](int /*index*/) { ++ran; });
+    });
+    EXPECT_EQ(ran.load(), 64);
+}
+#endif
 
 // ops#1221: a read of the null page inside OCCT's fillet maker (ChFi3d reads a null pcurve where it
 // repairs a twisted surface) is OCCT's failure, so the exact construction builds the round where
