@@ -7547,10 +7547,41 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
     }
     // FreeCAD-CH (ops#1574): the lines of a source that turned over with the older rule left to tell,
     // which does not see it where the line keeps its direction. One without faces, not of a sketch,
-    // says nothing, nor does a line that rolled about itself, or the sketch turned over instead
+    // says nothing, nor does a line that rolled about itself, or the sketch turned over instead. Nor does
+    // an edge that turned over without its faces: a solid extruded the same way from a sketch that turned
+    // over, where only the edges taken from the sketch carry its placement and the solid did not turn
     std::set<int> leftBehind;
     if (!turnedOver) {
         const auto& now = ExternalGeo.getValues();
+        // whether every face at the edge is placed the other way up than the edge, for the sketch
+        const auto isOverInItsFaces = [](const TopoDS_Shape& edge,
+                                         const TopoDS_Shape& whole,
+                                         const Base::Placement& frame) {
+            if (edge.IsNull() || whole.IsNull() || edge.ShapeType() != TopAbs_EDGE) {
+                return false;
+            }
+            const auto placeOf = [](const TopoDS_Shape& shape) {
+                return Base::Placement(Part::TopoShape::convert(shape.Location().Transformation()));
+            };
+            const Base::Placement within = frame * placeOf(edge).inverse();
+            bool any = false;
+            for (TopExp_Explorer faces(whole, TopAbs_FACE); faces.More(); faces.Next()) {
+                for (TopExp_Explorer edges(faces.Current(), TopAbs_EDGE); edges.More(); edges.Next()) {
+                    if (!edges.Current().IsSame(edge)) {
+                        continue;
+                    }
+                    Base::Vector3d up(0, 0, 1);
+                    const Base::Placement apart = within * placeOf(faces.Current()) * frame.inverse();
+                    apart.getRotation().multVec(up, up);
+                    if (up.z >= 0.0) {
+                        return false;
+                    }
+                    any = true;
+                    break;
+                }
+            }
+            return any;
+        };
         const Base::Placement toSketch = Placement.getValue().inverse();
         for (const auto& [ref, frame] : framesNow) {
             const auto seen = externalFramesSeen.find(ref);
@@ -7567,11 +7598,27 @@ void SketchObject::rebuildExternalGeometry(std::optional<ExternalToAdd> extToAdd
                 || rolledAboutItself(read.whole, toSketch * read.frame, move)) {
                 continue;
             }
+            const bool withoutFaces = isOverInItsFaces(read.sub, read.whole, frame)
+                != isOverInItsFaces(seen->second.sub, seen->second.whole, seen->second.frame);
+            // extruded along the sketch's normal the solid did turn over, though its faces are placed as
+            // they were: they look the other way
+            const auto solidStayed = [&](const Part::Geometry* geo) {
+                const auto before = previousGeometry.find(GeometryFacade::getId(geo));
+                if (!withoutFaces || before == previousGeometry.end()) {
+                    return false;
+                }
+                const std::string looked =
+                    ExternalGeometryFacade::getFacade(before->second.get())->getSourceFaces();
+                return !looked.empty()
+                    && !facesFollow(looked,
+                                    ExternalGeometryFacade::getFacade(geo)->getSourceFaces(),
+                                    move.getRotation());
+            };
             for (std::size_t index = 0; index < now.size(); ++index) {
                 const int geoId = -static_cast<int>(index) - 1;
                 const auto facade = ExternalGeometryFacade::getFacade(now[index]);
                 if (facade->getRef() == ref && !facade->getSourceFaces().empty()
-                    && !reversedGeoIds.contains(geoId)) {
+                    && !reversedGeoIds.contains(geoId) && !solidStayed(now[index])) {
                     leftBehind.insert(geoId);
                 }
             }

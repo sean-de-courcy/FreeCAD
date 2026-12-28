@@ -286,6 +286,58 @@ class TestSketchResizedSource(unittest.TestCase):
         self._isAt(17, marked=1)
         self._looks(0, 12, 0, 10)
 
+    def testASolidExtrudedTheSameWayFromATurnedSketchIsNotMarked(self):
+        """Only its sketch turns over; the solid still rises, so its sides are the line's, with nothing to
+        check. Turned over by its own placement and extruded the other way, it is marked"""
+        for whole in (False, True):
+            with self.subTest(compound=whole):
+                self._new("sketch")
+                self.doc.Sketch.deleteAllGeometry()
+                self.doc.Sketch.delExternal(0)
+                solid = self.doc.addObject("Part::Extrusion", "Solid")
+                solid.Base = self.doc.Src
+                solid.DirMode = "Custom"
+                solid.Dir = V(0, 0, 1)
+                solid.LengthFwd = 10
+                solid.Solid = True
+                used = solid
+                if whole:
+                    used = self.doc.addObject("Part::Compound", "Whole")
+                    used.Links = [solid]
+                self.doc.recompute()
+                self._holdTo(used)
+                for placement, length, y in ((OVER, 10, -7), (BACK, 10, 17), (OVER, 8, -7), (BACK, 6, 17)):
+                    self.doc.Src.Placement = placement
+                    solid.LengthFwd = length
+                    self._isAt(y)
+                solid.Dir = V(0, 0, -1)
+                solid.Placement = OVER
+                self._isAt(-7, marked=1)
+
+    def testASolidThatTurnedWithItsSketchIsMarked(self):
+        """Extruded along the sketch's normal the solid turns over with it, though its faces are placed as
+        before; the turns before it left the older rule to tell"""
+        self._new("sketch")
+        self.doc.Sketch.deleteAllGeometry()
+        self.doc.Sketch.delExternal(0)
+        solid = self.doc.addObject("Part::Extrusion", "Solid")
+        solid.Base = self.doc.Src
+        solid.DirMode = "Custom"
+        solid.Dir = V(0, 0, 1)
+        solid.LengthFwd = 10
+        solid.Solid = True
+        self.doc.recompute()
+        self._holdTo(solid)
+        for placement, y in ((OVER, -7), (BACK, 17)):
+            self.doc.Src.Placement = placement
+            self._isAt(y)
+        solid.DirMode = "Normal"
+        self._isAt(17)
+        self.doc.Src.Placement = OVER
+        self.doc.recompute()
+        self.assertLess(solid.Shape.BoundBox.ZMin, -9.9)
+        self._isAt(-7, marked=1)
+
     def testAValueTypedBackKeepsTheMark(self):
         """ops#1551: a mirrored box, the mirror's plane changed and the Body turned over in one step so that
         it looks unmoved. Its vertices have no names of their own that tell, and the figure the first value
