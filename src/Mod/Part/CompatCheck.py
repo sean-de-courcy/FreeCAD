@@ -622,6 +622,7 @@ RESULT_CHANGES = [
         "release": 21,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
+        "records": ("WidestPoint",),
         "text": "a sketch whose lines end where an arc or circle is widest follows that circle when it "
         "moves along the lines, or grows past them, where the sketch was called a conflict and "
         "solved around with a warning (ops#1455, train 12)",
