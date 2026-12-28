@@ -4524,6 +4524,111 @@ class ScoopRimUnderALipTest(unittest.TestCase):
             self.assertAlmostEqual(volume, results[0], delta=1e-6 * results[0])
 
 
+class SplineScoopRimUnderALipTest(unittest.TestCase):
+    """ops#1471: a round along the rim of a scoop with a B-spline wall, on a convex corner cylinder,
+    that ends under a lip a strip's width from the cylinder's tangent lines. What the round removes
+    came out of OCCT's cut with the whole piece in it, at strip widths in no order; and with that
+    left out the result could have a vertex of tolerance over 0.01 mm. Both refused."""
+
+    @staticmethod
+    def ceiling(shape):
+        # The lip's underside: the planar faces at z 20 facing down
+        return sum(
+            f.Area
+            for f in shape.Faces
+            if f.Surface.TypeId == "Part::GeomPlane"
+            and abs(f.CenterOfMass.z - 20) < 1e-7
+            and f.normalAt(*f.Surface.parameter(f.CenterOfMass)).z < -0.999
+        )
+
+    @staticmethod
+    def model(r, strip, slope):
+        # A block of 40, z 0..22, its corner rounded r 10; a scoop 12 deep below z 20, cut along the
+        # corner's diagonal u by a biquadratic wall u = h(s, dz) (s across it, dz below z 20). Its rim
+        # ends on the cylinder strip * r short of the tangent lines, with du/ds = slope there; the U
+        # closes 12 below z 20
+        axis, u, w = V(30, 30, 0), V(1, 1, 0).normalize(), V(-1, 1, 0).normalize()
+        p = [V(0, 0, 0), V(40, 0, 0), V(40, 30, 0), V(30, 40, 0), V(0, 40, 0)]
+        outline = Part.Wire(
+            [
+                Part.makePolygon(p[:3]),
+                Part.Arc(p[2], axis + u * 10, p[3]).toShape(),
+                Part.makePolygon([p[3], p[4], p[0]]),
+            ]
+        )
+        block = Part.Face(outline).extrude(V(0, 0, 22))
+        angle = math.pi / 4 - strip * r / 10
+        across, along = 10 * math.sin(angle), 10 * math.cos(angle)
+        c = slope / (2 * across)
+        h0 = along - c * across**2
+        a = (10 - h0 - 0.09 * 12) / 12**2
+
+        def point(i, j):
+            t, z = -12 + 12 * i, 4 + 9 * j
+            dz = 20 - z
+            return axis + u * (h0 + c * t * t + 0.09 * dz + a * dz * dz) + w * t + V(0, 0, z)
+
+        def poles(f0, fm, f1):
+            # A quadratic's poles from its values at 0, 1/2 and 1
+            return [f0, fm * 2 - (f0 + f1) * 0.5, f1]
+
+        rows = [poles(*[point(i, j) for j in range(3)]) for i in range(3)]
+        net = [list(n) for n in zip(*[poles(*[rows[i][j] for i in range(3)]) for j in range(3)])]
+        wall = Part.BSplineSurface()
+        wall.buildFromPolesMultsKnots(net, [3, 3], [3, 3], [0, 1], [0, 1], False, False, 2, 2)
+        scoop = wall.toShape().extrude(u * 40)
+        scoop = scoop.common(Part.makeBox(200, 200, 16, V(-50, -50, 4)))
+        base = block.cut(scoop)
+        kinds = ["Part::GeomBSplineSurface", "Part::GeomCylinder"]
+        rim = [
+            e
+            for e in base.Edges
+            if sorted(f.Surface.TypeId for f in base.ancestorsOfType(e, Part.Face)) == kinds
+        ]
+        assert len(rim) == 1, "the scoop's rim on the cylinder is one edge"
+        return base, rim
+
+    def rounded(self, r, strip, slope):
+        base, rim = self.model(r, strip, slope)
+        out = base.makeFillet(r, rim)
+        self.assertTrue(out.isValid())
+        self.assertEqual(len(out.Solids), 1)
+        # The lip's underside grows over what the round removed, by less than a band r wide
+        grown = self.ceiling(out) - self.ceiling(base)
+        self.assertGreater(grown, 0)
+        self.assertLess(grown, rim[0].Length * r)
+        self.assertLessEqual(max(v.Tolerance for v in out.Vertexes), 1e-2)
+        return base.Volume - out.Volume, len(out.Faces)
+
+    def testEveryStripWidthBuilds(self):
+        # The rim gets shorter as the strip widens: what the round removes falls steadily
+        removed, faces = [], set()
+        for k in range(4, 14):  # strips of 2.0 to 6.5 % of the radius
+            with self.subTest(strip=k * 0.005):
+                volume, count = self.rounded(1.0, k * 0.005, 1.5)
+                removed.append(volume)
+                faces.add(count)
+        self.assertEqual(len(removed), 10)
+        self.assertEqual(len(faces), 1)
+        for before, after in zip(removed, removed[1:]):
+            self.assertGreater(before, after)
+        for i in range(1, 9):
+            self.assertAlmostEqual(removed[i], (removed[i - 1] + removed[i + 1]) / 2, delta=2e-4)
+
+    def testOtherRadiiAndSlopes(self):
+        for r, strip, slope in (
+            (1.0, 0.029, 1.5),
+            (1.0, 0.06, 1.55),
+            (1.0, 0.025, 1.6),
+            (2.0, 0.05, 1.4),
+            (2.0, 0.07, 1.5),
+            (0.7, 0.05, 1.6),
+        ):
+            with self.subTest(r=r, strip=strip, slope=slope):
+                volume, _ = self.rounded(r, strip, slope)
+                self.assertGreater(volume, 0)
+
+
 class CurvedWallEndTest(unittest.TestCase):
     """A full round of a curved wall's flat end (ops#640, the native replica's #150; Onshape's FR1,
     exact): the end's two straight edges lie between the end face and a cylinder, and rounds of
@@ -6648,6 +6753,89 @@ class KinkedContourTest(unittest.TestCase):
                 self.assertTrue(chamfered.isValid())
                 expected = sides * 2.0 * 0.02 - sides * math.tan(math.pi / sides) * 0.008 / 3
                 self.assertAlmostEqual(shape.Volume - chamfered.Volume, expected, delta=1e-6)
+
+    @staticmethod
+    def flushWall(bend):
+        """A plate 40 x 30 x 4 with a wall 10 high on it, whose round end (R 2) stands flush on the
+        plate's end x = 20 and whose +y side turns by bend degrees at x = 14 (> 0: the wall is convex
+        there). The shape, and its foot's edges on that side: the +y arc, which meets the plate's
+        border tangentially at (20, 2), and the lines"""
+        V = FreeCAD.Vector
+        low = 4 - 4 * math.tan(math.radians(bend))
+        arc = Part.Arc(V(18, 0), V(20, 2), V(18, 4)).toShape()
+        corner = Part.Arc(V(18, 0), V(18 + math.sqrt(2), 2 - math.sqrt(2)), V(20, 2)).toShape()
+        plate = Part.Wire(
+            [corner] + Part.makePolygon([V(20, 2), V(20, 30), V(-20, 30), V(-20, 0), V(18, 0)]).Edges
+        )
+        side = [V(18, 4), V(14, 4), V(10, low)] if bend else [V(18, 4), V(10, 4)]
+        wall = Part.Wire([arc] + Part.makePolygon(side + [V(10, 0), V(18, 0)]).Edges)
+        shape = Part.Face(plate).extrude(V(0, 0, 4)).fuse(Part.Face(wall).extrude(V(0, 0, 14)))
+        shape = shape.removeSplitter()
+        foot = [
+            e
+            for e in shape.Edges
+            if all(abs(v.Z - 4) < 1e-6 for v in e.Vertexes)
+            and 10.1 < e.CenterOfMass.x < 19.9
+            and 3 < e.CenterOfMass.y < 5
+        ]
+        return shape, foot
+
+    @staticmethod
+    def flushAdded(bend, r):
+        """What a round r of flushWall()'s foot adds: the section (r x r less the quarter disc)
+        turned about the arc's axis and cut at the plate's end x = 20, and carried along the lines,
+        mitred at the bend and cut at the wall's end x = 10"""
+        area, moment = r * r * (1 - math.pi / 4), r**3 * (5 / 6 - math.pi / 4)
+        turned = graded_integral(
+            lambda d: (r - math.sqrt(max(0.0, d * (2 * r - d)))) * (2 + d) * math.asin(2 / (2 + d)),
+            0.0,
+            r,
+            at_b=False,
+        )
+        b = math.radians(bend)
+        return turned + 4 * area * (1 + 1 / math.cos(b)) + moment * (2 * math.tan(b / 2) - math.tan(b))
+
+    def testAFootFlushOnTheBorderBuildsOverASlightCorner(self):
+        # ops#1471: without the bend the round builds (with the wider scope, where OCCT fails); with
+        # it the kink's route asked the plain request alone and refused "an end face parallel to the
+        # edge"
+        for bend in (0.0, 2.0, -2.0, 5.0, 0.8):
+            with self.subTest(bend=bend):
+                shape, foot = self.flushWall(bend)
+                self.assertTrue(shape.isValid())
+                self.assertEqual(len(foot), 3 if bend else 2)
+                result = shape.makeFillet(0.5, foot)
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Solids), 1)
+                self.assertAlmostEqual(
+                    result.Volume - shape.Volume, self.flushAdded(bend, 0.5), delta=1e-5
+                )
+
+    def testAnArcEndingAtTheCornerIsStillRefused(self):
+        # ops#1471: the arc and its tangent line on the other side picked, the line past the slight
+        # corner not: the wider scope would run the round on to that line's wall, an end not known
+        # from Onshape
+        V = FreeCAD.Vector
+        for turn in (2.0, -2.0, 5.0):
+            with self.subTest(turn=turn):
+                low = 4 - 8 * math.tan(math.radians(turn))
+                arc = Part.Arc(V(18, 0), V(20, 2), V(18, 4)).toShape()
+                rest = Part.makePolygon([V(18, 4), V(10, low), V(10, 0), V(18, 0)]).Edges
+                wall = Part.Face(Part.Wire([arc] + rest)).extrude(V(0, 0, 14))
+                shape = Part.makeBox(60, 60, 4, V(-20, -30, 0)).fuse(wall).removeSplitter()
+                foot = [
+                    e
+                    for e in shape.Edges
+                    if isinstance(e.Curve, Part.Circle) and abs(e.CenterOfMass.z - 4) < 1e-6
+                ]
+                self.assertEqual(len(foot), 1)
+                with self.assertRaisesRegex(Exception, "slight corner.*does not contain its axis"):
+                    shape.makeFillet(0.5, foot)
+                shape, foot = self.flushWall(turn)
+                foot = [e for e in foot if e.CenterOfMass.x > 14.5]
+                self.assertEqual(len(foot), 2)
+                with self.assertRaisesRegex(Exception, "slight corner.*parallel to the edge$"):
+                    shape.makeFillet(0.5, foot)
 
     def testTwoRadiiOverTheCornerAreRefused(self):
         # Part::Fillet with a radius per edge runs OCCT's maker alone: it fails, never the tooth
@@ -15213,3 +15401,102 @@ class RingMitreTest(unittest.TestCase):
                 base, picks = build()
                 result = base.makeFillet(5.0, picks)
                 self.assertLessEqual(abs(result.Volume - base.Volume - dv), 1e-12 * base.Volume)
+
+
+class LipRoundPastALedgeSeamTest(unittest.TestCase):
+    """ops#1471 (F047): a round r 1 on a lip a little lower than its radius (h), round a corner of
+    radius R, over a ledge falling outward by 3 degrees. The ledge's straight faces run on under the
+    corner by 0.0015, so what the corner's ledge face cuts off the round touches each neighbour's
+    foot over that length only. It was refused ("in front of another wall").
+
+    Expected, by the round's section over the ledge's foot, w(u) = 1 - sqrt(1 - u^2) wide at the
+    height u above the arc's centre, u from 1 - h to 1: with A its area and M its moment about the
+    lip's wall, the two straight sides L - R long lose A each unit and the corner pi/2 (R A - M)"""
+
+    side, drop = 24.0, 4.0
+
+    def outline(self, side, radius, z, seam=0.0):
+        a, c = seam / radius, side - radius
+
+        def on(t):
+            return V(c + radius * math.cos(t), c + radius * math.sin(t), z)
+
+        first, middle, last = on(a), on(math.pi / 4), on(math.pi / 2 - a)
+        corners = [last, V(0, side, z), V(0, 0, z), V(side, 0, z), first]
+        lines = [Part.makeLine(p, q) for p, q in zip(corners, corners[1:])]
+        return Part.Wire([Part.Arc(first, middle, last).toShape()] + lines)
+
+    def lip(self, h, radius, under=0.0015):
+        side, drop = self.side, self.drop
+        low = -h - drop * math.tan(math.radians(3))
+        wide = side + drop, radius + drop
+        seam = under * wide[1] / radius
+        lip = Part.Face(self.outline(side, radius, -h)).extrude(V(0, 0, h))
+        ledge = Part.makeLoft(
+            [self.outline(*wide, low, seam), self.outline(side, radius, -h, under)], True, True
+        )
+        foot = Part.Face(self.outline(*wide, low - 3, seam)).extrude(V(0, 0, 3))
+        body = lip.fuse([ledge, foot]).removeSplitter().Solids[0]
+        self.assertTrue(body.isValid())
+        return body, self.rimOf(body)
+
+    def rimOf(self, body):
+        rim = [
+            e
+            for e in body.Edges
+            if all(abs(v.Point.z) < 1e-7 for v in e.Vertexes)
+            and any(min(v.Point.x, v.Point.y) > 1e-3 for v in e.Vertexes)
+        ]
+        self.assertEqual(len(rim), 3)
+        return rim
+
+    def removed(self, h, radius):
+        def root(u):  # the integral of sqrt(1 - u^2)
+            return (u * math.sqrt(1 - u * u) + math.asin(u)) / 2
+
+        low = 1 - h
+        area = h - (root(1) - root(low))
+        # M = 1/2 int w^2 = 1/2 int (2 - u^2 - 2 sqrt(1 - u^2))
+        moment = (2 * h - (1 - low**3) / 3 - 2 * (root(1) - root(low))) / 2
+        return 2 * (self.side - radius) * area + math.pi / 2 * (radius * area - moment)
+
+    def testBuildsPastTheSeam(self):
+        for h, radius in ((0.978, 11.88), (0.978, 6.0), (0.99, 11.88), (0.99, 6.0)):
+            with self.subTest(h=h, radius=radius):
+                body, rim = self.lip(h, radius)
+                result = body.makeFillet(1.0, rim)
+                self.assertTrue(result.isValid())
+                self.assertEqual(len(result.Solids), 1)
+                self.assertEqual(len(result.Faces), 13)
+                # What the ledge's faces cut off is 7e-6 at h 0.99 and 8e-5 at 0.978
+                self.assertAlmostEqual(
+                    body.Volume - result.Volume,
+                    self.removed(h, radius),
+                    delta=2e-6 if h == 0.99 else 2e-5,
+                )
+
+    def testAStretchOfTheNeighboursFootStillRefuses(self):
+        """The straight faces run on under the corner by 0.0105: over a hundredth of the radius it
+        is no touch at a corner, though it is under a thousandth of the piece's own run"""
+        body, rim = self.lip(0.978, 11.88, 0.0105)
+        with self.assertRaisesRegex(Exception, "in front of another wall"):
+            body.makeFillet(1.0, rim)
+
+    def testASmallWallOfItsOwnStillRefuses(self):
+        """Beside the straight sides the ledge goes down by a step, up to the tangent points. What
+        is left of its straight faces is a wall 0.0015 long at the lip: the piece touches all of its
+        foot, so that wall decides there, and it counts as no touch at a corner"""
+        h, radius, side = 0.978, 11.88, self.side
+        body, _ = self.lip(h, radius)
+        straight = side - radius
+        step = [
+            Part.makeBox(10, straight + 10, 5, V(side, -10, -h - 0.5)),
+            Part.makeBox(straight + 10, 10, 5, V(-10, side, -h - 0.5)),
+        ]
+        body = body.cut(step).removeSplitter().Solids[0]
+        self.assertTrue(body.isValid())
+        short = [e for e in body.Edges if all(abs(v.Point.z + h) < 1e-6 for v in e.Vertexes)]
+        self.assertEqual(sum(e.Length < 0.002 for e in short), 2)
+        # Without the note of a touch at a corner
+        with self.assertRaisesRegex(Exception, r"in front of another wall\)"):
+            body.makeFillet(1.0, self.rimOf(body))

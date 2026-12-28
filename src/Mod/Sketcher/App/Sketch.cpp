@@ -186,6 +186,8 @@ void Sketch::clear()
 
     internalAlignmentGeometryMap.clear();
     tangentContactPoints.clear();
+    tangentAtHeldPointFound = false;
+    heldTangentMetAsDrawn = false;
 
     // deleting the geometry copied into this sketch
     for (auto geom : Geoms) {
@@ -370,6 +372,7 @@ int Sketch::setUpSketch(
     GCSsys.declareUnknowns(Parameters);
     GCSsys.declareDrivenParams(DrivenParameters);
     GCSsys.setRedundancyByEquation(redundancyByEquation);  // FreeCAD-CH (ops#1455, B2)
+    GCSsys.setDependentTogether(dependentTogether);
     GCSsys.initSolution(defaultSolverRedundant);
 
     // Post-analysis
@@ -3501,7 +3504,20 @@ void Sketch::buildTangentContactPoints(
     //  (iv)  the other curve is external and the chain holds an external point lying on it
     //        (judged here, at each set-up).
     // The first held end wins: the first curve's start, its end, then the second curve's.
+    // FreeCAD-CH (ops#1471, notes/fillet-runon-arc-in-pieces-1471.md D0): with no such end,
+    //  (v)   the first point of a PointOnObject on one of the curves that (i)-(iv) hold on the
+    //        other: a circle through an outside vertex that lies on the outside line it touches.
+    // The angle at such a point is far sharper than the edge form's gap: a circle that slid along the
+    // line by s crosses it by s^2 / 2r and is s / r off at the point. A sketch solved before (v) can be
+    // saved so, and there an edit of something else must not move the circle, nor find it unmet. So
+    // when each of these Tangents is met as drawn to the edge form's bar, but not at the point, they
+    // stay in the edge form (HeldTangents::UnlessMet; SketchObject::solve asks for the point when that
+    // does not solve). Outside geometry that moved leaves one unmet as drawn: it is given at the point.
+    // A point that an endpoint-to-curve Tangent or Perpendicular alone holds on a curve is not looked
+    // for: such a pair keeps the edge form.
     tangentContactPoints.clear();
+    tangentAtHeldPointFound = false;
+    heldTangentMetAsDrawn = false;
 
     const int geoCount = static_cast<int>(Geoms.size());
     const int pointCount = static_cast<int>(Points.size());
@@ -3626,6 +3642,30 @@ void Sketch::buildTangentContactPoints(
         return false;
     };
 
+    // the gap or overlap the edge form of the Tangent sees between two curves as drawn
+    auto edgeMiss = [&](int first, int second) {
+        if (Geoms[first].type == Line) {
+            std::swap(first, second);
+        }
+        auto radiusOf = [this](int curve) {
+            const GeoDef& def = Geoms[curve];
+            return def.type == Arc ? *Arcs[def.index].rad : *Circles[def.index].rad;
+        };
+        const int centre = Geoms[first].midPointId;
+        if (Geoms[second].type == Line) {
+            return std::abs(distanceToCurve(centre, second) - radiusOf(first));
+        }
+        const GCS::Point& c1 = Points[centre];
+        const GCS::Point& c2 = Points[Geoms[second].midPointId];
+        const double apart = std::hypot(*c1.x - *c2.x, *c1.y - *c2.y);
+        const double r1 = radiusOf(first);
+        const double r2 = radiusOf(second);
+        return std::min(std::abs(apart - (r1 + r2)), std::abs(apart - std::abs(r1 - r2)));
+    };
+
+    std::vector<std::pair<const Constraint*, int>> atThirdPoint;  // (v)
+    bool metAsDrawn = true;
+    bool metAtThePoint = true;
     for (size_t i : tangents) {
         const Constraint* constr = constraintList[i];
         const int first = toIndex(constr->First);
@@ -3641,7 +3681,38 @@ void Sketch::buildTangentContactPoints(
         if (contact >= 0) {
             tangentContactPoints.emplace(constr, contact);
         }
+        else if (heldTangents != HeldTangents::Never) {
+            // never a centre of the pair: held on a curve too, it is no place the curves touch
+            auto isCentreOf = [&](int point, int curve) {
+                const int centre = Geoms[curve].type == Line ? -1 : Geoms[curve].midPointId;
+                return centre >= 0 && centre < pointCount && root(centre) == root(point);
+            };
+            for (const auto& [point, onCurve] : onObject) {
+                if ((onCurve == first || onCurve == second) && !isCentreOf(point, first)
+                    && !isCentreOf(point, second)
+                    && heldOn(point, onCurve == first ? second : first)) {
+                    constexpr double bar = 1e-7;  // what a repeated constraint may miss by (ops#656)
+                    const double angle = GCSsys.calculateAngleViaPoint(
+                        *getGCSCurveByGeoId(first), *getGCSCurveByGeoId(second), Points[point]);
+                    metAsDrawn = metAsDrawn && distanceToCurve(point, first) <= bar
+                        && distanceToCurve(point, second) <= bar && edgeMiss(first, second) <= bar;
+                    metAtThePoint = metAtThePoint
+                        && std::abs(std::remainder(angle, std::numbers::pi)) <= bar;
+                    atThirdPoint.emplace_back(constr, point);
+                    break;
+                }
+            }
+        }
     }
+    if (atThirdPoint.empty()) {
+        return;
+    }
+    if (heldTangents == HeldTangents::UnlessMet && metAsDrawn && !metAtThePoint) {
+        heldTangentMetAsDrawn = true;
+        return;
+    }
+    tangentAtHeldPointFound = true;
+    tangentContactPoints.insert(atThirdPoint.begin(), atThirdPoint.end());
 }
 
 int Sketch::addTangentAtContactPoint(
@@ -5576,7 +5647,8 @@ int Sketch::solveByContinuation(const std::map<const Constraint*, double>& from)
 
 int Sketch::solveHolding(
     const std::function<bool(int geoId, PointPos pos, int index)>& isFree,
-    const std::map<int, double>& allowedErrors
+    const std::map<int, double>& allowedErrors,
+    bool fullTrial
 )
 {
     if (isInitMove) {
@@ -5654,6 +5726,7 @@ int Sketch::solveHolding(
             {
                 system.maxIterRedundant = maxIter;
                 system.sketchSizeMultiplierRedundant = multiplier;
+                system.setTrialOnlyToFirstOrder(false);
             }
         } trialGuard {GCSsys, GCSsys.maxIterRedundant, GCSsys.sketchSizeMultiplierRedundant};
         const double size = static_cast<double>(unknowns.size());
@@ -5665,6 +5738,7 @@ int Sketch::solveHolding(
             : std::max(5, static_cast<int>(100.0 * std::pow(150.0 / size, 3)));
         GCSsys.sketchSizeMultiplierRedundant = false;
         GCSsys.maxIterRedundant = std::min(effective, bySize);
+        GCSsys.setTrialOnlyToFirstOrder(!whole && !fullTrial);
         GCSsys.initSolution(defaultSolverRedundant);
     }
     // Least motion, exactly: every free parameter of geometry is held weakly where it is drawn, and

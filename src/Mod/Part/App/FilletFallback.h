@@ -179,6 +179,10 @@ struct Request
     /// every check of the stage run again on its result (ops#1215). Set only by the caller's last
     /// try, where OCCT failed and every route refused with that reason
     bool contactFuzzy = false;
+    /// The rules that are asked only after every other route has refused (ops#1471): set only by
+    /// makeElementFillet()'s very last try, where a refusal named one of them (cornerTouchNote,
+    /// surplusNote)
+    bool lastTries = false;
     /// A chamfer by equal distances whose every edge is a closed contour of its own, one of them
     /// of varying angle (variesAlongLoneEdge()): the construction takes a closed ellipse between
     /// a plane and a cylinder (ops#942). Set by makeElementChamfer only for the construction it
@@ -449,6 +453,12 @@ constexpr std::size_t mitreCap = 64;
 /// Request::contactFuzzy)
 constexpr const char* contactLeftRefusal
     = "a tool's face on a face next to its edge is left in the result";
+
+/// What a refusal says where Request::lastTries may build it (ops#1471): a piece of a dress-up that
+/// a wall's surface cuts off meets another wall at a corner of the two only (F047) ...
+constexpr const char* cornerTouchNote = " (it only touches that wall at a corner)";
+/// ... or the cut of what a round under an overhang removes held a part of the body it keeps
+constexpr const char* surplusNote = " (after its cut held a part of the body the round keeps)";
 
 /// The refusal where a varying-angle chamfer's two offsets (both legs w at the reference station)
 /// cannot be solved: the chamfer fails at every WidthAt, never OCCT's width all round (ops#1216)
@@ -801,6 +811,15 @@ PartExport bool kinkedContour(
  * thread only.
  */
 PartExport std::vector<TopoDS_Shape> setRunOnCrossings(std::vector<TopoDS_Shape> vertices);
+
+/** ops#1471: whether the fillet feature puts arc run-ons on makeElementFillet()'s result (PartDesign's
+ * applyArcRunOns). They can make OCCT's invalid result valid, so the very last try
+ * (Request::lastTries) leaves such a result to them. Set for one build by the feature, which puts the
+ * returned (previous) value back after it; this thread only.
+ */
+PartExport bool setRunOnsFollow(bool follow);
+/// What setRunOnsFollow() set
+bool runOnsFollow();
 
 /// Names a construction as through the fillet's own history (op), from base, into result
 PartExport void finish(

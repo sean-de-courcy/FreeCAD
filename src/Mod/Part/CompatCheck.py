@@ -34,8 +34,8 @@ reference solver's guess records and a sketch's degrees of freedom are left out 
 changes those by design), and so are other saved properties (a recompute changes no input). Objects touched for a reason other than the migration (saved
 touched, a link stamp, an expression run at the restore, a shape that failed to restore, an edit by
 `onDocumentRestored`), objects depending on another document's unsaved change or on a partially
-loaded older document, and their dependants are listed as not compared. A frozen object keeps its
-saved result, and what depends on it is compared.
+loaded older document, and their dependants are listed as not compared. A frozen object is not
+recomputed: it is listed too, and what depends on it is compared (ops#1528).
 
 `FREECAD_COMPAT_CHECK=0` turns the check off (the gate's passes 1-4 set it)."""
 
@@ -74,6 +74,7 @@ RELEASE_TAGS = {
     18: "fork-2.4.0",
     19: "fork-2.4.1",
     20: "fork-2.4.2",
+    21: "fork-2.4.3",
 }
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
@@ -495,6 +496,15 @@ RESULT_CHANGES = [
         "failed or, in Part, ended on the wall (fork PR 808)",
     },
     {
+        "release": 21,
+        "issue": "ops#1471",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("FilletFlushEndOverSlightCorner",),
+        "text": "a fillet at a wall's foot that ends flush on the border of the floor also builds "
+        "where the picked edges bend slightly (under 5.7 degrees), where it was refused "
+        "(\"an end face parallel to the edge\") (fork PR 848)",
+    },
+    {
         "release": 20,
         "issue": "ops#1455",
         "types": (
@@ -526,6 +536,86 @@ RESULT_CHANGES = [
         "length and moves what is free, where the edge collapsed to almost nothing or the edit was "
         "refused (ops#1523)",
     },
+    {
+        "release": 21,
+        "issue": "ops#1471",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("LipRoundPastLedgeSeam",),
+        "text": "a fillet on a lip lower than its radius, whose piece past the lip meets the next "
+        "face's edge at their common corner only, builds where it was refused as cut off in front "
+        "of another wall; and a fillet beside a free-form face is no longer refused as filling a "
+        "recess when both cuts that check it failed (fork PR 848)",
+    },
+    {
+        "release": 21,
+        "issue": "ops#1471",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("OverhangCutSurplus",),
+        "text": "a fillet along a free-form edge that ends under an overhang builds where it still "
+        "failed after the part its cut gave back was left out: every Boolean of that round runs "
+        "again with a fuzzy value of 1e-5 or 1e-4 mm (fork PR 848)",
+    },
+    {
+        "release": 21,
+        "issue": "ops#1455",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "Part::Sweep",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("RegionGrownPick",),
+        "text": "a reference to an edge between a body's face and a pad's cap keeps that edge when "
+        "the pad's sketch region gains an edge (a line split in two), where it broke or was found "
+        "by its place with a warning (fork PR 828)",
+    },
+    {
+        "release": 21,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("PieceBorderMoved",),
+        "text": "a sketch's reference to one piece of an edge that a cut left in pieces keeps the "
+        "piece, with a warning, when the border to the next piece moves into it, where it broke "
+        "(fork PR 847)",
+    },
+    {
+        "release": 21,
+        "issue": "ops#1509",
+        "types": ("Sketcher::SketchObject",),
+        "text": "a fully constrained sketch whose references all turn together, by 60 degrees or more "
+        "in one edit, turns with them; an arc or a line could land on the mirrored side of its "
+        "reference with no message. One whose solve failed after any common turn or shift is carried "
+        "too. Not carried: a sketch with a figure at a distance straight from a reference's point "
+        "(ops#1509, fork PR 819)",
+    },
+    {
+        "release": 21,
+        "issue": "ops#1471",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TangentAtHeldPoint",),
+        "text": "a circle or arc held through a point that lies on the line or circle it is tangent "
+        "to touches it at that point after an edit, where it came back up to some micrometres "
+        "across it with a warning; the tangency is no longer listed as redundant, and one that is met "
+        "as saved, though not at the point, is solved as before (ops#1471)",
+    },
+    {
+        "release": 21,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("WidestPoint",),
+        "text": "a sketch whose lines end where an arc or circle is widest follows that circle when it "
+        "moves along the lines, or grows past them, where the sketch was called a conflict and "
+        "solved around with a warning (ops#1455, train 12)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
@@ -541,7 +631,12 @@ beforeRecompute = None
 
 # The reasons for leaving an object out that the file itself holds: a "same" with only these is
 # cached
-OWN_REASONS = ("saved touched", "frozen")
+OWN_REASONS = ("saved touched",)
+
+# Why a frozen object is not compared: it keeps its saved result, so nothing is known of this
+# build's. Unlike the reasons above it says nothing against what depends on the object, which is
+# recomputed from the same input as in the older release (ops#1528)
+FROZEN = "frozen, not recomputed"
 
 # PropertyComplexGeoData::afterRestore()'s reason (PropertyGeo.cpp: the same text) for a shape this
 # build couldn't read from the file: not the file's own state, so its object is named as not checked,
@@ -916,7 +1011,7 @@ def _storeCache(
     if limited:
         entry["limited"] = sorted(limited)
     if left is not None:
-        entry["left"] = left  # "same", but for objects the file itself leaves out (OWN_REASONS)
+        entry["left"] = left  # "same", but for objects the file itself leaves out (OWN_REASONS, FROZEN)
     if objects is not None:
         entry["objects"] = sorted(objects)
     if complete is not None:
@@ -1065,6 +1160,8 @@ def restored(checked, migrated):
         else:
             touches = notComparedOf(other)
             for objName, why in touches.items():
+                if why == FROZEN:
+                    continue
                 found[objName] = f"'{other.Label}': {why}"
             if other.Name not in recomputed:
                 for objName in edited(other):
@@ -1082,11 +1179,9 @@ def restored(checked, migrated):
             continue
         try:
             reasons = dict(App.getRestoreTouches(doc))
+            frozen = [obj.Name for obj in doc.Objects if _isFrozen(obj)]
             for obj in doc.Objects:
-                if obj.Name in reasons:
-                    continue
-                if "Freeze" in obj.State:
-                    reasons[obj.Name] = "frozen"
+                if obj.Name in reasons or obj.Name in frozen:
                     continue
                 for dep in obj.OutListRecursive:
                     other = dep.Document
@@ -1104,6 +1199,8 @@ def restored(checked, migrated):
                 for dependant in obj.InListRecursive:
                     if dependant.Document is doc and dependant.Name not in notCompared:
                         notCompared[dependant.Name] = f"depends on {obj.Label} ({why})"
+            for objName in frozen:
+                notCompared.setdefault(objName, FROZEN)
             state["notCompared"] = notCompared
             state["invalidBefore"] = invalidNow(doc)
             # "same" is cached only when every exclusion is the file's own: one that comes from
@@ -1217,9 +1314,16 @@ def finish(checked, migrated, stoppedDocs=()):
 # ---------------------------------------------------------------------------------------------
 
 
+def _isFrozen(obj):
+    """Whether `obj` is frozen (left out of every recompute). `State` never lists it, only the
+    status text does. An error or a warning takes that text's place: such a frozen object isn't
+    recognized, and counts as any other (its result still can't change in a recompute)."""
+    return obj.getStatusString() == "Freezed"
+
+
 def _solveAssemblies(doc):
     for obj in doc.Objects:
-        if obj.TypeId == "Assembly::AssemblyObject" and "Freeze" not in obj.State:
+        if obj.TypeId == "Assembly::AssemblyObject" and not _isFrozen(obj):
             try:
                 obj.solve()
             except Exception as e:
@@ -1322,7 +1426,7 @@ def _warnedBefore(doc, state, objects):
 
 def _touchAll(doc):
     for obj in doc.Objects:
-        if "Freeze" not in obj.State:
+        if not _isFrozen(obj):
             try:
                 obj.touch()
             except Exception as e:
@@ -1417,7 +1521,7 @@ def _finishOne(doc, state):
         _purgeHeld(
             doc,
             state,
-            set(state.get("notCompared", {}))
+            {n for n, why in state.get("notCompared", {}).items() if why != FROZEN}
             | set(changedInPlace)
             | set(state["measured"])
             | limitedClosure
@@ -1882,7 +1986,7 @@ def _showSavedResults(doc, state, limited, closure, foreign=()):
     notBack = []
     for objName in sorted(closure):
         obj = doc.getObject(objName)
-        if obj is None or "Freeze" in obj.State:
+        if obj is None or _isFrozen(obj):
             continue
         shape = saved.get(objName)
         back = False
@@ -1997,7 +2101,8 @@ def _purgeHeld(doc, state, uncompared=()):
     computed (review prucf-r1 R1-2): one that is itself in `uncompared` (left out of the
     comparison before the recompute, changed in place, or a shape the recompute changed at all,
     within the tolerance or not) or depends on one, or that depends on another document this
-    open recomputed. Rolling the bar forward must run those."""
+    open recomputed. Rolling the bar forward must run those. A frozen object alone makes nothing
+    stale: it keeps its saved result, which is what those after it read (ops#1528)."""
     before = state.get("touchedBefore")
     if before is None:
         return
@@ -2033,18 +2138,18 @@ def _showsSaved(doc):
 
 def notComparedOf(doc):
     """{object name: why} of what a check of `doc` leaves out, from what its restore recorded
-    alone: objects touched at the restore for a reason other than a naming migration, frozen
-    objects, and what depends on them in `doc`."""
+    alone: objects touched at the restore for a reason other than a naming migration, what
+    depends on them in `doc`, and frozen objects (alone: FROZEN)."""
     reasons = dict(App.getRestoreTouches(doc))
-    for obj in doc.Objects:
-        if "Freeze" in obj.State:
-            reasons.setdefault(obj.Name, "frozen")
     notCompared = dict(reasons)
     for objName, why in reasons.items():
         obj = doc.getObject(objName)
         for dependant in obj.InListRecursive if obj is not None else ():
             if dependant.Document is doc:
                 notCompared.setdefault(dependant.Name, f"depends on {obj.Label} ({why})")
+    for obj in doc.Objects:
+        if _isFrozen(obj):
+            notCompared.setdefault(obj.Name, FROZEN)
     return notCompared
 
 
@@ -2060,7 +2165,7 @@ def checkDocument(doc):
     notCompared = notComparedOf(doc)
     invalidBefore = invalidNow(doc)
     for obj in doc.Objects:
-        if "Freeze" not in obj.State:
+        if not _isFrozen(obj):
             obj.touch()
     doc.recompute()
     _solveAssemblies(doc)

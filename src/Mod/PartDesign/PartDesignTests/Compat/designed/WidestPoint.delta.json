@@ -1,0 +1,90 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchWidestPoint.testFollowsTheCircle",
+   "here": "right",
+   "integration": "wrong: called a conflict and solved around, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testThereAndBack",
+   "here": "right",
+   "integration": "wrong: called a conflict and solved around, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testReportsStay",
+   "here": "right",
+   "integration": "wrong: called a conflict and solved around, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testARepeatThatHoldsToTheBar",
+   "here": "right",
+   "integration": "wrong: called a conflict and solved around, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testAHoleBesideKeepsItsSide",
+   "here": "as before (expected failure): the hole would go to the other side of the used circle's centre, so the trial is refused and the warning stays (ops#1538)",
+   "integration": "wrong: called a conflict and solved around, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testTwoSolutionsTakeTheOneNextToTheDrawing",
+   "here": "right",
+   "integration": "wrong: called a conflict and solved around, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testReferenceDimension",
+   "here": "right",
+   "integration": "wrong: called a conflict and solved around, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testDragRightAfter",
+   "here": "right",
+   "integration": "wrong: called a conflict and solved around, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testARealConflictStays",
+   "here": "unchanged",
+   "integration": "refused, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testNoSideTurnsOver",
+   "here": "unchanged",
+   "integration": "refused, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testCirclesOnAnEdgeThatTurned",
+   "here": "unchanged",
+   "integration": "as drawn, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testABlockedHoleStays",
+   "here": "unchanged",
+   "integration": "the blocked hole stays, with a warning"
+  },
+  {
+   "case": "TestSketchWidestPoint.testABlockedCurveTiedToTheReference",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchEditSweep.testProbeAExternalWideTurnsPointOn",
+   "here": "right",
+   "integration": "wrong: an expected failure"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1455",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1455",
+  "objectTypes": [
+   "Sketcher::SketchObject (constraints whose equations are dependent as drawn, though the whole has a solution: a line that ends where an arc or circle is widest)"
+  ],
+  "release": "the first release after the fix/i1455-dependent-together PR merges",
+  "text": "Such a sketch was called a conflict when an edit moved its outside geometry: constraints were left out and the rest solved, with a warning. Its equations are now solved together before that, and the solution is taken only when every constraint holds to 1e-7 mm and the figure is the drawn one: nothing collapses, changes side or turns by a right angle or more, and a blocked curve stays. Otherwise the sketch is solved around as before. Of two solutions the one next to the drawing is taken. It is refused too where a figure at a distance from a reference that moved past it would lie on its other side."
+ },
+ "releaseNote": "A slot whose sides end at the widest point of its round end now follows when the circle it is built on moves, instead of turning red.",
+ "why": "ops#1455 (notes/dependent-together-1455.md in the ops repo). No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}

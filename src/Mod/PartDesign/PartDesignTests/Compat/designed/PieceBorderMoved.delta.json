@@ -1,0 +1,65 @@
+{
+ "approved": "pending: the coordinator's decision on the PR",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestPieceBorderMoved.TestPieceBorderMoved.testBorderMovesIn",
+   "integration": "broken (\"continued past the old edge by <the next piece>\"), the sketch at its old place",
+   "here": "the piece that kept its name, guessed, with a warning"
+  },
+  {
+   "case": "TestPieceBorderMoved.TestPieceBorderMoved.testBorderMovesInNoGap",
+   "integration": "broken (\"continued past the old edge by <the next piece>\"), the sketch at its old place",
+   "here": "the piece that kept its name, guessed, with a warning"
+  },
+  {
+   "case": "TestPieceBorderMoved.TestPieceBorderMoved.testMovedInSteps",
+   "integration": "broken (\"continued past the old edge by <the next piece>\"), the sketch at its old place",
+   "here": "the piece that kept its name, guessed, with a warning; broken once the first centre is lost"
+  },
+  {
+   "case": "TestPieceBorderMoved.TestPieceBorderMoved.testReopened",
+   "integration": "broken (\"continued past the old edge by <the next piece>\"), the sketch at its old place",
+   "here": "the piece that kept its name, guessed, with a warning"
+  },
+  {
+   "case": "TestPieceBorderMoved.TestPieceBorderMoved.testMovedBack",
+   "integration": "right, no warning",
+   "here": "right, the warning of the first move stays until the user picks again"
+  },
+  {
+   "case": "TestPieceBorderMoved.TestPieceBorderMoved.testBorderStaysOff",
+   "integration": "right, no warning",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestPieceBorderMoved.TestPieceBorderMoved.testNextPieceReferencedToo",
+   "integration": "right, no warning",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestPieceBorderMoved.TestPieceBorderMoved.testCentreInTheNextPiece",
+   "integration": "broken",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestPieceBorderMoved.TestPieceBorderMoved.testChamferBreaks",
+   "integration": "broken",
+   "here": "unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1455",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1455",
+  "objectTypes": [
+   "Sketcher::SketchObject"
+  ],
+  "release": "the first release after the rg2/piece-border-moved PR merges",
+  "text": "A sketch's reference to one piece of an edge that a cut left in pieces now keeps that piece, with a warning, when an edit moves the border to the next piece into it, as long as the piece still holds the old edge's centre and no other piece does. Before, the reference broke and the sketch stayed at the old place. A file saved while such a reference was broken binds it, with the warning, when the sketch is computed again."
+ },
+ "releaseNote": "A sketch that uses one piece of a cut edge keeps it, with a warning, when the cut moves a little into that piece, instead of losing the reference.",
+ "why": "ops#1455, design C (notes/sketch-ref-lost-element-there-1455.md in the ops repo): the continuation block of Data::solveOwner (src/App/ElementSolver.cpp) broke every reference whose neighbour piece reaches into the old extent and runs past it. For a consumer of exactly one edge, the piece that kept the name and alone holds the saved centre, now and in the guess's first record, is the guess (kind piece, tier 1). A piece that runs past the old edge is never picked."
+}

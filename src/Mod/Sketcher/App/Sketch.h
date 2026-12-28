@@ -70,11 +70,20 @@ public:
      *         Call endHolding() after the last one: the solver may be left set up for a part of
      *         the sketch. The diagnosis (conflicts, redundancies, degrees of freedom) is always the
      *         one setUpSketch made.
+     * @param fullTrial FreeCAD-CH (ops#1455): false: a narrowed system whose dependent constraints
+     *        contradict each other to first order gets no trial solve in its diagnosis (it would cost up
+     *        to 100 factorisations, nearly always to fail); trialsRefused() counts them.
      */
     int solveHolding(
         const std::function<bool(int geoId, PointPos pos, int index)>& isFree,
-        const std::map<int, double>& allowedErrors
+        const std::map<int, double>& allowedErrors,
+        bool fullTrial = true
     );
+    /// FreeCAD-CH (ops#1455): how many diagnoses solveHolding() made without a trial solve so far
+    int trialsRefused() const
+    {
+        return GCSsys.getTrialsRefused();
+    }
     /** FreeCAD-CH (ops#658): solves the set up sketch again, after solve() failed, with the driving
      * datums of the constraints in @p from ramped from the value given there (the one the drawn
      * geometry was solved with) to their set up value, in steps each of which the solver
@@ -183,12 +192,42 @@ public:
     {
         return skippedConstraints;
     }
+    /// FreeCAD-CH (ops#1455): see GCS::System::setDependentTogether; lasts until set again
+    void setDependentTogether(bool together)
+    {
+        dependentTogether = together;
+        GCSsys.setDependentTogether(together);
+    }
     /// FreeCAD-CH (ops#1455, B2): the next setUpSketch diagnoses with at most one equation left
     /// out per dependent group (SketchObject::solve's retry only, cleared before it returns)
     void setRedundancyByEquation(bool byEquation)
     {
         redundancyByEquation = byEquation;
         GCSsys.setRedundancyByEquation(byEquation);
+    }
+    /// FreeCAD-CH (ops#1471): when a set-up gives a Tangent at a third point held on both of its curves
+    /// (buildTangentContactPoints, (v)), not only at an end of one of them. UnlessMet: not when every
+    /// such Tangent is met as drawn to the edge form's bar, though not at the point
+    enum class HeldTangents
+    {
+        UnlessMet,
+        Always,
+        Never
+    };
+    void setTangentsAtHeldPoints(HeldTangents when)
+    {
+        heldTangents = when;
+    }
+    /// whether the last setUpSketch asked for such a Tangent at its point (one drawn over 45 degrees
+    /// off, or a concentric pair, is given in the edge form all the same)
+    bool hasTangentAtHeldPoint() const
+    {
+        return tangentAtHeldPointFound;
+    }
+    /// whether it found such Tangents and left them in the edge form, met as drawn
+    bool hasHeldTangentMetAsDrawn() const
+    {
+        return heldTangentMetAsDrawn;
     }
 
     // Inline methods
@@ -693,9 +732,13 @@ private:
     std::vector<int> Conflicting;
     std::set<int> skippedConstraints;
     bool redundancyByEquation = false;
+    bool dependentTogether = false;
     /// FreeCAD-CH (ops#1453): the edge-to-edge Tangents whose curves already share a held point,
     /// with the solver point their tangency is given at. Built once per setUpSketch.
     std::map<const Constraint*, int> tangentContactPoints;
+    HeldTangents heldTangents = HeldTangents::UnlessMet;  // ops#1471, never reset by clear()
+    bool tangentAtHeldPointFound = false;                 // set by buildTangentContactPoints()
+    bool heldTangentMetAsDrawn = false;                   // the same
     void buildTangentContactPoints(
         const std::vector<Constraint*>& constraintList,
         const std::vector<bool>& unenforceableConstraints

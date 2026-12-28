@@ -48,6 +48,7 @@ SET(Test_SRCS
     TestVariableFieldsGui.py
     TestDocumentTabs.py
     TestDocumentTabsGui.py
+    TestViewProviderDetachedGui.py
     TestSaveGuardGui.py
     TestPresence.py
     TestFolderSyncOpen.py

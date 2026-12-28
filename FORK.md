@@ -771,7 +771,28 @@ names it.
 | `fix/i1523-edge-through-zero` | fix | ops#1523 | - | `cand/train9` `a333d467ec` | (fork PR 843) | never (fork fix; a line with an Angle keeps its length when a changed dimension would turn it round) |
 | `cand/train10` | infra | ops#1303 | - | `cand/train9` `a333d467ec` (fork PR 830) | `40268b0b53` (fork PR 844), 2026-12-27 | never (train 10: 823, 825, 826, 827, 829, 837, 838, 839, 841, 842, 843) |
 | `infra/i1535-ci-by-hand` | infra | ops#1535 | - | `integration` `40268b0b53` | `6d2bcaa705` (fork PR 856), 2026-12-27 | never (fork CI) |
-| `fix/i1527-check-in-place` | fix | ops#1527 | - | `cand/train10` `6968c97033` | (fork PR 849) | never (fork fix; the upgrade check compares a shape first drawn while its file opens, and never says "same" of one it could not compare) |
+| `fix/i1527-check-in-place` | fix | ops#1527 | - | `cand/train10` `6968c97033` | `90cc460493` (fork PR 849), 2026-12-27 | never (fork fix; the upgrade check compares a shape first drawn while its file opens, and never says "same" of one it could not compare) |
+| `fix/i1471-overhang-cut-surplus` | fix | ops#1471 | - | `cand/train10` `6968c97033` | (fork PR 848) | never (fork fix; the fallback's trims are the fork's own: a lip's round beside a corner, a false "fills a recess", the last rounds under an overhang) |
+| `fix/i1455-region-grown-pick` | fix | ops#1455 | - | `cand/train10` `6968c97033` | (fork PR 828) | never (fork fix; an edge on a pad's cap keeps its reference when the sketch region gains an edge) |
+| `fix/i1455-piece-border` | fix | ops#1455 | - | fork PR 828 | (fork PR 847) | never (fork fix; a sketch keeps its piece of a cut edge when the border to the next piece moves into it) |
+| `fix/i1512-moved-reference` | fix | ops#1512 | - | `cand/train10` `6968c97033` | (fork PR 846) | never (taken out again, ops#1512: Onshape takes the place nearest the drawing) |
+| `fix/i1455-first-order-check` | fix | ops#1455 | - | `cand/train10` `6968c97033` | (fork PR 848) | never (fork fix; a changed dimension skips the trial solve of dimensions that plainly contradict each other) |
+| `fix/i1460-orphan-alias` | fix | ops#1506 | - | `cand/train10` `6968c97033` | (fork PR 848) | never (taken out again, ops#1506: after two edits in a row a reference could go to a neighbouring face without a warning; its return is ops#1545) |
+| `fix/i1471-kink-on-1460` | fix | ops#1471 | - | `cand/train10` `6968c97033` | (fork PR 848) | never (fork fix; the exact construction over a slight corner is the fork's own: asked again with the wider scope when the plain request refuses) |
+| `infra/1512-quiet-flip-cases` | test | ops#1510, ops#1512 | - | `cand/train10` `6968c97033` | (fork PR 845) | never (fork tests: ten cases of figures that may flip quietly) |
+| `cand/train11` | infra | ops#1455 | - | `cand/train10` `6968c97033` (fork PR 844) | (fork PR 848) | never (train 11: 828, 845, 846, 847, and the parts without a PR of their own: ops#1471, ops#1455) |
+| `fix/i1455-dependent-together` | fix | ops#1455 | - | `cand/train11` `553238fb2b` (fork PR 848) | - | never (fork fix; equations that are dependent only as drawn are solved together before the sketch is called a conflict) |
+| `fix/i1303-restore-one-setup` | fix | ops#1303 | - | `cand/train11` `553238fb2b` | (fork PR 853) | never (fork fix; an open sets a sketch's solver up once) |
+| `fix/i1471-tangent-at-held-point` | fix | ops#1471 | - | `cand/train11` `553238fb2b` | (fork PR 857) | never (fork fix; a tangency held at an outside point is solved at that point) |
+| `fix/i1524-pivot-search` | fix | ops#1524 | - | `cand/train11` `553238fb2b` | (fork PR 840) | never (fork fix; the solver's pivot search without a branch in its inner loop, the same numbers) |
+| `fix/i1529-viewprovider-object-null` | fix | ops#1529 | - | `cand/train11` `553238fb2b` | (fork PR 851) | never (fork fix; `vp.Object` and a link's `DraggingPlacement` with nothing behind them no longer crash) |
+| `fix/i1528-frozen-objects` | fix | ops#1528 | - | `cand/train11` `553238fb2b` | (fork PR 857) | never (fork fix; the upgrade check names a frozen object as not recomputed) |
+| `fix/i1526-shapedigests-stack` | fix | ops#1526 | - | `cand/train11` `553238fb2b` | (fork PR 850) | never (fork fix; `shapeDigests` and `shapeMeasures` on threads with a worker's stack) |
+| `fix/i1455-trim-retry-state` | fix | ops#1455 | - | `cand/train11` `553238fb2b` | (fork PR 852) | never (fork fix; a refused solve leaves no values behind) |
+| `cand/train12` | infra | ops#1303 | - | `cand/train11` `553238fb2b` (fork PR 848) | (fork PR 857) | never (train 12: 840, 850, 851, 852, 853, and the parts without a PR of their own: ops#1455, ops#1471, ops#1528) |
+| `fix/i1509-carried-start` | fix | ops#1509 | - | `cand/train12` `61ec279c1d` | (fork PR 819) | never (fork fix; a sketch whose references all turn by 60 degrees or more turns with them, except one with a figure at a distance straight from a reference's point) |
+| `fix/i1471-held-arc-half-turn` | fix | ops#1471 | - | `cand/train12` `647601635e` | (fork PR 863) | never (fork fix; an arc held at a point may grow past a half turn) |
+| `cand/train13` | infra | ops#1303 | - | `cand/train12` `647601635e` (fork PR 857) | (fork PR 863) | never (train 13: 819, and the parts without a PR of their own: ops#1471; the steps of ops#1512 and ops#1506 taken out) |
 
 ## Fork-only commits in carried topics
 

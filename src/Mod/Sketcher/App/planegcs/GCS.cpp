@@ -56,6 +56,7 @@
 #include <numbers>
 
 #include "GCS.h"
+#include "PivotSearch.h"
 #include "qp_eq.h"
 
 // NOTE: In CMakeList.txt -DEIGEN_NO_DEBUG is set (it does not work with a define here), to solve
@@ -5827,6 +5828,112 @@ void System::eliminateNonZerosOverPivotInUpperTriangularMatrix(Eigen::MatrixXd& 
     }
 }
 
+// FreeCAD-CH (ops#1455): whether the dependent equations contradict the ones they depend on.
+// `equations` are the columns of R; column j >= rank is the sum of c_i times the columns i < rank,
+// c_i = R(i, j) / R(i, i) once R is diagonal there. A step that clears every error f_i changes
+// equation j by -sum c_i f_i, so f_j must be that sum: what is missing is j's gap. A repeat changed
+// together with its original has none. A dimension changed against the ones that fix it has one of
+// about its own change, and so, to second order only, has a set tied nonlinearly (legs L cos A and
+// L sin A beside the hypotenuse L, A changed). One Newton step tells the two apart: it leaves the
+// first gap about as it was and closes most of the second. That holds only where the step meets the
+// independent equations. Where it misses them (a curved one among them and a large change), the gap
+// says nothing.
+// `triangle` is R's leading block before it was made diagonal (rank x rank): with A the rows of the
+// independent equations, A A^T = triangle^T triangle, so the least-norm step takes two triangular
+// solves and no factorisation. Every parameter is put back. In doubt the answer is no: the trial
+// decides then, as it does without this test.
+// Not seen: a set that a finite move away holds again, though no small one helps. A triangle with
+// three sides and a height, one side changed to that of its mirror image (an angle A to 180 - A), is
+// refused: the others hold as drawn, so the step is zero and the gap stays.
+static bool contradictsToFirstOrder(
+    const Eigen::MatrixXd& R,
+    const Eigen::MatrixXd& triangle,
+    int rank,
+    const std::vector<Constraint*>& equations,
+    const VEC_pD& unknowns
+)
+{
+    // an evaluation elsewhere would leave such a constraint (a point on a B-spline) in another state
+    if (std::ranges::any_of(equations, [](const auto& constr) { return constr->keepsState(); })) {
+        return false;
+    }
+    const int count = static_cast<int>(equations.size());
+    auto readErrors = [&equations, count]() {
+        Eigen::VectorXd errors(count);
+        for (int i = 0; i < count; i++) {
+            errors[i] = equations[i]->error();
+        }
+        return errors;
+    };
+    struct Gap
+    {
+        double size;
+        double bar;  // the solver's own bar (1e-5) for each equation, and the elimination's rounding
+        double terms;  // how far the independent equations of the group are from being met
+    };
+    auto gapOf = [&R, rank](int j, const Eigen::VectorXd& errors) {
+        double sum = 0.0;
+        double weights = 0.0;
+        double terms = 0.0;
+        for (int row = 0; row < rank; row++) {
+            if (fabs(R(row, j)) > 1e-10) {  // the bar of the conflict groups
+                const double c = R(row, j) / R(row, row);
+                sum += c * errors[row];
+                weights += fabs(c);
+                terms += fabs(c * errors[row]);
+            }
+        }
+        return Gap {fabs(errors[j] - sum), 1e-5 * (1.0 + weights) + 1e-9 * terms, terms};
+    };
+
+    const Eigen::VectorXd errors = readErrors();
+    std::vector<std::pair<int, double>> gaps;
+    for (int j = rank; j < count; j++) {
+        const Gap gap = gapOf(j, errors);
+        if (gap.size > gap.bar) {
+            gaps.emplace_back(j, gap.size);
+        }
+    }
+    if (gaps.empty()) {
+        return false;
+    }
+
+    Eigen::VectorXd multipliers = -errors.head(rank);
+    triangle.triangularView<Eigen::Upper>().transpose().solveInPlace(multipliers);
+    triangle.triangularView<Eigen::Upper>().solveInPlace(multipliers);
+    std::map<double*, double> step;
+    for (double* param : unknowns) {
+        step.emplace(param, 0.0);
+    }
+    for (int row = 0; row < rank; row++) {
+        const VEC_pD params = equations[row]->params();
+        // a parameter can stand twice in one constraint: grad() is its whole derivative
+        for (double* param : std::set<double*>(params.begin(), params.end())) {
+            const auto entry = step.find(param);
+            if (entry != step.end()) {
+                entry->second += multipliers[row] * equations[row]->grad(param);
+            }
+        }
+    }
+    if (!std::ranges::all_of(step, [](const auto& entry) { return std::isfinite(entry.second); })) {
+        return false;
+    }
+    for (auto& [param, change] : step) {
+        const double drawn = *param;
+        *param += change;
+        change = drawn;  // from here on the value to put back
+    }
+    const Eigen::VectorXd stepped = readErrors();
+    for (const auto& [param, drawn] : step) {
+        *param = drawn;
+    }
+    return std::ranges::any_of(gaps, [&](const auto& group) {
+        const Gap gap = gapOf(group.first, stepped);
+        const bool met = gap.terms <= 1e-3 * gap.size;
+        return met && gap.size > gap.bar && gap.size > 0.5 * group.second;  // false for NaN
+    });
+}
+
 template<typename T>
 void System::identifyConflictingRedundantConstraints(
     Algorithm alg,
@@ -5841,6 +5948,10 @@ void System::identifyConflictingRedundantConstraints(
     const std::vector<Constraint*>* blockConstraints
 )
 {
+    Eigen::MatrixXd triangle;  // for contradictsToFirstOrder() (ops#1455)
+    if (trialOnlyToFirstOrder || dependentTogether) {
+        triangle = R.topLeftCorner(rank, rank);
+    }
     eliminateNonZerosOverPivotInUpperTriangularMatrix(R, rank);
 
     std::vector<std::vector<Constraint*>> conflictGroups(constrNum - rank);
@@ -6003,6 +6114,8 @@ void System::identifyConflictingRedundantConstraints(
     // (diagnoseByBlocks(), with the block's parameters in `pdiagnoselist`); the trial returns the
     // skipped constraints that hold at its solution (none if it fails)
     const std::vector<Constraint*>& candidates = blockConstraints ? *blockConstraints : clist;
+    // (ops#1455) together: held means to the bar SketchObject asks of a repeat, 1e-7
+    const double heldBar = dependentTogether ? 1e-14 : convergenceRedundant;
     auto trial = [&](const std::set<Constraint*>& skipped, bool& solved) {
         std::vector<Constraint*> clistTmp;
         clistTmp.reserve(candidates.size());
@@ -6035,9 +6148,9 @@ void System::identifyConflictingRedundantConstraints(
         solved = (res == Success);
         if (solved) {
             subSysTmp->applySolution();
-            std::ranges::copy_if(skipped, std::inserter(held, held.begin()), [this](const auto& constr) {
+            std::ranges::copy_if(skipped, std::inserter(held, held.begin()), [heldBar](const auto& constr) {
                 double err = constr->error();
-                return (err * err < this->convergenceRedundant);
+                return (err * err < heldBar);
             });
             resetToReference();
         }
@@ -6071,8 +6184,50 @@ void System::identifyConflictingRedundantConstraints(
         start.push_back(*param);
     }
 
+    // FreeCAD-CH (ops#1455): on a rung of the ladder, and in the retry that solves the dependent
+    // groups together, no trial for groups that contradict each other: it would run to its cap, each iteration a factorisation of the whole
+    // system. The diagnosis goes on as after a trial that failed
+    bool refused = false;
+    if (trialOnlyToFirstOrder || dependentTogether) {
+        std::vector<Constraint*> equations;
+        equations.reserve(constrNum);
+        for (int j = 0; j < constrNum; j++) {
+            equations.push_back(clist[jacobianconstraintmap.at(qrJT.colsPermutation().indices()[j])]);
+        }
+        refused = contradictsToFirstOrder(R, triangle, rank, equations, pdiagnoselist);
+        trialsRefused += refused ? 1 : 0;
+    }
+
     bool solved = false;
-    std::set<Constraint*> held = trial(skipped, solved);
+    std::set<Constraint*> held;
+    if (dependentTogether) {
+        // FreeCAD-CH (ops#1455): only in SketchObject::solve's last retry before a conflict
+        // An equation that holds once the rest is solved is a repeat, and stays out as always; the
+        // others go back in
+        if (!refused) {
+            const std::set<Constraint*> repeats = trial(skipped, solved);
+            for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
+                *pdiagnoselist[k] = start[k];
+            }
+            bool together = solved && repeats == skipped;
+            if (!together) {
+                together = trial(repeats, solved) == repeats && solved;
+                for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
+                    *pdiagnoselist[k] = start[k];
+                }
+                resetToReference();
+            }
+            if (together) {
+                redundant.insert(repeats.begin(), repeats.end());
+                constrNum -= int(conflictGroups.size());
+                conflictGroups.clear();
+            }
+        }
+        solved = false;  // the groups are settled here or not at all
+    }
+    else if (!refused) {
+        held = trial(skipped, solved);
+    }
 
     // FreeCAD-CH (ops#1455): the second trial, only when the first left a group unsettled and
     // a skipped equation of a tag skipped with two or more equations does not hold
@@ -6101,7 +6256,7 @@ void System::identifyConflictingRedundantConstraints(
                 && constr->isInternalAlignment() != Constraint::Alignment::InternalAlignment;
         });
     }
-    if (tagSkipFailed && eligibleOpen && !redundancyByEquation) {
+    if (!refused && tagSkipFailed && eligibleOpen && !redundancyByEquation && !dependentTogether) {
         for (std::size_t k = 0; k < pdiagnoselist.size(); k++) {
             *pdiagnoselist[k] = start[k];
         }

@@ -70,9 +70,17 @@ from SketcherTests.TestSketchExtend import (  # FreeCAD-CH, Onshape's Extend, Tr
 from SketcherTests.TestSketchConflicts import TestSketchConflicts  # FreeCAD-CH, ops#640
 from SketcherTests.TestSketchLadder import TestSketchLadder  # FreeCAD-CH, ops#656 D4 row 1
 from SketcherTests.TestSketchNewcomer import TestSketchNewcomer  # FreeCAD-CH, ops#1455
+from SketcherTests.TestSketchTiedDimensions import TestSketchTiedDimensions  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchSaddleStart import TestSketchSaddleStart  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchRedundancy import TestSketchRedundancy  # FreeCAD-CH, ops#1453
+from SketcherTests.TestSketchHeldTangent import TestSketchHeldTangent  # FreeCAD-CH, ops#1471
 from SketcherTests.TestSketchFalseConflict import TestSketchFalseConflict  # FreeCAD-CH, ops#1455
+from SketcherTests.TestSketchWidestPoint import TestSketchWidestPoint  # FreeCAD-CH, ops#1455
+from SketcherTests.TestSketchMovedReference import TestSketchMovedReference  # FreeCAD-CH, ops#1512
+from SketcherTests.TestSketchMovedReference import (  # FreeCAD-CH, ops#1512, ops#1531, ops#1534
+    TestSketchReferenceAsOnshape,
+    TestSolidOnAMovedReference,
+)
 from SketcherTests.TestSketchRepeats import TestSketchRepeats  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTwinCorner import TestSketchTwinCorner  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTrimDimensions import TestSketchTrimDimensions  # FreeCAD-CH, ops#1455 4a
@@ -85,6 +93,7 @@ from SketcherTests.TestSketchEditSweep import (  # FreeCAD-CH, ops#1455 B1, 4b
     TestSketchEditSweep,
     TestSketchTrimBranch,
 )
+from SketcherTests.TestSketchEditSweep import TestSketchCarriedStart  # FreeCAD-CH, ops#1509
 from SketcherTests.TestSketchExternalFrames import TestSketchExternalFrames  # FreeCAD-CH, ops#1455 1b r3
 from SketcherTests.TestSketchSolveRepeatable import TestSketchSolveRepeatable  # FreeCAD-CH, ops#940
 from SketcherTests.TestSketchPattern import (  # FreeCAD-CH, Onshape's sketch patterns

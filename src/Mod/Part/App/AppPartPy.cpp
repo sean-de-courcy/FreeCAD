@@ -90,6 +90,7 @@
 #include <App/DocumentObjectPy.h>
 #include <App/ElementNamingUtils.h>
 #include <Base/Console.h>
+#include <Base/DocFileWorkers.h>
 #include <Base/Exception.h>
 #include <Base/FileInfo.h>
 #include <Base/GeometryPyCXX.h>
@@ -3341,19 +3342,9 @@ private:
             shapes.size(),
             std::max<size_t>(1, std::min<unsigned>(8, std::thread::hardware_concurrency()))
         );
-        std::vector<std::thread> threads;
-        for (size_t t = 1; t < count; ++t) {
-            try {
-                threads.emplace_back(work);
-            }
-            catch (...) {
-                break;  // no more threads: the ones running, and this one, do the rest
-            }
-        }
-        work();
-        for (auto& thread : threads) {
-            thread.join();
-        }
+        // Each on a thread with a worker's stack (ops#1526): the digest's writer calls itself
+        // once per level of a nested compound, past std::thread's 512 KB on macOS
+        Base::runOnWorkerThreads(count, work);
         Py_END_ALLOW_THREADS;
         Py::List out;
         for (size_t i = 0; i < shapes.size(); ++i) {
@@ -3463,19 +3454,9 @@ private:
             shapes.size(),
             std::max<size_t>(1, std::min<unsigned>(8, std::thread::hardware_concurrency()))
         );
-        std::vector<std::thread> threads;
-        for (size_t t = 1; t < count; ++t) {
-            try {
-                threads.emplace_back(work);
-            }
-            catch (...) {
-                break;  // no more threads: the ones running, and this one, do the rest
-            }
-        }
-        work();
-        for (auto& thread : threads) {
-            thread.join();
-        }
+        // Each on a thread with a worker's stack (ops#1526): the digest's writer calls itself
+        // once per level of a nested compound, past std::thread's 512 KB on macOS
+        Base::runOnWorkerThreads(count, work);
         Py_END_ALLOW_THREADS;
         Py::List out;
         for (size_t i = 0; i < shapes.size(); ++i) {

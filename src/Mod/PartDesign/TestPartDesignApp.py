@@ -317,3 +317,6 @@ from PartDesignTests.Compat.TestCompatRecord import TestCompatOrderMark  # ops#1
 from PartDesignTests.TestBooleanSpeed import TestBooleanSpeed  # ops#1463
 from PartDesignTests.TestLoneCrossingMoved import TestLoneCrossingMoved  # ops#1497
 from PartDesignTests.TestCutEdgeRejoined import TestCutEdgeRejoined  # ops#1455
+from PartDesignTests.TestRegionGrownPick import TestRegionGrownPick  # ops#1455
+from PartDesignTests.TestPieceBorderMoved import TestPieceBorderMoved  # ops#1455
+from PartDesignTests.TestTwoEditsKeepTheFace import TestTwoEditsKeepTheFace  # ops#1506

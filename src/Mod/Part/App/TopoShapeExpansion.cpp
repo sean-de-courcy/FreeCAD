@@ -10039,7 +10039,13 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                                     << (out.constructed ? std::string() : ": " + out.reason));
                             out.constructed = false;
                             out.construction = FilletFallback::Construction();
+                            // (But for what the very last try is asked by, ops#1471)
+                            const bool surplus = out.reason.find(FilletFallback::surplusNote)
+                                != std::string::npos;
                             out.reason = widerReason;
+                            if (surplus) {
+                                out.reason += FilletFallback::surplusNote;
+                            }
                         }
                     }
                 }
@@ -10120,6 +10126,35 @@ bool finishConstruction(TopoShape& result, DressUpOutcome& outcome, const TopoSh
 
 void makeRoundCanonical(TopoShape& round, const TopoShape& base, double radius);
 
+/// Whether OCCT's invalid result stays for the feature's own repair, or no time is left to try another
+bool keepsInvalid(
+    BRepFilletAPI_LocalOperation& invalidMaker,
+    const TopoShape& input,
+    double canonicalRadius
+)
+{
+    // The result's own corrections, then the feature's check, repair many invalid results
+    // (makeRoundCanonical(), Part::checkDressUp()): those stay. Where the corrections refuse,
+    // today's route (buildAcrossRecess() or the error) stands too. Not tried here: PartDesign's
+    // arc run-ons before its check (FeatureFillet.cpp), which act only on a mitre record
+    TopoShape trial(invalidMaker.Shape());
+    try {
+        if (canonicalRadius > 0) {
+            makeRoundCanonical(trial, input, canonicalRadius);
+        }
+        if (Part::checkDressUp(trial, input, Part::LooseParts::drop)) {
+            return true;
+        }
+    }
+    catch (const Standard_Failure&) {
+        return true;
+    }
+    catch (const Base::Exception&) {
+        return true;
+    }
+    return KernelBudget::pastDeadline();
+}
+
 /** FreeCAD-CH ops#1471 R1 (notes/dressup-band-plan-1471.md): the exact construction once more with
  * the touch limit (Request::touchLimit), where every route refused and the dress-up would raise
  * (OCCT failed: invalidMaker null), or would return OCCT's invalid result (invalidMaker its maker)
@@ -10144,29 +10179,8 @@ bool touchLimitBuilds(
     if (!asked.limitAsked || request.varyingAngle) {
         return false;
     }
-    if (invalidMaker) {
-        // The result's own corrections, then the feature's check, repair many invalid results
-        // (makeRoundCanonical(), Part::checkDressUp()): those stay. Where the corrections refuse,
-        // today's route (buildAcrossRecess() or the error) stands too. Not tried here: PartDesign's
-        // arc run-ons before its check (FeatureFillet.cpp), which act only on a mitre record
-        TopoShape trial(invalidMaker->Shape());
-        try {
-            if (canonicalRadius > 0) {
-                makeRoundCanonical(trial, input, canonicalRadius);
-            }
-            if (Part::checkDressUp(trial, input, Part::LooseParts::drop)) {
-                return false;
-            }
-        }
-        catch (const Standard_Failure&) {
-            return false;
-        }
-        catch (const Base::Exception&) {
-            return false;
-        }
-        if (KernelBudget::pastDeadline()) {
-            return false;
-        }
+    if (invalidMaker && keepsInvalid(*invalidMaker, input, canonicalRadius)) {
+        return false;
     }
     bool held = false;
     FilletFallback::Request touch(request);
@@ -10208,6 +10222,66 @@ bool touchLimitBuilds(
                    "tolerance (ops#1471)"
                 << (invalidMaker ? "; the repair warnings above were its trial of OCCT's result" : ""));
     return true;
+}
+
+/** FreeCAD-CH ops#1471: the exact construction a very last time with the rules of
+ * Request::lastTries, where the fillet would raise (OCCT failed: invalidMaker null) or return OCCT's
+ * invalid result (invalidMaker its maker), and a refusal named one of those rules. After every other
+ * route, so nothing that builds without them moves; not for a stage's own fillet, whose refusal
+ * leads to other routes. Its result is named into result; false leaves everything as it was
+ */
+bool lastTriesBuild(
+    TopoShape& result,
+    const TopoShape& input,
+    const std::vector<TopoShape>& inputEdges,
+    const FilletFallback::Request& request,
+    const DressUpOutcome& asked,
+    BRepFilletAPI_LocalOperation* invalidMaker,
+    double canonicalRadius,
+    const char* op
+)
+{
+    if (openDressUps > 1 || asked.constructed || !asked.limitAsked
+        || (asked.reason.find(FilletFallback::cornerTouchNote) == std::string::npos
+            && asked.reason.find(FilletFallback::surplusNote) == std::string::npos)) {
+        return false;
+    }
+    if (invalidMaker
+        && (FilletFallback::runOnsFollow() || keepsInvalid(*invalidMaker, input, canonicalRadius))) {
+        return false;
+    }
+    FilletFallback::Request last(request);
+    last.lastTries = true;
+    // As buildDressUp() asks it where OCCT failed
+    last.limitOnly = !asked.reflexFirst && !asked.ring;
+    last.widerScope = true;
+    last.pastBothFaces = last.pastBothFaces || !invalidMaker;
+    std::vector<TopoDS_Shape> edges;
+    edges.reserve(inputEdges.size());
+    for (const auto& edge : inputEdges) {
+        edges.push_back(edge.getShape());
+    }
+    auto outcome = std::make_shared<DressUpOutcome>();
+    KernelBudget::run(
+        "The fillet",
+        [base = input.getShape(), edges, last, outcome](const Message_ProgressRange& range) {
+            // ops#1496: the constructions read the run's cancel
+            FilletFallback::CancelScope cancel(range);
+            outcome->constructed = FilletFallback::construct(
+                base,
+                edges,
+                last,
+                outcome->construction,
+                &outcome->reason
+            );
+        }
+    );
+    if (!outcome->constructed) {
+        FC_LOG("fillet: the last tries refused too: " << outcome->reason);
+        return false;
+    }
+    FC_LOG("fillet: built by the last tries, after: " << asked.reason);
+    return finishConstruction(result, *outcome, input, op);
 }
 
 /// OCCT's contours, each in its order, as the maker reports them after Add()
@@ -10484,6 +10558,15 @@ bool pinchedContourEnd(
  * under the feature's time limit. It rounds the selection and what OCCT's contours add to it
  * along tangent chains proper (runs: the contours cut at their kinks), not past a kink, where
  * Onshape's propagation does not carry on either. Named into result.
+ * With widerAfter (a fillet over a kink, ops#1471), a selection the plain request refuses is tried
+ * once more with Request::widerScope, as the route without a kink does where OCCT gives nothing
+ * usable (an arc that ends tangentially on its floor's border, ops#898 cause P). Only after the
+ * refusal, so nothing the plain request builds moves; both under the one time limit. Not where a
+ * rounded edge ends at an edge of these contours that is not rounded: the wider scope runs an arc on
+ * past the kink to the next wall's plane, and Onshape's end there is not known. What still
+ * differs from that route: the strips are checked below the limit too (limitOnly off), the contour
+ * is cut at its kinks, and there is no tool past both faces (pastBothFaces), no fuzzy retry of the
+ * wider scope and no touch limit. A chamfer needs none of it: its cusp end is in the plain scope.
  *
  * @return Whether it was built and named: if not, reason says why
  */
@@ -10495,7 +10578,8 @@ bool constructOverKink(
     const std::vector<std::vector<TopoDS_Shape>>& runs,
     const char* what,
     const char* op,
-    std::string& reason
+    std::string& reason,
+    bool widerAfter = false
 )
 {
     struct Alone
@@ -10526,10 +10610,32 @@ bool constructOverKink(
         }
     }
     request.contour = edges;
+    if (widerAfter) {
+        TopTools_IndexedMapOfShape vertices;
+        for (const auto& edge : edges) {
+            TopExp::MapShapes(edge, TopAbs_VERTEX, vertices);
+        }
+        const auto endsThere = [&](const TopoDS_Shape& edge) {
+            if (rounded.Contains(edge)) {
+                return false;
+            }
+            for (TopExp_Explorer it(edge, TopAbs_VERTEX); it.More(); it.Next()) {
+                if (vertices.Contains(it.Current())) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        widerAfter = std::none_of(runs.begin(), runs.end(), [&](const auto& run) {
+            return std::any_of(run.begin(), run.end(), endsThere);
+        });
+    }
     auto alone = std::make_shared<Alone>();
     KernelBudget::run(
         what,
-        [base = input.getShape(), edges, request, alone](const Message_ProgressRange& range) {
+        [base = input.getShape(), edges, request, widerAfter, alone](
+            const Message_ProgressRange& range
+        ) {
             // ops#1496: the constructions read the run's cancel
             FilletFallback::CancelScope cancel(range);
             alone->built = FilletFallback::construct(
@@ -10539,6 +10645,20 @@ bool constructOverKink(
                 alone->construction,
                 &alone->reason
             );
+            if (alone->built || !widerAfter || range.UserBreak()) {
+                return;
+            }
+            FilletFallback::Request wider = request;
+            wider.widerScope = true;
+            FilletFallback::Construction construction;
+            std::string widerReason;
+            alone->built = FilletFallback::construct(base, edges, wider, construction, &widerReason);
+            if (alone->built) {
+                alone->construction = std::move(construction);
+            }
+            else if (widerReason != alone->reason) {
+                alone->reason += " (with the wider scope: " + widerReason + ")";
+            }
         }
     );
     if (alone->built) {
@@ -12359,7 +12479,9 @@ TopoShape& TopoShape::makeElementFillet(
     std::vector<std::vector<TopoDS_Shape>> runs;
     if (FilletFallback::kinkedContour(makerContours(*mkFillet), &kinkAt, &runs)) {
         std::string reason;
-        if (constructOverKink(*this, input, inputEdges, request, runs, "The fillet", op, reason)) {
+        if (constructOverKink(
+                *this, input, inputEdges, request, runs, "The fillet", op, reason, true
+            )) {
             return *this;
         }
         FC_THROWM(
@@ -12802,6 +12924,19 @@ TopoShape& TopoShape::makeElementFillet(
                 radius1 == radius2 ? radius1 : 0.0,
                 op,
                 "The fillet"
+            )) {
+            return *this;
+        }
+        if ((outcome->failed || outcome->invalid)
+            && lastTriesBuild(
+                *this,
+                input,
+                inputEdges,
+                request,
+                *outcome,
+                outcome->failed ? nullptr : mkFillet.get(),
+                radius1 == radius2 ? radius1 : 0.0,
+                op
             )) {
             return *this;
         }

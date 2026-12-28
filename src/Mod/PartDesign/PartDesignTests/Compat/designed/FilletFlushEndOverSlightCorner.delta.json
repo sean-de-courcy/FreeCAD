@@ -1,0 +1,36 @@
+{
+ "approved": "",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "KinkedContourTest.testAFootFlushOnTheBorderBuildsOverASlightCorner (bend 0.8, 2, -2, 5 degrees)",
+   "integration": "refused (\"an end face parallel to the edge\")",
+   "here": "built, volume as the section carried along the foot and mitred at the bend"
+  },
+  {
+   "case": "KinkedContourTest.testAFootFlushOnTheBorderBuildsOverASlightCorner (no bend)",
+   "integration": "built",
+   "here": "unchanged"
+  },
+  {
+   "case": "KinkedContourTest.testAnArcEndingAtTheCornerIsStillRefused",
+   "integration": "refused",
+   "here": "refused, the same text"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1471",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1471",
+  "objectTypes": [
+   "Part::Fillet",
+   "PartDesign::Fillet"
+  ],
+  "release": "the first release after fork-2.4.1 with this PR",
+  "text": "A fillet over a slight corner between its edges (0.006 to 5.7 degrees) that the exact construction refused is tried once more with the scope the route without such a corner uses. A concave round at a wall's foot whose arc ends flush on the floor's border builds there now. Where a picked edge ends at such a corner and the next edge is not picked, it is refused as before. No fillet that was built changes."
+ },
+ "releaseNote": "A fillet around a wall's foot that ends flush on the plate's edge now also builds when the wall bends slightly.",
+ "why": "ops#1471, design F part 1 (notes/dressup-lost-after-edit-l2c-1455.md in the ops repo). Only a second try after a refusal: a failed fillet may become a solid, checked by the construction's own volume balance."
+}

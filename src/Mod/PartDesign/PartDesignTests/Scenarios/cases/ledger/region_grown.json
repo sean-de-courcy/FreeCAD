@@ -1,0 +1,9 @@
+{
+"entries": {
+"RegionGrownExternal|external|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "CORRECT", "expected": "correct", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"RegionGrownFarCap|chamfer|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "CORRECT", "expected": "correct", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"RegionGrownHole|chamfer|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "CORRECT", "expected": "correct", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"RegionGrownInPlace|chamfer|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "CORRECT", "expected": "correct", "found_by": "port", "issue": "ops#1455", "tier": "F"},
+"RegionGrownStartCap|chamfer|V2s": {"axes": ["M2", "E2"], "classes": ["B"], "expect": "CORRECT", "expected": "correct", "found_by": "port", "issue": "ops#1455", "tier": "F"}
+}
+}
