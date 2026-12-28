@@ -89,7 +89,8 @@ class TestSketchTouchingCorner(unittest.TestCase):
         self.assertTrue(s.isValid())
         return s
 
-    def assertHalfCircle(self, s):
+    def assertHalfCircle(self, s, others=0):
+        """`others`: how many open wires the sketch has besides"""
         r, cy, h = self.p.r.Value, self.p.cy.Value, self.p.h.Value
         for got, want in (
             (s.getPoint(0, 1), V(-r, cy, 0)),
@@ -100,8 +101,9 @@ class TestSketchTouchingCorner(unittest.TestCase):
             (s.getPoint(0, 2), V(-r, cy + h, 0)),
         ):
             self.assertLess((got - want).Length, JOINED / 2)
-        self.assertEqual([w.isClosed() for w in s.Shape.Wires], [True])
-        area = Part.Face(s.Shape.Wires[0]).Area
+        wires = sorted(s.Shape.Wires, key=lambda w: not w.isClosed())
+        self.assertEqual([w.isClosed() for w in wires], [True] + [False] * others)
+        area = Part.Face(wires[0]).Area
         self.assertAlmostEqual(area / (2 * r * h + math.pi * r * r / 2), 1, delta=1e-9)
 
     def halfCircleThereAndBack(self, outside):
@@ -423,3 +425,77 @@ class TestSketchTouchingCorner(unittest.TestCase):
                 length = (h - (q - x * co) / si) / co
                 self.assertAlmostEqual(d.y * co - d.x * si, length, delta=1e-5)
                 self.assertEqual(s.Constraints[angle].HalfTurn, length < 0)
+
+    def bar(self, s, free=False):
+        """TestSketchEndsPass's bar between two uprights, held to its side by a distance alone"""
+        n = s.addGeometry([line(20, 0, 20, 10), line(30, 0, 30, 10), line(20, 10, 30, 10)], False)[0]
+        s.addConstraint([C("Vertical", n), C("Vertical", n + 1), C("Horizontal", n + 2)])
+        s.addConstraint([C("PointOnObject", n, 1, -1), C("PointOnObject", n + 1, 1, -1)])
+        s.addConstraint([C("Coincident", n, 2, n + 2, 1), C("Coincident", n + 1, 2, n + 2, 2)])
+        left = s.addConstraint(C("DistanceX", -1, 1, n, 1, 20))
+        s.addConstraint([C("DistanceX", -1, 1, n + 1, 1, 30), C("Distance", -1, 1, n + 2, 10)])
+        if free:
+            s.addGeometry(line(50, 0, 60, 5), False)
+        self.doc.recompute()
+        self.assertTrue(s.isValid())
+        return n, left
+
+    def testABarHeldByADistanceTurns(self):
+        """ops#1455's turn by the side: a touching end elsewhere in the sketch must not prevent it, with
+        freedom left or without. `length`: the left side has a length, which ends on the touching point"""
+        for r, free, length in (
+            (10.0, False, False),
+            (10.0, True, False),
+            (200.0, False, False),
+            (10.0, False, True),
+            (200.0, False, True),
+            (1000.0, True, True),
+        ):
+            s = self.halfCircle(r)
+            if length:
+                s.delConstraint(4)  # the height of its upper end
+                s.addConstraint(C("Distance", 0, 1.2 * r))
+            n, left = self.bar(s, free)
+            self.assertEqual(s.ConflictingConstraints, [])
+            for x, f in ((40, 1), (20, 1), (45, 1.05), (20, 1), (31, 1.05), (31, 1)):
+                with self.subTest(r=r, free=free, length=length, left=x, f=f):
+                    self.p.cy = 2.2 * r * f
+                    s.setDatum(left, App.Units.Quantity(x, App.Units.Length))
+                    self.doc.recompute()
+                    self.assertTrue(s.isValid())
+                    self.assertEqual(s.ConflictingConstraints, [])
+                    for pos, want in ((1, V(x, 10, 0)), (2, V(30, 10, 0))):
+                        self.assertLess((s.getPoint(n + 2, pos) - want).Length, 1e-6)
+                    self.assertHalfCircle(s, 1 + free)
+            self.doc.removeObject("S")
+            self.doc.removeObject("P")
+
+    def testAnImpossibleValueIsStillLeftOut(self):
+        """a line whose ends are held 5 and about 8 from the origin can't be 9 from it, turned or not"""
+        s = self.halfCircle(10.0)
+        n = s.addGeometry(line(3, 4, -4, 7), False)
+        s.addConstraint([C("Distance", -1, 1, n, 1, 5), C("Distance", -1, 1, n, 2, math.sqrt(65))])
+        away = 37 / math.sqrt(58)
+        q = s.addConstraint(C("Distance", -1, 1, n, away))
+        self.doc.recompute()
+        self.assertEqual(s.ConflictingConstraints, [])
+        for value, possible in ((9, False), (away, True)):
+            with self.subTest(value=value):
+                s.setDatum(q, App.Units.Quantity(value, App.Units.Length))
+                self.doc.recompute()
+                self.assertEqual(s.ConflictingConstraints == [], possible)
+                self.assertHalfCircle(s, 1)
+
+    def testABarWithItsLengthHeldIsStillLeftOut(self):
+        """its length, measured to the right, contradicts the edit"""
+        s = self.halfCircle(10.0)
+        n, left = self.bar(s)
+        s.addConstraint(C("DistanceX", n + 2, 1, n + 2, 2, 10))
+        self.doc.recompute()
+        for x, possible in ((40, False), (20, True)):
+            with self.subTest(left=x):
+                s.setDatum(left, App.Units.Quantity(x, App.Units.Length))
+                self.doc.recompute()
+                self.assertEqual(s.ConflictingConstraints == [], possible)
+                self.assertLess((s.getPoint(n + 2, 2) - V(30, 10, 0)).Length, 1e-6)
+                self.assertHalfCircle(s, 1)
