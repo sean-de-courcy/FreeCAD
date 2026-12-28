@@ -4224,12 +4224,13 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         ).arg(ref);
 
         // FreeCAD-CH (ops#1455): to the log while what the solver left out holds; the panel says it.
-        // Also in a sketch kept as it was saved (ops#1557): its own warning says what is left out
+        // Also in a sketch kept as it was saved with constraints left out (ops#1557): its own warning
+        // says so
         const bool holds = err == 0
             && std::ranges::all_of(lastPartiallyRedundant, [this](int tag) {
                    return std::abs(solvedSketch.calculateConstraintError(tag)) < 1e-7;
                });
-        if (holds || lastSolveHeld) {
+        if (holds || (lastSolveHeld && lastSolvedAroundConflict)) {
             Base::Console().log(this->getFullLabel(), "%s\n", msg.toUtf8().constData());
         }
         else {
