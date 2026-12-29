@@ -1,0 +1,29 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "PartDesignTests/TestRevolveApexSeam.py: testSampleOnTheBasesBoundary (six revolutions on a cone frustum or a cylinder with a keyway, one far vertex of tolerance 0.1 to 0.3)",
+   "here": "built at once, the volume and face count of the same model with a clean vertex (expected, not run yet)",
+   "integration": "refused: the result does not follow the revolution where its apex meets the base (measured on train 18, e2f6d115a3)"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#870",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#870",
+  "release": 27,
+  "types": [
+   "PartDesign::Groove",
+   "PartDesign::Revolution"
+  ],
+  "records": [
+   "ApexSamples"
+  ],
+  "text": "a revolution whose cone has its tip on the wall of a base with a loosely fitting corner, such as an imported or swept one, is built where the result was right; it failed with \"the result does not follow the revolution where its apex meets the base\" (ops#870)"
+ },
+ "releaseNote": "A revolution or groove with a cone's tip on the wall of an imported or swept part no longer fails where its result is right, and some revolutions on threads recompute faster.",
+ "why": "ops#870; notes/revolve-point-check-870.md in the ops repo. The check of ops#1048 samples the tool and asks OCCT whether each point is in, on or out of the base and the result. Close under the base's wall, within the check's tolerance, OCCT can say inside for the base and on for the result, though the distance is the same. That refused right results. Such a sample now says nothing, as one on the boundary always did. Any other mismatch, and a tool of which nothing but such samples is left, is refused as before. A revolution kept after three runs is now kept after one, with the same shape and names. A cut or fuse that was refused only for such a sample, and was then taken from the base split at its bores' origins (ops#1324), would now be kept unsplit: no case is known. The release number is a stand-in for the train that takes it."
+}

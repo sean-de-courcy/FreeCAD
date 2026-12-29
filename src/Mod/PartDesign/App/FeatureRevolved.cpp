@@ -1946,7 +1946,10 @@ double largestTolerance(const TopoDS_Shape& shape)
 // its parameters. A sample outside the base must be on the result's boundary after a fuse and
 // outside it after a cut or common; a sample inside the base inside the result after a fuse and
 // on its boundary after a cut or common. No sample may be inside one of the result's solids and
-// in or on another (overlapping solids). Samples on the base's boundary say nothing.
+// in or on another (overlapping solids). Samples on the base's boundary say nothing. The classifier
+// can call one inside or outside the base and on the result's boundary, both at the same distance
+// under the tolerance (its ray leaves by another face): such a sample says nothing either, and
+// refused right results (ops#870).
 // With `decided` every tool face is sampled, a pole or not, and it counts the samples that said
 // something (ops#1565).
 struct DecidedSamples
@@ -1954,6 +1957,25 @@ struct DecidedSamples
     int inside = 0;   // in the base
     int outside = 0;  // out of it
 };
+
+// Whether the point lies within the tolerance of one of the shape's faces, measured
+bool isOnFaces(const TopoDS_Shape& shape, const gp_Pnt& point, double tolerance)
+{
+    const TopoDS_Vertex vertex = BRepBuilderAPI_MakeVertex(point);
+    for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+        Bnd_Box box;
+        BRepBndLib::Add(faces.Current(), box);
+        box.Enlarge(tolerance);
+        if (box.IsOut(point)) {
+            continue;
+        }
+        const BRepExtrema_DistShapeShape distance(vertex, faces.Current());
+        if (distance.IsDone() && distance.Value() <= tolerance) {
+            return true;
+        }
+    }
+    return false;
+}
 
 bool toolAgreesAtPoles(
     const TopoDS_Shape& base,
@@ -1968,6 +1990,8 @@ bool toolAgreesAtPoles(
     );
     std::unique_ptr<SolidStates> baseStates;
     std::vector<std::unique_ptr<BRepClass3d_SolidClassifier>> resultSolids;
+    bool agreed = false;   // a sample that said something
+    bool skipped = false;  // a mismatch on the base's boundary
     if (decided) {
         baseStates = std::make_unique<SolidStates>(base);
     }
@@ -2020,9 +2044,6 @@ bool toolAgreesAtPoles(
                 if (inBase == TopAbs_ON) {
                     continue;
                 }
-                if (decided) {
-                    (inBase == TopAbs_IN ? decided->inside : decided->outside) += 1;
-                }
                 int in = 0;
                 int on = 0;
                 for (const auto& classifier : resultSolids) {
@@ -2039,12 +2060,20 @@ bool toolAgreesAtPoles(
                 const TopAbs_State wanted = inBase == TopAbs_OUT ? (fuse ? TopAbs_ON : TopAbs_OUT)
                                                                  : (fuse ? TopAbs_IN : TopAbs_ON);
                 if (inResult != wanted) {
-                    return false;
+                    if (inResult != TopAbs_ON || !isOnFaces(base, point, tolerance)) {
+                        return false;
+                    }
+                    skipped = true;
+                    continue;
+                }
+                agreed = true;
+                if (decided) {
+                    (inBase == TopAbs_IN ? decided->inside : decided->outside) += 1;
                 }
             }
         }
     }
-    return true;
+    return agreed || !skipped;
 }
 
 // The u-iso lines that split the base's faces the tool touches where their parameter range holds

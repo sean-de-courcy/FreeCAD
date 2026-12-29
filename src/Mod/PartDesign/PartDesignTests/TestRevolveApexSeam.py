@@ -277,6 +277,90 @@ class TestRevolveApexSeam(unittest.TestCase):
                 label = "disc %g groove delta %g" % (radius, delta)
                 self.assertEqual(self.checkResult(groove, base, expected, label), "right", label)
 
+    def looseVertexModel(self, conical, order, tolerance, angle, z, height, width):
+        """ops#870: a Revolution whose cone has its apex on the wall of a base with one vertex of
+        a large tolerance, far from the tool. `height` is signed (the cone opens up or down).
+
+        The base is a cone frustum (radius 10 at z = 0, 6 at z = 6) or a cylinder of radius 10
+        with a keyway on its far side; its faces stand in the given order, as a file may hold
+        them. The check's tolerance is the base's largest, so a sample of the tool can lie under
+        it inside the wall."""
+        doc = self.newDoc()
+        if conical:
+            shape = Part.makeCone(10, 6, 6)
+            r = 10 - 4 * z / 6
+        else:
+            shape = Part.makeCylinder(R, 20, V(0, 0, -10)).cut(Part.makeBox(4, 4, 40, V(-12, -2, -20)))
+            r = R
+        solid = Part.Solid(Part.Shell([shape.Faces[i] for i in order]))
+        if tolerance:
+            loose = max(solid.Vertexes, key=lambda v: v.Point.distanceToPoint(V(10, 0, 2)))
+            loose.Tolerance = tolerance
+        base = doc.addObject("Part::Feature", "Base")
+        base.Shape = solid
+        body = doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = base
+        doc.recompute()
+        tri = body.newObject("Sketcher::SketchObject", "Tri")
+        turn = App.Rotation(V(0, 0, 1), angle)
+        tri.Placement = App.Placement(V(0, 0, 0), turn.multiply(App.Rotation(V(1, 0, 0), 90)))
+        points = [V(r, z, 0), V(r, z + height, 0), V(r + width, z + height, 0)]
+        for i in range(3):
+            tri.addGeometry(Part.LineSegment(points[i], points[(i + 1) % 3]))
+        doc.recompute()
+        rev = body.newObject("PartDesign::Revolution", "Rev")
+        rev.Profile = tri
+        rev.ReferenceAxis = (tri, ["Edge1"])
+        rev.Angle = 360
+        log = self.recomputeCapturingStderr(doc)
+        return rev, solid.Volume, log
+
+    # conical, face order, tolerance, angle, z, height, width: a sample of the tool lies 0.3 to
+    # 0.85 tolerances inside the wall, "inside" the base and "on" the result to the classifier
+    LOOSE = (
+        (True, (2, 0, 1), 0.2, 0, 1.5, -4, 1.5),
+        (True, (2, 0, 1), 0.2, 0, 2, -3, 2),
+        (True, (2, 0, 1), 0.1, 200, 1.5, -3, 2),
+        (True, (2, 1, 0), 0.3, 140, 1.5, -3, 2),
+        (False, (6, 5, 3, 1, 2, 0, 4), 0.2, 140, 1.5, 1.5, 1),
+        (False, (6, 4, 3, 1, 0, 5, 2), 0.2, 140, 2.5, 1.5, 1),
+    )
+
+    def testSampleOnTheBasesBoundary(self):
+        """ops#870: right at once. The point check refused these, and the retry too: a sample
+        closer to the wall than the tolerance was inside for the base and on for the result."""
+        for case in self.LOOSE:
+            label = "loose vertex %s" % (case,)
+            conical, order, _tolerance, angle, z, height, width = case
+            clean, base, _log = self.looseVertexModel(
+                conical, order, 0.0, angle, z, height, width
+            )
+            self.assertTrue(clean.isValid(), label)
+            expected = clean.Shape.Volume - base
+            rev, base, log = self.looseVertexModel(*case)
+            self.assertEqual(self.checkResult(rev, base, expected, label), "right", label)
+            self.assertEqual(len(rev.Shape.Faces), len(clean.Shape.Faces), label)
+            self.assertNotIn("OCCT missed", log, label)
+
+    def testLooseVertexVolumes(self):
+        """The clean twins against geometry: on the cylinder the cone's part outside it."""
+        for case in self.LOOSE:
+            conical, order, _tolerance, angle, z, height, width = case
+            if conical:
+                continue
+            rev, base, _log = self.looseVertexModel(conical, order, 0.0, angle, z, height, width)
+            n = 2000
+            h = height / n
+            outside = (
+                h
+                / 3
+                * sum(
+                    (1 if i in (0, n) else 4 if i % 2 else 2) * outArea(width * i / n)
+                    for i in range(n + 1)
+                )
+            )
+            self.assertAlmostEqual(rev.Shape.Volume - base, outside, delta=1e-4, msg=str(case))
+
     def testExpectedVolumes(self):
         """The geometric expectations themselves: V_out lies between 0 and the cone."""
         self.assertAlmostEqual(V_OUT, 6.483319, places=5)

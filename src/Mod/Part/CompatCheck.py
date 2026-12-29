@@ -1100,6 +1100,15 @@ RESULT_CHANGES = [
         "held nothing. Parts that were left out of place can move to where their joints hold them "
         "(ops#1579)",
     },
+    {
+        "release": 27,
+        "issue": "ops#870",
+        "types": ("PartDesign::Groove", "PartDesign::Revolution"),
+        "records": ("ApexSamples",),
+        "text": "a revolution whose cone has its tip on the wall of a base with a loosely fitting "
+        "corner, such as an imported or swept one, is built where the result was right; it failed "
+        'with "the result does not follow the revolution where its apex meets the base" (ops#870)',
+    },
 ]
 
 # The cache's size: the entries used least recently go first
