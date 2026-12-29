@@ -5800,17 +5800,26 @@ int Sketch::solveNearer(const std::function<bool()>& accept)
             *Parameters[i] = values[i];
         }
     };
-    // every curve's points, its radius, and a conic's focus
+    // every curve's points, its radius, and a conic's focus. And its points as seen from each other: where
+    // the edit moves an arc's centre, an end at its mirror place on the arc can be the nearer one
     const auto places = [this]() {
         std::vector<Base::Vector3d> all;
         const auto conic = [&all](const auto& curve) {
             all.emplace_back(*curve.focus1.x, *curve.focus1.y, 0.0);
+            all.emplace_back(*curve.focus1.x - *curve.center.x, *curve.focus1.y - *curve.center.y, 0.0);
             all.emplace_back(*curve.radmin, 0.0, 0.0);
         };
         for (int geoId = 0; geoId < static_cast<int>(Geoms.size()); ++geoId) {
+            std::vector<Base::Vector3d> points;
             for (const PointPos pos : {PointPos::start, PointPos::end, PointPos::mid}) {
                 if (getPointId(geoId, pos) != -1) {
-                    all.push_back(getPoint(geoId, pos));
+                    points.push_back(getPoint(geoId, pos));
+                }
+            }
+            for (std::size_t i = 0; i < points.size(); ++i) {
+                all.push_back(points[i]);
+                for (std::size_t j = 0; j < i; ++j) {
+                    all.push_back(points[i] - points[j]);
                 }
             }
             if (Geoms[geoId].type == Circle) {

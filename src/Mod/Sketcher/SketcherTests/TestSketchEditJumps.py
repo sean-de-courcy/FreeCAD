@@ -207,6 +207,34 @@ class TestSketchEditJumps(unittest.TestCase):
         """here it is the solve with the whole first step that would turn the tooth"""
         self._assertToothStays(self._tooth(), 33.678)
 
+    def testJointKeepsItsSideOfAMovingCentre(self):
+        """the edit moves the arcs' centre up along a line and the joint keeps its distance from the origin: it
+        stays over the centre, though its mirror place under it is the nearer one"""
+        for degrees, slope, value in (
+            (4.5, 48, 15), (4.5, 48, 18), (4.5, 60, 16), (4.5, 70, 17), (4.5, 70, 18), (10, 48, 17), (10, 48, 18),
+        ):
+            with self.subTest(degrees=degrees, slope=slope, value=value):
+                sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+                t, a = math.radians(degrees), math.radians(slope)
+                foot = V(40 - 12 * math.cos(a), 30 - 12 * math.sin(a), 0)
+                circle = Part.Circle(V(40, 30, 0), V(0, 0, 1), 5)
+                sk.addGeometry([Part.LineSegment(foot, V(40, 30, 0)),
+                                Part.ArcOfCircle(circle, -math.pi / 2, t), Part.ArcOfCircle(circle, t, math.pi)])
+                across = 40 + 5 * math.cos(t)
+                sk.addConstraint([
+                    C("DistanceX", -1, 1, 0, 1, foot.x), C("DistanceY", -1, 1, 0, 1, foot.y), C("Angle", 0, a),
+                    C("Coincident", 1, 3, 0, 2), C("Coincident", 1, 2, 2, 1), C("Coincident", 1, 3, 2, 3),
+                    C("Radius", 1, 5), C("Vertical", 1, 1, 1, 3), C("Horizontal", 2, 2, 2, 3),
+                    C("DistanceX", -1, 1, 1, 2, across),
+                ])
+                sk.renameConstraint(sk.addConstraint(C("Distance", 0, 12)), "Height")
+                self.doc.recompute()
+                self._set(sk, value)
+                centre = foot + V(math.cos(a), math.sin(a), 0) * value
+                self._assertPoint(sk.getPoint(1, 3), centre.x, centre.y, "centre")
+                over = math.sqrt(25 - (across - centre.x) ** 2)
+                self._assertPoint(sk.getPoint(1, 2), across, centre.y + over, "joint")
+
     def testJointFollowsItsOwnDimension(self):
         """drawn in by the dimension that holds it, the joint goes on along the circle on its own side"""
         sk = self._joint(6, 25)
