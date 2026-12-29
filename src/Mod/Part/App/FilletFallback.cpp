@@ -24423,6 +24423,32 @@ TopoDS_Shape constructUnderOverhangWith(
         shape = unify.Shape();
         stages.emplace_back(unify.History(), shape);
     }
+    // ops#1553: the round is tangent to the wall it ends on, so the two intersect along their
+    // contact line only within the tolerance. The cut that gives the tool can leave a piece of that
+    // intersection, 1e-4 beside the line, as an INTERNAL edge that ends inside the round's face, and
+    // the later steps carry it on: an edge that bounds nothing, dropped here. An INTERNAL or EXTERNAL
+    // edge of the base stays, and what the cuts made of it. Taken only if the result stays one
+    // valid solid
+    {
+        TopoDS_Compound own;
+        builder.MakeCompound(own);
+        builder.Add(own, baseShape);
+        for (TopExp_Explorer it(baseShape, TopAbs_EDGE); it.More(); it.Next()) {
+            const TopAbs_Orientation orientation = it.Current().Orientation();
+            if (orientation != TopAbs_INTERNAL && orientation != TopAbs_EXTERNAL) {
+                continue;
+            }
+            for (const auto& image : imagesThrough(stages, 0, it.Current())) {
+                builder.Add(own, image);
+            }
+        }
+        TopoDS_Shape cleaned = shape;
+        Handle(BRepTools_History) dropped = dropInternalWires(cleaned, own);
+        if (!dropped.IsNull() && countSolids(cleaned) == 1 && BRepCheck_Analyzer(cleaned).IsValid()) {
+            shape = cleaned;
+            stages.emplace_back(dropped, shape);
+        }
+    }
     // The checks of the result
     if (countSolids(shape) != 1) {
         refuseBoolean("the result is not one solid");
