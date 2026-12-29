@@ -3794,6 +3794,7 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
                 continue;
             }
         }
+        bool originalNamed = false;  // the original's name gives an element
         if (guess && snapsBack(*guess)) {
             const std::string& held = !shadow.oldName.empty() ? shadow.oldName : subs[i];
             const char* heldElement = Data::findElementName(held.c_str());
@@ -3837,6 +3838,9 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
                 // the element held. The batch snaps the reference back only if that element agrees
                 // with the original's saved fingerprint; the name alone can give a piece of the
                 // original, the one that kept its name, when the pick is another piece (ops#133).
+                if (!heldLevel && index && index[0] && !Data::hasMissingElement(index)) {
+                    originalNamed = true;
+                }
                 if (!heldLevel && index && heldElement && std::strcmp(index, heldElement) == 0) {
                     originalGivesHeld = true;
                 }
@@ -3878,6 +3882,19 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
                     continue;
                 }
                 indexOnly = true;
+            }
+            // Held on the one face left of a split face, which is split again (ops#1606): that face's
+            // name can't tell the new pieces, the original's can. Solved as the original, as if it had
+            // stayed broken since; where that finds nothing the reference stays as it is
+            if (guess && !indexOnly && !batch.reverse && !originalNamed
+                && App::leftOfSplitFace(*guess, App::bareMappedName(shadow.newName))
+                && addOriginalOfSourceHit(prop, feature, obj, owner, *guess, subs[i], shadow, batch)) {
+                auto& original = batch.entries.back();
+                original.index = static_cast<int>(i);
+                if (froms && i < froms->size()) {
+                    original.from = (*froms)[i];
+                }
+                continue;
             }
             entry.kind = App::SolverEntry::Kind::Missing;
         }

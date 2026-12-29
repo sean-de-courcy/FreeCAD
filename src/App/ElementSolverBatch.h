@@ -94,6 +94,8 @@ struct AppExport SolverEntry
     /// Set for a reference found by its source's name (ops#1545, kind sourceGuessKind): the entry is
     /// its original, with no guess record, and this is what the reference holds now. Every solve
     /// writes such a reference a result, the original's missing form if it finds none.
+    /// Also for a piece of a split face that was held on the one face left of it, when that face is
+    /// split again (ops#1606, leftOfSplitFace()); where its original isn't found nothing is written.
     struct HeldBySource
     {
         GuessRecord guess;
@@ -643,5 +645,9 @@ AppExport bool reboundInPlace(DocumentObject* obj, const std::string& sub, const
  * solve reads it as before, and the warning is back once the names no longer agree.
  */
 AppExport bool confirmedBySource(DocumentObject* obj, const std::string& sub, const GuessRecord& guess);
+
+/** Whether \a guess is the record of a piece of a split face, held on the one face left of it, whose
+ * name \a held is (ops#1568), and the piece's name lists edges that tell it from the others. */
+AppExport bool leftOfSplitFace(const GuessRecord& guess, const std::string& held);
 
 }  // namespace App
