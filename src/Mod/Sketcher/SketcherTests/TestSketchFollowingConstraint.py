@@ -136,6 +136,30 @@ class TestSketchFollowingConstraint(unittest.TestCase):
         self.assertNotEqual(list(sk.RedundantConstraints), [], "no constraint follows from the others")
         return sk
 
+    def _slot_with_ends_on_a_line(self):
+        """_notched_slot(), where the line of the gap goes on to the notch by a second one, 11, and two short lines
+        end on that: at (23, 15) and (14, 15)"""
+        sk = self._notched_slot()
+        geometry = sk.Geometry
+        geometry[6] = _line(44.5, 15, 29.425, 15)
+        sk.Geometry = geometry
+        sk.addGeometry([_line(29.425, 15, 11, 15), _line(23, 15, 23, 12), _line(14, 15, 14, 18)])
+        sk.addConstraint(
+            [
+                C("Tangent", 6, 2, 11, 1),
+                C("PointOnObject", 12, 1, 11),
+                C("PointOnObject", 13, 1, 11),
+                C("Vertical", 12),
+                C("Vertical", 13),
+                C("Distance", 6, 15.075),
+                C("Tangent", 6, 8),
+            ]
+        )
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertNotEqual(list(sk.RedundantConstraints), [], "no constraint follows from the others")
+        return sk
+
     def _crossed_slot(self):
         """a slot 16 high that two U-shaped cuts cross at its left end; the inner end of one piece, (2, 15) on
         line 7, is held by nothing"""
@@ -258,6 +282,24 @@ class TestSketchFollowingConstraint(unittest.TestCase):
                 self._holds(sk)
                 for now, drawn in zip(self._ways(sk), ways):
                     self.assertGreater(now * drawn, 0.5)  # no line turned round
+                self._set(sk, "gap", 42.5)
+                self._solved(sk)
+                self._same(self._figure(sk), before)
+
+    def testTheLineEndPassesPointsOnIt(self):
+        """line 11 gets shorter until the points that lie on it, at 23 and 14, are past its end"""
+        for value in (35.0, 30.0, 25.5):
+            with self.subTest(gap=value):
+                sk = self._slot_with_ends_on_a_line()
+                before = self._figure(sk)
+                self._set(sk, "gap", value)
+                self._solved(sk)
+                self._holds(sk)
+                moved = {(6, 1), (6, 2), (11, 1)}  # by as much as the gap shrinks; the rest stays
+                by = V(value - 42.5, 0, 0)
+                points = [(i, pos) for i in range(len(sk.Geometry)) for pos in (1, 2)]
+                want = [p + by if at in moved else p for at, p in zip(points, before)]
+                self._same(self._figure(sk), want)
                 self._set(sk, "gap", 42.5)
                 self._solved(sk)
                 self._same(self._figure(sk), before)
