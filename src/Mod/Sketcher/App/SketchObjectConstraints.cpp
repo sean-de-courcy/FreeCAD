@@ -4051,7 +4051,7 @@ static bool shrinksACircle(const SketchObject& sketch, const Sketch& solved)
 // the drawing meets, the same diagnosis tells which constraints follow. So the new value is solved
 // without them, and then from there with every constraint. Each must hold, and the figure be the drawn
 // one. \a from: the edited dimensions with the values the drawing was solved with. \a solveFirst: the
-// solve without the followers. \a before as for turnsATiedPoint(). @return the degrees of freedom, with
+// solve without the followers where something is free. \a before as for turnsATiedPoint(). @return the degrees of freedom, with
 // the solver at the solution; none when refused, with the reference dimensions as they were
 static std::optional<int> solveWithoutFollowers(
     const SketchObject& sketch,
@@ -4127,8 +4127,10 @@ static std::optional<int> solveWithoutFollowers(
             }
         }
     }
+    // (with nothing free the ladder has no choice to make; twice, before and after the plain solve, it
+    // was over half the time of an edit that no figure fits)
     if (followers.empty() || !setsUp(sketch.getCompleteGeometry(), followers)
-        || solveFirst(constraints) != 0) {
+        || (dof == 0 ? solver.solve() : solveFirst(constraints)) != 0) {
         return std::nullopt;
     }
     const auto placed = geometryOf(solver);
