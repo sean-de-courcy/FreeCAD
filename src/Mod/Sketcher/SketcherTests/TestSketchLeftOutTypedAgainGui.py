@@ -187,7 +187,7 @@ class TestSketchLeftOutTypedAgainGui(SketcherGuiTestCase):
         self.open_left_out(formula=True)
         self.edit_from_list(self.gap)
         self.is_applied(25.5)
-        self.assertEqual(len(self.sketch.ExpressionEngine), 1, "the formula is gone")
+        self.assertEqual([formula for _, formula in self.sketch.ExpressionEngine], ["Sheet.width"])
 
     def testNoAutoscale(self):
         """26 typed over the 25.5 that the drawing doesn't have: the slot stays 16 high"""
