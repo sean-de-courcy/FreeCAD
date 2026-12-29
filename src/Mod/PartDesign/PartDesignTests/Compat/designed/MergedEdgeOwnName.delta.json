@@ -1,0 +1,68 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnASlotMeetingAChannelComesBack (a slot's depth 10, 9.5, 10, twice; a fillet on the slot's edge; three picks)",
+   "integration": "broken when the depth is back at 10, all three (\"Edge17 moved and Edge17 sits where it was\"); measured on train 18, e2f6d115a3",
+   "here": "on the edge picked, the first solid, no message (expected, not run yet)"
+  },
+  {
+   "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickMadeWhileSlotAndChannelAreApart (picked at 7, then 9.5 and 10)",
+   "integration": "the slot's edge broken, the channel's right (measured on train 18)",
+   "here": "both on the merged edge (expected, not run yet)"
+  },
+  {
+   "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnASlotApartFromItsChannelBreaks (10, then 7, straight or over 9.5, then 10)",
+   "integration": "at 7 broken with a message both ways; back at 10 right the straight way, broken over 9.5 (measured on train 18)",
+   "here": "at 7 broken with a message both ways, back at 10 right both ways (expected, not run yet)"
+  },
+  {
+   "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnAnotherMakersEdgeComesBackShorter (a slot's depth 5, 5.25, 4.9; a fillet on the slot's edge)",
+   "integration": "lost at 4.9 with a message (\"Missing edge reference\"); measured on train 19, ed7cc6eb45",
+   "here": "at 4.9 on the slot's edge, the solid of the edit from 5 to 4.9 alone, no message; measured on train 20, c8852afcf9"
+  },
+  {
+   "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnTheSecondCutsEdgeComesBackToIt (the second cut's edge picked at 4.9, then 5.25 and 4.9)",
+   "integration": "lost at 4.9 with a message; measured on train 19, ed7cc6eb45",
+   "here": "on the second cut's edge again, no message; measured on train 20, c8852afcf9"
+  },
+  {
+   "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnAnotherMakersEdgeCutInTwoStaysLost (a cross cut before the slot divides the picked edge at 5.25, then 4.9, then the cross cut away)",
+   "integration": "at 5.25 on one of the two pieces only, with a warning; at 4.9 lost with a message, also with the cross cut away; measured on train 19, ed7cc6eb45",
+   "here": "lost at 5.25 and at 4.9 with a message that names both pieces; on the slot's edge with the cross cut away; measured on train 20, c8852afcf9"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1605",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1605",
+  "release": 26,
+  "types": [
+   "App::FeaturePython",
+   "Part::Chamfer",
+   "Part::Fillet",
+   "PartDesign::AdditivePipe",
+   "PartDesign::Chamfer",
+   "PartDesign::CoordinateSystem",
+   "PartDesign::Draft",
+   "PartDesign::Fillet",
+   "PartDesign::Line",
+   "PartDesign::Mirrored",
+   "PartDesign::Plane",
+   "PartDesign::Point",
+   "PartDesign::SubShapeBinder",
+   "PartDesign::SubtractivePipe",
+   "PartDesign::Thickness",
+   "Sketcher::SketchObject"
+  ],
+  "records": [
+   "MergedEdgeOwnName"
+  ],
+  "text": "a reference to an edge or a face that an edit merges with another feature's along the same line or plane stays with its own feature's when the two separate again. Before, it could be lost with 'moved and ... sits where it was', or go along with the other feature's. Opening a file changes nothing; a reference already saved under the other feature's name stays as it is (ops#1605)"
+ },
+ "releaseNote": "A fillet or another reference on an edge or a face that an edit merges with another feature's is no longer lost, or carried to the other feature's, when a later edit separates the two again.",
+ "why": "ops#1605; notes/merged-edge-own-name-1605.md in the ops repo. An edge or a face merged from two features has a name from each. A reference found by its name's ancestry was written with the one that sorts first, which can be the other feature's: once the two separate, that name is gone or is on the other's part. It is now written with the name that shares most with the one it had, of those that keep its sources and its copy. One found by its place or by a guess rule is written as before. No file data is added. The code is not built: the \"integration\" values are measured, the \"here\" values are what the tests ask for. The release number is a stand-in for the train that takes it."
+}
