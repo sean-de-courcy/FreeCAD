@@ -634,7 +634,8 @@ class TestPieceOfASplitFace(unittest.TestCase):
         """The half tube, a reader on each piece; what follows moves the part in the same edit. A
         record on the part itself is in the part's own coordinates and has no frame: they stay as
         they are, whatever its Placement. One on a body's base feature has a frame, which moves."""
-        common = self.halfTube(framed)
+        self.halfTube(framed)
+        common = self.doc.Common  # the body's base feature takes its Placement
         target = self.doc.Body.Group[0] if framed else common
         self.lists(target, 15)
         self.readers = self.readers[2:]
@@ -649,6 +650,7 @@ class TestPieceOfASplitFace(unittest.TestCase):
             with self.subTest(framed=framed):
                 target = self.movedHalfTube(framed)
                 self.wide(22)
+                self.assertEqual(target.Placement.Base.x, 100)
                 joined = self.flat(target, 15)
                 self.assertEqual(len(joined), 1)
                 for reader, _ in self.readers:
@@ -706,6 +708,7 @@ class TestPieceOfASplitFace(unittest.TestCase):
                 self.doc.Slab.Length = 40
                 self.doc.Slab.Placement.Base.x = 0
                 self.doc.recompute()
+                self.assertEqual(target.Placement.Base.x, 100)
                 left = self.flat(target, 15)
                 self.assertEqual(len(left), 1)
                 gone, stays = (reader for reader, _ in self.readers)
