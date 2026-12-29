@@ -3111,6 +3111,11 @@ int System::solve_DL(SubSystem* subsys, bool isRedundantsolving)
             break;
         }
 
+        // FreeCAD-CH (ops#1604)
+        if (wholeFirstStep && iter == 0) {
+            delta = std::max(delta, 2.0 * h_gn.norm());
+        }
+
         // compute the dogleg step
         if (h_gn.norm() < delta) {
             h_dl = h_gn;
