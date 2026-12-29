@@ -82,6 +82,11 @@
    "case": "TestSketchEditJumps.testAFigureTravelsWithAReferenceEdge",
    "integration": "right",
    "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchEditJumps.testAPerpendicularEndKeepsItsCrossing",
+   "integration": "right",
+   "here": "NOT RUN, expected right"
   }
  ],
  "format": 1,
@@ -99,5 +104,5 @@
   ]
  },
  "releaseNote": "Changing a dimension no longer flips a part of the sketch that did not need to move to its mirror image.",
- "why": "A silent wrong result: the figure met every dimension, but a part that the edit need not move was at its other place. Only an edit is affected, by hand or by a formula; a recompute with unchanged values solves as before. Not cured: a sketch with something free, with a B-spline, a Group or a Text constraint, an edit that the ladder serves, and the first edit after a refused one."
+ "why": "A silent wrong result: the figure met every dimension, but a part that the edit need not move was at its other place. Only an edit is affected, by hand or by a formula; a recompute with unchanged values solves as before. Not cured: a sketch with something free, with a B-spline, a Group or a Text constraint, an edit that the ladder serves by moving the dimension's own entity alone, and the first edit after a refused one."
 }

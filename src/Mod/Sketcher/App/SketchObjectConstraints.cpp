@@ -3606,12 +3606,12 @@ static std::vector<LinePieces> linesInPieces(const SketchObject& sketch)
 // other. The constraint holds at both, and no line turns nor does the centre change its side.
 // \a found (ops#1586), for a solve that succeeded: asked only of the points held on a round curve, and
 // filled with every such line's end and the centre it went past.
-// \a turnedOnly (ops#1604): asked only of the lines that don't keep their direction
+// \a distanceTurned (ops#1604): a Distance is asked only of the lines that don't keep their direction
 static bool leavesItsCrossing(
     const SketchObject& sketch,
     const Sketch& solved,
     std::vector<std::pair<std::pair<int, PointPos>, std::pair<int, PointPos>>>* found = nullptr,
-    bool turnedOnly = false)
+    bool distanceTurned = false)
 {
     using End = std::pair<int, PointPos>;
     const auto isRound = [&](int geoId) {
@@ -3625,7 +3625,7 @@ static bool leavesItsCrossing(
             < 1e-6;
     };
     // asked of every line that ends at the point: at a corner the constraint can name either line's end
-    const auto passes = [&](const End& point, const End& other) {
+    const auto passes = [&](const End& point, const End& other, bool turnedOnly) {
         if (point.first == GeoEnum::GeoUndef || point.second == PointPos::none
             || other.first == GeoEnum::GeoUndef || other.first == point.first) {
             return false;
@@ -3684,7 +3684,8 @@ static bool leavesItsCrossing(
         }
         const End first(c->First, c->FirstPos);
         const End second(c->Second, c->SecondPos);
-        return passes(first, second) || passes(second, first);
+        const bool turnedOnly = distanceTurned && c->Type == Sketcher::Distance;
+        return passes(first, second, turnedOnly) || passes(second, first, turnedOnly);
     });
     return any || (found && !found->empty());
 }
@@ -5106,19 +5107,14 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 return left;
             };
             const std::set<DrawnSide> firstLeft = sidesLeft();
-            // a line's end at the other crossing of its circle, as keepsTheOutline() asks it, which would not be
-            // asked then. Past a point it has a distance from only where the line turned: one that keeps its
-            // direction can rightly grow past that, and its other crossing has not moved less as seen from there
-            const auto crosses = [&]() {
-                std::vector<std::pair<std::pair<int, PointPos>, std::pair<int, PointPos>>> crossed;
-                return leavesItsCrossing(*this, solvedSketch, &crossed)
-                    || leavesItsCrossing(*this, solvedSketch, nullptr, /*turnedOnly*/ true);
-            };
             const auto accept = [&]() {
                 return everyConstraintHolds(constraints, solvedSketch)
                     && !collapsesACurve(*this, solvedSketch)
                     && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No
-                    && std::ranges::includes(firstLeft, sidesLeft()) && !crosses()
+                    && std::ranges::includes(firstLeft, sidesLeft())
+                    // else keepsTheOutline() is asked. Past a point it has a Distance from a line that keeps its
+                    // direction can rightly grow, and solveNearer() sees its other crossing as further from there
+                    && !leavesItsCrossing(*this, solvedSketch, nullptr, /*distanceTurned*/ true)
                     && (firstTurned || !turnsATiedPoint(*this, solvedSketch, externalsBefore))
                     && !opensACorner(solvedSketch, corners) && !shrinksACircle(*this, solvedSketch)
                     && arcsOverThemselves(*this, solvedSketch, arcsInPieces(*this)).empty()

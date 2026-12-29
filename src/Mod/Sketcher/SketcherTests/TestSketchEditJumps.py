@@ -280,6 +280,29 @@ class TestSketchEditJumps(unittest.TestCase):
         """the same from under the centre, where the first solve ends at the mirror place"""
         self._assertOnAPitchCircle(((-5, 50, 33), (-5, 50, 39), (-5, 70, 36)))
 
+    def testAPerpendicularEndKeepsItsCrossing(self):
+        """a level line ends square on a circle that the edit moves by more than its radius: the far crossing is
+        the nearer one to the drawing. A line and a point hang on the circle and on the end"""
+        for side, value in ((-1, 20), (1, 80), (-1, 35), (1, 20)):
+            with self.subTest(side=side, value=value):
+                sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+                end = 50 + side * 10
+                sk.addGeometry([
+                    Part.LineSegment(V(-15, 0, 0), V(end, 0, 0)), Part.Circle(V(50, 0, 0), V(0, 0, 1), 10),
+                    Part.LineSegment(V(50, 0, 0), V(50, 30, 0)), Part.Point(V(end + 3, 8, 0)),
+                ])
+                sk.addConstraint([
+                    C("PointOnObject", 1, 3, -1), C("Radius", 1, 10), C("Perpendicular", 0, 2, 1), C("Horizontal", 0),
+                    C("DistanceX", -1, 1, 0, 1, -15), C("Coincident", 2, 1, 1, 3), C("Vertical", 2),
+                    C("Distance", 2, 30), C("DistanceX", 0, 2, 3, 1, 3), C("DistanceY", 0, 2, 3, 1, 8),
+                ])
+                sk.renameConstraint(sk.addConstraint(C("DistanceX", -1, 1, 1, 3, 50)), "Place")
+                self.doc.recompute()
+                self._set(sk, value, "Place")
+                self._assertPoint(sk.getPoint(1, 3), value, 0, "centre")
+                self._assertPoint(sk.getPoint(0, 2), value + side * 10, 0, "end")
+                self._assertPoint(sk.getPoint(3, 1), value + side * 10 + 3, 8, "point")
+
     def testAFigureTravelsWithAReferenceEdge(self):
         """one recompute moves the reference edge that holds the pitch circle and changes a dimension beside it:
         the point goes along with the circle, on its own side"""
