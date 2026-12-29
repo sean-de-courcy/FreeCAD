@@ -17334,16 +17334,16 @@ std::string describeLeftContact(
 thread_local bool contactFuzzyOn = false;
 thread_local int contactFuzzyRedos = 0;
 thread_local double contactFuzzyArea = 0.0;  // the area of the contact faces the redone cuts left
-/// Request::fullRound for the construction on this thread, and what the first tries' raised
-/// tolerances allowed the volumes of the stages it redid (ops#1595)
+/// Request::fullRound for the construction on this thread, and what the redone cuts' raised
+/// tolerances allow the result's volume, over the smallest of their tools (ops#1595)
 thread_local bool fullRoundOn = false;
 thread_local double fullRoundAllowance = 0.0;
 
 /** Whether two of the tools, whose sources share no vertex, end along one line or circle on a face,
- * their strips touching there: a full round (ops#1595)
+ * their strips touching there: a full round (ops#1595). False where OCCT cannot say
  */
 bool farSidesMeet(const std::vector<const Tool*>& tools)
-{
+try {
     auto meet = [](const Strip& mine, const Strip& theirs) {
         if (!mine.farSide.valid || !theirs.farSide.valid || !mine.face.IsSame(theirs.face)
             || !coincide(mine.farSide, theirs.farSide)) {
@@ -17371,6 +17371,9 @@ bool farSidesMeet(const std::vector<const Tool*>& tools)
     }
     return false;
 }
+catch (const Standard_Failure&) {
+    return false;  // (the refusal it is asked for keeps its own reason)
+}
 
 /// The redo of a stage's cut with a fuzzy value (ops#1215): the first try's raised tolerance and
 /// expected allowance, which the redo's do not exceed, and the area of the contact faces it left,
@@ -17381,6 +17384,7 @@ struct FuzzyRedo
     double firstRaised = 0.0;
     double firstAllowance = 0.0;
     double leftArea = 0.0;
+    double raised = 0.0;  // out: the raised tolerance the redone cut was held to
 };
 
 /** @param measured The expectation is the measured common part of the shape and the stage's one
@@ -17396,7 +17400,7 @@ TopoDS_Shape applyTools(
     std::vector<Stage>& stages,
     double expectedAllowance = 0.0,
     bool measured = false,
-    const FuzzyRedo* redo = nullptr
+    FuzzyRedo* redo = nullptr
 )
 {
     if (redo && measured && tools.size() == 1) {
@@ -17414,8 +17418,10 @@ TopoDS_Shape applyTools(
     TopTools_ListOfShape toolShapes;
     double scale = 0.0;
     double size = 0.0;
+    double smallest = std::numeric_limits<double>::infinity();
     for (const auto* tool : tools) {
         toolShapes.Append(tool->solid);
+        smallest = std::min(smallest, squareSize(tool->solid));
         // Each tool to its own tolerance: the closed forms', or a reflex corner's quadrature's
         scale += tool->relTolerance * tool->volume;
         size = std::max(size, squareSize(tool->solid));
@@ -17454,6 +17460,7 @@ TopoDS_Shape applyTools(
         // The fuzzy value raises the new vertices' tolerances, which would widen the bound to
         // far more than a strip merged within it (skeptic of ops#1215, case 1): the first try's
         raised = std::min(raised, redo->firstRaised);
+        redo->raised = raised;
     }
     double bound = scale + raised * size + expectedAllowance;
     if (redo) {
@@ -17527,8 +17534,11 @@ TopoDS_Shape applyTools(
                 = applyTools(shape, tools, expected, cut, stages, expectedAllowance, measured, &again);
             ++contactFuzzyRedos;
             contactFuzzyArea += again.leftArea;
-            if (fullRoundOn) {
-                fullRoundAllowance += raised * size;
+            // What the redone cut's raised tolerances allow the result's volume, as at any other
+            // fillet, but over the smallest tool, so that it hides none on a long wall (the
+            // designed tab is 1.5e-5 off its closed form, this allows 1e-4 of a corner's piece)
+            if (fullRoundOn && !measured && farSidesMeet(tools)) {
+                fullRoundAllowance += again.raised * smallest;
             }
             FC_LOG("the stage's cut redone with a fuzzy value of " << contactFuzzyValue
                                                                    << " leaves no contact face");
@@ -23152,8 +23162,7 @@ TopoDS_Shape constructShape(
     // what it can merge: what the commons' measurements without it allow, and a sliver as thick
     // as the fuzzy value over the contact faces the first tries left
     const bool redone = contactFuzzyRedos > redosBefore;
-    // (At a full round also what the first tries' raised tolerances allowed, as at any other
-    // fillet: the corner pieces' own volumes are off by that much, ops#1595)
+    // (At a full round also what the redone cut's raised tolerances allow, ops#1595: applyTools)
     const double redoneAllowance = contactFuzzyValue * (contactFuzzyArea - redoAreaBefore)
         + (fullRoundAllowance - redoAllowanceBefore);
     if (redone && trimmed) {
