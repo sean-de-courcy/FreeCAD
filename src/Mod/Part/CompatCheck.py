@@ -84,6 +84,7 @@ RELEASE_TAGS = {
     24: "fork-2.4.6",
     25: "fork-2.4.7",
     26: "fork-2.4.8",
+    27: "fork-2.4.9",
 }
 
 # Every type that refines its result: a change of refine itself can show in each of them, not only in
@@ -1099,6 +1100,39 @@ RESULT_CHANGES = [
         "their parts again once it is opened in the window; before, they turned invalid there and "
         "held nothing. Parts that were left out of place can move to where their joints hold them "
         "(ops#1579)",
+    },
+    {
+        "release": 27,
+        "issue": "ops#1606",
+        "types": (
+            "App::FeaturePython",
+            "PartDesign::Draft",
+            "PartDesign::Mirrored",
+            "PartDesign::SubShapeBinder",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("PieceSplitAgain",),
+        "text": "a binder, a joint, a mirror plane or another reference to one face that is a piece of a "
+        "split face, and had gone over to the one face left when the other pieces went or joined it, "
+        "looks for its own piece when an edit splits that face again, and has a warning where that is "
+        "not surely the old one. Before, it broke, or went to the piece at the old place with a "
+        "warning; it still does where its own piece is not found. What is attached to such a face, and "
+        "a face picked for a draft or a thickness, does not change. Opening a file changes nothing, but "
+        "a reference saved broken this way can come back at its next recompute (ops#1606)",
+    },
+    {
+        "release": 27,
+        "issue": "ops#1601",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("FollowingConstraint",),
+        "text": "a dimension edited, by hand or by a formula, in a sketch where a constraint already "
+        "follows from the others, as Trim and Split can leave, moves the figure where one is found "
+        "that meets every constraint and turns no side round. Before, the dimension could be left "
+        "out as a conflict with a warning, and the figure stayed as it was. A true contradiction "
+        "is refused and named as before. The first such edit after opening a file can still be "
+        "left out (ops#1554). Opening or recomputing a file changes nothing, and a sketch saved "
+        "with such an edit left out stays as it is, also when the same value is typed again "
+        "(ops#1612; ops#1601)",
     },
 ]
 

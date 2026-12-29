@@ -46,6 +46,7 @@
 #include <App/DocumentObserver.h>
 #include <App/StringHasher.h>
 #include <App/ExportInfo.h>
+#include <App/Transactions.h>
 #include <Base/UniqueNameManager.h>
 
 // using VertexProperty = boost::property<boost::vertex_root_t, DocumentObject* >;
@@ -106,6 +107,9 @@ struct DocumentP
     // FreeCAD-CH (ops#640): the depth of undo()/redo() calls, so that undo(id), which undoes the
     // steps above id one by one, regenerates once, at its end
     int undoRedoDepth {0};
+    // FreeCAD-CH (ops#870): what the steps undone or redone in the running call changed; empty
+    // outside one
+    std::map<DocumentObject*, InputChange> undoRedoChanges;
     // Id and name that the next transaction will take
     // as soon as there is a change to the document
     int bookedTransaction {0};

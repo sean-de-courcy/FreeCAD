@@ -16,6 +16,7 @@ from SketcherTests.GuiTestCase import FreeCADGui, SketcherGuiTestCase
 V = FreeCAD.Vector
 
 KEYMAP_PARAMS = "User parameter:BaseApp/Preferences/General"
+SKETCH_PARAMS = "User parameter:BaseApp/Preferences/Mod/Sketcher/General"
 HEIGHT = 200.0
 TOP_VIEW_CAMERA = f"""#Inventor V2.1 ascii
 OrthographicCamera {{
@@ -139,7 +140,14 @@ class TestSketchTallViewGui(SketcherGuiTestCase):
         self.assertEqual(self.picked(self.drawn(55 * self.ratio, 50 * self.ratio)), [])
 
     def testAConstraintsIconIsPickedAtItsLine(self):
-        """The Vertical's icon stands beside the line's middle"""
+        """The Vertical's icon stands beside the line's middle. Shown for this test: the Onshape
+        keymap hides the constraints by default"""
+        group = FreeCAD.ParamGet(SKETCH_PARAMS)
+        had, old = "ShowConstraints" in group.GetBools(), group.GetBool("ShowConstraints", False)
+        group.SetBool("ShowConstraints", True)
+        self.addCleanup(
+            lambda: group.SetBool("ShowConstraints", old) if had else group.RemBool("ShowConstraints")
+        )
         self.sketch.addConstraint(Sketcher.Constraint("Vertical", self.line(80, 20, 80, 80)))
         self.enter_tall()
         x0, y0 = self.drawn(80, 50)

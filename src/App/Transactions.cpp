@@ -156,18 +156,16 @@ bool Transaction::changesInputs() const
     return false;
 }
 
-std::vector<DocumentObject*> Transaction::inputChangedObjects() const
+void Transaction::collectInputChanges(std::map<DocumentObject*, InputChange>& changes) const
 {
-    std::vector<DocumentObject*> objects;
     for (const auto& [obj, to] : _Objects.get<0>()) {
         // Values aren't compared: a stacked step changed what it recorded (one that changed no
         // input was dropped at its commit), and a copied link may name an object it removed
         if (obj->isDerivedFrom<DocumentObject>()
             && to->changesInputs(obj, TransactionObject::InputCheck::Recorded)) {
-            objects.push_back(const_cast<DocumentObject*>(static_cast<const DocumentObject*>(obj)));
+            to->collectChange(obj, changes);
         }
     }
-    return objects;
 }
 
 bool Transaction::hasObject(const TransactionalObject* Obj) const
@@ -1262,6 +1260,49 @@ bool TransactionObject::changesInputs(const TransactionalObject* pcObj, InputChe
         }
     }
     return false;
+}
+
+void TransactionObject::collectChange(const TransactionalObject* pcObj,
+                                      std::map<DocumentObject*, InputChange>& changes) const
+{
+    // The targets of moves are only keys here: one can be freed (Transaction::apply())
+    const auto entry = [&changes](const TransactionalObject* obj) -> InputChange& {
+        return changes[const_cast<DocumentObject*>(static_cast<const DocumentObject*>(obj))];
+    };
+    InputChange& change = entry(pcObj);
+    if (status != Chn) {
+        change.whole = true;  // added or removed
+        return;
+    }
+    // Every property recorded, results too: a dialog's preview records them, and they are put back
+    for (const auto& [key, data] : _PropChangeMap) {
+        (void)key;
+        if (data.target) {
+            change.whole = true;  // moved to another object
+            entry(data.target).whole = true;
+            continue;
+        }
+        // Its name before the transaction and after it. A static property's entry has none
+        for (const std::string& name : {data.name, data.nameOrig}) {
+            if (!name.empty()) {
+                change.properties.insert(name);
+            }
+        }
+        // getPropertyName() is safe with a destroyed property (applyChnPass())
+        const char* live = data.propertyOrig ? pcObj->getPropertyName(data.propertyOrig) : nullptr;
+        if (!live) {
+            continue;
+        }
+        change.properties.insert(live);
+        // The places of a part studio's variables in its history (VarSet::VariablePositions,
+        // ops#723): a reader is judged by the place of each variable its expressions name, one of
+        // another set with the same name too, and its edges tell none of that. So all of them run
+        const auto* places = freecad_cast<const PropertyMap*>(data.propertyOrig);
+        const auto* recorded = freecad_cast<const PropertyMap*>(data.property);
+        if (places && recorded && places->getValues() != recorded->getValues()) {
+            change.whole = true;
+        }
+    }
 }
 
 unsigned int TransactionObject::getMemSize() const

@@ -787,3 +787,184 @@ class TestPieceOfASplitFace(unittest.TestCase):
         self.doc.recompute()
         self.assertTrue(pocket.isValid())
         self.assertTrue(reader.Ref[1][0].startswith("?"), reader.Ref)
+
+    def slabsAndBox(self, *box):
+        """Three slabs, 40 x 30 x 5 with 20 between them, fused with a box: where they share a plane,
+        each splits the other's face there."""
+        slabs = self.doc.addObject("Part::Compound", "Slabs")
+        parts = []
+        for n, x in enumerate((0, 60, 120)):
+            body = self.doc.addObject("PartDesign::Body", f"Body{n}")
+            sketch = body.newObject("Sketcher::SketchObject", f"Slab{n}")
+            p = [V(x, 0), V(x + 40, 0), V(x + 40, 30), V(x, 30)]
+            sketch.addGeometry([Part.LineSegment(p[i], p[(i + 1) % 4]) for i in range(4)], False)
+            pad = body.newObject("PartDesign::Pad", f"Pad{n}")
+            pad.Profile, pad.Length = sketch, 5
+            parts.append(body)
+        slabs.Links = parts
+        self.doc.addObject("Part::Box", "Box")
+        fuse = self.doc.addObject("Part::Fuse", "Fuse")
+        fuse.Base, fuse.Tool, fuse.Refine = slabs, self.doc.Box, False
+        self.boxAt(*box)
+
+    def boxAt(self, x0, y0, z0, x1, y1, z1):
+        box = self.doc.Box
+        box.Length, box.Width, box.Height = x1 - x0, y1 - y0, z1 - z0
+        box.Placement.Base = V(x0, y0, z0)
+        self.doc.recompute()
+        self.assertTrue(self.doc.Fuse.isValid())
+
+    def faceWith(self, x, y, z):
+        """The one flat face, square to z, with that point strictly inside."""
+        found = [
+            f"Face{i + 1}"
+            for i, f in enumerate(self.doc.Fuse.Shape.Faces)
+            if f.BoundBox.ZLength < 1e-6 and f.isInside(V(x, y, z), 1e-6, False)
+        ]
+        self.assertEqual(len(found), 1)
+        return found[0]
+
+    def holds(self, reader, *point):
+        """The reader is on the face with that point."""
+        self.assertEqual(reader.Ref[1], [self.faceWith(*point)])
+
+    def readerAt(self, *point):
+        reader = self.doc.addObject("App::FeaturePython", "Reader")
+        reader.addProperty("App::PropertyXLinkSub", "Ref")
+        reader.Ref = (self.doc.Fuse, [self.faceWith(*point)])
+        self.doc.recompute()
+        return reader
+
+    def testTheFaceLeftIsSplitElsewhere(self):
+        """ops#1606: the first slab's bottom, less a strip at its end. The box leaves it, and the
+        reader follows to the whole bottom; then the box cuts it at another place. The new piece lists
+        three of the old one's four edges, so no face has the old one's name."""
+        self.slabsAndBox(39.99, -1, 0, 104.99, 39, 5)
+        reader = self.readerAt(5, 5, 0)
+        self.boxAt(119.5, 0, -2, 125.5, 1, 5)
+        self.holds(reader, 5, 5, 0)
+        self.assertFalse(self.warned(reader))
+        self.boxAt(15, 12, 0, 21, 30, 8)
+        self.assertNotEqual(self.faceWith(5, 5, 0), self.faceWith(18, 20, 0))
+        self.holds(reader, 5, 5, 0)
+        self.assertFalse(self.warned(reader))
+
+    def testThePieceIsCutInTwoItself(self):
+        """ops#1606: the first slab's bottom less a corner; whole; then a strip cuts it in two, both on
+        the old piece's place. Each is less than half of
+        it: the reader may be on either, not without a word."""
+        self.slabsAndBox(35, 25, 0, 41, 31, 5)
+        reader = self.readerAt(5, 5, 0)
+        self.boxAt(119.5, 0, -2, 125.5, 1, 5)
+        self.holds(reader, 5, 5, 0)
+        self.boxAt(12, -1, 0, 22, 31, 5)
+        self.assertNotEqual(self.faceWith(5, 5, 0), self.faceWith(30, 5, 0))
+        self.assertTrue(reader.Ref[1][0].startswith("?") or self.warned(reader), reader.Ref)
+
+    def testTheBoxLeavesTheSlabsAndComesBack(self):
+        """ops#1606: the box's top around the slabs. Clear of them it is whole; back among them at
+        another place other edges bound it, and the reader is on what is left of it, warned."""
+        self.slabsAndBox(34, -5.99, -2, 199, 12.01, 5)
+        reader = self.readerAt(50, 5, 5)
+        self.boxAt(-100, -5.99, 0, -35, -4.99, 5)
+        self.holds(reader, -60, -5.5, 5)
+        self.assertTrue(self.warned(reader))
+        for x in (60, 61):  # and once more
+            self.boxAt(x, -1, 0, x + 65, 39, 5)
+            self.holds(reader, 110, 35, 5)
+            self.assertTrue(self.warned(reader))
+            self.boxAt(-100, -5.99, 0, -35, -4.99, 5)
+            self.holds(reader, -60, -5.5, 5)
+            self.assertTrue(self.warned(reader))
+
+    def testTheBoxesBottomFollowedTwice(self):
+        """ops#1606: the box's bottom, whole after two edits in a row, then split by all three slabs, then
+        whole again."""
+        self.slabsAndBox(39.99, -1, 0, 104.99, 39, 5)
+        reader = self.readerAt(50, 5, 0)
+        self.boxAt(119.5, 0, -2, 125.5, 1, 5)
+        self.holds(reader, 122, 0.5, -2)
+        self.boxAt(15, 12, 0, 21, 30, 8)
+        self.holds(reader, 18, 20, 0)
+        self.boxAt(-1, -1, 0, 164, 17, 5)
+        self.holds(reader, 50, 5, 0)
+        self.assertTrue(self.warned(reader))
+        self.boxAt(-100, 29.99, 0, -35, 47.99, 5)
+        self.holds(reader, -60, 40, 0)
+
+    def testAnAttachmentKeepsAPieceOfTheFaceLeft(self):
+        """ops#1606, a guard: a sketch attached to the first slab's bottom less a corner; whole; then a
+        strip cuts it in two. Both halves place the sketch the same, so it stays, without a warning."""
+        self.slabsAndBox(35, 25, 0, 41, 31, 5)
+        sketch = self.doc.addObject("Sketcher::SketchObject", "Attached")
+        sketch.AttachmentSupport = (self.doc.Fuse, [self.faceWith(5, 5, 0)])
+        sketch.MapMode = "FlatFace"
+        self.doc.recompute()
+        for box, faces in (
+            ((119.5, 0, -2, 125.5, 1, 5), [(5, 5, 0)]),
+            ((12, -1, 0, 22, 31, 5), [(5, 5, 0), (30, 5, 0)]),
+        ):
+            self.boxAt(*box)
+            self.assertTrue(sketch.isValid(), sketch.getStatusString())
+            self.assertIn(sketch.AttachmentSupport[0][1][0], [self.faceWith(*p) for p in faces])
+            self.assertLess(sketch.Placement.Base.Length, 1e-9)
+            self.assertFalse(self.warned(sketch))
+
+    def testADressUpTakesEveryPieceOfTheFaceLeft(self):
+        """ops#1606, a guard: the first slab's bottom less a strip, picked for a thickness and a draft;
+        whole; then the box splits it. Both take both pieces, with a warning. Only the picks are looked
+        at: neither feature is one that can be built."""
+        self.slabsAndBox(39.99, -1, 0, 104.99, 39, 5)
+        features = []
+        for kind in ("Thickness", "Draft"):
+            body = self.doc.addObject("PartDesign::Body", f"{kind}Body")
+            body.BaseFeature = self.doc.Fuse
+            self.doc.recompute()
+            features.append(body.newObject(f"PartDesign::{kind}", kind))
+            features[-1].Base = (body.Group[0], [self.faceWith(5, 5, 0)])
+        self.doc.recompute()
+        self.boxAt(119.5, 0, -2, 125.5, 1, 5)
+        for feature in features:
+            self.assertEqual(feature.Base[1], [self.faceWith(5, 5, 0)])
+        self.boxAt(15, 12, 0, 21, 30, 8)
+        for feature in features:
+            self.assertEqual(
+                sorted(feature.Base[1]), sorted([self.faceWith(5, 5, 0), self.faceWith(18, 20, 0)])
+            )
+            self.assertTrue(self.warned(feature))
+
+    def testAPieceHeldWhereTheOriginalIsNotFound(self):
+        """ops#1606: the first slab's bottom less a corner; whole; then a strip across it leaves two
+        pieces that list the same number of the old one's edges, so the old one isn't found. The reader
+        keeps the piece that holds the whole face's middle (20, 15), with a warning; whole again, it is
+        on the whole face."""
+        self.slabsAndBox(35, 25, 0, 41, 31, 5)
+        reader = self.readerAt(5, 5, 0)
+        for _ in range(2):
+            self.boxAt(119.5, 0, -2, 125.5, 1, 5)
+            self.holds(reader, 5, 5, 0)
+            self.boxAt(8, -1, 0, 15, 31, 8)
+            self.assertNotEqual(self.faceWith(5, 5, 0), self.faceWith(30, 5, 0))
+            self.holds(reader, 30, 5, 0)
+            self.assertTrue(self.warned(reader))
+
+    def testThePieceHeldBesideAnotherReference(self):
+        """ops#1606: one list with the first slab's bottom and the second's, each less a part that the
+        box covers; whole; then a strip across the first slab alone. The first reference keeps the
+        piece at the middle, as in the test before; the second stays on its whole face."""
+        self.slabsAndBox(35, 25, 0, 65, 31, 5)
+        reader = self.doc.addObject("App::FeaturePython", "Reader")
+        reader.addProperty("App::PropertyXLinkSubList", "Ref")
+        reader.Ref = [(self.doc.Fuse, (self.faceWith(5, 5, 0), self.faceWith(90, 5, 0)))]
+        self.doc.recompute()
+        self.boxAt(119.5, 0, -2, 125.5, 1, 5)
+        self.assertEqual(
+            sorted(sub for _, subs in reader.Ref for sub in subs),
+            sorted([self.faceWith(5, 5, 0), self.faceWith(90, 5, 0)]),
+        )
+        self.boxAt(8, -1, 0, 15, 31, 8)
+        self.assertEqual(
+            sorted(sub for _, subs in reader.Ref for sub in subs),
+            sorted([self.faceWith(30, 5, 0), self.faceWith(90, 5, 0)]),
+        )
+        self.assertTrue(self.warned(reader))

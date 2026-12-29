@@ -27,6 +27,9 @@
 #pragma once
 
 #include <unordered_map>
+#include <map>
+#include <set>
+#include <string>
 #include <vector>
 #include <Base/Factory.h>
 #include <Base/Persistence.h>
@@ -50,6 +53,17 @@ class Property;
 class Transaction;
 class TransactionObject;
 class TransactionalObject;
+
+/// FreeCAD-CH (ops#870): what the transactions of an undo or redo change of one object, for the
+/// regeneration after it (Transaction::collectInputChanges())
+struct InputChange
+{
+    /// The object is added or removed, a property is moved to or from it, or the places of a part
+    /// studio's variables change: all that depends on it
+    bool whole = false;
+    /// Else the properties recorded, by their names before and after
+    std::set<std::string> properties;
+};
 
 
 /**
@@ -124,13 +138,16 @@ public:
     bool changesInputs() const;
 
     /**
-     * @brief The document objects whose input this transaction changes (as changesInputs()).
+     * @brief Adds the document objects whose input this transaction changes (as changesInputs()).
      *
-     * FreeCAD-CH (ops#640): those the regeneration after an undo or redo of it enforces, with
-     * their dependants. Call it before the transaction is applied; the objects may leave the
-     * document when it is (check Document::isIn() before using them).
+     * FreeCAD-CH (ops#640, ops#870): those the regeneration after an undo or redo of it enforces,
+     * with the dependants that read what changed (InputChange). Call it before the transaction is
+     * applied; the objects may leave the document when it is (check Document::isIn() before using
+     * them).
+     *
+     * @param[in,out] changes What the transactions applied before it in the same undo changed.
      */
-    std::vector<DocumentObject*> inputChangedObjects() const;
+    void collectInputChanges(std::map<DocumentObject*, InputChange>& changes) const;
 
     /**
      * @brief Check if this object is used in a transaction.
@@ -357,8 +374,11 @@ public:
         Recorded
     };
     /// FreeCAD-CH (ops#640): whether this entry changes an input of @a obj, its object
-    /// (Transaction::changesInputs(), Transaction::inputChangedObjects())
+    /// (Transaction::changesInputs(), Transaction::collectInputChanges())
     bool changesInputs(const TransactionalObject* obj, InputCheck check) const;
+    /// FreeCAD-CH (ops#870): adds to @a changes what this entry records of @a obj, its object
+    void collectChange(const TransactionalObject* obj,
+                       std::map<DocumentObject*, InputChange>& changes) const;
 
     friend class Transaction;
 

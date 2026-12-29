@@ -1937,7 +1937,9 @@ bool Document::undo(const int id)
     }
     ++d->undoRedoDepth;
     Base::ScopeGuard depth([this]() {
-        --d->undoRedoDepth;
+        if (--d->undoRedoDepth == 0) {
+            d->undoRedoChanges.clear();
+        }
     });
 
     if (id != 0) {
@@ -1974,9 +1976,8 @@ bool Document::undo(const int id)
     d->activeUndoTransaction->Name = mUndoTransactions.back()->Name;
 
     // FreeCAD-CH (ops#640): what the step changed, for the regeneration below
-    std::vector<DocumentObject*> changed;
     if (d->regenerateOnCommit) {
-        changed = mUndoTransactions.back()->inputChangedObjects();
+        mUndoTransactions.back()->collectInputChanges(d->undoRedoChanges);
     }
 
     {
@@ -2005,7 +2006,7 @@ bool Document::undo(const int id)
     // FreeCAD-CH (ops#640): the model of the step before, as Onshape shows it; undo(id) once, at
     // its last step
     if (d->undoRedoDepth == 1) {
-        enforceChangedForRegeneration(changed);
+        enforceChangedForRegeneration();
         regenerateAfterTransaction();
     }
 
@@ -2024,7 +2025,9 @@ bool Document::redo(const int id)
     }
     ++d->undoRedoDepth;
     Base::ScopeGuard depth([this]() {
-        --d->undoRedoDepth;
+        if (--d->undoRedoDepth == 0) {
+            d->undoRedoChanges.clear();
+        }
     });
 
     if (id != 0) {
@@ -2051,9 +2054,8 @@ bool Document::redo(const int id)
     d->activeUndoTransaction->Name = mRedoTransactions.back()->Name;
 
     // FreeCAD-CH (ops#640): what the step changes, for the regeneration below
-    std::vector<DocumentObject*> changed;
     if (d->regenerateOnCommit) {
-        changed = mRedoTransactions.back()->inputChangedObjects();
+        mRedoTransactions.back()->collectInputChanges(d->undoRedoChanges);
     }
 
     // do the redo
@@ -2080,7 +2082,7 @@ bool Document::redo(const int id)
 
     // FreeCAD-CH (ops#640): as undo()
     if (d->undoRedoDepth == 1) {
-        enforceChangedForRegeneration(changed);
+        enforceChangedForRegeneration();
         regenerateAfterTransaction();
     }
 
@@ -2373,18 +2375,46 @@ bool Document::regeneratesOnCommit() const
     return d->regenerateOnCommit;
 }
 
-// FreeCAD-CH (ops#640): after an undo or redo, the objects whose inputs the step changed (still
-// in the document) and their dependants recompute, whatever their touch state: one pass heals
-// them (F34)
-void Document::enforceChangedForRegeneration(const std::vector<DocumentObject*>& changed)
+// FreeCAD-CH (ops#640): after an undo or redo, the objects whose inputs its steps changed (still in
+// the document) recompute, whatever their touch state, and with them the dependants that an edit of
+// the same properties would run (ops#870: all of them took 39 s where the edit took 1), and those in
+// error: one pass heals them (F34). What the changed objects' own recompute changes further is the
+// pass's work, as in an edit
+void Document::enforceChangedForRegeneration()
 {
-    for (auto obj : changed) {
+    const bool fineGrained = GetApplication().isFineGrainedRecomputeEnabled();
+    for (const auto& [obj, change] : d->undoRedoChanges) {
         if (!isIn(obj)) {
             continue;  // the step took it out: never read through the pointer
         }
+        // The readers with an edge to what changed (true), or only to other properties (false). An
+        // edge without a property is a link's. The name may be an alias, or of a property that is
+        // gone (ops#154, as in recompute())
+        std::map<const DocumentObject*, bool> reads;
+        if (fineGrained && !change.whole) {
+            const auto changed = [obj = obj, &change = change](const std::string& name) {
+                return change.properties.contains(name) || obj->touchedProps.contains(name);
+            };
+            for (const auto& edge : obj->getInListProp()) {
+                bool& reader = reads.try_emplace(edge.fromObj, false).first->second;
+                if (reader) {
+                    continue;
+                }
+                reader = edge.toProp.empty() || changed(edge.toProp);
+                if (!reader) {
+                    const auto* prop = obj->getPropertyByName(edge.toProp.c_str());
+                    reader = !prop || !prop->getName() || changed(prop->getName());
+                }
+            }
+        }
         obj->enforceRecompute();
         for (auto inObj : obj->getInList()) {
-            if (inObj && inObj->isAttachedToDocument()) {
+            if (!inObj || !inObj->isAttachedToDocument()) {
+                continue;
+            }
+            // No edge on record: it runs
+            const auto it = reads.find(inObj);
+            if (it == reads.end() || it->second || inObj->isError()) {
                 inObj->enforceRecompute();
             }
         }

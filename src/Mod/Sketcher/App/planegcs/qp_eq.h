@@ -21,6 +21,8 @@
  *   Suite 330, Boston, MA  02111-1307, USA                                *
  *                                                                         *
  ***************************************************************************/
+#include <vector>
+
 #include <Eigen/Dense>
 
 int qp_eq(
@@ -36,3 +38,7 @@ int qp_eq(
 // FreeCAD-CH (ops#1455): the null space of A in Z, by the decomposition qp_eq uses and with its
 // threshold; -1, and Z as it was, where qp_eq refuses A
 int qp_null_space(const Eigen::MatrixXd& A, Eigen::MatrixXd& Z);
+
+// FreeCAD-CH (ops#1601): the rows of A that depend on the others, by the same decomposition and threshold:
+// without them qp_eq takes A. None where it takes A as it is
+std::vector<int> qp_dependent_rows(const Eigen::MatrixXd& A);

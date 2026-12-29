@@ -330,19 +330,18 @@ class CompatCheckGuiTest(unittest.TestCase):
                 raise ValueError("by the test")
             return record(obj, *args, **kwargs)
 
-        with mock.patch.object(CompatRecord, "_object", read):
-            doc = App.openDocument(path)
-        report = CompatCheck.reports[doc.Name]
-        self.assertEqual(report["verdict"], "differ")
-        self.assertIn("could not be read", report["lines"][0])
-
-        # Act
-        dialog = CompatCheckGui.UpgradeDialog([(doc, report)])
+        # Act: tellSoon() may tell it before afterOpen() does, whenever the window handles events
         with mock.patch.object(CompatCheckGui, "_notify") as notify:
+            with mock.patch.object(CompatRecord, "_object", read):
+                doc = App.openDocument(path)
+            report = CompatCheck.reports[doc.Name]
+            dialog = CompatCheckGui.UpgradeDialog([(doc, report)])
             with mock.patch.object(CompatCheckGui, "_modalAllowed", return_value=False):
                 CompatCheckGui.afterOpen()
 
         # Assert
+        self.assertEqual(report["verdict"], "differ")
+        self.assertIn("could not be read", report["lines"][0])
         self.assertTrue(dialog.text.text().startswith(report["headline"]), dialog.text.text())
         notify.assert_called_once()
         self.assertIs(notify.call_args.args[0], doc)

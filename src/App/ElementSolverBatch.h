@@ -94,6 +94,8 @@ struct AppExport SolverEntry
     /// Set for a reference found by its source's name (ops#1545, kind sourceGuessKind): the entry is
     /// its original, with no guess record, and this is what the reference holds now. Every solve
     /// writes such a reference a result, the original's missing form if it finds none.
+    /// Also for a piece of a split face that was held on the one face left of it, when that face is
+    /// split again (ops#1606, leftOfSplitFace()); where its original isn't found, \a standby counts.
     struct HeldBySource
     {
         GuessRecord guess;
@@ -101,6 +103,9 @@ struct AppExport SolverEntry
         PropertyLinkBase::ShadowSub shadow;
     };
     std::optional<HeldBySource> heldBySource;
+    /// The reference as what it holds now, right after the entry of its original in the batch: solved
+    /// in that one's place where the original isn't found (ops#1606).
+    bool standby = false;
     /// The fingerprint a probe's element must agree with.
     const std::string& probeFingerprint() const
     {
@@ -643,5 +648,9 @@ AppExport bool reboundInPlace(DocumentObject* obj, const std::string& sub, const
  * solve reads it as before, and the warning is back once the names no longer agree.
  */
 AppExport bool confirmedBySource(DocumentObject* obj, const std::string& sub, const GuessRecord& guess);
+
+/** Whether \a guess is the record of a piece of a split face, held on the one face left of it, whose
+ * name \a held is (ops#1568), and the piece's name lists edges that tell it from the others. */
+AppExport bool leftOfSplitFace(const GuessRecord& guess, const std::string& held);
 
 }  // namespace App
