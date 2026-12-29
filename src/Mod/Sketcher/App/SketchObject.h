@@ -1560,6 +1560,11 @@ protected:
                      std::map<int, double>& allowedErrors) const;
     /// FreeCAD-CH (ops#1523): notes the dimensions as they are in the restored file
     void noteSavedDatums();
+    /// FreeCAD-CH (ops#1612): the length the drawing has at the dimension \a constrId, where that isn't the
+    /// dimension's own value and the drawing meets every other constraint. None for an angle (a drawing tells
+    /// it up to full turns) and with external geometry (nothing tells on which side it was before it moved);
+    /// nor for a \a value of the other sign, the one to be set
+    std::optional<double> drawnLength(int constrId, double value) const;
     /// FreeCAD-CH (ops#1523): when a changed dimension takes the ends of a line with an Angle past each
     /// other, solves with that line turned round. True: the solver holds that solution, the lines are
     /// in its getTurnedLines() and writeTurnedLines() is due with the geometry. False: no such line,
