@@ -4577,7 +4577,9 @@ bool solveElementReferences(DocumentObject* feature,
         auto outcomes = Data::solveOwner(input);
         // A piece followed onto the one face left, whose original isn't found where that face is split
         // again (ops#1606), is solved as what it holds, so that a piece it keeps so isn't lost. The
-        // owner is solved again whole, its references being told apart together
+        // owner is solved again whole, its references being told apart together. An original that a later
+        // solve finds on another element than the first did is no better known than one not found
+        std::map<std::size_t, std::string> firstFound;
         for (bool again = !standbys.empty(); again;) {
             again = false;
             for (std::size_t i = 0; i < entries.size() && i < outcomes.size(); ++i) {
@@ -4585,7 +4587,9 @@ bool solveElementReferences(DocumentObject* feature,
                 if (standby == standbys.end()) {
                     continue;
                 }
-                if (outcomes[i].status != Data::SolveStatus::Broken) {
+                if (outcomes[i].status != Data::SolveStatus::Broken
+                    && firstFound.emplace(i, outcomes[i].element).first->second
+                        == outcomes[i].element) {
                     continue;
                 }
                 FC_LOG(referenceName(entries[i]->prop)
@@ -4603,6 +4607,16 @@ bool solveElementReferences(DocumentObject* feature,
                 outcomes = Data::solveOwner(input);
             }
         }
+        // Whether the entry stands in for its original while that of another reference, which held the
+        // same face, was found: the other's piece is taken, so this one may have got what was left
+        auto besideFound = [&](const SolverEntry& entry) {
+            return entry.standby && std::any_of(entries.begin(), entries.end(), [&](const auto* other) {
+                       const auto standby = standbys.find(other);
+                       return standby != standbys.end() && standby->second->obj == entry.obj
+                           && standby->second->prefix == entry.prefix
+                           && standby->second->oldName == entry.oldName;
+                   });
+        };
         // Flat faces only, and only as a new break: no guess record, no piece of an expansion, on a
         // target that built, stayed where it was and is no pass-through (ops#1545)
         const auto bySource = solveBySource(
@@ -5019,6 +5033,9 @@ bool solveElementReferences(DocumentObject* feature,
                     // rejected one that structure resolves to another element is resolved.)
                     resolution.status = SolverResolution::Status::Guessed;
                     resolution.guess = entry.guess;
+                    if (entry.guess.kind == "equivalent" && !outcome.lastPiece && besideFound(entry)) {
+                        resolution.guess.kind = "rejoin";  // no silent record for it (ops#1606)
+                    }
                     item.kind = resolution.guess.kind;
                 }
                 else if (outcome.equivalentPieces && entry.guess.empty() && !followed
