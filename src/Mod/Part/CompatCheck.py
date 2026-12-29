@@ -1163,6 +1163,14 @@ RESULT_CHANGES = [
         "file changes nothing; a reference already saved under the other feature's name stays as it is "
         "(ops#1605)",
     },
+    {
+        "release": 27,
+        "issue": "ops#1602",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("EditAfterRefusal",),
+        "text": "a large change of a dimension right after a refused edit is reached in steps, as without "
+        "that refusal, in most sketches; it was left out with a warning, too (ops#1602)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
