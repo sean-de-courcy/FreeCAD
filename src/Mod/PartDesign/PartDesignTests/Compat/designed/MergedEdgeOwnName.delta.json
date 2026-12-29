@@ -39,7 +39,7 @@
  "label": "compat-change",
  "registry": {
   "issue": "ops#1605",
-  "release": 26,
+  "release": 28,
   "types": [
    "App::FeaturePython",
    "Part::Chamfer",
