@@ -1212,7 +1212,7 @@ RESULT_CHANGES = [
         "goes as before (ops#1554)",
     },
     {
-        "release": 27,
+        "release": 29,
         "issue": "ops#1607",
         "types": ("PartDesign::Groove", "PartDesign::Revolution"),
         "records": ("ConeTipOnCone",),
@@ -1221,7 +1221,7 @@ RESULT_CHANGES = [
         "(ops#1607)",
     },
     {
-        "release": 27,
+        "release": 29,
         "issue": "ops#1611",
         "types": ("PartDesign::FeatureApply",),
         "records": ("StudioConeTip",),
