@@ -841,6 +841,8 @@ names it.
 | `fix/i1606-split-again` | fix | ops#1606 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; a reference to a piece of a split face finds its piece when the face is split again) |
 | `feat/i870-undo-readers` | feat | ops#870 | - | `cand/train18` `9ca352ade0` | - | never (fork feature; undo and redo run only what reads the change) |
 | `cand/train19` | infra | ops#1303 | - | `cand/train18` `e2f6d115a3` | - | never (train 19: the parts without a PR of their own: ops#870, ops#1599, ops#1601, ops#1603, ops#1606) |
+| `fix/i1605-own-name` | fix | ops#1605 | - | `fix/i1606-split-again` `b32157a6f3` | - | never (fork fix; a reference to an edge or a face merged with another feature's keeps its own feature's name) |
+| `cand/train20` | infra | ops#1303 | - | `cand/train19` `ed7cc6eb45` | - | never (train 20: the parts without a PR of their own: ops#1605) |
 
 ## Fork-only commits in carried topics
 
