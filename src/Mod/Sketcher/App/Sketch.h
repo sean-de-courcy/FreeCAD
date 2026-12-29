@@ -885,6 +885,9 @@ private:
     };
     MoveKind moveKind = MoveKind::Placed;
     DragHolds dragHolds;
+    // FreeCAD-CH (ops#1601): the drag goes without a constraint that depends on the others, and a step
+    // not taken for it has not been reported yet
+    bool saysStuckDrag = false;
     /// the values the equations hold; the solver has pointers to them
     std::array<double, 5> dragValues {};
     /// the last of the two constraints that hold a dragged arc's centre a little, -1 if none

@@ -3992,6 +3992,140 @@ static std::optional<int> solveSlidingPoints(const SketchObject& sketch,
     return std::nullopt;
 }
 
+// FreeCAD-CH (ops#1590): whether a corner that was closed as drawn, though nothing ties it, is open now.
+// \a corners as untiedTwinCorners() tells them
+static bool opensACorner(const Sketch& solved,
+                         const std::vector<std::pair<CurveEnd, CurveEnd>>& corners)
+{
+    return std::ranges::any_of(corners, [&](const auto& corner) {
+        const auto& [a, b] = corner;
+        return !((solved.getPoint(a.first, a.second) - solved.getPoint(b.first, b.second)).Length()
+                 <= cornerBar);
+    });
+}
+
+// FreeCAD-CH (ops#1590): whether a circle shrank to less than a tenth of its size
+static bool shrinksACircle(const SketchObject& sketch, const Sketch& solved)
+{
+    const auto now = geometryOf(solved);
+    for (std::size_t i = 0; i < now.size(); ++i) {
+        const auto* there = dynamic_cast<const Part::GeomCircle*>(now[i].get());
+        const auto* drawn =
+            dynamic_cast<const Part::GeomCircle*>(sketch.getGeometry(static_cast<int>(i)));
+        if (there && drawn && there->getRadius() < 0.1 * drawn->getRadius()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// FreeCAD-CH (ops#1601, notes/following-constraint-1601.md): an edited dimension in a sketch where a
+// constraint already follows from the others, as after Trim and Split. The diagnosis reads the new
+// value on the old figure and tells "follows" from "contradicts" by one trial solve: where that one does
+// not arrive, the whole group is called a conflict, though the figure is there. At the old values, which
+// the drawing meets, the same diagnosis tells which constraints follow. So the new value is solved
+// without them, and then from there with every constraint. Each must hold, and the figure be the drawn
+// one. \a from: the edited dimensions with the values the drawing was solved with. \a solveFirst: the
+// solve without the followers. \a before as for turnsATiedPoint(). @return the degrees of freedom, with
+// the solver at the solution; none when refused, with the reference dimensions as they were
+static std::optional<int> solveWithoutFollowers(
+    const SketchObject& sketch,
+    Sketch& solver,
+    const std::map<const Constraint*, double>& from,
+    const std::function<int(const std::vector<Constraint*>&)>& solveFirst,
+    const std::vector<std::unique_ptr<Part::Geometry>>& before)
+{
+    const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
+    // put back unless accepted: every solve writes the reference dimensions
+    struct Restore
+    {
+        Sketch& solver;
+        std::vector<std::pair<Constraint*, double>> references;
+        ~Restore()
+        {
+            solver.setSkippedConstraints({});
+            for (const auto& [constraint, value] : references) {
+                constraint->setValue(value);
+            }
+        }
+    } restore {solver, {}};
+    for (Constraint* c : constraints) {
+        if (!c->isDriving) {
+            restore.references.emplace_back(c, c->getValue());
+        }
+    }
+    int dof = -1;
+    const auto setsUp = [&](const std::vector<Part::Geometry*>& start, const std::set<int>& without) {
+        solver.setSkippedConstraints(without);
+        dof = solver.setUpSketch(start, constraints, sketch.getExternalGeometryCount());
+        return dof >= 0 && !solver.hasMalformedConstraints() && !solver.hasConflicts();
+    };
+
+    std::set<int> followers;  // 0-based
+    {
+        struct NewValues
+        {
+            std::vector<std::pair<Constraint*, double>> values;
+            ~NewValues()
+            {
+                for (const auto& [constraint, value] : values) {
+                    constraint->setValue(value);
+                }
+            }
+        } newValues;
+        for (Constraint* c : constraints) {
+            if (const auto old = from.find(c); old != from.end()) {
+                newValues.values.emplace_back(c, c->getValue());
+                c->setValue(old->second);
+            }
+        }
+        // one can be named for two dependencies, so until nothing more is
+        constexpr int rounds = 10;
+        for (int i = 0;; ++i) {
+            if (i == rounds || !setsUp(sketch.getCompleteGeometry(), followers)
+                || (followers.empty() && !everyConstraintHolds(constraints, solver))) {
+                return std::nullopt;
+            }
+            if (!solver.hasRedundancies()) {
+                break;
+            }
+            const std::size_t known = followers.size();
+            for (const int tag : solver.getRedundant()) {
+                if (tag < 1 || tag > static_cast<int>(constraints.size())
+                    || from.contains(constraints[tag - 1])) {
+                    return std::nullopt;  // the edited dimension only repeats the others: a conflict
+                }
+                followers.insert(tag - 1);
+            }
+            if (followers.size() == known) {
+                return std::nullopt;
+            }
+        }
+    }
+    if (followers.empty() || !setsUp(sketch.getCompleteGeometry(), followers)
+        || solveFirst(constraints) != 0) {
+        return std::nullopt;
+    }
+    const auto placed = geometryOf(solver);
+    std::vector<Part::Geometry*> start = sketch.getCompleteGeometry();
+    for (std::size_t i = 0; i < placed.size() && i < start.size(); ++i) {
+        start[i] = placed[i].get();
+    }
+    if (!setsUp(start, {}) || solver.solve() != GCS::Success
+        || !everyConstraintHolds(constraints, solver) || collapsesACurve(sketch, solver)
+        || meetsAnAngleByShrinking(sketch, solver).level != Shrunk::No
+        || !blockedCurvesStay(sketch, solver, [&](int geoId) { return sketch.getGeometry(geoId); })
+        || turnsALine(sketch, solver)
+        || leavesTheDrawnSide(sketch, solver, 1e-3)
+        || !arcsOverThemselves(sketch, solver, arcsInPieces(sketch)).empty()
+        || leavesItsCrossing(sketch, solver) || turnsATiedPoint(sketch, solver, before)
+        || shrinksACircle(sketch, solver) || opensACorner(solver, untiedTwinCorners(sketch))) {
+        return std::nullopt;
+    }
+    restore.references.clear();
+    return dof;
+}
+
 // FreeCAD-CH (ops#1523, notes/sketcher-turned-edge-1523.md): a line whose ends a changed dimension moves
 // past each other. Onshape turns it round and keeps the rest (the height of a rectangle whose corner
 // it cuts); an Angle measured from start to end does not allow that, and the solver would stop
@@ -4750,6 +4884,51 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         way = Found::OtherWay;  // a plain solve does not repeat it
         return true;
     };
+    // FreeCAD-CH (ops#1601): last before constraints are left out for a conflict, the edited dimension solved
+    // without the constraints that already followed from the others. Nothing that solves comes here
+    auto solvesWithoutFollowers = [&]() {
+        if (held || !updateGeoAfterSolving || newcomer >= 0) {
+            return false;
+        }
+        std::map<const Constraint*, double> from = changedValues();
+        std::erase_if(from, [](const auto& change) {
+            return !isAnotherValue(change.second, change.first->getValue());
+        });
+        if (from.empty()) {
+            return false;
+        }
+        try {
+            const auto dof = solveWithoutFollowers(
+                *this,
+                solvedSketch,
+                from,
+                [&](const std::vector<Constraint*>& constraints) {
+                    return solveLadderOrPlain(constraints, newcomer);
+                },
+                externalsBefore);
+            if (!dof) {
+                return false;
+            }
+            lastDoF = *dof;
+        }
+        catch (const Base::Exception&) {  // refused, as if it had not been tried
+            solverNeedsUpdate = true;
+            return false;
+        }
+        catch (const Standard_Failure&) {
+            solverNeedsUpdate = true;
+            return false;
+        }
+        catch (const std::exception&) {
+            solverNeedsUpdate = true;
+            return false;
+        }
+        retrieveSolverDiagnostics();
+        lastSolverStatus = 0;
+        way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
+        together = true;        // but one from there does
+        return true;
+    };
     // FreeCAD-CH (ops#1590, notes/side-turns-round-1590.md): a side held level or upright with a fixed length
     // can't turn round by moving steadily, since its length would pass zero: where an edited dimension
     // turned one, the solver jumped, or no figure as drawn exists. Solved again with such lengths taken in
@@ -4796,25 +4975,6 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         const bool firstCrossed = leavesItsCrossing(*this, solvedSketch);
         const bool firstTurned = turnsATiedPoint(*this, solvedSketch, externalsBefore);
         const auto corners = untiedTwinCorners(*this);
-        const auto opensACorner = [&]() {
-            return std::ranges::any_of(corners, [&](const auto& corner) {
-                const auto& [a, b] = corner;
-                return !((solvedSketch.getPoint(a.first, a.second)
-                          - solvedSketch.getPoint(b.first, b.second)).Length() <= cornerBar);
-            });
-        };
-        const auto shrinksACircle = [&]() {
-            const auto now = geometryOf(solvedSketch);
-            for (std::size_t i = 0; i < now.size(); ++i) {
-                const auto* there = dynamic_cast<const Part::GeomCircle*>(now[i].get());
-                const auto* drawn =
-                    dynamic_cast<const Part::GeomCircle*>(getGeometry(static_cast<int>(i)));
-                if (there && drawn && there->getRadius() < 0.1 * drawn->getRadius()) {
-                    return true;
-                }
-            }
-            return false;
-        };
         int dof = 0;
         const auto solvesFrom = [&](const std::vector<Part::Geometry*>& start, bool ladder) {
             dof = solvedSketch.setUpSketch(start, constraints, getExternalGeometryCount());
@@ -4841,7 +5001,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 || leavesTheDrawnSide(*this, solvedSketch, 1e-3, true, /*namedOnly*/ true)
                 || (!firstCrossed && leavesItsCrossing(*this, solvedSketch))
                 || (!firstTurned && turnsATiedPoint(*this, solvedSketch, externalsBefore))
-                || opensACorner() || shrinksACircle()
+                || opensACorner(solvedSketch, corners) || shrinksACircle(*this, solvedSketch)
                 || !arcsOverThemselves(*this, solvedSketch, arcsInPieces(*this)).empty()
                 || !blockedCurvesStay(*this, solvedSketch, [this](int geoId) {
                        return getGeometry(geoId);
@@ -4985,7 +5145,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
             if ((!held && retryFromTurnedStart(lastConflicting)) || solveTogether() || solvesAtThePoint()
-                || solvesBeside() || solveAroundConflict(lastConflicting)) {
+                || solvesBeside() || solvesWithoutFollowers() || solveAroundConflict(lastConflicting)) {
                 err = 0;
             }
         }

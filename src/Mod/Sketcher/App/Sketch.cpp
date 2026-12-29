@@ -28,6 +28,7 @@
 #include <numbers>
 #include <iostream>
 #include <limits>
+#include <utility>
 
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRep_Builder.hxx>
@@ -5690,15 +5691,35 @@ int Sketch::solveByContinuation(const std::map<const Constraint*, double>& from)
     // converges and halve when it does not; bounded, since a step is a solve of the whole sketch.
     // Each step may take ten times solve()'s iterations: at r 4 m DogLeg's steps stay a few mm
     // long (they leave the curve), about 4 degrees of an arc in 100 iterations.
-    const int maxIterBefore = GCSsys.maxIter;
-    GCSsys.maxIter = std::max(maxIterBefore, 100) * 10;
+    // Both settings are the walk's only: a solve that throws doesn't leave them behind
+    struct WalkSettings
+    {
+        GCS::System& system;
+        int maxIter;
+        void restore()
+        {
+            system.maxIter = maxIter;
+            system.stopsWhenStalled = false;
+        }
+        ~WalkSettings()
+        {
+            restore();
+        }
+    } walkSettings {GCSsys, GCSsys.maxIter};
+    GCSsys.maxIter = std::max(GCSsys.maxIter, 100) * 10;
+    // FreeCAD-CH (ops#1603): of those, none where the error no longer falls: a value without a figure
+    GCSsys.stopsWhenStalled = true;
     bool solved = false;
     double reached = 0.0;
     double step = 0.25;
     // and bounded in time: a value that no geometry meets (a typo) is refused within seconds on a
     // large sketch, not minutes (each failed step is a full solve at ten times the iterations)
     constexpr double budgetSeconds = 3.0;
-    for (int attempt = 0; attempt < 48 && step >= 1.0 / 512; ++attempt) {
+    constexpr double smallestStep = 1.0 / 512;
+    // FreeCAD-CH (ops#1603): after a failed step the smallest one is tried from the same place. Where
+    // not even that has a solution the steps between them are not tried, each a full failed solve
+    bool leadsOn = false;
+    for (int attempt = 0; attempt < 48 && step >= smallestStep; ++attempt) {
         if (attempt > 0
             && Base::TimeElapsed::diffTimeF(start_time, Base::TimeElapsed()) > budgetSeconds) {
             break;
@@ -5709,6 +5730,7 @@ int Sketch::solveByContinuation(const std::map<const Constraint*, double>& from)
         if (GCSsys.solve(isFine, GCS::DogLeg) == GCS::Success) {
             GCSsys.applySolution();
             reached = t;
+            leadsOn = false;
             if (reached >= 1.0) {
                 solved = true;
                 break;
@@ -5716,10 +5738,19 @@ int Sketch::solveByContinuation(const std::map<const Constraint*, double>& from)
             step *= 2.0;
         }
         else {
+            if (!leadsOn) {
+                rampTo(std::min(1.0, reached + smallestStep));
+                GCSsys.startFromCurrent();
+                // not applied: the next step starts where the last one ended
+                leadsOn = GCSsys.solve(isFine, GCS::DogLeg) == GCS::Success;
+                if (!leadsOn) {
+                    break;
+                }
+            }
             step /= 2.0;
         }
     }
-    GCSsys.maxIter = maxIterBefore;
+    walkSettings.restore();
     rampTo(1.0);
     if (solved && !updateGeometry()) {
         solved = false;
@@ -6292,6 +6323,8 @@ int Sketch::initMove(const std::vector<GeoElementId>& geoEltIds, bool fine, Move
 {
     dragHolds = {};
     moveKind = kind;
+    saysStuckDrag = false;
+    GCSsys.takeBackDependent();
     if (hasConflicts()) {
         // don't try to move sketches that contain conflicting constraints
         isInitMove = false;
@@ -6303,6 +6336,7 @@ int Sketch::initMove(const std::vector<GeoElementId>& geoEltIds, bool fine, Move
     addMoveTargets(geoEltIds);
     GCSsys.initSolution();
     if (kind == MoveKind::Dragged) {
+        saysStuckDrag = GCSsys.leaveOutDependent();  // FreeCAD-CH (ops#1601)
         chooseDragHolds(geoEltIds);
     }
     isInitMove = true;
@@ -6886,6 +6920,7 @@ void Sketch::resetInitMove()
     isInitMove = false;
     moveKind = MoveKind::Placed;
     dragHolds = {};
+    GCSsys.takeBackDependent();
 }
 
 int Sketch::initBSplinePieceMove(int geoId, PointPos pos, const Base::Vector3d& firstPoint, bool fine)
@@ -6893,6 +6928,7 @@ int Sketch::initBSplinePieceMove(int geoId, PointPos pos, const Base::Vector3d& 
     isFine = fine;
     moveKind = MoveKind::Placed;
     dragHolds = {};
+    GCSsys.takeBackDependent();
 
     geoId = checkGeoId(geoId);
 
@@ -7032,6 +7068,10 @@ int Sketch::moveGeometries(
         if (result == GCS::Success) {
             applyGroupTransformations();
         }
+    }
+    // FreeCAD-CH (ops#1601): the figure stays where the last step that held left it. Said once a drag
+    if (result != GCS::Success && std::exchange(saysStuckDrag, false)) {
+        Base::Console().log("Drag: no step taken, a constraint that depends on the others would not hold\n");
     }
     return result;
 }

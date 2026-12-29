@@ -87,3 +87,14 @@ int qp_null_space(const MatrixXd& A, MatrixXd& Z)
     Z = Q.rightCols(qrAT.rows() - qrAT.cols());
     return 0;
 }
+
+std::vector<int> qp_dependent_rows(const MatrixXd& A)
+{
+    FullPivHouseholderQR<MatrixXd> qrAT(A.transpose());
+
+    std::vector<int> rows;
+    for (Index i = qrAT.rank(); i < qrAT.cols(); ++i) {
+        rows.push_back(static_cast<int>(qrAT.colsPermutation().indices()[i]));
+    }
+    return rows;
+}
