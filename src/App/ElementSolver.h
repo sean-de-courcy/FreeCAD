@@ -1293,7 +1293,8 @@ struct AppExport SolveOutcome
 {
     SolveStatus status = SolveStatus::Broken;
     /// Exact and Resolved: the element, e.g. `Face7`, and its mapped name (the first of its
-    /// names by bytes; empty if it has none).
+    /// names by bytes; empty if it has none). Resolved by tier 1: of its names the one that shares
+    /// most with the old name (ops#1605).
     std::string element;
     std::string name;
     /// 0 for Exact; for Resolved the tier that decided: 0 (a collapse, the `from` name found
