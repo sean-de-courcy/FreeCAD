@@ -23,6 +23,9 @@ TOL = 1e-6
 SKETCHER_PARAMS = "User parameter:BaseApp/Preferences/Mod/Sketcher"
 # Outside the box (whose top face is imprinted as a region of the sketch on it) and every region
 OUTSIDE = V(-3, 5, 5)
+# On the box's top right edge, off its middle (y 5): a pick there is the edge's midpoint, which a
+# constraint takes instead of the edge (TestSketchMidpointPicksGui)
+BESIDE_MIDDLE = V(20, 7.5, 5)
 
 
 class ModelPicksGuiCase(SketcherGuiTestCase):
@@ -107,11 +110,24 @@ class ModelPicksGuiCase(SketcherGuiTestCase):
         self.view = FreeCADGui.ActiveDocument.ActiveView
         self.fix_view_height(self.view)
         self.view.viewTop()
+        self.view.stopAnimating()
         self.view.fitAll()
         self.flush_gui(100)
+        self.look_from_above()
         self.viewport = self.view.graphicsView().viewport()
         # The task dialog's open transaction counts in UndoCount: read it after setEdit
         self.undo_start = self.doc.UndoCount
+
+    def look_from_above(self):
+        """Puts the camera well above the box. fitAll() can leave it inside: a window's redraw then
+        moves the clipping planes round the model, but off screen nothing is drawn, and the box's top
+        is cut off, so that a pick on a top edge took the bottom edge under it."""
+        camera = self.view.getCameraNode()
+        x, y, _ = camera.position.getValue()
+        camera.position.setValue(x, y, 100.0)
+        camera.nearDistance.setValue(1.0)
+        camera.farDistance.setValue(200.0)
+        self.flush_gui(50)
 
     def select(self, *picks):
         FreeCADGui.Selection.clearSelection()
@@ -292,10 +308,13 @@ class ModelPicksGuiCase(SketcherGuiTestCase):
         self.flush_gui(100)
 
     def preselected(self):
+        """The hovered object and its element. The preselection names the object by its path from the
+        Body ("Pad.Edge7"), the same element as a pick's ("Pad", "Edge7")."""
         pre = FreeCADGui.Selection.getPreselection()
         if pre is None or not pre.ObjectName:
             return None
-        return (pre.ObjectName, pre.SubElementNames[0] if pre.SubElementNames else "")
+        path = (pre.SubElementNames[0] if pre.SubElementNames else "").split(".")
+        return (path[-2] if len(path) > 1 else pre.ObjectName, path[-1])
 
 
 class TestSketchModelPicksGui(ModelPicksGuiCase):
@@ -935,14 +954,15 @@ class TestSketchModelPicksGui(ModelPicksGuiCase):
         """Hover on the box's top right edge (x 20) preselects it; a click adds it to the selected
         line end; a later click on the sketch line adds the line (no rubber band after the pick).
         Not the top front edge: it lies under the sketch's H axis, which a click there picks."""
+        self.doc.getObject("Base").Visibility = False  # as a Pad made by hand leaves it
         self.require_picking()
         self.start_edit()
         edge = self.edge_between(self.pad, V(20, 0, 5), V(20, 10, 5))
         self.select((self.sketch, "Vertex1"))
 
-        self.mouse_at(V(20, 5, 5))
+        self.mouse_at(BESIDE_MIDDLE)
         self.assertEqual(self.preselected(), ("Pad", edge))
-        self.click_at(V(20, 5, 5))
+        self.click_at(BESIDE_MIDDLE)
         self.assertEqual(self.selected(), {("Sketch", "Vertex1"), ("Pad", edge)})
 
         self.mouse_at(V(10, 5, 5))
@@ -957,11 +977,12 @@ class TestSketchModelPicksGui(ModelPicksGuiCase):
         the command is active, the start moves onto the edge (x 20), one link, one undo step. The
         click's release went to the 3D view's selection, so the sketch stayed in its rubber-band
         press state, and every constraint command was inactive until the mouse moved."""
+        self.doc.getObject("Base").Visibility = False  # as a Pad made by hand leaves it
         self.require_picking()
         self.start_edit()
         edge = self.edge_between(self.pad, V(20, 0, 5), V(20, 10, 5))
         self.select((self.sketch, "Vertex1"))
-        self.click_at(V(20, 5, 5), QtCore.Qt.ControlModifier)
+        self.click_at(BESIDE_MIDDLE, QtCore.Qt.ControlModifier)
         self.assertEqual(self.selected(), {("Sketch", "Vertex1"), ("Pad", edge)})
         command = FreeCADGui.Command.get("Sketcher_ConstrainPointOnObject")
         self.assertTrue(command.isActive(), "Point On Object is inactive after the model pick")
@@ -975,11 +996,12 @@ class TestSketchModelPicksGui(ModelPicksGuiCase):
     def test_a_constraint_right_after_a_plain_model_edge_click_is_made(self):
         """The same with a plain click on the edge after the line's start (additive in plain
         edit mode): Point On Object is active and made."""
+        self.doc.getObject("Base").Visibility = False  # as a Pad made by hand leaves it
         self.require_picking()
         self.start_edit()
         edge = self.edge_between(self.pad, V(20, 0, 5), V(20, 10, 5))
         self.select((self.sketch, "Vertex1"))
-        self.click_at(V(20, 5, 5))
+        self.click_at(BESIDE_MIDDLE)
         self.assertEqual(self.selected(), {("Sketch", "Vertex1"), ("Pad", edge)})
         self.assertTrue(FreeCADGui.Command.get("Sketcher_ConstrainPointOnObject").isActive())
         self.run_command("Sketcher_ConstrainPointOnObject")
