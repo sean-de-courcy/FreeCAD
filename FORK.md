@@ -816,7 +816,8 @@ names it.
 | `fix/i1557-touching-place` | fix | ops#1557, ops#1561 | - | `3eaaac462f` | - | never (fork fix; ends held where two curves only touch are put on the touching point) |
 | `fix/i1551-value-back` | fix | ops#1551 | - | `b0d2f0cc81` | - | never (fork fix; a value typed back gives the sketch the figure it had) |
 | `fix/i1557-opened-file-undo-step` | fix | ops#1557, ops#1575 | - | `b58fc5b496` | - | never (fork fix; the first recompute of an opened file leaves no undo step, and the upgrade check compares volumes and refined types more exactly) |
-| `cand/train16` | infra | ops#1303 | - | `cand/train15` | (fork PR 869) | never (train 16: the parts without a PR of their own: ops#1455, ops#1486, ops#1551, ops#1557, ops#1560, ops#1561, ops#1570, ops#1575) |
+| `cand/train16` | infra | ops#1303 | - | `cand/train15` | `0f2e66015a` (fork PR 869), 2026-12-28 | never (train 16: the parts without a PR of their own: ops#1455, ops#1486, ops#1551, ops#1557, ops#1560, ops#1561, ops#1570, ops#1575) |
+| `infra/i1545-corpus-train17b` | test | ops#1545 | - | `cand/train16` `78d2afabfb` (fork PR 869) | (fork PR 871) | never (fork tests: a face found by its source's name is kept; an older file is made from version 11 records too) |
 
 ## Fork-only commits in carried topics
 
