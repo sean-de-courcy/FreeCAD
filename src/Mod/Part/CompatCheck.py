@@ -1119,6 +1119,34 @@ RESULT_CHANGES = [
         "a face picked for a draft or a thickness, does not change. Opening a file changes nothing, but "
         "a reference saved broken this way can come back at its next recompute (ops#1606)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1605",
+        "types": (
+            "App::FeaturePython",
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Mirrored",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("MergedEdgeOwnName",),
+        "text": "a reference to an edge or a face that an edit merges with another feature's along the same "
+        "line or plane stays with its own feature's when the two separate again. Before, it could be "
+        "lost with 'moved and ... sits where it was', or go along with the other feature's. Opening a "
+        "file changes nothing; a reference already saved under the other feature's name stays as it is "
+        "(ops#1605)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
