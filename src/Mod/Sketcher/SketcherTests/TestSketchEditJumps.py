@@ -192,6 +192,30 @@ class TestSketchEditJumps(unittest.TestCase):
             App.closeDocument(self.doc.Name)
             self.doc = App.newDocument("SketchEditJumps")
 
+    def testAnEditAfterARefusedValueIsTheSameAfterOpening(self):
+        """a pitch circle's place that the point can't follow is refused and left out. The next edit gives one
+        figure, whether the file was closed between them or not"""
+        for refused in (300, 120):
+            with self.subTest(refused=refused):
+                figures = []
+                with tempfile.TemporaryDirectory() as folder:
+                    for reopened in (False, True):
+                        sk = self._onAPitchCircle("point", -5, 50)[0]
+                        sk.setDatum("Height", App.Units.Quantity(refused, App.Units.Length))
+                        self.doc.recompute()
+                        if reopened:
+                            path = os.path.join(folder, "refused.FCStd")
+                            self.doc.saveAs(path)
+                            App.closeDocument(self.doc.Name)
+                            self.doc = App.openDocument(path)
+                            sk = self.doc.getObject("Sketch")
+                        sk.setDatum("Height", App.Units.Quantity(33, App.Units.Length))
+                        self.assertAlmostEqual((sk.getPoint(0, 2) - sk.getPoint(0, 1)).Length, 33, delta=TOL)
+                        figures.append(sk.getPoint(2, 1))
+                        App.closeDocument(self.doc.Name)
+                        self.doc = App.newDocument("SketchEditJumps")
+                self.assertLess((figures[0] - figures[1]).Length, TOL, f"in the session {figures[0]}, opened {figures[1]}")
+
     def testToothStays(self):
         self._assertToothStays(self._tooth(), 25.2586)
 
