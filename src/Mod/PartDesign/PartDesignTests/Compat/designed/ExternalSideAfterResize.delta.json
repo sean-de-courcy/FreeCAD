@@ -1,5 +1,5 @@
 {
- "approved": "FreeCAD Coordinator, 2026-12-28 (the text; the values measured on train 17's build)",
+ "approved": "FreeCAD Coordinator (c909), 2026-12-29; Onshape row not read yet",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
@@ -111,7 +111,7 @@
  "label": "compat-change",
  "registry": {
   "issue": "ops#1574",
-  "release": "25",
+  "release": 25,
   "text": "a sketch figure dimensioned to a projected edge goes along when the edge's part is turned over after, or together with, a change of its size, where it could end up on the other side of the edge; where the side can't be told, its constraint gets a mark and the sketch a warning (ops#1574)",
   "objectTypes": [
    "Sketcher::SketchObject"

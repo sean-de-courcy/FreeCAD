@@ -1,0 +1,9 @@
+# A face reference that went over to the one face left of a split face, when that face is split again by a box whose own
+# whole bottom lies in it: the reference breaks with a message instead of going back to its piece. The original's solve ends
+# "ambiguous" between the piece and the box's bottom, the held face's "split into 2 pieces". Train 18 breaks the same way
+# (measured on both builds, ops#1606). The assertion stays. Remove this file when the fix merges.
+
+issue: ops#1606
+
+reason: the solver can't tell the old piece from the cutting box's own whole face; the reference is missing, with a message
+cli  PartDesignTests.TestPieceOfASplitFace.TestPieceOfASplitFace.testTheFaceLeftIsSplitElsewhere

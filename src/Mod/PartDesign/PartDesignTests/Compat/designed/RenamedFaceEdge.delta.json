@@ -1,77 +1,77 @@
 {
- "approved": "pending: FreeCAD Coordinator",
+ "approved": "FreeCAD Coordinator, 2026-12-29",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
   {
    "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanMidToCorner|edge, OrphanMidToCornerBoxes|edge, OrphanMidToCornerRefined|edge",
    "integration": "broken, with an error",
-   "here": "right: the sketch stays on the slab's front edge, no warning (expected, not run yet)"
+   "here": "right: the sketch stays on the slab's front edge, no warning"
   },
   {
    "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanSplitToCorner|edge, OrphanSplitToCornerBoxes|edge, OrphanSplitToCornerRefined|edge",
    "integration": "broken, with an error",
-   "here": "right: the sketch stays on the slab's front edge, no warning (expected, not run yet)"
+   "here": "right: the sketch stays on the slab's front edge, no warning"
   },
   {
    "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanNotchSplits|edge, OrphanNotchSplitsBoxes|edge, OrphanNotchSplitsRefined|edge",
    "integration": "broken, with an error",
-   "here": "unchanged: the edge got shorter (expected, not run yet)"
+   "here": "unchanged: the edge got shorter"
   },
   {
    "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanRoundNoseMidToCorner|edge, OrphanRoundSlotMidToCorner|edge (a plane tangent to a cylinder)",
    "integration": "broken, with an error",
-   "here": "right: the sketch stays on the straight edge beside the cylinder, no warning (expected, not run yet)"
+   "here": "right: the sketch stays on the straight edge beside the cylinder, no warning"
   },
   {
    "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanQuarterMidToCorner|edge (a cylinder cut by a plane through its axis)",
    "integration": "the right edge, with a warning that it is a guess",
-   "here": "unchanged: the two faces are no planes and not tangent (expected, not run yet)"
+   "here": "unchanged: the two faces are no planes and not tangent"
   },
   {
    "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanHalfMidToCorner|edge (both straight edges lie between the same two faces)",
    "integration": "the right edge, with a warning that it is a guess",
-   "here": "unchanged: one of two ordered pieces (expected, not run yet)"
+   "here": "unchanged: one of two ordered pieces"
   },
   {
    "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanRoundSlotOtherEdgeInPlace|edge, OrphanHalfOtherEdgeInPlace|edge (the cylinder's other straight edge comes to lie in the old place)",
    "integration": "broken, with an error",
-   "here": "broken, or its own edge; never the other one (expected, not run yet)"
+   "here": "broken; never the other one"
   },
   {
    "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanHalfOneEdgeOtherInPlace|edge, OrphanHalfOneEdgeOtherInPlaceBack|edge, OrphanHalfOneEdgeOtherElsewhereBack|edge (half a cylinder with one straight edge left; the edit leaves the other one instead)",
    "integration": "broken, with an error",
-   "here": "broken: the picked edge is gone (expected, not run yet)"
+   "here": "broken: the picked edge is gone"
   },
   {
    "case": "PartDesignTests/Scenarios/cases/orphan_alias.py: OrphanHalfOneEdgeOtherTurnedBackBody|edge, OrphanHalfOneEdgeOtherTurnedBackSketches|edge (the same half cylinder turned by 180 degrees, so that the other edge takes the old place and its sides)",
    "integration": "wrong: the other edge, with the warning that it was found again in the same place",
-   "here": "unchanged, with the same warning; never without one (expected, not run yet)"
+   "here": "unchanged, with the same warning; never without one"
   },
   {
    "case": "gtest SolveOwner.renamedNeighbourKeepsTheEdge",
    "integration": "not measured",
-   "here": "found: the renamed face's name lost an edge, or gained one (expected, not run yet)"
+   "here": "found: the renamed face's name lost an edge, or gained one"
   },
   {
    "case": "gtest SolveOwner.renamedNeighbourNeedsTheWholeEdgeAtItsPlace, SolveOwner.renamedNeighbourNeedsBothFaces, SolveOwner.renamedNeighbourIsNotForATwin",
    "integration": "not measured",
-   "here": "broken: a part of the edge, another place, no record, another face, or one of two ordered pieces (expected, not run yet)"
+   "here": "broken: a part of the edge, another place, no record, another face, or one of two ordered pieces"
   },
   {
    "case": "gtest SolveOwner.renamedNeighbourLeavesALaterPieceToGeometry",
    "integration": "not measured",
-   "here": "left to geometry, as before (expected, not run yet)"
+   "here": "left to geometry, as before"
   },
   {
    "case": "gtest SolveOwner.renamedNeighbourNeedsTheSameSides",
    "integration": "not measured",
-   "here": "broken: other sides than the record's, one face's side alone, or none (expected, not run yet)"
+   "here": "broken: other sides than the record's, one face's side alone, or none"
   },
   {
    "case": "gtest SolveOwner.renamedNeighbourSharesNoSecondEdge",
    "integration": "not measured",
-   "here": "broken between a plane and a cylinder it cuts; found where the plane is tangent; broken between two pieces of one plane or one cylinder (expected, not run yet)"
+   "here": "broken between a plane and a cylinder it cuts; found where the plane is tangent; broken between two pieces of one plane or one cylinder"
   }
  ],
  "format": 1,
@@ -101,5 +101,5 @@
   "text": "a reference to a straight edge between two flat faces at an angle, or two of different kinds (a flat and a round one) that run smoothly into each other, is kept when a cut is moved so that one of the two faces gets a new name, if the edge still covers all of its old stretch. Before, the reference broke with an error. An edge that got shorter still breaks. Opening a file changes nothing but a reference saved broken this way, which can come back at its next recompute (ops#1540)"
  },
  "releaseNote": "A sketch or feature on a straight edge between two flat faces at an angle, or two of different kinds (a flat and a round one) that run smoothly into each other, keeps the edge in more cases when a cut is moved along it. Before, the reference broke with an error although the edge was still there.",
- "why": "ops#1540; notes/orphan-edge-1540.md in the ops repo. A boolean can leave a trimmed face without history; its name is then made from those of its edges that have history, so a cut that trims one edge more or one less renames the face. The edge between it and a face that kept its name was dropped as if its face were gone (the test of ops#446). Where that test would drop every candidate, the one edge between the kept face and the one renamed face is taken, if it lies on the saved line, holds all of the saved edge and has its faces on the same sides as the record. The two faces must be planes at an angle, or two kinds of surface tangent along the edge: these share no second straight edge, as half a cylinder and its flat or two pieces of one plane can. No element gets another name and the file holds no new kind of data; a reference that is kept is saved with its edge's present name, as after any solve. The cases with a cylinder show both kinds. No test has run on a build with this change yet: \"integration\" of the orphan_alias rows is measured on train 16 (96ea6b829e), \"here\" is what the tests ask for. The text's sentence on references saved broken is to be checked on the build too. The ledger of orphan_alias comes from train 18's Tier F. No compat corpus model is known to change."
+ "why": "ops#1540; notes/orphan-edge-1540.md in the ops repo. A boolean can leave a trimmed face without history; its name is then made from those of its edges that have history, so a cut that trims one edge more or one less renames the face. The edge between it and a face that kept its name was dropped as if its face were gone (the test of ops#446). Where that test would drop every candidate, the one edge between the kept face and the one renamed face is taken, if it lies on the saved line, holds all of the saved edge and has its faces on the same sides as the record. The two faces must be planes at an angle, or two kinds of surface tangent along the edge: these share no second straight edge, as half a cylinder and its flat or two pieces of one plane can. No element gets another name and the file holds no new kind of data; a reference that is kept is saved with its edge's present name, as after any solve. The cases with a cylinder show both kinds. The orphan_alias rows and the gtests SolveOwner.* have run on train 18's build (e2f6d115a3, 2026-12-29) and are as listed; \"integration\" of the rows is measured on train 16 (96ea6b829e). The text's sentence on references saved broken is checked: of files saved broken on train 16 (96ea6b829e), OrphanMidToCorner, OrphanSplitToCorner and OrphanRoundNoseMidToCorner (edge) are opened as saved on train 18's build and come back on the right edge at the next recompute; OrphanNotchSplits, whose edge got shorter, stays broken with its message. The ledger of orphan_alias is from train 18's Tier F. No compat corpus model is known to change."
 }

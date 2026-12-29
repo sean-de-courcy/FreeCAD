@@ -59,7 +59,7 @@ on:
         default: "0"
         type: string
         required: false
-      # The ref to check out (ops#1235): CI_macos.yml's dispatch passes refs/pull/<n>/merge;
+      # The ref to check out (ops#1235, ops#1535): a dispatch with a PR number passes refs/pull/<n>/merge;
       # empty checks out the event's own ref.
       checkoutRef:
         default: ""
@@ -388,7 +388,7 @@ jobs:
         reportFile: ${{env.reportdir}}${{ env.reportfilename }}
         shellCmd: ${{ env.shellCmd }}
 
-    # Only runs on integration (pushes, or by hand) save the cache: PR runs restore
+    # Only runs on integration (by hand) save the cache: PR runs restore
     # integration's newest entry through the FC-<cacheKey>- prefix, and entries saved
     # for a PR ref are useless once it merges (the repository's Actions cache holds
     # 10 GB). CI_cleanup.yml then deletes integration's superseded entries (ops#57).
