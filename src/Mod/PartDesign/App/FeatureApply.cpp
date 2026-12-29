@@ -23,6 +23,7 @@
 #include "FeatureAddSub.h"
 #include "FeatureApply.h"
 #include "FeatureBoolean.h"
+#include "FeatureRevolved.h"
 #include "Pieces.h"
 #include "StudioList.h"
 #include "StudioOwner.h"
@@ -486,6 +487,18 @@ App::DocumentObjectExecReturn* FeatureApply::execute()
                     &booleanInputsValid,
                     Part::BooleanSliverMerge::Feature
                 );
+                // FreeCAD-CH ops#1611: as a Body's revolution checks its own result. Not where the Add
+                // joins several parts: the check knows one base. A result with no solid is settled below
+                auto revolved = freecad_cast<Revolved*>(owner);
+                if (revolved && merged.empty() && !result.isNull() && result.hasSubShape(TopAbs_SOLID)
+                    && revolved->getBooleanOperation() == getBooleanOperation()) {
+                    result = revolved->confirmedForStep(
+                        base,
+                        tool,
+                        result,
+                        /*withoutTolerance*/ FuzzyTolerance.getValue() == 0.0
+                    );
+                }
             }
             catch (Standard_Failure&) {
                 return new App::DocumentObjectExecReturn(

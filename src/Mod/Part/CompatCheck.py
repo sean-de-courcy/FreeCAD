@@ -1109,6 +1109,15 @@ RESULT_CHANGES = [
         "removes the right volume, or fails with a message; at some angles it was silently wrong "
         "(ops#1607)",
     },
+    {
+        "release": 27,
+        "issue": "ops#1611",
+        "types": ("PartDesign::FeatureApply",),
+        "records": ("StudioConeTip",),
+        "text": "a studio's revolution or groove whose cone has its tip on or close beside the part's "
+        "wall adds or removes the right volume, or fails with a message; it could be silently wrong "
+        "(ops#1611)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

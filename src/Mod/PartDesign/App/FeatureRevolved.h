@@ -78,6 +78,18 @@ public:
     /// Returns the effective angular offset from the profile plane in degrees.
     double getStartOffset() const;
 
+    /// FreeCAD-CH ops#1611: \a result, a studio step's fuse, cut or common of this owner's \a tool with
+    /// \a base (all in one frame), or a fuse with the tool first. Where the tool's apex sits on the base
+    /// (ops#1048) or a cone's tip by a conical face (ops#1607), only if the same boolean through another
+    /// intersector has its volume: throws otherwise. Anywhere else \a result, untouched.
+    /// `withoutTolerance`: the step used no fuzzy tolerance
+    TopoShape confirmedForStep(
+        const TopoShape& base,
+        const TopoShape& tool,
+        const TopoShape& result,
+        bool withoutTolerance
+    );
+
     enum class RevolMethod
     {
         Angle,
@@ -183,12 +195,14 @@ private:
     TopoShape fuseWithoutTolerance(const TopoShape& base, const TopoShape& tool, bool checkVolume) const;
     /// FreeCAD-CH ops#1607: `first`, or a fuse with the tool first, whichever has the volume of the
     /// same boolean through another intersector; null if none. `withoutTolerance`: `first` was made
-    /// with none (ops#1565), so the others are, too
+    /// with none (ops#1565), so the others are, too. `splineBase`: the base is the B-spline copy, not
+    /// the tool, and the tool is not tried first
     TopoShape confirmedAtConeTip(
         const TopoShape& base,
         const TopoShape& tool,
         const TopoShape& first,
-        bool withoutTolerance
+        bool withoutTolerance,
+        bool splineBase = false
     );
     virtual bool suggestReversedAngle(double angle) const = 0;
 

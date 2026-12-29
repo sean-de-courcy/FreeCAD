@@ -34,6 +34,7 @@ import unittest
 
 import FreeCAD as App
 import Part
+import PartDesign
 
 V = App.Vector
 R, H = 10.0, 6.0
@@ -682,6 +683,154 @@ class TestConeTipOnConicalWall(unittest.TestCase):
     def testLargeBase(self):
         for groove in (False, True):
             self.check(self.LARGE, groove, len(self.LARGE), scale=10)
+
+
+class TestStudioConeTip(unittest.TestCase):
+    """The same revolutions as a studio's, combined with the part by a step: right or failed with a
+    message, never silently wrong (ops#1611). The step had none of the checks a Body's revolution has.
+
+    Models and expected volumes: TestConeTipOnConicalWall (a cone's tip by a frustum's wall) and
+    TestRevolveApexSeam (a cone's apex by a cylinder's seam, sketchModel(); a tool that only touches a
+    cone's wall and removes nothing, coneGrooveModel())."""
+
+    def setUp(self):
+        self.doc = App.newDocument("TestStudioConeTip")
+        self.count = 0
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def change(self, base, placement, points, groove, **values):
+        """What the studio's revolution of the outline about its first edge adds to a part of shape
+        `base` (negative: removes); None where the feature or its step failed."""
+        from PartDesignTests.TestStudioList import studioList
+        from PartDesignTests.TestStudioOwner import makeOwner
+
+        if self.count:
+            App.closeDocument(self.doc.Name)
+            self.doc = App.newDocument("TestStudioConeTip")
+        self.count += 1
+        solid = self.doc.addObject("Part::Feature", "Base")
+        solid.Shape = base
+        studio = self.doc.addObject("App::Part", "S")
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        studio.addObject(body)
+        body.BaseFeature = solid
+        self.doc.recompute()
+        studioList(self.doc)
+        profile = self.doc.addObject("Sketcher::SketchObject", "Profile")
+        studio.addObject(profile)
+        profile.Placement = placement
+        for i in range(len(points)):
+            profile.addGeometry(Part.LineSegment(points[i], points[(i + 1) % len(points)]))
+        self.doc.recompute()
+        turn = makeOwner(
+            self.doc,
+            studio,
+            "Groove" if groove else "Revolution",
+            "Turn",
+            profile,
+            ("Body",),
+            ReferenceAxis=(profile, ["Edge1"]),
+            Angle=360,
+            **values,
+        )
+        self.doc.recompute()
+        step = PartDesign.studioStepOf(turn, body)
+        if not turn.isValid() or step is None or not step.isValid():
+            return None
+        self.assertTrue(step.Shape.isValid())
+        self.assertEqual(len(step.Shape.Solids), 1)
+        return step.Shape.Volume - base.Volume
+
+    def checkTips(self, models, groove, atLeast):
+        built = 0
+        for z, beside, h, w, angle in models:
+            with self.subTest(model=(z, beside, h, w, angle), groove=groove):
+                tip = 10 - 4 * z / 6 + beside
+                upright = App.Rotation(V(0, 0, 1), angle).multiply(App.Rotation(V(1, 0, 0), 90))
+                change = self.change(
+                    Part.makeCone(10, 6, 6),
+                    App.Placement(V(0, 0, 0), upright),
+                    [V(tip, z, 0), V(tip, z + h, 0), V(tip + w, z + h, 0)],
+                    groove,
+                )
+                if change is None:
+                    continue
+                cone = math.pi * w * w * abs(h) / 3
+                inside = frustumInside(z, beside, h, w)
+                right = -inside if groove else cone - inside
+                self.assertAlmostEqual(change, right, delta=3e-4 * cone)
+                built += 1
+        self.assertGreaterEqual(built, atLeast)
+
+    def testTipOnConicalWall(self):
+        self.checkTips(TestConeTipOnConicalWall.ADDED, False, 2)
+        self.checkTips(TestConeTipOnConicalWall.REMOVED, True, 1)
+
+    def testTipControls(self):
+        """Right on every build."""
+        self.checkTips(TestConeTipOnConicalWall.CONTROLS, False, 2)
+
+    def apexChange(self, delta, groove, base, at):
+        outline = [V(at, Z0, 0), V(at, Z0 + HC, 0), V(at + W, Z0 + HC, 0)]
+        placement = App.Placement(V(0, delta, 0), App.Rotation(V(1, 0, 0), 90))
+        return self.change(base, placement, outline, groove)
+
+    def testApexBesideTheSeam(self):
+        for groove, right in ((False, V_OUT), (True, V_OUT - CONE)):
+            for delta in (0.0, -1e-10, -1e-9, 1e-9, -1e-6):
+                with self.subTest(groove=groove, delta=delta):
+                    change = self.apexChange(delta, groove, Part.makeCylinder(R, H), R)
+                    if change is None:
+                        # outside OCCT's window it is right on every build
+                        self.assertIn(delta, (-1e-10, -1e-9))
+                    else:
+                        self.assertAlmostEqual(change, right, delta=3e-4 * CONE)
+
+    def testIntersect(self):
+        """Right on every build, as TestConeTipOnConicalWall's."""
+        for z, beside, h, w, angle in TestConeTipOnConicalWall.CONTROLS:
+            with self.subTest(z=z, angle=angle):
+                tip = 10 - 4 * z / 6 + beside
+                upright = App.Rotation(V(0, 0, 1), angle).multiply(App.Rotation(V(1, 0, 0), 90))
+                base = Part.makeCone(10, 6, 6)
+                change = self.change(
+                    base,
+                    App.Placement(V(0, 0, 0), upright),
+                    [V(tip, z, 0), V(tip, z + h, 0), V(tip + w, z + h, 0)],
+                    False,
+                    Operation="Common",
+                )
+                self.assertIsNotNone(change)
+                inside = frustumInside(z, beside, h, w)
+                self.assertAlmostEqual(change + base.Volume, inside, delta=3e-3)
+
+    def testLargeToolSmallCut(self):
+        """A disc of radius 40 over the apex part, of which only the cone's tip reaches the wall: a
+        groove that misses that differs by 3e-5 of its tool (discGrooveModel())."""
+        points = [(0, 0), (0, HC), (40, HC), (40, HC / 2), (W / 2, HC / 2)]
+        removed = insideVolume(1.0)
+        for delta in (-1e-9, -1e-10, 1e-9):
+            with self.subTest(delta=delta):
+                change = self.change(
+                    Part.makeCylinder(R, Z0 + 1),
+                    App.Placement(V(0, delta, 0), App.Rotation(V(1, 0, 0), 90)),
+                    [V(R + x, Z0 + z, 0) for x, z in points],
+                    True,
+                )
+                if change is not None:
+                    self.assertAlmostEqual(change, -removed, delta=0.02 * removed)
+
+    def testToolThatOnlyTouches(self):
+        """Right on every build, though the check at the apex alone refuses some of these."""
+        for delta in (0.0, -1e-10, -1e-9, 1e-9):
+            with self.subTest(delta=delta):
+                r = 10 - 4 * Z0 / 6
+                at = math.sqrt(r * r - delta * delta)
+                change = self.apexChange(delta, True, Part.makeCone(10, 6, 6), at)
+                self.assertIsNotNone(change)
+                self.assertAlmostEqual(change, 0.0, delta=3e-4 * CONE)
 
 
 if __name__ == "__main__":
