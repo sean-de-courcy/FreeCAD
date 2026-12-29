@@ -4628,6 +4628,33 @@ class SplineScoopRimUnderALipTest(unittest.TestCase):
                 volume, _ = self.rounded(r, strip, slope)
                 self.assertGreater(volume, 0)
 
+    def testNoLooseEdgeInAFace(self):
+        # ops#1553: a piece of the round's tangent intersection with the wall stayed in the round's
+        # face as a wire of INTERNAL edges (1, 4, 1 and 8 edges here before)
+        for r, strip, slope in (
+            (3.0, 0.126, 1.92),
+            (1.0, 0.053, 1.06),
+            (0.8, 0.22, 1.65),
+            (2.0, 0.334, 1.18),
+        ):
+            with self.subTest(r=r, strip=strip, slope=slope):
+                base, rim = self.model(r, strip, slope)
+                out = base.makeFillet(r, rim)
+                self.assertTrue(out.isValid())
+                self.assertEqual(len(out.Solids), 1)
+                loose = [
+                    e
+                    for f in out.Faces
+                    for w in f.Wires
+                    for e in w.Edges
+                    if e.Orientation in ("Internal", "External")
+                ]
+                self.assertEqual(loose, [])
+                # Every edge bounds two faces (or one twice, a seam)
+                for e in out.Edges:
+                    uses = sum(x.isSame(e) for f in out.Faces for w in f.Wires for x in w.Edges)
+                    self.assertEqual(uses, 2)
+
 
 class CurvedWallEndTest(unittest.TestCase):
     """A full round of a curved wall's flat end (ops#640, the native replica's #150; Onshape's FR1,
