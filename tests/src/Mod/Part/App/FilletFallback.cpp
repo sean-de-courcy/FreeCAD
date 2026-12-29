@@ -6558,15 +6558,17 @@ TEST_F(FilletFallbackTest, fullRoundOfATabWithinAnUlp)
         return value;
     };
     for (int width : {0, 1, -1}) {
-        for (int height : {0, 1, -1}) {
+        for (int height : {0, 1, -1, 2, -2}) {
             if (width != 0 && height != 0) {
                 continue;
             }
             SCOPED_TRACE("width " + std::to_string(width) + " height " + std::to_string(height));
             const double xr = ulps(fullRoundLeft + 2 * fullRoundR, width);
             const double y1 = ulps(fullRoundTop, height);
-            checkFullRoundTab(xr, y1, true, 16);
             checkFullRoundTab(xr, y1, false, 13);
+            if (std::abs(height) < 2) {
+                checkFullRoundTab(xr, y1, true, 16);
+            }
         }
     }
 }

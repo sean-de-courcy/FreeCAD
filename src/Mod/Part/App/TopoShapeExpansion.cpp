@@ -11104,6 +11104,7 @@ bool constructOverKink(
             }
         }
     );
+    takeFullRoundNote(alone->reason);  // (no full round's try follows: not for the message)
     if (alone->built) {
         try {
             FilletFallback::finish(result, alone->construction, input, op);
@@ -13013,6 +13014,7 @@ TopoShape& TopoShape::makeElementFillet(
                 );
             }
         );
+        takeFullRoundNote(alone->reason);
         if (alone->built) {
             try {
                 FilletFallback::finish(*this, alone->construction, input, op);

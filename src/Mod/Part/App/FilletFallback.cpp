@@ -23170,8 +23170,15 @@ TopoDS_Shape constructShape(
     // as the fuzzy value over the contact faces the first tries left
     const bool redone = contactFuzzyRedos > redosBefore;
     // (At a full round also what the redone cut's raised tolerances allow, ops#1595: applyTools)
-    const double redoneAllowance = contactFuzzyValue * (contactFuzzyArea - redoAreaBefore)
+    double redoneAllowance = contactFuzzyValue * (contactFuzzyArea - redoAreaBefore)
         + (fullRoundAllowance - redoAllowanceBefore);
+    if (fullRoundOn) {
+        // Never as much as a tool: on a thin, long wall (r 0.02, 10 long) either term is more than a
+        // corner's whole piece, and one the redone cut left would pass (ops#1595)
+        for (const auto& tool : tools) {
+            redoneAllowance = std::min(redoneAllowance, 0.01 * std::abs(tool.volume));
+        }
+    }
     if (redone && trimmed) {
         const double plain = trimmedAllowance;
         measureTrimmed(contactFuzzyValue);
