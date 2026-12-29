@@ -1,0 +1,57 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestPieceOfASplitFace.testTheFaceLeftIsSplitElsewhere",
+   "integration": "broken at the second edit (\"split into 2 pieces\")",
+   "here": "on its piece, no warning"
+  },
+  {
+   "case": "TestPieceOfASplitFace.testTheBoxLeavesTheSlabsAndComesBack",
+   "integration": "broken when the box is back among the slabs (\"split into 2 pieces\")",
+   "here": "on what is left of the box's top, with a warning, in both rounds"
+  },
+  {
+   "case": "TestPieceOfASplitFace.testTheBoxesBottomFollowedTwice",
+   "integration": "broken at the third edit (\"split into 1 pieces\")",
+   "here": "on what is left of the box's bottom, with a warning, and on the whole bottom after it"
+  },
+  {
+   "case": "TestPieceOfASplitFace.testThePieceIsCutInTwoItself",
+   "integration": "on one of the two halves, with a warning",
+   "here": "on one of the two halves with a warning, or broken; never without a message"
+  },
+  {
+   "case": "TestPieceOfASplitFace.testAPieceHeldWhereTheOriginalIsNotFound, testThePieceHeldBesideAnotherReference",
+   "integration": "on the piece at the middle of the face held, with a warning",
+   "here": "unchanged"
+  },
+  {
+   "case": "TestPieceOfASplitFace.testAnAttachmentKeepsAPieceOfTheFaceLeft, testADressUpTakesEveryPieceOfTheFaceLeft",
+   "integration": "the attached sketch stays in place without a warning; the thickness and the draft take both pieces, with one",
+   "here": "unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1606",
+ "label": "compat-change",
+ "registry": {
+  "release": 26,
+  "issue": "ops#1606",
+  "types": [
+   "App::FeaturePython",
+   "PartDesign::Draft",
+   "PartDesign::Mirrored",
+   "PartDesign::SubShapeBinder",
+   "Sketcher::SketchObject"
+  ],
+  "records": [
+   "PieceSplitAgain"
+  ],
+  "text": "a binder, a joint, a mirror plane or another reference to one face that is a piece of a split face, and had gone over to the one face left when the other pieces went or joined it, looks for its own piece when an edit splits that face again, and has a warning where that is not surely the old one. Before, it broke, or went to the piece at the old place with a warning; it still does where its own piece is not found. What is attached to such a face, and a face picked for a draft or a thickness, does not change. Opening a file changes nothing, but a reference saved broken this way can come back at its next recompute (ops#1606)"
+ },
+ "releaseNote": "A binder, a joint or a mirror plane on one piece of a split face finds it again when edits join the pieces and split the face again; where the new piece is not surely the old one, it has a warning.",
+ "why": "ops#1606. A reference that follows to the one face left of a split face (ops#1568) has that face's name. Split again, the solver looked for pieces of that name only, while the name of the first piece, kept in the reference's record, tells the new pieces apart by their edges. It is now solved as the first piece. No warning only if it had none before, the new piece is on the old one's place and more than half its size, and the old piece's edges are not one cutting profile's alone. Not found: it is solved as before, as a piece of the face held, so that one that went to the piece at the old place still does, with its warning. Only links to one element: attachments, up-to faces and the faces of a draft or a thickness are as before. Nothing is renamed and no file data is added. Draft: the code is not built. The \"integration\" values are measured on train 17 (f901715eef), those of the last two on train 18 (e2f6d115a3); the \"here\" values are what the tests ask for."
+}

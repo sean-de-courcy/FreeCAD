@@ -1437,7 +1437,9 @@ std::set<std::size_t> solveBySource(
 /** What every reference found by its source's name before (SolverEntry::heldBySource) gets, once
  * \a entries, its owner's, are solved: the \a resolutions the solve wrote for the original stand; without
  * one it holds the original again if that is exact, and is missing by the original's name if not. The
- * original's fingerprint comes back with either. Nothing is written for one that stays as it is.
+ * original's fingerprint comes back with either. Nothing is written for one that stays as it is,
+ * nor for a piece followed onto the one face left whose original isn't found and which can't be
+ * solved as what it holds yet (ops#1606).
  */
 void settleHeldBySource(
     const std::vector<const SolverEntry*>& entries,
@@ -1453,6 +1455,12 @@ void settleHeldBySource(
             return resolution.index == entry->index
                 && resolution.status != SolverResolution::Status::None;
         });
+        if (it == list.end() && entry->heldBySource->guess.kind != sourceGuessKind) {
+            // Held on the one face left of a split face, split again (ops#1606), and its original isn't
+            // found: it stays missing by that face's name, with its record, and has it again when it is
+            // whole. The next solve asks for the original again
+            continue;
+        }
         if (it == list.end()) {
             SolverResolution resolution;
             if (entry->kind == SolverEntry::Kind::Exact) {
@@ -2358,6 +2366,7 @@ bool solveElementReferences(DocumentObject* feature,
     // Pass 2. Keep the references to feature's elements, by owner.
     std::optional<SolverSiteTimer> framesTimer(std::in_place, SolverSite::Pass2Frames);
     std::map<std::string, std::vector<const SolverEntry*>> owners;  // by full name
+    std::map<const SolverEntry*, const SolverEntry*> standbys;      // by their originals' entries
     // The target's frame now and the solver's tolerances, for the entries' frames (ops#557): read
     // at the first record that has a frame
     bool frameRead = false;
@@ -2483,11 +2492,21 @@ bool solveElementReferences(DocumentObject* feature,
             // is refused at both: the lookup has taken its mark off already
             if ((entry.frame || entry.rigid || entry.turned) && !entry.nameRejected()
                 && shapeAwaitsFrame(geo)) {
+                if (entry.standby) {  // its original waits with it (ops#1606)
+                    auto& waiting = owners[entry.owner->getFullName()];
+                    if (!waiting.empty() && waiting.back() == &entry - 1) {
+                        waiting.pop_back();
+                    }
+                }
                 entry.frame.reset();
                 entry.rigid.reset();
                 entry.turned.reset();
                 continue;
             }
+        }
+        if (entry.standby) {
+            standbys.emplace(&entry - 1, &entry);
+            continue;
         }
         owners[entry.owner->getFullName()].push_back(&entry);
     }
@@ -3091,6 +3110,14 @@ bool solveElementReferences(DocumentObject* feature,
                         || (reverse && !e->storedIndex.empty() && e->storedIndex != e->oldIndex));
             });
         };
+        // On a pass-through the original isn't asked for: its record is older than that of what the
+        // reference holds, and would keep the owner's other references from a guess (ops#1606)
+        for (auto& entry : entries) {
+            const auto standby = standbys.find(entry);
+            if (standby != standbys.end() && passThroughOf(*entry) != PassThrough::None) {
+                entry = standby->second;
+            }
+        }
         // Under rule PT an entry the batch would skip is checked too: a hit held by its name alone
         // (no fingerprint, moved alone, unmeasurable) is what the veto is for (ops#549)
         const bool ownerPassThrough = std::any_of(entries.begin(), entries.end(), [&](const auto* e) {
@@ -3201,6 +3228,33 @@ bool solveElementReferences(DocumentObject* feature,
         auto onLastPiece = [](const SolverEntry& entry) {
             return (entry.guess.kind == "equivalent" || entry.guess.kind == "rejoin")
                 && !entry.guess.origName.empty() && indexType(entry.oldIndex) == "Face";
+        };
+        // Whether the entry is the original of a piece held on the one face left of its split face, which
+        // was split again (ops#1606)
+        auto wasFollowed = [](const SolverEntry& entry) {
+            return entry.heldBySource && entry.heldBySource->guess.kind != sourceGuessKind;
+        };
+        // Whether \a face is surely the original of \a entry, a piece held without a warning on the one
+        // face left until that was split again: it shares a part of the place the piece had and is no less
+        // than half of it (the piece can be cut in two itself),
+        // and the piece's edges are not one cutting profile's alone, which a profile turned over has on
+        // its other side
+        auto provenPiece = [&](const SolverEntry& entry, const std::string& face) {
+            const auto& held = *entry.heldBySource;
+            if (held.guess.kind != "equivalent" || entry.frame || entry.turned) {
+                return false;
+            }
+            const auto marks = Data::lastPieceMarks(plainName(held.guess.origName),
+                                                    plainName(bareMappedName(held.shadow.newName)),
+                                                    {});
+            if (!marks || marks->marks == 0 || marks->onlyTool()) {
+                return false;
+            }
+            const auto original = recordOf(entry, entry.oldRecord(), tolerances.angle);
+            const auto now = fingerprintOf(face);
+            return original.isValid() && now.isValid() && original.size && now.size
+                && *now.size > 0.5 * *original.size
+                && onSavedFace(geo, face, original, now, diagonal, tolerances, continuationDistance);
         };
         if (anyGuessed) {
             // The probes (ops#133): the original's name gives an element again. The reference
@@ -4364,7 +4418,7 @@ bool solveElementReferences(DocumentObject* feature,
                 return elementUpToPathFunction(geo, name.c_str(), saved, point);
             };
         }
-        for (const auto* entry : entries) {
+        auto itemOf = [&](const SolverEntry* entry) {
             Data::SolveInput::Entry item;
             item.type = indexType(entry->oldIndex);
             item.policy = solvePolicy(entry->policy);
@@ -4513,11 +4567,42 @@ bool solveElementReferences(DocumentObject* feature,
             if (input.pool.find(item.type) == input.pool.end()) {
                 input.pool[item.type] = pool(item.type);
             }
-            input.entries.push_back(std::move(item));
+            return item;
+        };
+        for (const auto* entry : entries) {
+            input.entries.push_back(itemOf(entry));
         }
 
         std::optional<SolverSiteTimer> ownerTimer(std::in_place, SolverSite::SolveOwner);
         auto outcomes = Data::solveOwner(input);
+        // A piece followed onto the one face left, whose original isn't found where that face is split
+        // again (ops#1606), is solved as what it holds, so that a piece it keeps so isn't lost. The
+        // owner is solved again whole, its references being told apart together
+        for (bool again = !standbys.empty(); again;) {
+            again = false;
+            for (std::size_t i = 0; i < entries.size() && i < outcomes.size(); ++i) {
+                const auto standby = standbys.find(entries[i]);
+                if (standby == standbys.end()) {
+                    continue;
+                }
+                if (outcomes[i].status != Data::SolveStatus::Broken) {
+                    continue;
+                }
+                FC_LOG(referenceName(entries[i]->prop)
+                       << "[" << entries[i]->index << "]: the original " << entries[i]->oldIndex
+                       << " isn't found (" << outcomes[i].evidence << "), solved as what it holds");
+                entries[i] = standby->second;
+                input.entries[i] = itemOf(entries[i]);
+                again = true;
+            }
+            if (again) {
+                input.targetFailed = feature->isError()
+                    || std::any_of(entries.begin(), entries.end(), [&](const auto* e) {
+                           return passThroughOf(*e) != PassThrough::None;
+                       });
+                outcomes = Data::solveOwner(input);
+            }
+        }
         // Flat faces only, and only as a new break: no guess record, no piece of an expansion, on a
         // target that built, stayed where it was and is no pass-through (ops#1545)
         const auto bySource = solveBySource(
@@ -4527,7 +4612,7 @@ bool solveElementReferences(DocumentObject* feature,
             aliases,
             [&](const SolverEntry& entry) {
                 if (reverse || feature->isError() || entry.kind != SolverEntry::Kind::Missing
-                    || entry.oldName.empty() || entry.guessed || !entry.guess.empty() || !entry.from.empty() || entry.turned
+                    || entry.oldName.empty() || entry.guessed || wasFollowed(entry) || !entry.guess.empty() || !entry.from.empty() || entry.turned
                     || entry.frame || entry.rigid || indexType(entry.oldIndex) != "Face"
                     || passThroughOf(entry) != PassThrough::None) {
                     return false;
@@ -4852,6 +4937,8 @@ bool solveElementReferences(DocumentObject* feature,
                         continue;
                     }
                 }
+                // Solved as the original it was held for on the one face left (ops#1606)
+                const bool followed = wasFollowed(entry);
                 // A pocket's far corner held without a word since the pocket went through (ops#1563):
                 // a vertex gets an `equivalent` record nowhere else
                 const bool farCorner = entry.guess.kind == "equivalent"
@@ -4934,7 +5021,7 @@ bool solveElementReferences(DocumentObject* feature,
                     resolution.guess = entry.guess;
                     item.kind = resolution.guess.kind;
                 }
-                else if (outcome.equivalentPieces && entry.guess.empty()
+                else if (outcome.equivalentPieces && entry.guess.empty() && !followed
                          && isAttachmentSupport(entry)) {
                     // A piece standing for pieces that give the consumer one result (an
                     // attachment kept on a face a later feature split, SW20): it holds the
@@ -4949,11 +5036,22 @@ bool solveElementReferences(DocumentObject* feature,
                 else if (outcome.lastPiece && entry.guess.empty()) {
                     // The one face left of a split face, which is the old piece or holds it
                     // (ops#1568): a silent record of the piece, for the way back and for asking
-                    // again which piece is left
+                    // again which piece is left. One warned of before stays so (ops#1606)
+                    const bool warned = followed && entry.heldBySource->guess.kind != "equivalent";
                     resolution.status = SolverResolution::Status::Guessed;
-                    resolution.guess = guessRecordFor(entry, "equivalent");
+                    resolution.guess = guessRecordFor(entry, warned ? "rejoin" : "equivalent");
+                    if (warned) {
+                        item.kind = resolution.guess.kind;
+                    }
                 }
-                resolution.keepSecond = outcome.lastPiece || onLastPiece(entry);
+                else if (followed && !provenPiece(entry, outcome.element)) {
+                    // The face held since was split again, and the original's name picked the piece
+                    // that shares the most edges with it (ops#1606): warned
+                    resolution.status = SolverResolution::Status::Guessed;
+                    resolution.guess = guessRecordFor(entry, "tier2");
+                    item.kind = resolution.guess.kind;
+                }
+                resolution.keepSecond = outcome.lastPiece || onLastPiece(entry) || followed;
                 resolutions[entry.prop].push_back(resolution);
                 FC_LOG(
                     referenceName(entry.prop)
@@ -4971,7 +5069,7 @@ bool solveElementReferences(DocumentObject* feature,
                 resolutionFor(entry, outcome.element, mapForm(outcome.name), resolution);
                 resolution.status = SolverResolution::Status::Guessed;
                 resolution.guess = guessRecordFor(entry, outcome.guessKind.c_str());
-                resolution.keepSecond = outcome.lastPiece;
+                resolution.keepSecond = outcome.lastPiece || wasFollowed(entry);
                 keepHeld(resolution.guess, entry, outcome.element);
                 for (std::size_t c = 1; c < outcome.candidates.size(); ++c) {
                     GuessRecord::Alternative alternative;
@@ -5086,6 +5184,17 @@ bool solveElementReferences(DocumentObject* feature,
         ReferenceReport::replace(prop, targetName, std::move(reports[prop]));
     }
     return changed;
+}
+
+bool leftOfSplitFace(const GuessRecord& guess, const std::string& held)
+{
+    // (`tier2`: followed before, then found on a piece of the face split again, with a warning)
+    if (guess.origName.empty() || indexType(guess.origIndex) != "Face"
+        || !(guess.standsForPiece() || guess.kind == "tier2")) {
+        return false;
+    }
+    const auto marks = Data::lastPieceMarks(plainName(guess.origName), plainName(held), {});
+    return marks && marks->marks > 0;
 }
 
 bool confirmedBySource(DocumentObject* obj, const std::string& sub, const GuessRecord& guess)

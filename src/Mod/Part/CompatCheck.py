@@ -1101,6 +1101,25 @@ RESULT_CHANGES = [
         "held nothing. Parts that were left out of place can move to where their joints hold them "
         "(ops#1579)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1606",
+        "types": (
+            "App::FeaturePython",
+            "PartDesign::Draft",
+            "PartDesign::Mirrored",
+            "PartDesign::SubShapeBinder",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("PieceSplitAgain",),
+        "text": "a binder, a joint, a mirror plane or another reference to one face that is a piece of a "
+        "split face, and had gone over to the one face left when the other pieces went or joined it, "
+        "looks for its own piece when an edit splits that face again, and has a warning where that is "
+        "not surely the old one. Before, it broke, or went to the piece at the old place with a "
+        "warning; it still does where its own piece is not found. What is attached to such a face, and "
+        "a face picked for a draft or a thickness, does not change. Opening a file changes nothing, but "
+        "a reference saved broken this way can come back at its next recompute (ops#1606)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
