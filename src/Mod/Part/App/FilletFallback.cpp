@@ -17334,6 +17334,46 @@ std::string describeLeftContact(
 thread_local bool contactFuzzyOn = false;
 thread_local int contactFuzzyRedos = 0;
 thread_local double contactFuzzyArea = 0.0;  // the area of the contact faces the redone cuts left
+/// Request::fullRound for the construction on this thread, and what the redone cuts' raised
+/// tolerances allow the result's volume, over the smallest of their tools (ops#1595)
+thread_local bool fullRoundOn = false;
+thread_local double fullRoundAllowance = 0.0;
+
+/** Whether two of the tools, whose sources share no vertex, end along one line or circle on a face,
+ * their strips touching there: a full round (ops#1595). False where OCCT cannot say
+ */
+bool farSidesMeet(const std::vector<const Tool*>& tools)
+try {
+    auto meet = [](const Strip& mine, const Strip& theirs) {
+        if (!mine.farSide.valid || !theirs.farSide.valid || !mine.face.IsSame(theirs.face)
+            || !coincide(mine.farSide, theirs.farSide)) {
+            return false;
+        }
+        return std::any_of(mine.contacts.begin(), mine.contacts.end(), [&](const auto& a) {
+            return std::any_of(theirs.contacts.begin(), theirs.contacts.end(), [&](const auto& b) {
+                return touch(a, b);
+            });
+        });
+    };
+    for (size_t i = 0; i < tools.size(); ++i) {
+        for (size_t j = i + 1; j < tools.size(); ++j) {
+            if (neighbours(tools[i]->source, tools[j]->source)) {
+                continue;
+            }
+            for (const auto& mine : tools[i]->strips) {
+                for (const auto& theirs : tools[j]->strips) {
+                    if (meet(mine, theirs)) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+catch (const Standard_Failure&) {
+    return false;  // (the refusal it is asked for keeps its own reason)
+}
 
 /// The redo of a stage's cut with a fuzzy value (ops#1215): the first try's raised tolerance and
 /// expected allowance, which the redo's do not exceed, and the area of the contact faces it left,
@@ -17344,6 +17384,7 @@ struct FuzzyRedo
     double firstRaised = 0.0;
     double firstAllowance = 0.0;
     double leftArea = 0.0;
+    double raised = 0.0;  // out: the raised tolerance the redone cut was held to
 };
 
 /** @param measured The expectation is the measured common part of the shape and the stage's one
@@ -17359,7 +17400,7 @@ TopoDS_Shape applyTools(
     std::vector<Stage>& stages,
     double expectedAllowance = 0.0,
     bool measured = false,
-    const FuzzyRedo* redo = nullptr
+    FuzzyRedo* redo = nullptr
 )
 {
     if (redo && measured && tools.size() == 1) {
@@ -17377,8 +17418,10 @@ TopoDS_Shape applyTools(
     TopTools_ListOfShape toolShapes;
     double scale = 0.0;
     double size = 0.0;
+    double smallest = std::numeric_limits<double>::infinity();
     for (const auto* tool : tools) {
         toolShapes.Append(tool->solid);
+        smallest = std::min(smallest, squareSize(tool->solid));
         // Each tool to its own tolerance: the closed forms', or a reflex corner's quadrature's
         scale += tool->relTolerance * tool->volume;
         size = std::max(size, squareSize(tool->solid));
@@ -17417,6 +17460,7 @@ TopoDS_Shape applyTools(
         // The fuzzy value raises the new vertices' tolerances, which would widen the bound to
         // far more than a strip merged within it (skeptic of ops#1215, case 1): the first try's
         raised = std::min(raised, redo->firstRaised);
+        redo->raised = raised;
     }
     double bound = scale + raised * size + expectedAllowance;
     if (redo) {
@@ -17456,12 +17500,77 @@ TopoDS_Shape applyTools(
             }
         }
     }
+    std::vector<TopoDS_Shape> left;
+    // The stage's cut once more with a fuzzy value, every check run again: null where it refuses,
+    // or where a tool has an edge (other than a degenerate one) shorter than a hundred times that
+    // value, which the fuzzy value could merge away
+    auto redoneCut = [&]() {
+        double shortest = std::numeric_limits<double>::infinity();
+        for (const auto* tool : tools) {
+            for (TopExp_Explorer it(tool->solid, TopAbs_EDGE); it.More(); it.Next()) {
+                if (BRep_Tool::Degenerated(TopoDS::Edge(it.Current()))) {
+                    continue;  // (a sphere's pole)
+                }
+                GProp_GProps props;
+                BRepGProp::LinearProperties(it.Current(), props);
+                shortest = std::min(shortest, props.Mass());
+            }
+        }
+        if (shortest < 100 * contactFuzzyValue) {
+            FC_LOG("the stage's cut is not redone with a fuzzy value: a tool's edge is "
+                   << shortest << " long");
+            return TopoDS_Shape();
+        }
+        FuzzyRedo again;
+        again.fuzzy = contactFuzzyValue;
+        again.firstRaised = raised;
+        again.firstAllowance = expectedAllowance;
+        for (const auto& image : left) {
+            again.leftArea += areaOf(image);
+        }
+        const size_t stagesBefore = stages.size();
+        try {
+            TopoDS_Shape fuzzyResult
+                = applyTools(shape, tools, expected, cut, stages, expectedAllowance, measured, &again);
+            ++contactFuzzyRedos;
+            contactFuzzyArea += again.leftArea;
+            // What the redone cut's raised tolerances allow the result's volume, as at any other
+            // fillet, but over the smallest tool, so that it hides none on a long wall (the
+            // designed tab is 1.5e-5 off its closed form, this allows 1e-4 of a corner's piece)
+            if (fullRoundOn && !measured && farSidesMeet(tools)) {
+                fullRoundAllowance += again.raised * smallest;
+            }
+            FC_LOG("the stage's cut redone with a fuzzy value of " << contactFuzzyValue
+                                                                   << " leaves no contact face");
+            return fuzzyResult;
+        }
+        catch (const Refusal& refusal) {
+            FC_LOG("the stage's cut redone with a fuzzy value refuses: " << refusal.reason);
+        }
+        catch (const Standard_Failure& e) {
+            FC_LOG("the stage's cut redone with a fuzzy value refuses: OCCT: "
+                   << e.GetMessageString());
+        }
+        while (stages.size() > stagesBefore) {
+            stages.pop_back();
+        }
+        return TopoDS_Shape();
+    };
     if (std::abs(change - expected) > bound) {
+        // ops#1595: at a full round the one cut can leave a whole tool's material as a solid of its
+        // own, the tools' faces and vertices meeting within the corner pieces' tolerances (2e-6)
+        // but not within the Boolean's
+        const bool fullRound = cut && !redo && !measured && change < expected && farSidesMeet(tools);
+        if (fullRound && fullRoundOn) {
+            TopoDS_Shape fuzzyResult = redoneCut();
+            if (!fuzzyResult.IsNull()) {
+                return fuzzyResult;
+            }
+        }
         refuse(std::string(cut ? "the cut removed " : "the fuse added ") + describe(change)
-               + " instead of " + describe(expected));
+               + " instead of " + describe(expected) + (fullRound ? fullRoundNote : ""));
     }
     stages.emplace_back(operation->History(), result);
-    std::vector<TopoDS_Shape> left;
     for (const auto* tool : tools) {
         for (const auto& contact : tool->contactFaces) {
             for (const auto& image : stages.back().images(contact)) {
@@ -17477,55 +17586,17 @@ TopoDS_Shape applyTools(
                         << " leaves a contact face:" << describeLeftContact(left, shape));
     // ops#1215: where the tool's far side lands on the base's edges within Parasolid's
     // resolution (a round as high as its wall), the cut keeps the wall the tool takes: once more
-    // with a fuzzy value of that resolution, every check above run again. Not where a tool has an
-    // edge (other than a degenerate one) shorter than a hundred times that value, which the fuzzy
-    // value could merge away
+    // with a fuzzy value of that resolution, every check above run again
     if (cut && !redo && contactFuzzyOn) {
-        double shortest = std::numeric_limits<double>::infinity();
-        for (const auto* tool : tools) {
-            for (TopExp_Explorer it(tool->solid, TopAbs_EDGE); it.More(); it.Next()) {
-                if (BRep_Tool::Degenerated(TopoDS::Edge(it.Current()))) {
-                    continue;  // (a sphere's pole)
-                }
-                GProp_GProps props;
-                BRepGProp::LinearProperties(it.Current(), props);
-                shortest = std::min(shortest, props.Mass());
-            }
-        }
-        if (shortest < 100 * contactFuzzyValue) {
-            FC_LOG("the stage's cut is not redone with a fuzzy value: a tool's edge is "
-                   << shortest << " long");
-        }
-        else {
-            FuzzyRedo again;
-            again.fuzzy = contactFuzzyValue;
-            again.firstRaised = raised;
-            again.firstAllowance = expectedAllowance;
-            for (const auto& image : left) {
-                again.leftArea += areaOf(image);
-            }
-            stages.pop_back();
-            try {
-                TopoDS_Shape fuzzyResult = applyTools(
-                    shape, tools, expected, cut, stages, expectedAllowance, measured, &again
-                );
-                ++contactFuzzyRedos;
-                contactFuzzyArea += again.leftArea;
-                FC_LOG("the stage's cut redone with a fuzzy value of "
-                       << contactFuzzyValue << " leaves no contact face");
-                return fuzzyResult;
-            }
-            catch (const Refusal& refusal) {
-                FC_LOG("the stage's cut redone with a fuzzy value refuses: " << refusal.reason);
-            }
-            catch (const Standard_Failure& e) {
-                FC_LOG("the stage's cut redone with a fuzzy value refuses: OCCT: "
-                       << e.GetMessageString());
-            }
+        stages.pop_back();
+        TopoDS_Shape fuzzyResult = redoneCut();
+        if (!fuzzyResult.IsNull()) {
+            return fuzzyResult;
         }
     }
     // The first try's reason stands
-    refuse(contactLeftRefusal);
+    const bool fullRound = cut && !redo && !measured && farSidesMeet(tools);
+    refuse(std::string(contactLeftRefusal) + (fullRound ? fullRoundNote : ""));
 }
 
 /// The largest tolerance of the shape and its sub-shapes, at least linearTolerance
@@ -22280,6 +22351,7 @@ TopoDS_Shape constructShape(
     std::vector<Stage> stages;
     const int redosBefore = contactFuzzyRedos;  // (this construction's own redos: ops#1215)
     const double redoAreaBefore = contactFuzzyArea;
+    const double redoAllowanceBefore = fullRoundAllowance;  // (ops#1595)
     std::vector<size_t> toolStage(tools.size(), 0);
     TopoDS_Shape shape = base.getShape();
     // The measured tools (a tight wall arc's, C4 shape A) first, each on its own: cut after the
@@ -23090,7 +23162,9 @@ TopoDS_Shape constructShape(
     // what it can merge: what the commons' measurements without it allow, and a sliver as thick
     // as the fuzzy value over the contact faces the first tries left
     const bool redone = contactFuzzyRedos > redosBefore;
-    const double redoneAllowance = contactFuzzyValue * (contactFuzzyArea - redoAreaBefore);
+    // (At a full round also what the redone cut's raised tolerances allow, ops#1595: applyTools)
+    const double redoneAllowance = contactFuzzyValue * (contactFuzzyArea - redoAreaBefore)
+        + (fullRoundAllowance - redoAllowanceBefore);
     if (redone && trimmed) {
         const double plain = trimmedAllowance;
         measureTrimmed(contactFuzzyValue);
@@ -30824,6 +30898,8 @@ struct NestedBuildScope::State
     bool fuzzyOn = contactFuzzyOn;
     int fuzzyRedos = contactFuzzyRedos;
     double fuzzyArea = contactFuzzyArea;
+    bool fullRound = fullRoundOn;
+    double fullAllowance = fullRoundAllowance;
     double deadline = c2pDeadline;
     double bound = c2pBound;
     bool adaptive = adaptiveMeasures;
@@ -30853,6 +30929,8 @@ NestedBuildScope::~NestedBuildScope()
     contactFuzzyOn = state->fuzzyOn;
     contactFuzzyRedos = state->fuzzyRedos;
     contactFuzzyArea = state->fuzzyArea;
+    fullRoundOn = state->fullRound;
+    fullRoundAllowance = state->fullAllowance;
     c2pDeadline = state->deadline;
     c2pBound = state->bound;
     adaptiveMeasures = state->adaptive;
@@ -35720,8 +35798,12 @@ bool construct(
         bool outerOn = contactFuzzyOn;
         int outerRedos = contactFuzzyRedos;
         double outerArea = contactFuzzyArea;
-        explicit Scope(bool on)
+        bool outerFull = fullRoundOn;
+        double outerAllowance = fullRoundAllowance;
+        Scope(bool on, bool fullRound)
         {
+            fullRoundOn = fullRound;
+            fullRoundAllowance = 0.0;
             contactFuzzyOn = on;
             contactFuzzyRedos = 0;
             contactFuzzyArea = 0.0;
@@ -35731,8 +35813,10 @@ bool construct(
             contactFuzzyOn = outerOn;
             contactFuzzyRedos = outerRedos;
             contactFuzzyArea = outerArea;
+            fullRoundOn = outerFull;
+            fullRoundAllowance = outerAllowance;
         }
-    } scope(request.contactFuzzy);
+    } scope(request.contactFuzzy, request.fullRound);
     if (!constructAll(base, edges, request, out, reason)) {
         return false;
     }
