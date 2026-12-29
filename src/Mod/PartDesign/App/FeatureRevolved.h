@@ -181,6 +181,15 @@ private:
     /// FreeCAD-CH ops#1565: the fuse the volume check refused, once more with no fuzzy tolerance;
     /// null unless it passes checks stricter than the first try's
     TopoShape fuseWithoutTolerance(const TopoShape& base, const TopoShape& tool, bool checkVolume) const;
+    /// FreeCAD-CH ops#1607: `first`, or a fuse with the tool first, whichever has the volume of the
+    /// same boolean through another intersector; null if none. `withoutTolerance`: `first` was made
+    /// with none (ops#1565), so the others are, too
+    TopoShape confirmedAtConeTip(
+        const TopoShape& base,
+        const TopoShape& tool,
+        const TopoShape& first,
+        bool withoutTolerance
+    );
     virtual bool suggestReversedAngle(double angle) const = 0;
 
     /**

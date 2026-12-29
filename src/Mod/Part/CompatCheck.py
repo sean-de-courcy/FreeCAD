@@ -1100,6 +1100,15 @@ RESULT_CHANGES = [
         "held nothing. Parts that were left out of place can move to where their joints hold them "
         "(ops#1579)",
     },
+    {
+        "release": 27,
+        "issue": "ops#1607",
+        "types": ("PartDesign::Groove", "PartDesign::Revolution"),
+        "records": ("ConeTipOnCone",),
+        "text": "a revolution or groove with a cone's tip on or close beside a conical face adds or "
+        "removes the right volume, or fails with a message; at some angles it was silently wrong "
+        "(ops#1607)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

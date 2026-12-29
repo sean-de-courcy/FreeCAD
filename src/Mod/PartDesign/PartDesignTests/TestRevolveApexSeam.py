@@ -82,6 +82,37 @@ V_OUT = outsideVolume()
 CONE = math.pi * W * W * HC / 3
 
 
+def lensArea(r, wall, apart):
+    """The area common to a disc of radius r and one of radius `wall`, centres `apart`."""
+    if r <= 0 or wall <= 0 or apart >= r + wall:
+        return 0.0
+    if apart <= abs(wall - r):
+        return math.pi * min(r, wall) ** 2
+
+    def angle(x):
+        return math.acos(max(-1.0, min(1.0, x)))
+
+    kite = (r + wall - apart) * (apart + r - wall) * (apart - r + wall) * (apart + r + wall)
+    return (
+        r * r * angle((apart**2 + r * r - wall * wall) / (2 * apart * r))
+        + wall * wall * angle((apart**2 + wall * wall - r * r) / (2 * apart * wall))
+        - 0.5 * math.sqrt(max(0.0, kite))
+    )
+
+
+def frustumInside(z, beside, height, width, n=20000):
+    """A cone's part inside the frustum of TestConeTipOnConicalWall (midpoint rule over height)."""
+    step = abs(height) / n
+    apart = 10 - 4 * z / 6 + beside
+    total = 0.0
+    for i in range(n):
+        along = (i + 0.5) * step
+        level = z + math.copysign(along, height)
+        if 0 <= level <= 6:
+            total += lensArea(width * along / abs(height), 10 - 4 * level / 6, apart)
+    return total * step
+
+
 def turned(point, quarter):
     """The point turned a quarter turn about Z when asked (the apex moved off the seam)."""
     return App.Rotation(V(0, 0, 1), 90 if quarter else 0).multVec(point)
@@ -521,3 +552,99 @@ class TestRevolveApexSeam(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestConeTipOnConicalWall(unittest.TestCase):
+    """A cone whose tip lies on or just beside a conical wall is right or fails loudly (ops#1607).
+
+    OCCT intersects two cones along the first one's lines, and the line through the other's tip
+    meets it in a double point. Rounding noise, which changes with the angle about the base's axis,
+    then decides the section: the result was valid, one solid, without a message, and its volume
+    wrong, by up to 39 % of the cone with the tip on the wall and 98 % with it 1e-5 beside.
+
+    Designed geometry, each model built by the test:
+    - Base: a frustum about Z, radius 10 at z 0 and 6 at z 6.
+    - Tool: a right triangle turned a full turn about its upright edge: a cone with its tip at
+      height z, `beside` the wall (outward positive), of height h (negative: downward) and radius w
+      there. The triangle's plane is turned about Z by an angle, which changes no volume.
+    - Expected, geometric: the cone's part inside the frustum is the integral over height of the
+      area common to two discs (frustumInside()). A Groove removes it, a Revolution adds the rest.
+    """
+
+    # z, beside, h, w, angle about Z
+    ADDED = (
+        (1.5, 0.0, 1.5, 2.0, 75),
+        (1.5, 0.0, 2.0, 1.5, 285),
+        (1.5, 0.0, 2.0, 1.5, 90),
+        (2.5, 0.0, -1.5, 2.0, 210),
+        (1.5, -1e-3, 2.0, 1.5, 60),
+        (1.5, 1e-3, 1.5, 2.0, 60),
+        (1.5, 1e-5, 2.0, 1.5, 30),
+    )
+    REMOVED = (
+        (1.5, 0.0, 2.0, 1.5, 90),
+        (1.5, 0.0, 1.5, 2.0, 255),
+        (2.5, 0.0, -1.5, 2.0, 300),
+    )
+    # right on every build: nothing may change here
+    CONTROLS = ((1.5, 0.0, 1.5, 2.0, 60), (3.0, 0.1, 2.0, 1.5, 30))
+
+    def setUp(self):
+        self.doc = App.newDocument("TestConeTipOnConicalWall")
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def build(self, model, groove):
+        """The feature, the volume it adds (negative: removes), the right one and the cone's."""
+        z, beside, h, w, angle = model
+        frustum = Part.makeCone(10, 6, 6)
+        base = self.doc.addObject("Part::Feature", "Base")
+        base.Shape = frustum
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = base
+        self.doc.recompute()
+        triangle = body.newObject("Sketcher::SketchObject", "Triangle")
+        triangle.Placement = App.Placement(
+            V(0, 0, 0),
+            App.Rotation(V(0, 0, 1), angle).multiply(App.Rotation(V(1, 0, 0), 90)),
+        )
+        tip = 10 - 4 * z / 6 + beside
+        points = [V(tip, z, 0), V(tip, z + h, 0), V(tip + w, z + h, 0)]
+        for i in range(3):
+            triangle.addGeometry(Part.LineSegment(points[i], points[(i + 1) % 3]))
+        self.doc.recompute()
+        kind = "PartDesign::Groove" if groove else "PartDesign::Revolution"
+        turn = body.newObject(kind, "Turn")
+        turn.Profile = triangle
+        turn.ReferenceAxis = (triangle, ["Edge1"])
+        turn.Angle = 360
+        self.doc.recompute()
+        cone = math.pi * w * w * abs(h) / 3
+        inside = frustumInside(z, beside, h, w)
+        change = turn.Shape.Volume - frustum.Volume if turn.isValid() else None
+        return turn, change, -inside if groove else cone - inside, cone
+
+    def check(self, models, groove, atLeast):
+        built = 0
+        for model in models:
+            with self.subTest(model=model, groove=groove):
+                turn, change, right, cone = self.build(model, groove)
+                if change is None:
+                    self.assertIn("Could not combine the revolution", turn.getStatusString())
+                    continue
+                self.assertTrue(turn.Shape.isValid())
+                self.assertEqual(len(turn.Shape.Solids), 1)
+                self.assertAlmostEqual(change, right, delta=3e-4 * cone)
+                built += 1
+        self.assertGreaterEqual(built, atLeast)
+
+    def testConeAdded(self):
+        self.check(self.ADDED, False, 5)
+
+    def testConeRemoved(self):
+        self.check(self.REMOVED, True, 2)
+
+    def testControls(self):
+        for groove in (False, True):
+            self.check(self.CONTROLS, groove, len(self.CONTROLS))
