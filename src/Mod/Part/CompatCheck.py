@@ -1125,13 +1125,14 @@ RESULT_CHANGES = [
         "issue": "ops#1601",
         "types": ("Sketcher::SketchObject",),
         "records": ("FollowingConstraint",),
-        "text": "in some sketches where a constraint already follows from the others, as Trim and "
-        "Split can leave, a dimension edited by hand or by a formula now moves the figure, where "
-        "it was left out as a conflict with a warning; in others it is still left out, as before. "
-        "A true contradiction is refused and named as before. The first such edit after opening a "
-        "file can still be left out (ops#1554). Opening or recomputing a file changes nothing, "
-        "and a sketch saved with such an edit left out stays as it is, also when the same value "
-        "is typed again (ops#1612; ops#1601)",
+        "text": "a dimension edited, by hand or by a formula, in a sketch where a constraint already "
+        "follows from the others, as Trim and Split can leave, moves the figure where one is found "
+        "that meets every constraint and turns no side round. Before, the dimension could be left "
+        "out as a conflict with a warning, and the figure stayed as it was. A true contradiction "
+        "is refused and named as before. The first such edit after opening a file can still be "
+        "left out (ops#1554). Opening or recomputing a file changes nothing, and a sketch saved "
+        "with such an edit left out stays as it is, also when the same value is typed again "
+        "(ops#1612; ops#1601)",
     },
 ]
 
