@@ -540,3 +540,233 @@ class TestPieceOfASplitFace(unittest.TestCase):
         self.doc.recompute()
         self.edit(inside=30)
         self.check(Outer=50, Inner=35)
+
+    # pieces whose names list no edge: a Part boolean's (Part::Common, Part::Cut) ---------------------
+    def flat(self, target, z):
+        """The faces in that plane, from left to right, by their extent in x."""
+        boxes = [(f.BoundBox, f"Face{i + 1}") for i, f in enumerate(target.Shape.Faces)]
+        return [
+            (name, round(b.XMin, 3), round(b.XMax, 3))
+            for b, name in sorted(boxes, key=lambda x: x[0].XMin)
+            if b.ZLength < 1e-6 and abs(b.ZMin - z) < 1e-6
+        ]
+
+    def lists(self, target, z):
+        """Two features with every face in that plane in one list, and one feature for each face."""
+        faces = [f[0] for f in self.flat(target, z)]
+        self.readers = []
+        for n, picked in enumerate([faces, faces] + [[f] for f in faces]):
+            reader = self.doc.addObject("App::FeaturePython", f"List{n}")
+            reader.addProperty("App::PropertyLinkSubList", "Refs")
+            reader.Refs = [(target, picked)]
+            self.readers.append((reader, [faces.index(f) for f in picked]))
+        self.doc.recompute()
+
+    def checkLists(self, target, z, quiet=True):
+        """Every reader is on its own piece again."""
+        faces = [f[0] for f in self.flat(target, z)]
+        for reader, picks in self.readers:
+            with self.subTest(reader=reader.Name):
+                subs = [s for _, group in reader.Refs for s in group]
+                self.assertEqual(subs, [faces[i] for i in picks])
+                rows = App.getReferenceReport(reader)
+                if quiet:
+                    self.assertEqual([r["warning"] for r in rows if r["warning"]], [])
+
+    def halfTube(self, inBody):
+        """A tube, radii 30 and 20, within a slab: its end is two pieces while the slab is no wider
+        than the opening, else one face."""
+        for name, radius in (("Outside", 30), ("Opening", 20)):
+            cylinder = self.doc.addObject("Part::Cylinder", name)
+            cylinder.Radius, cylinder.Height = radius, 20
+        tube = self.doc.addObject("Part::Cut", "Tube")
+        tube.Base, tube.Tool = self.doc.Outside, self.doc.Opening
+        slab = self.doc.addObject("Part::Box", "Slab")
+        slab.Length, slab.Height = 80, 10
+        common = self.doc.addObject("Part::Common", "Common")
+        common.Base, common.Tool = tube, slab
+        self.wide(18)
+        if not inBody:
+            return common
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.BaseFeature = common
+        self.doc.recompute()
+        return body
+
+    def wide(self, half):
+        self.doc.Slab.Width = 2 * half
+        self.doc.Slab.Placement.Base = V(-40, -half, 5)
+        self.doc.recompute()
+
+    def testPiecesWithoutMarksPartedAtAnotherSize(self):
+        """The pieces join, and a later edit parts them at another size, then at the first one."""
+        for inBody in (False, True):
+            with self.subTest(inBody=inBody):
+                target = self.halfTube(inBody)
+                self.lists(target, 15)
+                self.checkLists(target, 15)
+                for half in (19.5, 19, 18):
+                    self.wide(22)
+                    self.assertEqual(len(self.flat(target, 15)), 1)
+                    for reader, _ in self.readers:
+                        self.assertEqual({s for _, g in reader.Refs for s in g}, {self.flat(target, 15)[0][0]})
+                    self.wide(half)
+                    self.assertEqual(len(self.flat(target, 15)), 2)
+                    self.checkLists(target, 15)
+            self.tearDown()
+            self.setUp()
+
+    def testPiecesWithoutMarksJoinedTwice(self):
+        """Two edits while the pieces are one, reopened between: they part at another size."""
+        self.lists(self.halfTube(False), 15)
+        self.wide(22)
+        self.wide(23)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "joined.FCStd")
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)
+            self.readers = [(self.doc.getObject(f"List{n}"), p) for n, p in enumerate([[0, 1], [0, 1], [0], [1]])]
+            self.wide(19)
+            self.checkLists(self.doc.Common, 15)
+
+    def movedHalfTube(self):
+        """The half tube, a reader on each piece; what follows moves the part in the same edit."""
+        common = self.halfTube(False)
+        self.lists(common, 15)
+        self.readers = self.readers[2:]
+        common.Placement.Base.x = 100
+        return common
+
+    def warned(self, reader):
+        return any(r["warning"] for r in App.getReferenceReport(reader))
+
+    def testPiecesWithoutMarksJoinInAPartThatMoves(self):
+        common = self.movedHalfTube()
+        self.wide(22)
+        joined = self.flat(common, 15)
+        self.assertEqual(len(joined), 1)
+        for reader, _ in self.readers:
+            self.assertEqual(reader.Refs[0][1], (joined[0][0],))
+            self.assertTrue(self.warned(reader))
+        # The place on record is the one before the move: parted, each is on its piece or broken
+        self.wide(19)
+        self.assertEqual(len(self.flat(common, 15)), 2)
+        self.checkNoneWrong(common, 15)
+
+    def checkNoneWrong(self, target, z):
+        """Every reader of one piece is on that piece, or it says that it is not."""
+        faces = [f[0] for f in self.flat(target, z)]
+        for reader, (pick,) in self.readers:
+            with self.subTest(reader=reader.Name):
+                (held,) = (s for _, group in reader.Refs for s in group)
+                self.assertTrue(held == faces[pick] or self.told(reader), held)
+
+    def told(self, reader):
+        """The reader is broken or warned."""
+        return reader.Refs[0][1][0].startswith("?") or self.warned(reader)
+
+    def testPiecesWithoutMarksPartedElsewhere(self):
+        """The pieces join, and the opening comes back across what was one of them: both new pieces
+        may share its old place, and names without marks tell them only by an order."""
+        for x, picked in ((20, 1), (-20, 0), (8, 1)):
+            with self.subTest(x=x):
+                common = self.halfTube(False)
+                self.doc.Opening.Radius = 6
+                self.wide(5)
+                self.lists(common, 15)
+                self.readers = self.readers[2:]
+                self.wide(8)
+                self.assertEqual(len(self.flat(common, 15)), 1)
+                self.doc.Opening.Placement.Base.x = x
+                self.wide(5)
+                faces = [f[0] for f in self.flat(common, 15)]
+                self.assertEqual(len(faces), 2)
+                self.assertTrue(self.told(self.readers[picked][0]))
+                self.checkNoneWrong(common, 15)
+                other = self.readers[1 - picked][0]
+                self.assertEqual(other.Refs[0][1], (faces[1 - picked],))
+                self.assertFalse(self.warned(other))
+            self.tearDown()
+            self.setUp()
+
+    def testAPieceWithoutMarksStaysInAPartThatMoves(self):
+        common = self.movedHalfTube()
+        self.doc.Slab.Length = 40
+        self.doc.Slab.Placement.Base.x = 0
+        self.doc.recompute()
+        left = self.flat(common, 15)
+        self.assertEqual(len(left), 1)
+        gone, stays = (reader for reader, _ in self.readers)
+        self.assertEqual(stays.Refs[0][1], (left[0][0],))
+        self.assertTrue(self.warned(stays))  # it can't be told from the other piece grown over it
+        self.assertTrue(gone.Refs[0][1][0].startswith("?") or self.warned(gone), gone.Refs)
+
+    def testTheMiddlePieceOfThreeGetsShorter(self):
+        """One side of a tool, in three pieces by the plates it is in. The outer two go in the edit
+        that makes the middle one shorter and higher: its reader stays, and may be warned."""
+        plates = []
+        for n, x in enumerate((0, 60, 120)):
+            plate = self.doc.addObject("Part::Box", f"Plate{n}")
+            plate.Length, plate.Width, plate.Height = 40, 30, 5
+            plate.Placement.Base.x = x
+            plates.append(plate)
+        row = self.doc.addObject("Part::Compound", "Row")
+        row.Links = plates
+        box = self.doc.addObject("Part::Box", "Notch")
+        cut = self.doc.addObject("Part::Common", "Parts")
+        cut.Base, cut.Tool = row, box
+
+        def notch(x, length, height):
+            """The pieces of the tool's side y = 28, from left to right."""
+            box.Length, box.Width, box.Height = length, 18, height
+            box.Placement.Base = V(x, 28, -1)
+            self.doc.recompute()
+            boxes = [(f.BoundBox, f"Face{i + 1}") for i, f in enumerate(cut.Shape.Faces)]
+            return [
+                name
+                for b, name in sorted(boxes, key=lambda x: x[0].XMin)
+                if b.YLength < 1e-6 and abs(b.YMin - 28) < 1e-6
+            ]
+
+        faces = notch(-1, 165, 3)
+        self.assertEqual(len(faces), 3)
+        reader = self.doc.addObject("App::FeaturePython", "Middle")
+        reader.addProperty("App::PropertyXLinkSub", "Ref")
+        reader.Ref = (cut, [faces[1]])
+        self.doc.recompute()
+        left = notch(59, 30, 20)
+        self.assertEqual(len(left), 1)
+        self.assertEqual(reader.Ref[1], left)
+        self.assertTrue(self.warned(reader))
+        faces = notch(-1, 150, 4)
+        self.assertEqual(len(faces), 3)
+        self.assertEqual(reader.Ref[1], [faces[1]])
+
+    def testTheOtherPieceInATurnedSketch(self):
+        """The sketch below is turned over and the groove takes one piece: the other one now lies
+        where the record of the piece that is gone would be, had it turned too."""
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        disk = body.newObject("Sketcher::SketchObject", "Disk")
+        disk.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 10), False)
+        pad = body.newObject("PartDesign::Pad", "Pad")
+        pad.Profile, pad.Length = disk, 20
+        groove = body.newObject("Sketcher::SketchObject", "Round")
+        groove.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(1, 1, 1), 120))
+        groove.addGeometry(Part.Circle(V(0, 20, 0), V(0, 0, 1), 3), False)
+        pocket = body.newObject("PartDesign::Pocket", "Groove")
+        pocket.Profile, pocket.Type, pocket.SideType = groove, 1, "Symmetric"
+        self.doc.recompute()
+        top = {f.CenterOfMass.y > 0: f"Face{i + 1}" for i, f in enumerate(pocket.Shape.Faces)
+               if f.BoundBox.ZLength < 1e-6 and f.BoundBox.ZMin > 19}
+        reader = self.doc.addObject("App::FeaturePython", "Gone")
+        reader.addProperty("App::PropertyXLinkSub", "Ref")
+        reader.Ref = (pocket, [top[True]])
+        self.doc.recompute()
+        geometry = groove.Geometry
+        geometry[0].Center, geometry[0].Radius = V(6.6, 20, 0), 3.6
+        groove.Geometry = geometry
+        disk.Placement = App.Placement(V(0, 0, 0), App.Rotation(V(0, 0, 1), 180))
+        self.doc.recompute()
+        self.assertTrue(pocket.isValid())
+        self.assertTrue(reader.Ref[1][0].startswith("?"), reader.Ref)

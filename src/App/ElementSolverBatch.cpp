@@ -3206,8 +3206,37 @@ bool solveElementReferences(DocumentObject* feature,
             // a half of a cut edge, held on the whole edge since (cutPieceRejoin(), ops#1576): its
             // name lists the edge's own corner, or faces of two makers at its ends. A piece known
             // by one cutting profile's walls alone is not: a profile turned over has them on its
-            // other side
-            auto splitAgain = [&](const SolverEntry& probe) {
+            // other side. A flat piece whose name lists no edge (a Part boolean's, an import's) is
+            // its original where the whole face is gone and it alone shares a part of the place the
+            // piece had: such a name tells the pieces by an order, so it could be another's by now.
+            // That the piece shares it must be proven, that another face doesn't as well
+            auto aloneOnSavedFace = [&](const std::string& index,
+                                        const Data::ElementFingerprint& original) {
+                const auto piece = fingerprintOf(index);
+                if (!piece.isValid()
+                    || !onSavedFace(geo, index, original, piece, diagonal, tolerances, continuationDistance)) {
+                    return false;
+                }
+                auto mayShare = [&](const std::string& face) {
+                    const auto now = fingerprintOf(face);
+                    return !now.isValid()
+                        || (Data::planeAgrees(original, now, diagonal, tolerances, continuationDistance)
+                            && Data::faceExtentRelation(original, now, diagonal, continuationDistance)
+                                != Data::ExtentRelation::Outside);
+                };
+                const auto* shape = geo->getPropertyOfGeometry();
+                const auto* data = shape ? shape->getComplexData() : nullptr;
+                const unsigned long count = data ? data->countSubElements("Face") : 0;
+                for (unsigned long i = 1; i <= count; ++i) {
+                    const std::string face = "Face" + std::to_string(i);
+                    if (face != index && mayShare(face)) {
+                        return false;
+                    }
+                }
+                return count > 0;
+            };
+            auto splitAgain = [&](const SolverEntry& probe,
+                                  const Data::ElementFingerprint& original) {
                 // (`equivalent`: the guess was accepted while the other half shared the edge)
                 const bool halfOfEdge =
                     probe.guess.standsForPiece() && indexType(probe.oldIndex) == "Edge";
@@ -3224,7 +3253,14 @@ bool solveElementReferences(DocumentObject* feature,
                     (*holder)->oldName.empty() ? (*holder)->exactName : (*holder)->oldName;
                 const auto marks =
                     Data::lastPieceMarks(plainName(probe.exactName), plainName(name), {});
-                return marks && (marks->base > 0 || marks->makers > 1);
+                if (!marks) {
+                    return false;
+                }
+                if (marks->marks == 0) {
+                    return (*holder)->kind == SolverEntry::Kind::Missing
+                        && aloneOnSavedFace(probe.oldIndex, original);
+                }
+                return marks->base > 0 || marks->makers > 1;
             };
             for (const auto* entry : entries) {
                 if (!entry->guessed || reverse) {
@@ -3255,7 +3291,7 @@ bool solveElementReferences(DocumentObject* feature,
                     const auto& now = fingerprintOf(entry->oldIndex);
                     back = now.isValid()
                         && (fingerprintsAgree(original, now, diagonal)
-                            || (!held && splitAgain(*entry)));
+                            || (!held && splitAgain(*entry, original)));
                 }
                 if (!back) {
                     FC_LOG(

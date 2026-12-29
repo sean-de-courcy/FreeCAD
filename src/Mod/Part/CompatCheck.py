@@ -930,9 +930,12 @@ RESULT_CHANGES = [
         "text": "when a cut had split a face and an edit leaves only one of the pieces, a reference "
         "to that piece stays on it, and one to a piece that is gone breaks: before, both "
         "broke, or on an imported solid the second went to the other piece without a "
-        "message. Where the pieces join, a reference stays on the joined face and returns "
+        "message. Where flat pieces join, a reference stays on the joined face and returns "
         "to its piece when they part again; a warning shows only where the face left can be "
-        "another piece (ops#1568)",
+        "another piece. On a curved face, such as the wall of a bore that a Part boolean had "
+        "cut in two, a reference to a piece breaks with a message where the pieces join, also "
+        "where an earlier version kept one of them on the whole wall, and comes back when they "
+        "part again (ops#1568)",
     },
     {
         "release": 25,
@@ -987,10 +990,11 @@ RESULT_CHANGES = [
         ),
         "records": ("JoinedHalvesInSketch",),
         "text": "a reference to one piece of a cut edge comes back to its piece when an edit joins "
-        "the pieces and a later one parts them, also at another size, where it broke. A "
-        "sketch that uses several of the pieces keeps the lines and constraints of each; "
-        "before, they were lost for good. Opening or recomputing a file changes nothing, "
-        "and lines saved as lost stay lost (ops#1576)",
+        "the pieces and a later one parts them, also at another size, where it broke. "
+        "Where the new piece can't be told by its name, the reference is a guess with a "
+        "warning, or it breaks with a message. A sketch that uses several of the pieces "
+        "keeps the lines and constraints of each; before, they were lost for good. Opening "
+        "or recomputing a file changes nothing, and lines saved as lost stay lost (ops#1576)",
     },
     {
         "release": 25,
