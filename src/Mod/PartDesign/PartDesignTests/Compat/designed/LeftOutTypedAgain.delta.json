@@ -1,0 +1,68 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchLeftOutTypedAgain.testTheSavedValueTypedAgain",
+   "integration": "refused",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testAnotherValueThenTheSavedOneTwice",
+   "integration": "refused the second time",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testRightAfterARefusedValue",
+   "integration": "refused",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testUndone",
+   "integration": "refused",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testStaysAsSaved",
+   "integration": "right",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testAValueWithoutAFigure",
+   "integration": "right: refused twice, the triangle stays",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testTwoLeftOut",
+   "integration": "right: refused, the triangle stays",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testAPointAcrossItsLine",
+   "integration": "not measured",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testTheOtherSign",
+   "integration": "not measured",
+   "here": "NOT RUN, expected right"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1612",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1612",
+  "release": 30,
+  "text": "a length, radius or diameter that was left out, in the file or by the edit before, is taken when it is set again, where a figure is found and the drawing meets every other constraint. It was left out again each time. Opening or recomputing a file changes nothing (ops#1612)",
+  "records": [
+   "LeftOutTypedAgain"
+  ],
+  "types": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "releaseNote": "A dimension that was left out with a warning can be typed again and is then applied, where the sketch has a solution for it.",
+ "why": "notes/left-out-value-typed-again-1612.md in the ops repo. The file holds only the value that was left out, so no solve knew the length to start from; it is now read from the drawing. Not for angles, dimensions to external geometry and two dimensions left out at once: refused with a warning as before. In the window, Enter and OK apply such a value, also with its text unchanged; a click outside with the text unchanged leaves everything. 'integration' was measured on 72f731c8a4, 2026-12-29."
+}

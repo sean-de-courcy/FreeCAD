@@ -29,11 +29,15 @@
  "label": "compat-change",
  "registry": {
   "issue": "ops#1595",
-  "objectTypes": [
-   "PartDesign::Fillet, Part::Fillet and studio fillets (constant radius) on a wall twice the radius wide to within rounding, where two rounds meet along one line on a face"
+  "release": 30,
+  "text": "a fillet of constant radius on a wall twice the radius wide to within rounding, where two rounds meet along one line on a face, could fail at one position and build at another a last digit away, because the one cut by all its rounds left a round's material or face behind. Where OCCT fails and every other route refuses, that cut is now made once more with a tolerance of 1e-5 mm, and its result is taken only if it is one valid solid that removes the rounds' volume by hand calculation. A fillet that builds today takes the same route as before. In a studio step over several parts, a part whose fillet failed this way and was passed through unrounded is now rounded (ops#1595)",
+  "types": [
+   "Part::Fillet",
+   "PartDesign::Fillet"
   ],
-  "release": "the first release after the fix/i1595-full-round PR merges",
-  "text": "Such a fillet could fail at one position and build at another a last digit away, because the one cut by all its rounds left a round's material or face behind. Where OCCT fails and every other route refuses, that cut is now made once more with a tolerance of 1e-5 mm, and its result is taken only if it is one valid solid that removes the rounds' volume by hand calculation. A fillet that builds today takes the same route as before. In a studio step over several parts, a part whose fillet failed this way and was passed through unrounded is now rounded."
+  "records": [
+   "FullRoundFillet"
+  ]
  },
  "releaseNote": "A fillet that rounds a wall completely, from both sides, no longer fails at some positions.",
  "why": "ops#1595 (notes/fillet-full-round-cut-1595.md in the ops repo). DRAFT: the corpus has not been run; a corpus model that changes gets its own entry in its generation folder."

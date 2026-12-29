@@ -1,0 +1,29 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "parttests.FilletFallbackTest.SplineScoopRimUnderALipTest.testNoLooseEdgeInAFace (four sizes: radius 3, 1, 0.8 and 2)",
+   "integration": "valid, with 1, 4, 1 and 8 loose edges in the round's face (measured on train 18, e2f6d115a3)",
+   "here": "NOT RUN, expected right: no loose edge, every edge bounds two faces"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1553",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1553",
+  "release": 30,
+  "text": "a fillet along a free-form edge that ends under an overhang no longer leaves loose edges inside its round's face, edges that bound nothing. At some sizes it did, beside the line where the round meets the wall. The solid is the same, but its edges can be numbered differently (ops#1553)",
+  "records": [
+   "LooseEdgeUnderOverhang"
+  ],
+  "types": [
+   "Part::Fillet",
+   "PartDesign::Fillet"
+  ]
+ },
+ "releaseNote": "A fillet along a curved edge that ends under an overhang no longer leaves stray edges inside its round face.",
+ "why": "notes/fillet-loose-edges-1553.md in the ops repo. Round and wall are tangent at the contact line, so the cut that makes the round's tool can leave a piece of their intersection, 1e-4 to 2e-4 mm beside the line, as INTERNAL edges in the face; every check calls that valid. They are dropped, and only if the result stays one valid solid. INTERNAL and EXTERNAL edges that the base had stay (untested: no such base could be made). Measured on train 18 (e2f6d115a3): 25 of 68 random sizes of the test's model have such edges after the first cut. The contact line itself can still be in pieces."
+}

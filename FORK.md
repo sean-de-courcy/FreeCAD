@@ -848,6 +848,13 @@ names it.
 | `cand/train20` | infra | ops#1303 | - | `cand/train19` `ed7cc6eb45` | - | never (train 20: the parts without a PR of their own: ops#1554, ops#1602, ops#1604, ops#1605) |
 | `fix/i1611-studio-cone-tip` | fix | ops#1607, ops#1611 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; a revolution or groove with a cone's tip on a conical face, a Body's and a studio's, is right or fails with a message) |
 | `cand/train21` | infra | ops#1303 | - | `cand/train20` `30d9198e6e` | - | never (train 21: the parts without a PR of their own: ops#1607, ops#1611) |
+| `fix/i1607-cone-tip` | fix | ops#1607 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; a cone that only touches a cone's wall is confirmed on a part of any size) |
+| `fix/i1595-full-round` | fix | ops#1595 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; a fillet whose two rounds meet along one line redoes a cut that lost a tool) |
+| `fix/i1553-loose-edges` | fix | ops#1553 | - | picked onto `cand/train22` | - | never (fork fix; a round under an overhang leaves no loose edge in its face) |
+| `fix/i1580-pick-tests` | test | ops#1580 | - | picked onto `cand/train22` | - | never (fork test; a model edge is clicked beside its middle, from above) |
+| `fix/i1601-past-the-line-end` | fix | ops#1601 | - | picked onto `cand/train22` | - | never (fork fix; an edited dimension may take a line's end past points on the line) |
+| `fix/i1612-left-out-again` | fix | ops#1612 | - | picked onto `cand/train22` | - | never (fork fix; a dimension left out is taken when it is set again) |
+| `cand/train22` | infra | ops#1303 | - | `cand/train21` `107ee08885` | - | never (train 22: the parts without a PR of their own: ops#1553, ops#1580, ops#1595, ops#1601, ops#1607, ops#1612) |
 
 ## Fork-only commits in carried topics
 
