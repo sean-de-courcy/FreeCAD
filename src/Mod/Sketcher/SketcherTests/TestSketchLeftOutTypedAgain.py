@@ -190,3 +190,38 @@ class TestSketchLeftOutTypedAgain(unittest.TestCase):
         self._solved(sk)
         for geo, length in ((0, 4.0), (1, 3.5), (2, 6.0)):
             self.assertAlmostEqual(sk.Geometry[geo].length(), length, 6)
+
+    def testAPointAcrossItsLine(self):
+        """10 beside a line, a 12 left out, then drawn on the line's other side: the 10 read there is no figure of
+        this dimension, and the 12 is left out again"""
+        sk = self._sketch(
+            [Part.LineSegment(V(0, 0, 0), V(20, 0, 0)), Part.LineSegment(V(20, 0, 0), V(5, 10, 0))],
+            [
+                C("Coincident", 0, 1, -1, 1),
+                C("Horizontal", 0),
+                C("DistanceX", 0, 1, 0, 2, 20.0),
+                C("Coincident", 0, 2, 1, 1),
+                C("DistanceX", 1, 2, 1, 1, 15.0),
+                C("Distance", 1, 325**0.5),
+            ],
+        )
+        sk.renameConstraint(sk.addConstraint(C("Distance", 1, 2, 0, 10.0)), "side")
+        self._set(sk, "side", 12.0)
+        drawn = sk.Geometry
+        drawn[1] = Part.LineSegment(V(20, 0, 0), V(5, -10, 0))
+        sk.Geometry = drawn
+        self._set(sk, "side", 12.0)
+        self.assertNotEqual(list(sk.ConflictingConstraints), [])
+        self._same([sk.getPoint(1, 2)], [V(5, -10, 0)])
+
+    def testTheOtherSign(self):
+        """the gap as a DistanceX of -42.5, -200 left out: 25.5 turns it round, as after any other edit"""
+        sk = self._notched_slot()
+        sk.delConstraint(sk.getIndexByName("gap"))
+        sk.renameConstraint(sk.addConstraint(C("DistanceX", 6, 1, 8, 2, -42.5)), "gap")
+        self.doc.recompute()
+        self._set(sk, "gap", -200.0)
+        self._is_left_out(sk, 42.5)
+        self._set(sk, "gap", 25.5)
+        self._solved(sk)
+        self.assertAlmostEqual(sk.getPoint(8, 2).x - sk.getPoint(6, 1).x, 25.5, 6)

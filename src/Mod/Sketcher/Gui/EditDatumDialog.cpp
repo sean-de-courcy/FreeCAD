@@ -563,9 +563,11 @@ void EditDatumDialog::setLeftOutAgain()
     double value = constr->getValue();
     if (const auto bound = sketch->getExpression(sketch->Constraints.createPath(ConstrNbr)).expression) {
         const App::ExpressionPtr result = bound->eval();
-        if (const auto* number = freecad_cast<App::NumberExpression*>(result.get())) {
-            value = number->getQuantity().getValue();
+        const auto* number = freecad_cast<App::NumberExpression*>(result.get());
+        if (!number) {
+            throw Base::ValueError("The expression doesn't give a number");
         }
+        value = number->getQuantity().getValue();
     }
     Gui::cmdAppObjectArgs(sketch, "setDatum(%i,App.Units.Quantity('%.17g mm'))", ConstrNbr, value);
 }
