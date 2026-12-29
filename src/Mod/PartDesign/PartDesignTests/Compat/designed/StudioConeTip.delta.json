@@ -1,0 +1,50 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestStudioConeTip.testTipOnConicalWall",
+   "here": "right within 3e-4 of the cone's volume, or refused with a message (expected, not run yet)",
+   "integration": "four of ten wrong without a message, by up to 98 % of the cone; four right, two refused (measured on train 18, e2f6d115a3)"
+  },
+  {
+   "case": "TestStudioConeTip.testApexBesideTheSeam",
+   "here": "right, or refused with a message (expected, not run yet)",
+   "integration": "two of ten wrong without a message: the groove 1e-9 and 1e-10 beside the seam removes nothing; six right, two refused"
+  },
+  {
+   "case": "TestStudioConeTip.testLargeToolSmallCut",
+   "here": "right, or refused with a message (expected, not run yet)",
+   "integration": "three of three wrong without a message: the groove removes nothing"
+  },
+  {
+   "case": "TestStudioConeTip.testIntersect",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestStudioConeTip.testTipControls",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestStudioConeTip.testToolThatOnlyTouches",
+   "here": "unchanged",
+   "integration": "right"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1611",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1611",
+  "objectTypes": [
+   "PartDesign::FeatureApply (the step of a studio's Revolution or Groove)"
+  ],
+  "release": "27",
+  "text": "Where the tip of a cone lies on the part's wall, or within 0.5 mm of a conical one, the step's result is kept only if the same cut or fuse computed another way has its volume; an Add is tried with the revolution first, too. Otherwise the step fails with a message. Before, it could add or remove a wrong volume without one. An Add that joins several parts is not checked."
+ },
+ "releaseNote": "A studio's revolution or groove whose cone has its tip on the part's wall no longer has a silently wrong volume: it is built right, or fails with a message.",
+ "why": "ops#1611; notes/cone-tip-on-cone-1607.md in the ops repo. A Body's revolution checks its own result (ops#1048, ops#1607), a studio's step did not. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases. The release number is a stand-in for the train that takes it."
+}

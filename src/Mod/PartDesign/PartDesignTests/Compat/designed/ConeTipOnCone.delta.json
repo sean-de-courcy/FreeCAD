@@ -1,0 +1,29 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "PartDesignTests/TestRevolveApexSeam.py: TestConeTipOnConicalWall (a cone's tip on, 1e-5 or 1e-3 beside a frustum's wall, added and removed)",
+   "here": "right within 3e-4 of the cone's volume, or refused with a message (expected, not run yet)",
+   "integration": "ten of ten wrong without a message (measured on train 18, e2f6d115a3): up to 39 % of the cone with the tip on the wall, the whole cone or nothing added at two of the three beside it; the two controls right"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1607",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1607",
+  "release": 27,
+  "types": [
+   "PartDesign::Groove",
+   "PartDesign::Revolution"
+  ],
+  "records": [
+   "ConeTipOnCone"
+  ],
+  "text": "a revolution or groove with a cone's tip on or close beside a conical face adds or removes the right volume, or fails with a message; at some angles it was silently wrong (ops#1607)"
+ },
+ "releaseNote": "A revolution or groove whose cone has its tip on or close beside a conical face no longer has a silently wrong volume: it is built right, or fails with a message.",
+ "why": "ops#1607; notes/cone-tip-on-cone-1607.md in the ops repo. OCCT intersects two cones along the first one's lines, and the line through the other's tip meets it in a double point. Rounding noise then ends the section at a wrong angle or loses an edge, and the valid result's volume is wrong. Where a cone's tip of the tool or the base lies within 0.5 (or a tenth of a small tool's diagonal) of a conical face of the other, not about the same axis, the result is now kept only if the same boolean with a B-spline copy of the tool has its volume in a box round the tool (a whole large part's volume is not known closely enough); else a fuse is tried with the tool first, then the feature is rebuilt with revolution surfaces, confirmed by a B-spline copy of the base. If nothing is confirmed it fails with a message. A fuse taken with the tool first has its faces in another order. The release number is a stand-in for the train that takes it."
+}
