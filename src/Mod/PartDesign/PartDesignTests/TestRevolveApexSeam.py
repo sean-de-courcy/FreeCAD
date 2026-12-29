@@ -679,6 +679,22 @@ class TestConeTipOnConicalWall(unittest.TestCase):
         for groove in (False, True):
             self.check(self.CONTROLS, groove, len(self.CONTROLS))
 
+    def testTouchOnAnySize(self):
+        """A groove whose cone leans as the frustum's wall does and touches it along a line, on the
+        wall's seam and just beside it: it removes nothing, and is no failure on a large frustum."""
+        for scale in (1, 1.4, 3, 10):
+            for beside in (0.0, -1e-9, 1e-9):
+                with self.subTest(scale=scale, beside=beside):
+                    angle = math.degrees(beside / (10 * scale - 4 / 3))
+                    model = (2.0, 0.0, 3.0, 2.0, angle)
+                    turn = self.build(model, True, scale)[0]
+                    self.assertTrue(turn.isValid(), turn.getStatusString())
+                    self.assertTrue(turn.Shape.isValid())
+                    self.assertEqual(len(turn.Shape.Solids), 1)
+                    self.assertEqual(len(turn.Shape.Faces), 3)
+                    whole = Part.makeCone(10 * scale, 6 * scale, 6 * scale).Volume
+                    self.assertAlmostEqual(turn.Shape.Volume, whole, delta=1e-9 * whole)
+
     def testLargeBase(self):
         for groove in (False, True):
             self.check(self.LARGE, groove, len(self.LARGE), scale=10)

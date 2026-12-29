@@ -28,6 +28,7 @@
 #include <cstring>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -1892,6 +1893,74 @@ TopoShape sweepUpToFace(
         Part::OpCodes::Revolve
     );
     return named;
+}
+
+// Which of a boolean's two inputs its result has whole on its boundary
+struct WholeInputs
+{
+    bool base;
+    bool tool;
+
+    bool operator==(const WholeInputs& other) const
+    {
+        return base == other.base && tool == other.tool;
+    }
+};
+
+// Whether the result has all of an input's faces or none of them, by the area on each input's
+// surfaces: so where the two only touch, or one holds the other (ops#1607). None if some of an
+// input's area is gone, as any crossing leaves it. A boolean's faces keep their inputs' surfaces,
+// also where a touch splits a face, so this needs no volume and holds for a part of any size
+std::optional<WholeInputs> wholeInputs(
+    const TopoDS_Shape& result,
+    const TopoDS_Shape& base,
+    const TopoDS_Shape& tool
+)
+{
+    using Areas = std::map<const Geom_Surface*, double>;
+    auto areasOf = [](const TopoDS_Shape& shape) {
+        Areas areas;
+        for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+            TopLoc_Location location;
+            const Handle(Geom_Surface) surface
+                = BRep_Tool::Surface(TopoDS::Face(faces.Current()), location);
+            areas[surface.get()] += Part::MassProperties::readoutArea(faces.Current());
+        }
+        return areas;
+    };
+    const Areas ofResult = areasOf(result);
+    const Areas ofBase = areasOf(base);
+    const Areas ofTool = areasOf(tool);
+    double toolArea = 0.0;
+    for (const auto& [surface, area] : ofTool) {
+        if (ofBase.contains(surface)) {
+            return std::nullopt;  // whose it is can't be told
+        }
+        toolArea += area;
+    }
+    for (const auto& [surface, area] : ofResult) {
+        if (!ofBase.contains(surface) && !ofTool.contains(surface)) {
+            return std::nullopt;
+        }
+    }
+    auto whole = [&](const Areas& input) -> std::optional<bool> {
+        bool all = true;
+        bool none = true;
+        for (const auto& [surface, area] : input) {
+            const auto found = ofResult.find(surface);
+            none = none && found == ofResult.end();
+            all = all && found != ofResult.end()
+                && std::abs(found->second - area)
+                    <= 1e-12 * area + 1e-6 * toolArea + Precision::Confusion();
+        }
+        return all ? std::optional<bool>(true) : none ? std::optional<bool>(false) : std::nullopt;
+    };
+    const std::optional<bool> baseWhole = whole(ofBase);
+    const std::optional<bool> toolWhole = whole(ofTool);
+    if (!baseWhole || !toolWhole) {
+        return std::nullopt;
+    }
+    return WholeInputs {*baseWhole, *toolWhole};
 }
 
 // Whether a cone's tip of one of the two shapes lies on or near a conical face of the other
@@ -4148,6 +4217,48 @@ TopoShape Revolved::confirmedAtConeTip(
     const double coarse = 1e-6 * (std::abs(baseVolume) + toolVolume) + close;
     const unsigned long baseSolids = base.countSubShapes(TopAbs_SOLID);
     const unsigned long witnessSolids = witness.countSubShapes(TopAbs_SOLID);
+    // A tool that only touches the base. The box's cut of a right result can fail there, and on a
+    // part more than about 250 times the tool its whole volume was not trusted: a groove that
+    // removes nothing was refused from a frustum of radius 14 on. Told without a size: the result
+    // has the inputs' faces whole, so has the second opinion on the whole base, and the one in the
+    // box has the volume that goes with it
+    auto touchesOnly = [&](const TopoShape& shape) {
+        const auto whole = wholeInputs(shape.getShape(), base.getShape(), tool.getShape());
+        // an Intersect leaves the tool, a cut or a fuse at least the base
+        if (!whole || whole->base == intersects || (intersects && !whole->tool)) {
+            return false;
+        }
+        const bool additive = getAddSubType() == FeatureAddSub::Type::Additive;
+        const double expected = !whole->tool ? 0.0
+            : intersects || additive         ? toolVolume
+                                             : -toolVolume;
+        const double before = intersects ? 0.0 : std::abs(baseVolume);
+        // never looser than above: a large tool's missed small cut is no touch
+        const double slack = 1e-6 * toolVolume + Precision::Confusion();
+        // the default integration: exact on these faces, where the adaptive one is good to 1e-6
+        auto exact = [](const TopoShape& of) {
+            return Part::MassProperties::readoutVolume(of.getShape());
+        };
+        if (std::abs(change - expected)
+                > std::min(slack + 1e-9 * std::abs(baseInsideVolume), close)
+            || std::abs(exact(shape) - (intersects ? 0.0 : exact(base)) - expected)
+                > std::min(slack, close) + 1e-12 * before) {
+            return false;
+        }
+        Part::KernelBudget::stopIfPastDeadline("The second opinion on the whole base");
+        const TopoShape other = attempt([&]() { return splined(splineConeLines ? base : tool); });
+        if (other.isNull()) {
+            return false;
+        }
+        const TopoShape& otherBase = splineConeLines ? other : base;
+        const TopoShape& otherTool = splineConeLines ? tool : other;
+        const TopoShape again = attempt([&]() {
+            return makeShape(otherBase, otherTool, withoutTolerance);
+        });
+        booleanInputsValid = inputsValid;
+        return sound(again)
+            && wholeInputs(again.getShape(), otherBase.getShape(), otherTool.getShape()) == whole;
+    };
     auto agrees = [&](const TopoShape& shape) {
         if (!sound(shape)) {
             return false;
@@ -4175,13 +4286,14 @@ TopoShape Revolved::confirmedAtConeTip(
             }
         }
         const TopoShape inside = inBox(shape);
-        if (!sound(inside)
-            || inside.countSubShapes(TopAbs_SOLID) != witnessSolids) {
-            return false;
+        if (sound(inside) && inside.countSubShapes(TopAbs_SOLID) == witnessSolids) {
+            const double insideVolume = volume(inside);
+            if (std::abs(insideVolume - witnessVolume) <= close
+                && std::abs(volume(shape) - insideVolume - baseOutside) <= coarse) {
+                return true;
+            }
         }
-        const double insideVolume = volume(inside);
-        return std::abs(insideVolume - witnessVolume) <= close
-            && std::abs(volume(shape) - insideVolume - baseOutside) <= coarse;
+        return touchesOnly(shape);
     };
     if (agrees(first)) {
         return first;
