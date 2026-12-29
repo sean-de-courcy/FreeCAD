@@ -1964,9 +1964,14 @@ bool coneTipByConicalFace(const TopoDS_Shape& base, const TopoDS_Shape& tool, bo
                     if (wallBox.IsOut(tipBox)) {
                         continue;
                     }
-                    const BRepExtrema_DistShapeShape distance(tip, wall);
                     // not measured counts as near: the second opinion only costs time
-                    if (!distance.IsDone() || distance.Value() <= reach) {
+                    try {
+                        const BRepExtrema_DistShapeShape distance(tip, wall);
+                        if (!distance.IsDone() || distance.Value() <= reach) {
+                            return true;
+                        }
+                    }
+                    catch (const Standard_Failure&) {
                         return true;
                     }
                 }
@@ -4075,26 +4080,74 @@ TopoShape Revolved::confirmedAtConeTip(
         return TopoShape();
     };
 
+    // Compared inside a box round the tool, since outside it the boolean changes nothing: a whole
+    // part's volume is known to about 1e-6 of it, which on a base of radius 100 is more than the
+    // differences looked for. Compared whole, right results were refused there, and wrong ones
+    // confirmed at radius 500
+    Bnd_Box around;
+    BRepBndLib::Add(tool.getShape(), around);
+    if (around.IsVoid()) {
+        return {};
+    }
+    around.Enlarge(1.0);
+    TopoShape box = makeTopoShape(false);
+    box.setShape(BRepPrimAPI_MakeBox(around.CornerMin(), around.CornerMax()).Shape());
+    auto inBox = [&](const TopoShape& shape) {
+        return attempt([&]() {
+            return makeTopoShape(false).makeElementBoolean(
+                Part::OpCodes::Common,
+                {shape, box},
+                nullptr,
+                0.0,
+                Part::ElementMapPolicy::Drop
+            );
+        });
+    };
+    const TopoShape baseInside = inBox(base);
+    if (!sound(baseInside)) {
+        return {};
+    }
+
     // The tool is what differs from the first try's; in the retry it is no cone already, so the
     // base is. Two results that share the tool's cone must not confirm each other: they agreed on
     // a wrong volume at 5 of 135 designed models
     const bool inputsValid = booleanInputsValid;
-    const TopoShape witness = attempt([&]() {
-        return splineConeLines ? makeShape(splined(base), tool, withoutTolerance)
-                              : makeShape(base, splined(tool), withoutTolerance);
-    });
+    auto witnessOn = [&](const TopoShape& part) {
+        return attempt([&]() {
+            return splineConeLines ? makeShape(splined(part), tool, withoutTolerance)
+                                  : makeShape(part, splined(tool), withoutTolerance);
+        });
+    };
+    TopoShape witness = witnessOn(baseInside);
+    if (!sound(witness)) {
+        // OCCT can lose the cavity of a cone wholly inside the part in the box, not in the whole one
+        witness = inBox(witnessOn(base));
+    }
     // makeShape() reports on its inputs: the witness's are not the feature's
     booleanInputsValid = inputsValid;
     if (!sound(witness)) {
         return {};
     }
     const double witnessVolume = volume(witness);
-    const double close = 5e-5 * std::abs(volume(tool)) + 1e-9 * std::abs(volume(base))
+    const double toolVolume = std::abs(volume(tool));
+    const double close = 5e-5 * toolVolume + Precision::Confusion();
+    // outside the box only as close as whole volumes are known
+    const double baseVolume = volume(base);
+    const double baseOutside = baseVolume - volume(baseInside);
+    const double coarse = 1e-6 * (std::abs(baseVolume) + toolVolume) + 1e-3 * toolVolume
         + Precision::Confusion();
     auto agrees = [&](const TopoShape& shape) {
-        return sound(shape)
-            && shape.countSubShapes(TopAbs_SOLID) == witness.countSubShapes(TopAbs_SOLID)
-            && std::abs(volume(shape) - witnessVolume) <= close;
+        if (!sound(shape)) {
+            return false;
+        }
+        const TopoShape inside = inBox(shape);
+        if (!sound(inside)
+            || inside.countSubShapes(TopAbs_SOLID) != witness.countSubShapes(TopAbs_SOLID)) {
+            return false;
+        }
+        const double insideVolume = volume(inside);
+        return std::abs(insideVolume - witnessVolume) <= close
+            && std::abs(volume(shape) - insideVolume - baseOutside) <= coarse;
     };
     if (agrees(first)) {
         return first;

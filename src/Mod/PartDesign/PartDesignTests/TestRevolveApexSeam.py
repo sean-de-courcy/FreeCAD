@@ -100,16 +100,17 @@ def lensArea(r, wall, apart):
     )
 
 
-def frustumInside(z, beside, height, width, n=20000):
-    """A cone's part inside the frustum of TestConeTipOnConicalWall (midpoint rule over height)."""
+def frustumInside(z, beside, height, width, scale=1, n=20000):
+    """A cone's part inside the frustum of TestConeTipOnConicalWall, the frustum `scale` times as
+    large (midpoint rule over height)."""
     step = abs(height) / n
-    apart = 10 - 4 * z / 6 + beside
+    apart = 10 * scale - 4 * z / 6 + beside
     total = 0.0
     for i in range(n):
         along = (i + 0.5) * step
         level = z + math.copysign(along, height)
-        if 0 <= level <= 6:
-            total += lensArea(width * along / abs(height), 10 - 4 * level / 6, apart)
+        if 0 <= level <= 6 * scale:
+            total += lensArea(width * along / abs(height), 10 * scale - 4 * level / 6, apart)
     return total * step
 
 
@@ -550,10 +551,6 @@ class TestRevolveApexSeam(unittest.TestCase):
             self.assertEqual(len(exact.Shape.Faces), len(noisy.Shape.Faces))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestConeTipOnConicalWall(unittest.TestCase):
     """A cone whose tip lies on or just beside a conical wall is right or fails loudly (ops#1607).
 
@@ -569,6 +566,8 @@ class TestConeTipOnConicalWall(unittest.TestCase):
       there. The triangle's plane is turned about Z by an angle, which changes no volume.
     - Expected, geometric: the cone's part inside the frustum is the integral over height of the
       area common to two discs (frustumInside()). A Groove removes it, a Revolution adds the rest.
+    - The same on a frustum ten times as large: measured inside a box round the cone, since a whole
+      part's volume is known to about 1e-6 of it, more there than a small cone's error.
     """
 
     # z, beside, h, w, angle about Z
@@ -586,6 +585,15 @@ class TestConeTipOnConicalWall(unittest.TestCase):
         (1.5, 0.0, 1.5, 2.0, 255),
         (2.5, 0.0, -1.5, 2.0, 300),
     )
+    # a frustum of radius 100 at z 0 and 60 at z 60: right on every build. The whole volumes of the
+    # result and of the one it is checked against differ by 2e-4 to 4e-4 of the cone, those in a box
+    # round the cone by 5e-7
+    LARGE = (
+        (20.0, -0.05, 4.0, 5.0, 330),
+        (20.0, -0.05, -2.0, 5.0, 345),
+        (40.0, -0.2, 2.0, 3.0, 315),
+        (40.0, -0.2, -2.0, 5.0, 270),
+    )
     # right on every build: nothing may change here
     CONTROLS = ((1.5, 0.0, 1.5, 2.0, 60), (3.0, 0.1, 2.0, 1.5, 30))
 
@@ -595,10 +603,10 @@ class TestConeTipOnConicalWall(unittest.TestCase):
     def tearDown(self):
         App.closeDocument(self.doc.Name)
 
-    def build(self, model, groove):
+    def build(self, model, groove, scale=1):
         """The feature, the volume it adds (negative: removes), the right one and the cone's."""
         z, beside, h, w, angle = model
-        frustum = Part.makeCone(10, 6, 6)
+        frustum = Part.makeCone(10 * scale, 6 * scale, 6 * scale)
         base = self.doc.addObject("Part::Feature", "Base")
         base.Shape = frustum
         body = self.doc.addObject("PartDesign::Body", "Body")
@@ -609,7 +617,7 @@ class TestConeTipOnConicalWall(unittest.TestCase):
             V(0, 0, 0),
             App.Rotation(V(0, 0, 1), angle).multiply(App.Rotation(V(1, 0, 0), 90)),
         )
-        tip = 10 - 4 * z / 6 + beside
+        tip = 10 * scale - 4 * z / 6 + beside
         points = [V(tip, z, 0), V(tip, z + h, 0), V(tip + w, z + h, 0)]
         for i in range(3):
             triangle.addGeometry(Part.LineSegment(points[i], points[(i + 1) % 3]))
@@ -621,15 +629,22 @@ class TestConeTipOnConicalWall(unittest.TestCase):
         turn.Angle = 360
         self.doc.recompute()
         cone = math.pi * w * w * abs(h) / 3
-        inside = frustumInside(z, beside, h, w)
-        change = turn.Shape.Volume - frustum.Volume if turn.isValid() else None
+        inside = frustumInside(z, beside, h, w, scale)
+        change = None
+        if turn.isValid():
+            box = turn.AddSubShape.BoundBox
+            box.enlarge(1)
+            box = Part.makeBox(
+                box.XLength, box.YLength, box.ZLength, V(box.XMin, box.YMin, box.ZMin)
+            )
+            change = turn.Shape.common(box).Volume - frustum.common(box).Volume
         return turn, change, -inside if groove else cone - inside, cone
 
-    def check(self, models, groove, atLeast):
+    def check(self, models, groove, atLeast, scale=1):
         built = 0
         for model in models:
             with self.subTest(model=model, groove=groove):
-                turn, change, right, cone = self.build(model, groove)
+                turn, change, right, cone = self.build(model, groove, scale)
                 if change is None:
                     self.assertIn("Could not combine the revolution", turn.getStatusString())
                     continue
@@ -648,3 +663,11 @@ class TestConeTipOnConicalWall(unittest.TestCase):
     def testControls(self):
         for groove in (False, True):
             self.check(self.CONTROLS, groove, len(self.CONTROLS))
+
+    def testLargeBase(self):
+        for groove in (False, True):
+            self.check(self.LARGE, groove, len(self.LARGE), scale=10)
+
+
+if __name__ == "__main__":
+    unittest.main()
