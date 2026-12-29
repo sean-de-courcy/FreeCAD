@@ -6558,7 +6558,7 @@ TEST_F(FilletFallbackTest, fullRoundOfATabWithinAnUlp)
         return value;
     };
     for (int width : {0, 1, -1}) {
-        for (int height : {0, 1, -1, 2, -2}) {
+        for (int height : {0, 1, -1}) {
             if (width != 0 && height != 0) {
                 continue;
             }

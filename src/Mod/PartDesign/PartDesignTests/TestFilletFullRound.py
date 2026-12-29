@@ -67,7 +67,9 @@ class TestFilletFullRound(unittest.TestCase):
         self.assertTrue(fillet.isValid(), where + ": " + fillet.getStatusString())
         self.assertTrue(shape.isValid(), where)
         self.assertEqual(len(shape.Solids), 1, where)
-        self.assertEqual(len(shape.Faces), 16, where)
+        # The base's 9 plane faces left, 3 cylinders, and 2 quarter spheres: at a full round two
+        # corners' balls have one centre, and Refine joins them
+        self.assertEqual(len(shape.Faces), 14, where)
         gone = fillet.BaseFeature.Shape.Volume - shape.Volume
         self.assertAlmostEqual(gone, removed(), delta=1e-4, msg=where)
 

@@ -17503,16 +17503,23 @@ TopoDS_Shape applyTools(
     std::vector<TopoDS_Shape> left;
     // The stage's cut once more with a fuzzy value, every check run again: null where it refuses,
     // or where a tool has an edge (other than a degenerate one) shorter than a hundred times that
-    // value, which the fuzzy value could merge away
+    // value, which the fuzzy value could merge away. (At a full round a corner piece's edges within
+    // the fuzzy value itself do not count: where its ball touches its planes the Boolean leaves edges
+    // of about 2e-6, which the fuzzy value merges whole, ops#1595)
     auto redoneCut = [&]() {
         double shortest = std::numeric_limits<double>::infinity();
         for (const auto* tool : tools) {
+            const bool cornerPiece = fullRoundOn && !tool->source.IsNull()
+                && tool->source.ShapeType() == TopAbs_VERTEX;
             for (TopExp_Explorer it(tool->solid, TopAbs_EDGE); it.More(); it.Next()) {
                 if (BRep_Tool::Degenerated(TopoDS::Edge(it.Current()))) {
                     continue;  // (a sphere's pole)
                 }
                 GProp_GProps props;
                 BRepGProp::LinearProperties(it.Current(), props);
+                if (cornerPiece && props.Mass() < contactFuzzyValue) {
+                    continue;
+                }
                 shortest = std::min(shortest, props.Mass());
             }
         }
