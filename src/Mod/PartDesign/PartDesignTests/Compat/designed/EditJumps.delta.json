@@ -1,92 +1,92 @@
 {
- "approved": "pending: FreeCAD Coordinator",
+ "approved": "FreeCAD Coordinator, 2026-12-29; on the designed geometry",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
   {
    "case": "TestSketchEditJumps.testJointStaysInOneEdit",
    "integration": "broken",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testJointStaysThereAndBack",
    "integration": "broken",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testJointStaysByAFormula",
    "integration": "broken",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testAReferenceDimensionTellsTheJoint",
    "integration": "broken",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testADragAfterTheEdit",
    "integration": "broken",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testJointStaysInTheFirstEditAfterOpening",
    "integration": "broken",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testToothStays",
    "integration": "broken",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testSmallEditsStay",
    "integration": "right",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testToothStaysInASmallerEdit",
    "integration": "right",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testJointFollowsItsOwnDimension",
    "integration": "right",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testJointKeepsItsSideOfAMovingCentre",
    "integration": "right",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testAFreeSketchStillTakesTheEdit",
    "integration": "right",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testALineKeepsItsCrossingBesideTheJoint",
    "integration": "right",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testAPointKeepsItsSideOfAMovingPitchCircle",
    "integration": "right",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testAPointStaysUnderAMovingPitchCircle",
    "integration": "broken",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testAFigureTravelsWithAReferenceEdge",
    "integration": "right",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "TestSketchEditJumps.testAPerpendicularEndKeepsItsCrossing",
    "integration": "right",
-   "here": "NOT RUN, expected right"
+   "here": "right (measured on train 20, 30d9198e6e)"
   }
  ],
  "format": 1,

@@ -1,41 +1,41 @@
 {
- "approved": "pending: FreeCAD Coordinator",
+ "approved": "FreeCAD Coordinator, 2026-12-29; on the designed geometry",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
   {
    "case": "TestSketchFirstEditAfterOpening.testArcTyped",
-   "here": "right: the new Angle, no warning, as in the session (expected, not run yet)",
+   "here": "right: the new Angle, no warning, as in the session (measured on train 20, 30d9198e6e)",
    "integration": "left out with a warning, the arc as drawn"
   },
   {
    "case": "TestSketchFirstEditAfterOpening.testArcThroughASpreadsheet",
-   "here": "right, as in the session (expected, not run yet)",
+   "here": "right, as in the session (measured on train 20, 30d9198e6e)",
    "integration": "left out with a warning"
   },
   {
    "case": "TestSketchFirstEditAfterOpening.testBarsThroughASpreadsheet",
-   "here": "right, as in the session (expected, not run yet)",
+   "here": "right, as in the session (measured on train 20, 30d9198e6e)",
    "integration": "left out with a warning"
   },
   {
    "case": "TestSketchFirstEditAfterOpening.testUndoAndRedoOfTheFirstEdit",
-   "here": "right; undo gives the drawn figure, redo the edited one (expected, not run yet)",
+   "here": "right; undo gives the drawn figure, redo the edited one (measured on train 20, 30d9198e6e)",
    "integration": "the edit is left out with a warning"
   },
   {
    "case": "TestSketchFirstEditAfterOpening.testALineKeepsItsSideOfTheCircle",
-   "here": "right: the line's end stays on its side of the circle (expected, not run yet)",
+   "here": "right: the line's end stays on its side of the circle (measured on train 20, 30d9198e6e)",
    "integration": "the line's end jumps to the other side of the circle, with no warning"
   },
   {
    "case": "TestSketchFirstEditAfterOpening.testAConstraintThatFollows",
-   "here": "right, by hand and by a formula, as in the session (expected, not run yet)",
+   "here": "right, by hand and by a formula, as in the session (measured on train 20, 30d9198e6e)",
    "integration": "left out with a warning (measured on 72f731c8a4)"
   },
   {
    "case": "TestSketchFirstEditAfterOpening.testAfterARefusedFirstEdit",
-   "here": "right: the edit after the refused one is met (expected, not run yet)",
+   "here": "right: the edit after the refused one is met (measured on train 20, 30d9198e6e)",
    "integration": "left out with a warning, too"
   },
   {
@@ -66,5 +66,5 @@
   "text": "The values saved in the file serve as the ones the drawing was last solved with, if the drawing meets every constraint with them. So the first edit after opening gives what the same edit gives in the session that saved the file. Before, a large change was left out with a warning, and some smaller ones put a line's end on the other side of its circle without one. This also holds for the edits of ops#1601: in release 27 the first one after opening could still be left out. Not covered: a first edit in whose recompute geometry the sketch uses moves, too; that goes as before. Nothing changes when a file is opened or recomputed without an edit, nor for a file saved with a value that was left out."
  },
  "releaseNote": "The first dimension you change after opening a file now gives the same shape as it would have before you closed it, unless geometry the sketch uses moves with it.",
- "why": "ops#1554 in the ops repo. A refusal with a warning becomes a solution, and a figure on the wrong side the drawn one (MANDATE R3). No test has run on a build with this change yet: \"here\" is what the tests ask for. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases. The release number is a stand-in for the train that takes it."
+ "why": "ops#1554 in the ops repo. A refusal with a warning becomes a solution, and a figure on the wrong side the drawn one (MANDATE R3). Every case passes on train 20's build, 30d9198e6e (2026-12-29). No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
 }

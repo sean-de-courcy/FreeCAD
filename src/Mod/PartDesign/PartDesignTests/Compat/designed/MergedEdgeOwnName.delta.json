@@ -1,22 +1,22 @@
 {
- "approved": "pending: FreeCAD Coordinator",
+ "approved": "FreeCAD Coordinator, 2026-12-29; on the designed geometry",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
   {
    "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnASlotMeetingAChannelComesBack (a slot's depth 10, 9.5, 10, twice; a fillet on the slot's edge; three picks)",
    "integration": "broken when the depth is back at 10, all three (\"Edge17 moved and Edge17 sits where it was\"); measured on train 18, e2f6d115a3",
-   "here": "on the edge picked, the first solid, no message (expected, not run yet)"
+   "here": "on the edge picked, the first solid, no message (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickMadeWhileSlotAndChannelAreApart (picked at 7, then 9.5 and 10)",
    "integration": "the slot's edge broken, the channel's right (measured on train 18)",
-   "here": "both on the merged edge (expected, not run yet)"
+   "here": "both on the merged edge (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnASlotApartFromItsChannelBreaks (10, then 7, straight or over 9.5, then 10)",
    "integration": "at 7 broken with a message both ways; back at 10 right the straight way, broken over 9.5 (measured on train 18)",
-   "here": "at 7 broken with a message both ways, back at 10 right both ways (expected, not run yet)"
+   "here": "at 7 broken with a message both ways, back at 10 right both ways (measured on train 20, 30d9198e6e)"
   },
   {
    "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnAnotherMakersEdgeComesBackShorter (a slot's depth 5, 5.25, 4.9; a fillet on the slot's edge)",
@@ -64,5 +64,5 @@
   "text": "a reference to an edge or a face that an edit merges with another feature's along the same line or plane stays with its own feature's when the two separate again. Before, it could be lost with 'moved and ... sits where it was', or go along with the other feature's. Opening a file changes nothing; a reference already saved under the other feature's name stays as it is (ops#1605)"
  },
  "releaseNote": "A fillet or another reference on an edge or a face that an edit merges with another feature's is no longer lost, or carried to the other feature's, when a later edit separates the two again.",
- "why": "ops#1605; notes/merged-edge-own-name-1605.md in the ops repo. An edge or a face merged from two features has a name from each. A reference found by its name's ancestry was written with the one that sorts first, which can be the other feature's: once the two separate, that name is gone or is on the other's part. It is now written with the name that shares most with the one it had, of those that keep its sources and its copy. One found by its place or by a guess rule is written as before. No file data is added. The code is not built: the \"integration\" values are measured, the \"here\" values are what the tests ask for. The release number is a stand-in for the train that takes it."
+ "why": "ops#1605; notes/merged-edge-own-name-1605.md in the ops repo. An edge or a face merged from two features has a name from each. A reference found by its name's ancestry was written with the one that sorts first, which can be the other feature's: once the two separate, that name is gone or is on the other's part. It is now written with the name that shares most with the one it had, of those that keep its sources and its copy. One found by its place or by a guess rule is written as before. No file data is added. Every case passes on train 20's build, 30d9198e6e (2026-12-29). Of 88 picks, 48 were lost on train 19 and none on train 20."
 }
