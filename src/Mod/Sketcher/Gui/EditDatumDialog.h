@@ -88,7 +88,7 @@ public:
     enum InPlaceResult
     {
         InPlaceKept = 0,      ///< Esc: the constraint keeps its current value
-        InPlaceApplied = 1,   ///< Enter, or a click outside with valid input
+        InPlaceApplied = 1,   ///< Enter, or a click outside with valid input (see keepsLeftOut)
         InPlaceNext = 2,      ///< Tab with a next field
         InPlacePrevious = 3,  ///< Shift+Tab with a previous field
     };
@@ -123,6 +123,10 @@ private:
     int transactionID;
     bool commitOnAccept {true};
     bool firstDatum {false};
+    /// FreeCAD-CH (ops#1612): the last solve left the dimension out, so its value isn't the drawing's
+    bool leftOut {false};
+    /// FreeCAD-CH (ops#1612): what the expression engine had for the constraint once the field was set up
+    std::shared_ptr<App::Expression> openedExpression;
 
     /// The value field: the dialog's or the popup's.
     Gui::PrefQuantitySpinBox* valueEdit {nullptr};
@@ -159,11 +163,18 @@ private:
     /// Puts the text of keptExpression in the shown field, selected (ops#684).
     void showKeptText();
     /// When `field` is the kept text unchanged, puts keptExpression back in the engine as it was
-    /// and returns true (ops#684 review F2: not re-read as typed text).
+    /// and returns true (ops#684 review F2: not re-read as typed text). A left-out length is set to
+    /// its value first (ops#1612), which throws on failure.
     bool restoreKeptExpression(const std::string& field);
     /// Whether liveText means what the field shows, to its display precision (ops#684 review
     /// R1/R2): only then is it kept or compared; otherwise the field's value applies, as before.
     bool liveTextShown() const;
+    /// FreeCAD-CH (ops#1612): whether a click outside changes nothing: a left-out dimension, its text
+    /// unchanged. To set its value again moves the drawing, which looking at it must not do.
+    bool keepsLeftOut() const;
+    /// FreeCAD-CH (ops#1612): sets a left-out length to the value it has, or its formula gives. Throws on
+    /// failure. Enter and OK would else leave it as it is where they only put back what the engine had.
+    void setLeftOutAgain();
     /// Applies valueEdit's value to the constraint in the open transaction. Throws on failure.
     void applyValue();
     /// applyValue for the popup; on failure, shows the reason in the field and returns false.
