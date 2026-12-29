@@ -1645,9 +1645,9 @@ private:
     void changePropertyOfObject(TransactionalObject* obj, const Property* prop,
                                 const std::function<void()>& changeFunc);
     [[nodiscard]] Base::ScopeGuard setDefiningTransaction();
-    /// FreeCAD-CH (ops#640): enforce the recompute of @a changed (those still in the document)
-    /// and their in-lists, after an undo or redo (Transaction::inputChangedObjects())
-    void enforceChangedForRegeneration(const std::vector<DocumentObject*>& changed);
+    /// FreeCAD-CH (ops#640, ops#870): after an undo or redo, enforce the recompute of the objects
+    /// whose inputs its steps changed (those still in the document) and of what reads the change
+    void enforceChangedForRegeneration();
     /// FreeCAD-CH (ops#640): whether another document holds a transaction with this id
     bool transactionSharedElsewhere(int id) const;
 

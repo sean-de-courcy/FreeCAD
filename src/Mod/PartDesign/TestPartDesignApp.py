@@ -239,6 +239,7 @@ from PartDesignTests.TestPartEnds import TestPartEnds, TestPartEndsStudio  # Fre
 from PartDesignTests.TestPartEnds import TestPatternAfterEnd  # FreeCAD-CH, ops#1079
 from PartDesignTests.TestRegenerate import (  # FreeCAD-CH, ops#640
     TestRegenerate,
+    TestUndoReaders,
     TestPatternWithoutOriginals,
     TestStoppedBody,
 )

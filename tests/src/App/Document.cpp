@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -835,6 +836,131 @@ TEST_F(StableStepTest, aBookedRecomputeMakesNoStepOfItsOwn)
     EXPECT_EQ(doc()->getAvailableUndoNames(), std::vector<std::string>({"add"}));
     EXPECT_TRUE(doc()->undo());
     EXPECT_EQ(doc()->getObject("W"), nullptr);
+}
+
+// FreeCAD-CH (ops#870): the objects that an undo or a redo runs, with the regeneration on commit
+class UndoReadersTest: public DocumentTest
+{
+protected:
+    void SetUp() override
+    {
+        DocumentTest::SetUp();
+        _observer = doc()->signalRecomputedObject.connect([this](const App::DocumentObject& obj) {
+            _ran.insert(obj.getNameInDocument());
+        });
+    }
+
+    App::DocumentObject* addVariables(const char* name, const std::vector<const char*>& properties)
+    {
+        auto obj = doc()->addObject("App::VarSet", name);
+        for (auto property : properties) {
+            obj->addDynamicProperty("App::PropertyInteger", property, "Variables");
+        }
+        return obj;
+    }
+
+    /// A container whose property Value follows the expression
+    App::DocumentObject* addReader(const char* name, const char* expression)
+    {
+        auto obj = addVariables(name, {"Value"});
+        obj->setExpression(
+            App::ObjectIdentifier(*obj->getPropertyByName("Value")),
+            std::shared_ptr<App::Expression>(App::Expression::parse(obj, expression))
+        );
+        return obj;
+    }
+
+    static void set(App::DocumentObject* obj, const char* property, long value)
+    {
+        freecad_cast<App::PropertyInteger*>(obj->getPropertyByName(property))->setValue(value);
+    }
+
+    static long value(App::DocumentObject* obj)
+    {
+        return freecad_cast<App::PropertyInteger*>(obj->getPropertyByName("Value"))->getValue();
+    }
+
+    /// The names of the objects that the action ran
+    std::set<std::string> ran(const std::function<void()>& action)
+    {
+        _ran.clear();
+        action();
+        return _ran;
+    }
+
+    std::set<std::string> step(const std::function<void()>& change)
+    {
+        return ran([&]() {
+            doc()->openTransaction("Step");
+            change();
+            doc()->commitTransaction();
+        });
+    }
+
+private:
+    fastsignals::scoped_connection _observer;
+    std::set<std::string> _ran;
+};
+
+using Names = std::set<std::string>;
+
+TEST_F(UndoReadersTest, undoAndRedoRunTheReadersOfWhatChanged)
+{
+    auto vars = addVariables("Vars", {"x", "y"});
+    auto readsX = addReader("ReadsX", "Vars.x");
+    addReader("ReadsY", "Vars.y");
+    doc()->recompute();
+    doc()->setRegenerateOnCommit(true);
+
+    EXPECT_EQ(step([&]() { set(vars, "x", 5); }), Names({"Vars", "ReadsX"}));
+    EXPECT_EQ(ran([&]() { doc()->undo(); }), Names({"Vars", "ReadsX"}));
+    EXPECT_EQ(value(readsX), 0);
+    EXPECT_EQ(ran([&]() { doc()->redo(); }), Names({"Vars", "ReadsX"}));
+    EXPECT_EQ(value(readsX), 5);
+}
+
+TEST_F(UndoReadersTest, severalStepsInOneUndoRunTheReadersOfEach)
+{
+    auto vars = addVariables("Vars", {"x", "y", "z"});
+    auto readsX = addReader("ReadsX", "Vars.x");
+    auto readsY = addReader("ReadsY", "Vars.y");
+    addReader("ReadsZ", "Vars.z");
+    doc()->recompute();
+    doc()->setRegenerateOnCommit(true);
+
+    step([&]() { set(vars, "x", 5); });
+    step([&]() { set(vars, "y", 6); });
+    const int first = doc()->getTransactionID(true, 1);
+    const int second = doc()->getTransactionID(true, 0);
+    ASSERT_NE(first, second);
+    EXPECT_EQ(ran([&]() { doc()->undo(first); }), Names({"Vars", "ReadsX", "ReadsY"}));
+    EXPECT_EQ(value(readsX), 0);
+    EXPECT_EQ(value(readsY), 0);
+    EXPECT_EQ(ran([&]() { doc()->redo(second); }), Names({"Vars", "ReadsX", "ReadsY"}));
+    EXPECT_EQ(value(readsX), 5);
+    EXPECT_EQ(value(readsY), 6);
+    // The next undo starts from nothing
+    EXPECT_EQ(ran([&]() { doc()->undo(); }), Names({"Vars", "ReadsY"}));
+}
+
+TEST_F(UndoReadersTest, anObjectRemovedInAnEarlierStepOfOneUndoComesBackWithItsReaders)
+{
+    auto vars = addVariables("Vars", {"x"});
+    set(vars, "x", 5);
+    auto other = addVariables("Other", {"y"});
+    auto reader = addReader("Reader", "Vars.x");
+    doc()->recompute();
+    doc()->setRegenerateOnCommit(true);
+
+    step([&]() { doc()->removeObject("Vars"); });
+    const int first = doc()->getTransactionID(true, 0);
+    step([&]() { set(other, "y", 6); });
+    ASSERT_EQ(doc()->getAvailableUndos(), 2);
+    ran([&]() { doc()->undo(first); });
+    ASSERT_NE(doc()->getObject("Vars"), nullptr);
+    EXPECT_TRUE(reader->isValid());
+    EXPECT_EQ(value(reader), 5);
+    EXPECT_FALSE(doc()->mustExecute());
 }
 
 class RecomputeContinuationTest: public DocumentTest

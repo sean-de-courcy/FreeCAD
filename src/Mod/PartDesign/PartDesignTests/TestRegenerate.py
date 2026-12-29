@@ -18,6 +18,7 @@ accept leaves no undo step; a failed feature contributes nothing.
   input leaves no step (F13, J8).
 - TestPatternWithoutOriginals: a pattern whose originals went stays in the solid chain, fails
   with "Select features to pattern" and passes its base through (F3).
+- TestUndoReaders: an undo and a redo run what the edit ran, and readers in error (ops#870).
 - TestStoppedBody: a Body whose first feature fails with nothing to pass through keeps its error
   and has an empty Shape (F37).
 
@@ -599,6 +600,259 @@ class TestRegenerate(RegenerateModel, unittest.TestCase):
         self.assertAlmostEqual(stock.Shape.Volume, 2, delta=TOL)
         self.doc.undo()
         self.assertAlmostEqual(stock.Shape.Volume, 1, delta=TOL)
+
+
+class Counter:
+    """A Python feature that counts its runs, and fails while told to."""
+
+    def __init__(self, obj):
+        self.runs = 0
+        self.fail = False
+        obj.addProperty("App::PropertyLength", "Size")
+        obj.Proxy = self
+
+    def execute(self, obj):
+        self.runs += 1
+        if self.fail:
+            raise ValueError("told to fail")
+
+
+class TestUndoReaders(RegenerateModel, unittest.TestCase):
+    """What an undo and a redo run (FreeCAD-CH ops#870, notes/undo-readers-870.md): the objects the
+    edit ran, not every reader of the changed object, and readers in error. The designed model with
+    the block, the boss and the hole each driven by one variable of a container."""
+
+    def setUp(self):
+        self.doc = models.newDocument("UndoReaders")
+        self.build()
+        self.vars = self.doc.addObject("App::VarSet", "Vars")
+        for name, value in (("x", 10), ("y", 5), ("z", 3), ("w", 1)):
+            self.vars.addProperty("App::PropertyLength", name)
+            setattr(self.vars, name, value)
+        self.block.setExpression("Length", "Vars.x")
+        self.boss.setExpression("Length", "Vars.y")
+        self.hole.setExpression("Length", "Vars.z")
+        self.doc.recompute()
+        self.assertRegenerated(total())
+        self.doc.UndoMode = 1
+        self.doc.RegenerateOnCommit = True
+        self.rows = []
+        App.addDocumentObserver(self)
+
+    def tearDown(self):
+        App.removeDocumentObserver(self)
+        App.closeDocument(self.doc.Name)
+
+    def slotRecomputedObject(self, obj):
+        self.rows.append(obj.Name)
+
+    def ran(self, action):
+        """The names of the objects that the action ran."""
+        self.rows = []
+        action()
+        return set(self.rows)
+
+    def edit(self, change):
+        def step():
+            self.doc.openTransaction("Edit")
+            change()
+            self.doc.commitTransaction()
+
+        return self.ran(step)
+
+    def setVariable(self, name, value):
+        return lambda: setattr(self.vars, name, value)
+
+    def state(self):
+        """Every property of every object: a shape by its geometry and element names."""
+        result = {}
+        for obj in self.doc.Objects:
+            for name in obj.PropertiesList:
+                value = getattr(obj, name)
+                if isinstance(value, Part.Shape):
+                    value = (
+                        [tuple(v.Point) for v in value.Vertexes],
+                        [(f.Area, tuple(f.CenterOfMass)) for f in value.Faces],
+                        sorted(value.ElementMap.items()),
+                    )
+                elif name == "ShapeMaterial":  # its text is an address
+                    value = value.UUID
+                result[obj.Name, name] = value if isinstance(value, tuple) else str(value)
+        return result
+
+    def assertAsRecomputed(self, msg):
+        """Every property is what a recompute of all objects gives."""
+        before = self.state()
+        for obj in self.doc.Objects:
+            obj.enforceRecompute()
+        self.doc.recompute()
+        after = self.state()
+        self.assertEqual([k for k in after if after[k] != before.get(k)], [], msg)
+
+    def testUndoAndRedoRunWhatTheEditRan(self):
+        """The boss's variable: the block and its sketches read none of it."""
+        edited = self.edit(self.setVariable("y", 8))
+        self.assertRegenerated(total(boss=8))
+        self.assertIn("Boss", edited)
+        self.assertNotIn("Block", edited)
+        self.assertEqual(self.ran(self.doc.undo), edited, "undo")
+        self.assertRegenerated(total())
+        self.assertAsRecomputed("after the undo")
+        self.assertEqual(self.ran(self.doc.redo), edited, "redo")
+        self.assertRegenerated(total(boss=8))
+        self.assertAsRecomputed("after the redo")
+
+    def testUndoRunsAReaderInError(self):
+        """A reader of another variable, in error: the undo tries it again (F34)."""
+        reader = self.doc.addObject("App::FeaturePython", "Reader")
+        counter = Counter(reader)
+        reader.setExpression("Size", "Vars.w")
+        self.doc.recompute()
+        self.edit(self.setVariable("y", 8))
+        runs = counter.runs
+        self.doc.undo()
+        self.assertEqual(counter.runs, runs, "a valid reader of another variable ran")
+        counter.fail = True
+        self.edit(self.setVariable("w", 2))
+        self.assertFalse(reader.isValid())
+        self.edit(self.setVariable("y", 7))
+        counter.fail = False
+        self.doc.undo()
+        self.assertTrue(reader.isValid(), reader.getStatusString())
+        self.assertRegenerated(total())
+
+    def testAChainInTheContainer(self):
+        """The hole reads z, which is y - 2: the undo of y reaches it."""
+        self.edit(lambda: self.vars.setExpression("z", "y - 2 mm"))
+        edited = self.edit(self.setVariable("y", 6))
+        self.assertAlmostEqual(self.hole.Length.Value, 4)
+        self.assertEqual(self.ran(self.doc.undo), edited)
+        self.assertAlmostEqual(self.hole.Length.Value, 3)
+        self.assertRegenerated(total())
+        self.assertAsRecomputed("after the undo")
+
+    def testAVariableAddedRemovedAndRenamed(self):
+        """Each undone and redone: the readers follow."""
+        self.edit(lambda: self.vars.addProperty("App::PropertyLength", "v"))
+        ran = self.ran(self.doc.undo)
+        self.assertNotIn("Block", ran, "nothing reads the variable taken away")
+        self.assertRegenerated(total())
+
+        self.edit(lambda: self.vars.renameProperty("y", "height"))
+        self.doc.undo()
+        self.assertEqual(self.boss.ExpressionEngine, [("Length", "Vars.y")])
+        self.assertRegenerated(total())
+        self.edit(self.setVariable("y", 8))
+        self.assertRegenerated(total(boss=8))
+        self.doc.undo()
+
+        self.edit(lambda: self.vars.removeProperty("y"))
+        self.doc.undo()
+        self.assertRegenerated(total())
+        self.edit(self.setVariable("y", 8))
+        self.assertRegenerated(total(boss=8))
+        self.assertAsRecomputed("after the removal undone and an edit")
+
+    def testASpreadsheetAlias(self):
+        """Two aliased cells (ops#154), each undone. The undo puts all cells back, so the sheet
+        writes them all again and the readers of every cell run, not only of the edited one."""
+        sheet = self.doc.addObject("Spreadsheet::Sheet", "Sheet")
+        for cell, alias, value in (("A1", "Deep", "10 mm"), ("B1", "High", "5 mm")):
+            sheet.set(cell, value)
+            sheet.setAlias(cell, alias)
+        self.doc.recompute()
+        self.block.setExpression("Length", "Sheet.Deep")
+        self.boss.setExpression("Length", "Sheet.High")
+        self.doc.recompute()
+        self.edit(lambda: sheet.set("B1", "8 mm"))
+        self.assertRegenerated(total(boss=8))
+        self.doc.undo()
+        self.assertRegenerated(total())
+        self.assertAsRecomputed("after the undo")
+        self.edit(lambda: sheet.set("A1", "12 mm"))
+        self.assertRegenerated(total(length=12))
+        self.doc.undo()
+        self.assertRegenerated(total())
+
+    def testAVariablesPlaceInTheHistory(self):
+        """A part studio's variable placed below its reader (ops#723: the reader fails), undone and
+        redone: the reader's edge names the variable, not the property that holds the places."""
+        import PartDesign
+
+        studio = self.doc.addObject("App::Part", "Studio")
+        held = self.doc.addObject("App::VarSet", "StudioVars")
+        studio.addObject(held)
+        held.addProperty("App::PropertyLength", "q")
+        held.q = 7
+        body = self.doc.addObject("PartDesign::Body", "BoxBody")
+        studio.addObject(body)
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Width = box.Height = 10
+        self.doc.recompute()
+        PartDesign.setVariablePosition(held, "q", None)
+        box.setExpression("Length", "StudioVars.q")
+        self.doc.recompute()
+        self.assertTrue(box.isValid(), box.getStatusString())
+        self.assertAlmostEqual(box.Shape.Volume, 700)
+
+        self.edit(lambda: PartDesign.setVariablePosition(held, "q", box))
+        self.assertFalse(box.isValid())
+        self.doc.undo()
+        self.assertTrue(box.isValid(), box.getStatusString())
+        self.assertAlmostEqual(box.Shape.Volume, 700)
+        self.doc.redo()
+        self.assertFalse(box.isValid(), "the redo left the reader as it was")
+
+    def testAStudioVariableTakesAnOuterName(self):
+        """A studio variable added with the name of an outer one that a row reads (ops#723: the row
+        fails), undone and redone: the row reads the studio's variables by another name only."""
+        import PartDesign
+
+        studio = self.doc.addObject("App::Part", "Studio")
+        held = self.doc.addObject("App::VarSet", "StudioVars")
+        studio.addObject(held)
+        held.addProperty("App::PropertyLength", "q")
+        held.q = 7
+        firstBody = self.doc.addObject("PartDesign::Body", "FirstBody")
+        studio.addObject(firstBody)
+        first = firstBody.newObject("PartDesign::AdditiveBox", "First")
+        body = self.doc.addObject("PartDesign::Body", "BoxBody")
+        studio.addObject(body)
+        box = body.newObject("PartDesign::AdditiveBox", "Box")
+        box.Height = 10
+        self.doc.recompute()
+        PartDesign.setVariablePosition(held, "q", None)
+        box.setExpression("Length", "StudioVars.q")
+        box.setExpression("Width", "Vars.x")
+        self.doc.recompute()
+        self.assertTrue(box.isValid(), box.getStatusString())
+
+        def shadow():
+            held.addProperty("App::PropertyLength", "x")
+            PartDesign.setVariablePosition(held, "x", first)
+
+        self.edit(shadow)
+        self.assertFalse(box.isValid())
+        self.doc.undo()
+        self.assertTrue(box.isValid(), box.getStatusString())
+        self.assertAlmostEqual(box.Shape.Volume, 700)
+        self.doc.redo()
+        self.assertFalse(box.isValid(), "the redo left the reader as it was")
+
+    def liftBossSketch(self):
+        self.bossSketch.AttachmentOffset = App.Placement(V(0, 0, 1), App.Rotation())
+
+    def testReadersByALinkRunAsBefore(self):
+        """A sketch's own property, read by the boss through its link, and the roll-back bar."""
+        self.edit(self.liftBossSketch)
+        self.assertIn("Boss", self.ran(self.doc.undo))
+        self.assertRegenerated(total())
+        self.edit(lambda: setattr(self.body, "Tip", self.boss))
+        self.edit(self.setVariable("z", 4))
+        self.doc.undo()
+        self.doc.undo()
+        self.assertRegenerated(total())
+        self.assertAsRecomputed("after the bar's undo")
 
 
 class TestPatternWithoutOriginals(unittest.TestCase):
