@@ -5942,6 +5942,214 @@ int Sketch::solveNearer(const std::function<bool()>& accept)
     return GCS::Failed;
 }
 
+// FreeCAD-CH (ops#1614)
+int Sketch::solveAlongReferences(const std::map<int, const Part::Geometry*>& before,
+                                 const std::map<const Constraint*, double>& from,
+                                 const std::function<bool()>& mayStart,
+                                 const std::function<bool()>& accept,
+                                 bool& nothingTurned)
+{
+    if (isInitMove || holdingNarrowed || resolveAfterGeometryUpdated
+        || drawnParameters.size() != Parameters.size()) {
+        return GCS::Failed;
+    }
+    nothingTurned = false;
+    struct Ramp
+    {
+        double* value;
+        double start;
+        double target;
+    };
+    std::vector<Ramp> ramps;
+    const auto ramp = [&ramps](double* value, double start) {
+        ramps.push_back({value, start, *value});
+    };
+    // an arc's ends follow from its centre, radius and angles on the way
+    std::vector<const GCS::Arc*> arcs;
+    for (const auto& [geoId, old] : before) {
+        if (geoId < 0 || geoId >= static_cast<int>(Geoms.size()) || !old) {
+            return GCS::Failed;
+        }
+        const GeoDef& def = Geoms[geoId];
+        if (def.geo->getTypeId() != old->getTypeId()) {
+            return GCS::Failed;
+        }
+        if (def.geo->isSame(*old, 1e-7, 1e-9)) {
+            continue;
+        }
+        const auto rampPoint = [&](int pointId, const Base::Vector3d& at) {
+            ramp(Points[pointId].x, at.x);
+            ramp(Points[pointId].y, at.y);
+        };
+        if (const auto* point = dynamic_cast<const GeomPoint*>(old)) {
+            rampPoint(def.startPointId, point->getPoint());
+        }
+        else if (const auto* line = dynamic_cast<const GeomLineSegment*>(old)) {
+            const auto* now = static_cast<const GeomLineSegment*>(def.geo);
+            if ((now->getEndPoint() - now->getStartPoint()) * (line->getEndPoint() - line->getStartPoint()) <= 0.0) {
+                // its ends changed places, or it turned by a right angle or more: what is read along it
+                // changes its sign without a mirror place, and in steps the line would shrink to nothing
+                return GCS::Failed;
+            }
+            rampPoint(def.startPointId, line->getStartPoint());
+            rampPoint(def.endPointId, line->getEndPoint());
+        }
+        else if (const auto* circle = dynamic_cast<const GeomCircle*>(old)) {
+            rampPoint(def.midPointId, circle->getCenter());
+            ramp(Circles[def.index].rad, circle->getRadius());
+        }
+        else if (const auto* arc = dynamic_cast<const GeomArcOfCircle*>(old)) {
+            const GCS::Arc& now = Arcs[def.index];
+            double start = 0.0;
+            double end = 0.0;
+            arc->getRange(start, end, /*emulateCCW*/ true);
+            // the same direction, less than half a turn from where the arc starts now
+            const double turns = 2.0 * std::numbers::pi
+                * std::round((*now.startAngle - start) / (2.0 * std::numbers::pi));
+            rampPoint(def.midPointId, arc->getCenter());
+            ramp(now.rad, arc->getRadius());
+            ramp(now.startAngle, start + turns);
+            ramp(now.endAngle, end + turns);
+            rampPoint(def.startPointId, arc->getStartPoint(/*emulateCCW*/ true));
+            rampPoint(def.endPointId, arc->getEndPoint(/*emulateCCW*/ true));
+            arcs.push_back(&now);
+        }
+        else {
+            return GCS::Failed;  // not a kind that is moved in steps
+        }
+    }
+    if (ramps.empty()) {
+        return GCS::Failed;
+    }
+    for (const ConstrDef& def : Constrs) {
+        const auto it = def.driving && def.value ? from.find(def.constr) : from.end();
+        if (it == from.end() || !std::isfinite(it->second) || it->second == *def.value) {
+            continue;
+        }
+        if (def.secondvalue) {
+            return GCS::Failed;  // its value has a form of its own (solveByContinuation)
+        }
+        ramp(def.value, it->second);
+    }
+    const auto rampTo = [&](double t) {
+        for (const Ramp& one : ramps) {
+            *one.value = t >= 1.0 ? one.target : one.start + t * (one.target - one.start);
+        }
+        for (const GCS::Arc* arc : arcs) {
+            if (t > 0.0 && t < 1.0) {
+                *arc->start.x = *arc->center.x + *arc->rad * std::cos(*arc->startAngle);
+                *arc->start.y = *arc->center.y + *arc->rad * std::sin(*arc->startAngle);
+                *arc->end.x = *arc->center.x + *arc->rad * std::cos(*arc->endAngle);
+                *arc->end.y = *arc->center.y + *arc->rad * std::sin(*arc->endAngle);
+            }
+        }
+    };
+    const auto put = [this](const std::vector<double>& values) {
+        for (std::size_t i = 0; i < Parameters.size(); ++i) {
+            *Parameters[i] = values[i];
+        }
+    };
+    std::vector<double> found;
+    found.reserve(Parameters.size());
+    for (const double* param : Parameters) {
+        found.push_back(*param);
+    }
+    const double firstTime = SolveTime;
+    const int maxIter = GCSsys.maxIter;
+    Base::TimeElapsed startTime;
+    const auto note = [&]() {
+        GCSsys.startFromCurrent();
+        updateNonDrivingConstraints();
+        SolveTime = firstTime + Base::TimeElapsed::diffTimeF(startTime, Base::TimeElapsed());
+    };
+    const auto putBack = [&]() {
+        GCSsys.maxIter = maxIter;
+        GCSsys.stopsWhenStalled = false;
+        rampTo(1.0);
+        clearTemporaryConstraints();
+        put(found);
+        updateGeometry();
+        note();
+    };
+    try {
+        // the fallbacks of internalSolve() leave the system uninitialised, as solveByContinuation() says;
+        // the diagnosis is kept
+        clearTemporaryConstraints();
+        GCSsys.initSolution(defaultSolverRedundant);
+        isFine = true;
+        const auto blocks = GCSsys.squareBlocks();
+        if (!blocks) {
+            putBack();
+            return GCS::Failed;
+        }
+        const std::vector<int> there = GCSsys.signsOf(*blocks);
+        put(drawnParameters);
+        rampTo(0.0);
+        const std::vector<int> drawn = GCSsys.signsOf(*blocks);
+        const auto turned = [&drawn](const std::vector<int>& signs) {
+            for (std::size_t i = 0; i < drawn.size(); ++i) {
+                if (drawn[i] * signs[i] < 0) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        const bool may = mayStart();
+        const bool isTurned = turned(there);
+        // a block without a sign, there or as drawn, says nothing
+        nothingTurned = may && !isTurned && std::ranges::find(drawn, 0) == drawn.end()
+            && std::ranges::find(there, 0) == there.end();
+        if (!may || !isTurned) {
+            putBack();
+            return GCS::Failed;
+        }
+
+        GCSsys.maxIter = std::max(GCSsys.maxIter, 100);
+        GCSsys.stopsWhenStalled = true;
+        constexpr double budgetSeconds = 1.0;
+        constexpr double smallestStep = 1.0 / 512;
+        std::vector<double> last = drawnParameters;
+        double reached = 0.0;
+        double step = 0.25;
+        for (int attempt = 0; attempt < 48 && step >= smallestStep && reached < 1.0; ++attempt) {
+            if (Base::TimeElapsed::diffTimeF(startTime, Base::TimeElapsed()) > budgetSeconds) {
+                break;
+            }
+            const double t = std::min(1.0, reached + step);
+            rampTo(t);
+            put(last);
+            GCSsys.startFromCurrent();
+            bool stays = false;
+            if (GCSsys.solve(isFine, GCS::DogLeg) == GCS::Success) {
+                GCSsys.applySolution();
+                // a step that ends at a mirror place was too long
+                stays = !turned(GCSsys.signsOf(*blocks));
+            }
+            if (!stays) {
+                step /= 2.0;
+                continue;
+            }
+            for (std::size_t i = 0; i < Parameters.size(); ++i) {
+                last[i] = *Parameters[i];
+            }
+            reached = t;
+            step *= 2.0;
+        }
+        GCSsys.maxIter = maxIter;
+        GCSsys.stopsWhenStalled = false;
+        if (reached >= 1.0 && updateGeometry() && accept()) {
+            note();
+            return GCS::Success;
+        }
+    }
+    catch (...) {
+        putBack();
+        throw;
+    }
+    putBack();
+    return GCS::Failed;
+}
+
 int Sketch::solveHolding(
     const std::function<bool(int geoId, PointPos pos, int index)>& isFree,
     const std::map<int, double>& allowedErrors,

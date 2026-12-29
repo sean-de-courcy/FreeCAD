@@ -2544,6 +2544,164 @@ bool System::canHoldDragConstraints()
     return true;
 }
 
+std::optional<std::vector<System::Block>> System::squareBlocks()
+{
+    if (!isInit) {
+        return std::nullopt;
+    }
+    std::vector<Block> blocks;
+    for (int cid = 0; cid < static_cast<int>(subSystems.size()); ++cid) {
+        if (subSystemsAux[cid]) {
+            return std::nullopt;
+        }
+        SubSystem* exact = subSystems[cid];
+        if (!exact) {
+            continue;  // a driven value of its own: nothing is asked of it
+        }
+        const int size = exact->pSize();
+        if (exact->cSize() != size) {
+            return std::nullopt;
+        }
+        VEC_pD columns;
+        MAP_pD_pD map;
+        std::vector<Constraint*> constraints;
+        exact->getParamList(columns);
+        exact->getParamMap(map);
+        exact->getConstraintList(constraints);
+        exact->revertParams();  // the constraints name their own parameters
+        std::map<double*, int> columnOf;  // by the value the subsystem keeps for it
+        for (int col = 0; col < size; ++col) {
+            columnOf[map.at(columns[col])] = col;
+        }
+        std::vector<std::vector<int>> reads(size);
+        for (int row = 0; row < size; ++row) {
+            std::set<int> cols;
+            for (double* param : constraints[row]->params()) {
+                if (const auto kept = map.find(param); kept != map.end()) {
+                    cols.insert(columnOf.at(kept->second));
+                }
+            }
+            reads[row].assign(cols.begin(), cols.end());
+        }
+
+        // an unknown of its own for every constraint: by augmenting paths, breadth first
+        std::vector<int> rowOf(size, -1);
+        std::vector<int> colOf(size, -1);
+        for (int first = 0; first < size; ++first) {
+            std::vector<int> from(size, -1);  // the row a column was reached from
+            std::vector<int> queue {first};
+            int open = -1;
+            for (std::size_t i = 0; i < queue.size() && open < 0; ++i) {
+                for (int col : reads[queue[i]]) {
+                    if (from[col] >= 0) {
+                        continue;
+                    }
+                    from[col] = queue[i];
+                    if (rowOf[col] < 0) {
+                        open = col;
+                        break;
+                    }
+                    queue.push_back(rowOf[col]);
+                }
+            }
+            if (open < 0) {
+                return std::nullopt;
+            }
+            while (open >= 0) {
+                const int row = from[open];
+                const int before = colOf[row];
+                rowOf[open] = row;
+                colOf[row] = open;
+                open = before;
+            }
+        }
+
+        // the strongly connected parts of: a row needs the row of each unknown it reads (Tarjan, with a
+        // stack of its own: a long chain of constraints is as deep as the sketch is large)
+        std::vector<int> index(size, -1);
+        std::vector<int> low(size, 0);
+        std::vector<char> open(size, 0);
+        std::vector<int> stack;
+        int count = 0;
+        for (int root = 0; root < size; ++root) {
+            if (index[root] >= 0) {
+                continue;
+            }
+            std::vector<std::pair<int, std::size_t>> path;
+            const auto enter = [&](int row) {
+                index[row] = low[row] = count++;
+                open[row] = 1;
+                stack.push_back(row);
+                path.emplace_back(row, 0);
+            };
+            enter(root);
+            while (!path.empty()) {
+                const int row = path.back().first;
+                if (path.back().second < reads[row].size()) {
+                    const int next = rowOf[reads[row][path.back().second++]];
+                    if (index[next] < 0) {
+                        enter(next);
+                    }
+                    else if (open[next]) {
+                        low[row] = std::min(low[row], index[next]);
+                    }
+                    continue;
+                }
+                path.pop_back();
+                if (!path.empty()) {
+                    low[path.back().first] = std::min(low[path.back().first], low[row]);
+                }
+                if (low[row] != index[row]) {
+                    continue;
+                }
+                Block block {cid, {}, {}};
+                for (int member = -1; member != row;) {
+                    member = stack.back();
+                    stack.pop_back();
+                    open[member] = 0;
+                    block.rows.push_back(member);
+                    block.cols.push_back(colOf[member]);
+                }
+                blocks.push_back(std::move(block));
+            }
+        }
+    }
+    return blocks;
+}
+
+std::vector<int> System::signsOf(const std::vector<Block>& blocks)
+{
+    std::vector<int> signs;
+    signs.reserve(blocks.size());
+    Eigen::MatrixXd J;
+    int current = -1;
+    for (const Block& block : blocks) {
+        if (block.cid != current) {
+            current = block.cid;
+            subSystems[current]->redirectParams();
+            subSystems[current]->calcJacobi(J);
+            subSystems[current]->revertParams();
+        }
+        const auto size = static_cast<Eigen::Index>(block.rows.size());
+        Eigen::MatrixXd part(size, size);
+        for (Eigen::Index row = 0; row < size; ++row) {
+            for (Eigen::Index col = 0; col < size; ++col) {
+                part(row, col) = J(block.rows[row], block.cols[col]);
+            }
+        }
+        // (pivots under this are no sign, only noise; NaN is none either)
+        const double nothing = 1e-9 * part.cwiseAbs().maxCoeff();
+        const Eigen::PartialPivLU<Eigen::MatrixXd> lu(part);
+        int sign = lu.permutationP().determinant() < 0 ? -1 : 1;
+        for (Eigen::Index i = 0; i < size && sign != 0; ++i) {
+            const double pivot = lu.matrixLU()(i, i);
+            sign = pivot > nothing ? sign : pivot < -nothing ? -sign : 0;
+        }
+        signs.push_back(sign);
+    }
+    return signs;
+}
+
 bool System::leaveOutDependent()
 {
     if (!isInit) {

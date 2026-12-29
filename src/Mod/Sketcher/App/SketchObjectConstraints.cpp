@@ -5166,6 +5166,99 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         together = true;        // but one from there does
         return true;
     };
+    // FreeCAD-CH (ops#1614, notes/reference-jumps-1614.md): the external geometry moved, and the solve started
+    // from the figure as drawn beside it: a point can be at its mirror place on a circle that moved. Then
+    // solved again with the external geometry moved in steps, and that figure taken. Only with nothing free
+    bool nothingTurned = false;  // asked there, and no part is at a mirror place
+    auto keepsItsSideOfReferences = [&]() {
+        if (!plainFirst || way != Found::AsIs || held || lastDoF != 0 || externalsBefore.empty()
+            || lastSolvedAroundConflict || !solvedSketch.getSkippedConstraints().empty()) {
+            return false;
+        }
+        const std::vector<Constraint*>& constraints = Constraints.getValues();
+        if (std::ranges::any_of(constraints, [](const Constraint* c) {
+                return c->Type == Sketcher::Group || c->Type == Sketcher::Text;
+            })) {
+            return false;
+        }
+        try {
+            std::map<long, const Part::Geometry*> old;
+            for (const auto& geo : externalsBefore) {
+                old.emplace(GeometryFacade::getId(geo.get()), geo.get());
+            }
+            std::map<int, const Part::Geometry*> before;
+            const std::vector<Part::Geometry*> complete = getCompleteGeometry();
+            const int count = static_cast<int>(complete.size());
+            for (int index = count - getExternalGeometryCount(); index < count; ++index) {
+                const auto was = old.find(GeometryFacade::getId(complete[index]));
+                // (a new kind of curve is another edge, which solveAlongReferences() refuses)
+                if (was != old.end()
+                    && (was->second->getTypeId() != complete[index]->getTypeId()
+                        || !complete[index]->isSame(*was->second, 1e-7, 1e-9))) {
+                    before.emplace(index, was->second);
+                }
+            }
+            if (before.empty()) {
+                return false;  // nothing moved: the usual recompute
+            }
+            // the values of the dimensions that changed in the same recompute
+            const auto& known = lastSolvedDatums.empty() ? savedDatums : lastSolvedDatums;
+            std::map<const Constraint*, double> from;
+            for (std::size_t i = 0; i < std::min(constraints.size(), known.size()); ++i) {
+                const Constraint* c = constraints[i];
+                if (c->isDriving && c->isActive && c->isDimensional()
+                    && known[i].first == datumIdentity(*c) && std::isfinite(known[i].second)
+                    && isAnotherValue(known[i].second, c->getValue())) {
+                    from.emplace(c, known[i].second);
+                }
+            }
+            const std::set<int> firstReversed = reversedLines(*this, solvedSketch);
+            const auto corners = untiedTwinCorners(*this);
+            const bool firstTurned = turnsATiedPoint(*this, solvedSketch, externalsBefore);
+            const bool firstCrossed = leavesItsCrossing(*this, solvedSketch);
+            const auto accept = [&]() {
+                return everyConstraintHolds(constraints, solvedSketch)
+                    && !collapsesACurve(*this, solvedSketch)
+                    && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No
+                    // (with a changed dimension keepsTheOutline() is to be asked, as ops#1604 has it)
+                    && ((firstCrossed && from.empty()) || !leavesItsCrossing(*this, solvedSketch))
+                    && (firstTurned || !turnsATiedPoint(*this, solvedSketch, externalsBefore))
+                    && !opensACorner(solvedSketch, corners) && !shrinksACircle(*this, solvedSketch)
+                    && arcsOverThemselves(*this, solvedSketch, arcsInPieces(*this)).empty()
+                    && blockedCurvesStay(*this, solvedSketch, [this](int geoId) {
+                           return getGeometry(geoId);
+                       })
+                    && std::ranges::includes(firstReversed, reversedLines(*this, solvedSketch));
+            };
+            const auto mayStart = [&]() {
+                const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
+                for (std::size_t i = 0; i < constraints.size(); ++i) {
+                    const auto found = errors.find(static_cast<int>(i) + 1);
+                    if (constraints[i]->isDriving && constraints[i]->isActive && found != errors.end()
+                        && !(std::abs(found->second) < 1e-5)) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            if (solvedSketch.solveAlongReferences(before, from, mayStart, accept, nothingTurned)
+                != GCS::Success) {
+                return false;
+            }
+        }
+        catch (const Base::Exception&) {  // the first solution stands
+            return false;
+        }
+        catch (const Standard_Failure&) {
+            return false;
+        }
+        catch (const std::exception&) {
+            return false;
+        }
+        way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
+        together = true;        // but one from there does
+        return true;
+    };
     // FreeCAD-CH (ops#1586, notes/split-outline-1586.md): a solve that meets every constraint and gives another
     // outline than the drawn one: an arc in pieces that lies over itself, or a line's end at the other
     // crossing of its circle. Solved again with the split points moving along; the arc is refused where a
@@ -5470,10 +5563,16 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 }
             }
         }
+        else if (err == 0 && updateGeoAfterSolving && newcomer < 0 && keepsItsSideOfReferences()) {
+            // solved along with the external geometry (ops#1614)
+        }
         else if (err == 0 && updateGeoAfterSolving && newcomer < 0 && keepsDrawnSides()) {
             // solved again, the sides as drawn (ops#1590)
         }
-        else if (err == 0 && updateGeoAfterSolving && newcomer < 0 && keepsTheNearFigure()) {
+        // (nothing to look for where no part is at a mirror place: beside external geometry that moved, the
+        // mirror place can be the one nearer the drawing)
+        else if (err == 0 && updateGeoAfterSolving && newcomer < 0 && !nothingTurned
+                 && keepsTheNearFigure()) {
             // solved once more, nearer the drawing (ops#1604)
         }
         else if (err == 0 && updateGeoAfterSolving && newcomer < 0 && keepsTheOutline()) {

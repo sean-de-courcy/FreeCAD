@@ -1,0 +1,68 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchReferenceJumps.testAPointKeepsItsSideOnAStraightEdge",
+   "integration": "broken",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchReferenceJumps.testAPointKeepsItsSideOnARoundEdge",
+   "integration": "broken",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchReferenceJumps.testTwoPointsOnOneCircle",
+   "integration": "broken",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchReferenceJumps.testAPointKeepsItsSideAcrossAndUp",
+   "integration": "broken",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchReferenceJumps.testThereAndBack",
+   "integration": "broken",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchReferenceJumps.testADimensionChangesInTheSameRecompute",
+   "integration": "broken",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchReferenceJumps.testAPointHeldByItsDistance",
+   "integration": "broken",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchReferenceJumps.testRightTodayStaysRight",
+   "integration": "right",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchReferenceJumps.testAnEdgeOutOfReachIsStillRefused",
+   "integration": "right",
+   "here": "NOT RUN, expected right"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1614",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1614",
+  "release": 30,
+  "text": "when an edge that a fully constrained sketch refers to moves, a point on a circle that hangs on that edge keeps its side of the circle. It could go to its mirror place without a message, with every dimension met. A file opens as it was saved: a point that has already gone there stays there (ops#1614)",
+  "records": [
+   "ReferenceJumps"
+  ],
+  "types": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "releaseNote": "A point or a hole on a pitch circle no longer flips to the other side of it when the edge that carries the circle moves.",
+ "why": "A silent wrong result: the figure met every dimension, but the point was at its other place on the circle. Only a recompute in which the sketch's external geometry moves is affected. Not cured: a sketch with something free, with a Group or a Text constraint, and one whose moved external geometry is an ellipse, a spline or another curve that isn't a line, a circle, an arc or a point."
+}

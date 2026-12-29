@@ -111,6 +111,7 @@ from SketcherTests.TestSketchEndsPass import TestSketchEndsPass  # FreeCAD-CH, o
 from SketcherTests.TestSketchLoosePoint import TestSketchLoosePoint  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchFollowingConstraint import TestSketchFollowingConstraint  # FreeCAD-CH, ops#1601
 from SketcherTests.TestSketchEditJumps import TestSketchEditJumps  # FreeCAD-CH, ops#1604
+from SketcherTests.TestSketchReferenceJumps import TestSketchReferenceJumps  # FreeCAD-CH, ops#1614
 from SketcherTests.TestSketchPointReadBack import TestSketchPointReadBack  # FreeCAD-CH, ops#1591
 from SketcherTests.TestSketchSplitOutline import TestSketchSplitOutline  # FreeCAD-CH, ops#1586
 from SketcherTests.TestSketchSideTurns import TestSketchSideTurns  # FreeCAD-CH, ops#1590

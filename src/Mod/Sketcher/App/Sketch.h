@@ -120,6 +120,27 @@ public:
      * @return GCS::Success with the second figure; otherwise GCS::Failed with the first, to the bit
      */
     int solveNearer(const std::function<bool()>& accept);
+    /** FreeCAD-CH (ops#1614, notes/reference-jumps-1614.md): after a solve that succeeded with nothing free in a
+     * sketch whose external geometry has moved. The solve started from the figure as drawn beside external
+     * geometry at its new place, so a point can have gone to its mirror place on a circle that moved with
+     * it. Asked first, without a solve, by the signs of the blocks of the Jacobian: whether a part is at a
+     * mirror place. Only then the external geometry and the changed dimensions are moved in steps from
+     * where they were, each step solved from the last one.
+     *
+     * @param before the external curves that may have moved, as they were, by their index in the list that
+     *        setUpSketch() was given
+     * @param from the values that changed dimensions had
+     * @param mayStart asked with the drawn figure, the external geometry and the values as they were:
+     *        whether it meets the constraints. Nothing is tried where it says no
+     * @param nothingTurned set where the signs were asked and say that no part is at a mirror place
+     * @return GCS::Success with the figure reached in steps, if @p accept agrees; otherwise GCS::Failed with
+     *         the first one, to the bit
+     */
+    int solveAlongReferences(const std::map<int, const Part::Geometry*>& before,
+                             const std::map<const Constraint*, double>& from,
+                             const std::function<bool()>& mayStart,
+                             const std::function<bool()>& accept,
+                             bool& nothingTurned);
     /// FreeCAD-CH (ops#656): sets the whole sketch up again after solveHolding(); with @p solved,
     /// finishes the solve as solve() does. Returns GCS::Success when that finish succeeded.
     int endHolding(bool solved);

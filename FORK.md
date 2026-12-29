@@ -848,6 +848,7 @@ names it.
 | `cand/train20` | infra | ops#1303 | - | `cand/train19` `ed7cc6eb45` | - | never (train 20: the parts without a PR of their own: ops#1554, ops#1602, ops#1604, ops#1605) |
 | `fix/i1611-studio-cone-tip` | fix | ops#1607, ops#1611 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; a revolution or groove with a cone's tip on a conical face, a Body's and a studio's, is right or fails with a message) |
 | `cand/train21` | infra | ops#1303 | - | `cand/train20` `c8852afcf9` | - | never (train 21: the parts without a PR of their own: ops#1607, ops#1611) |
+| `fix/i1614-reference-jumps` | fix | ops#1614 | - | `cand/train21` `288c2ba37b` | - | never (fork fix; a point on a circle keeps its side when the edge that carries the circle moves) |
 
 ## Fork-only commits in carried topics
 

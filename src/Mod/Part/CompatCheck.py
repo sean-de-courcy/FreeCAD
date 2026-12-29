@@ -1212,6 +1212,16 @@ RESULT_CHANGES = [
         "wall adds or removes the right volume, or fails with a message; it could be silently wrong "
         "(ops#1611)",
     },
+    {
+        "release": 30,
+        "issue": "ops#1614",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("ReferenceJumps",),
+        "text": "when an edge that a fully constrained sketch refers to moves, a point on a circle that "
+        "hangs on that edge keeps its side of the circle. It could go to its mirror place without "
+        "a message, with every dimension met. A file opens as it was saved: a point that has "
+        "already gone there stays there (ops#1614)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

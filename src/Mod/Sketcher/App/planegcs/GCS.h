@@ -700,6 +700,21 @@ public:
     /// and with one left in solve() takes no step at a target. They are checked at each solution, as the
     /// named ones. Until takeBackDependent() or a new diagnosis. @return whether there are any
     bool leaveOutDependent();
+    /// FreeCAD-CH (ops#1614): a smallest set of constraints that fixes as many unknowns by itself, once the
+    /// sets before it are met: rows and columns of the Jacobian of subsystem cid
+    struct Block
+    {
+        int cid;
+        std::vector<int> rows;
+        std::vector<int> cols;
+    };
+    /// FreeCAD-CH (ops#1614): the blocks of the system that initSolution() set up (the block triangular form
+    /// of its Jacobian), from what each constraint reads alone. None where a subsystem hasn't as many
+    /// constraints as unknowns
+    std::optional<std::vector<Block>> squareBlocks();
+    /// FreeCAD-CH (ops#1614): the sign of each block's determinant at the current parameters, 0 where it is
+    /// next to nothing. Moving steadily a block keeps its sign; to reach its mirror image it has to pass zero
+    std::vector<int> signsOf(const std::vector<Block>& blocks);
     /// initSolution() is still to be called
     void takeBackDependent();
     /// FreeCAD-CH (ops#658): the next solve starts from the current parameters (a continuation's
