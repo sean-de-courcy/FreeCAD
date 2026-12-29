@@ -10752,6 +10752,33 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input, cons
                     && *now.size < *was.size
                     && !relativelyEqual(*was.size, *now.size, input.tolerances.guessSize);
             }
+            // The name a reference is written with. An element merged from the old one and another
+            // feature's has a name from each: the one that shares most with the old name is taken,
+            // of those that keep its sources and its copy. By the other's the reference would be
+            // lost, or go along with the other, once the two separate again (ops#1605). Where no
+            // name keeps them, the first.
+            auto ownName = [&](const SolveInput::Element& element) {
+                std::string own = firstName(element);
+                if (element.names.size() < 2) {
+                    return own;
+                }
+                const auto copies = copyContexts(state.oldName);
+                const auto oldSources = requiredSourcesOf(state.oldName);
+                auto share = [&](const std::string& name) {
+                    return copyContexts(name) == copies && !lostASource({name}, oldSources)
+                        ? ancestry.overlap(state.oldName, name)
+                        : 0.0;
+                };
+                double most = share(own);
+                for (const auto& name : element.names) {
+                    const double shared = indexSection(name) ? 0.0 : share(name);
+                    if (shared > most) {
+                        most = shared;
+                        own = name;
+                    }
+                }
+                return own;
+            };
             if (status == MatchStatus::Resolved && !sibling && evidenced && shrank) {
                 const ElementFingerprint& now = fingerprintOf(state.pool->elements[k]);
                 state.outcome.evidence = state.pool->elements[k].index
@@ -10791,7 +10818,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input, cons
                 state.outcome.tier = 1;
                 for (int piece : state.expanded) {
                     state.outcome.elements.push_back(state.pool->elements[piece].index);
-                    state.outcome.names.push_back(firstName(state.pool->elements[piece]));
+                    state.outcome.names.push_back(ownName(state.pool->elements[piece]));
                 }
                 state.outcome.element = state.outcome.elements.front();
                 state.outcome.name = state.outcome.names.front();
@@ -10817,7 +10844,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input, cons
                 state.outcome.status = SolveStatus::Resolved;
                 state.outcome.tier = state.geometric ? 3 : state.geometryTier ? state.geometryTier : 1;
                 state.outcome.element = element.index;
-                state.outcome.name = firstName(element);
+                // A pick by place or by a guess rule keeps the first name
+                state.outcome.name =
+                    state.geometric || state.geometryTier != 0 || !state.guessKind.empty()
+                    ? firstName(element)
+                    : ownName(element);
                 state.outcome.farEndAlone = state.farEndAlone;
                 if (!state.guessKind.empty()) {
                     // A guess rule's pick (ops#127): the pick first, then the alternatives in

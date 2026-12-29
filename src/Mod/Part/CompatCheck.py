@@ -1135,6 +1135,34 @@ RESULT_CHANGES = [
         "with such an edit left out stays as it is, also when the same value is typed again "
         "(ops#1612; ops#1601)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1605",
+        "types": (
+            "App::FeaturePython",
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Mirrored",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("MergedEdgeOwnName",),
+        "text": "a reference to an edge or a face that an edit merges with another feature's along the same "
+        "line or plane stays with its own feature's when the two separate again. Before, it could be "
+        "lost with 'moved and ... sits where it was', or go along with the other feature's. Opening a "
+        "file changes nothing; a reference already saved under the other feature's name stays as it is "
+        "(ops#1605)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
