@@ -1805,7 +1805,9 @@ private:
     int lastSolverStatus;
     float lastSolveTime;
     bool lastSolvedAroundConflict {false};
-    bool lastSolvedByLadder {false};  // FreeCAD-CH (ops#1604): set by solveLadderOrPlain()
+    /// FreeCAD-CH (ops#1604): the last solve moved the edited dimensions' own entities alone, the first rung
+    /// of the ladder; cleared by solveLadderOrPlain(), set by solveLadder()
+    bool lastSolvedByMovers {false};
     std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
     /// FreeCAD-CH (ops#1486): noteEdgeSides()'s marks by constraint index, over the solves of one
     /// execute(); no other solve writes them
