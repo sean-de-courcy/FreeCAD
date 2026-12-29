@@ -125,6 +125,96 @@ class TestSketchDatumAtScale(unittest.TestCase):
         self.assertAlmostEqual(sweep(sk.Geometry[a]), 270, delta=1e-7)
 
 
+class TestSketchDatumAfterARefusal(unittest.TestCase):
+    """A dimension change that only the ramp reaches, right after a refused one (FreeCAD-CH ops#1602).
+
+    An arc of radius r centred on the origin, its start on the X axis, Angle 250 degrees. A bar of
+    length 0.975 r runs from its end to a point on the X axis. The end can't be more than 0.975 r from
+    that axis: Angle 270 has no figure and is left out with a warning, the arc stays at 250. From there
+    240 down to 105.5 is reached steadily. It was refused too, since the ramp had no value to start
+    from, although the same change solves without the refusal before it.
+    Expected: the new Angle, no warning, and the whole figure where geometry puts it."""
+
+    BAR = 0.975
+
+    def setUp(self):
+        self.doc = App.newDocument("TestSketchDatumAfterARefusal")
+
+    def tearDown(self):
+        App.closeDocument(self.doc.Name)
+
+    def points(self, r, degrees):
+        """The arc's end, and the bar's other end on the X axis (the side it is drawn on)."""
+        end = V(r * math.cos(math.radians(degrees)), r * math.sin(math.radians(degrees)), 0)
+        return end, V(end.x - math.sqrt((self.BAR * r) ** 2 - end.y**2), 0, 0)
+
+    def figure(self, r):
+        sk = self.doc.addObject("Sketcher::SketchObject", "Bar")
+        circle = Part.Circle(V(0, 0, 0), V(0, 0, 1), r)
+        arc = sk.addGeometry(Part.ArcOfCircle(circle, 0, math.radians(250)), False)
+        bar = sk.addGeometry(Part.LineSegment(*self.points(r, 250)), False)
+        sk.addConstraint(Sketcher.Constraint("Coincident", arc, 3, -1, 1))
+        sk.addConstraint(Sketcher.Constraint("PointOnObject", arc, 1, -1))
+        sk.addConstraint(Sketcher.Constraint("Radius", arc, r))
+        sk.addConstraint(Sketcher.Constraint("Coincident", arc, 2, bar, 1))
+        sk.addConstraint(Sketcher.Constraint("PointOnObject", bar, 2, -1))
+        sk.addConstraint(Sketcher.Constraint("Distance", bar, self.BAR * r))
+        angle = sk.addConstraint(Sketcher.Constraint("Angle", arc, math.radians(250)))
+        self.doc.recompute()
+        self.assertFigure(sk, r, 250)
+        return sk, angle
+
+    def assertFigure(self, sk, r, degrees, warned=False):
+        self.assertTrue(sk.isValid(), sk.getStatusString())
+        self.assertEqual("Warning" in sk.State, warned, sk.getStatusString())
+        arc, bar = sk.Geometry
+        end, foot = self.points(r, degrees)
+        self.assertAlmostEqual(sweep(arc), degrees, delta=1e-6)
+        self.assertAlmostEqual(arc.Radius, r, delta=1e-7 * r)
+        for name, point, right in (
+            ("arc start", arc.StartPoint, V(r, 0, 0)),
+            ("arc end", arc.EndPoint, end),
+            ("bar start", bar.StartPoint, end),
+            ("bar end", bar.EndPoint, foot),
+        ):
+            self.assertLess(point.distanceToPoint(right), 1e-6 * r, name)
+
+    def edit(self, sk, angle, degrees):
+        sk.setDatum(angle, App.Units.Quantity(f"{degrees} deg"))
+        self.doc.recompute()
+
+    def testChangeAfterARefusedOne(self):
+        for r, to in ((600, 170), (600, 110), (1000, 200), (4000, 240), (4000, 150), (4000, 105.5)):
+            with self.subTest(r=r, to=to):
+                sk, angle = self.figure(r)
+                self.edit(sk, angle, 270)
+                self.assertFigure(sk, r, 250, warned=True)
+                self.edit(sk, angle, to)
+                self.assertAlmostEqual(sk.getDatum(angle).getValueAs("deg").Value, to, delta=1e-9)
+                self.assertFigure(sk, r, to)
+                self.doc.removeObject(sk.Name)
+
+    def testChangeAfterTwoRefusedOnes(self):
+        sk, angle = self.figure(4000)
+        for refused in (270, 275):
+            self.edit(sk, angle, refused)
+            self.assertFigure(sk, 4000, 250, warned=True)
+        self.edit(sk, angle, 200)
+        self.assertFigure(sk, 4000, 200)
+
+    def testControls(self):
+        """The change alone solves; one past the bar's reach (72 lies behind 90) stays refused."""
+        for to in (240, 105.5):
+            sk, angle = self.figure(4000)
+            self.edit(sk, angle, to)
+            self.assertFigure(sk, 4000, to)
+            self.doc.removeObject(sk.Name)
+        sk, angle = self.figure(4000)
+        for refused in (270, 72):
+            self.edit(sk, angle, refused)
+            self.assertFigure(sk, 4000, 250, warned=True)
+
+
 class TestSketchAngleCycle(unittest.TestCase):
     """Three lines of 10 from the origin at 0, 30 and 90 degrees: L0 Horizontal, Angle(L0, L1) =
     30, Angle(L1, L2) = 60 + eps, Perpendicular(L0, L2). The cycle disagrees by eps degrees."""

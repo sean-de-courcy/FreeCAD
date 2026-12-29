@@ -559,6 +559,26 @@ void SketchObject::noteSavedDatums()
     savedDatums = datumsOf(Constraints.getValues());
 }
 
+void SketchObject::noteWalkStart()
+{
+    auto now = datumsOf(Constraints.getValues());
+    walkStart.asked = now;
+    if (lastSolverStatus != 0) {
+        return;  // it stays as drawn, and meets what it met
+    }
+    if (lastSolvedAroundConflict) {
+        for (int index : lastNotApplied) {
+            const auto i = static_cast<std::size_t>(index);
+            if (i < now.size()) {
+                const bool known = i < walkStart.met.size() && walkStart.met[i].first == now[i].first;
+                now[i].second = known ? walkStart.met[i].second
+                                      : std::numeric_limits<double>::quiet_NaN();
+            }
+        }
+    }
+    walkStart.met = std::move(now);
+}
+
 // FreeCAD-CH (ops#656 D4 row 4): a Perpendicular or a Parallel between two lines that the solver met
 // by shrinking them rather than by their angle. planegcs writes both as a product of the lines'
 // directions scaled by their drawn lengths (Constraints.cpp, rescale), so a cycle of angle
@@ -4327,6 +4347,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         lastSolveHeld = true;
         // no dimension was changed: nothing to ramp, and no line to keep or to turn (ops#658, ops#1523)
         lastSolvedDatums.clear();
+        walkStart = {};
         noteSavedDatums();
         if (solvedSketch.hasTangentAtHeldPoint()) {
             solvedSketch.setTangentsAtHeldPoints(Sketch::HeldTangents::Never);
@@ -4378,13 +4399,13 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     }
 
     // the driving dimensions whose value is not the one the drawn geometry was solved with, and that one
-    const auto changedValues = [&]() {
+    const auto changedFrom = [&](const auto& datums) {
         std::map<const Constraint*, double> from;
         const std::vector<Constraint*>& constraints = Constraints.getValues();
-        const std::size_t count = std::min(constraints.size(), lastSolvedDatums.size());
+        const std::size_t count = std::min(constraints.size(), datums.size());
         for (std::size_t i = 0; i < count; ++i) {
             const Constraint* c = constraints[i];
-            const auto& [identity, solvedWith] = lastSolvedDatums[i];
+            const auto& [identity, solvedWith] = datums[i];
             if (c->isDriving && c->isActive && c->isDimensional() && identity == datumIdentity(*c)
                 && std::isfinite(solvedWith) && solvedWith != c->getValue()) {
                 from.emplace(c, solvedWith);
@@ -4392,6 +4413,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         return from;
     };
+    const auto changedValues = [&]() { return changedFrom(lastSolvedDatums); };
     if (lastDoF < 0) {// over-constrained sketch
         err = -4;
     }
@@ -4417,6 +4439,26 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 const std::map<const Constraint*, double> from = changedValues();
                 if (!from.empty()) {
                     lastSolverStatus = solvedSketch.solveByContinuation(from);
+                    byContinuation = lastSolverStatus == 0;
+                }
+            }
+            else if (lastSolverStatus != 0 && !changedFrom(walkStart.asked).empty()) {
+                // FreeCAD-CH (ops#1602): the solve before left a constraint out: from the figure it
+                // stayed at, if that meets every constraint with its values. Not where no value changed
+                // since, a recompute with the warning standing: it would walk to the refused value again
+                const std::map<const Constraint*, double> from = changedFrom(walkStart.met);
+                if (!from.empty()) {
+                    lastSolverStatus = solvedSketch.solveByContinuation(from, [&] {
+                        return everyConstraintHolds(Constraints.getValues(), solvedSketch);
+                    });
+                    if (lastSolverStatus == 0 && lastDoF > 0 && turnsALine(*this, solvedSketch)) {
+                        // the step that turns lines on purpose (ops#1523) goes by lastSolvedDatums
+                        // and did not run: refused as before, not turned without a word.
+                        // It only acts in a sketch with freedom left
+                        solvedSketch.setUpSketch(
+                            getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
+                        lastSolverStatus = GCS::Failed;
+                    }
                     byContinuation = lastSolverStatus == 0;
                 }
             }
@@ -5433,6 +5475,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 lastSolvedDatums = datumsOf(Constraints.getValues());
                 savedDatums.clear();  // ops#1523: the file's values say nothing about this figure
             }
+            noteWalkStart();  // ops#1602
 
             // FreeCAD-CH (ops#656): a solve that takes an arc's sweep through 0 (an Angle on the
             // arc is solved modulo 2 pi: 270 -> 72 degrees can land on -288) leaves a Midpoint's
