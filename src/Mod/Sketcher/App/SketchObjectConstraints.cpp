@@ -5224,6 +5224,12 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         if (holds || (lastSolveHeld && lastSolvedAroundConflict)) {
             Base::Console().log(this->getFullLabel(), "%s\n", msg.toUtf8().constData());
         }
+        else if (err != 0 || lastSolvedAroundConflict) {
+            // not solved, which is told by itself: this line only in the report view (ops#1593)
+            Base::Console().developerWarning(this->getFullLabel(),
+                                             "%s\n",
+                                             msg.toUtf8().constData());
+        }
         else {
             Base::Console().warning(this->getFullLabel(), "%s\n", msg.toUtf8().constData());
         }

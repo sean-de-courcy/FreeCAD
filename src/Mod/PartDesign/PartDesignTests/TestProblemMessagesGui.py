@@ -20,6 +20,8 @@ import unittest
 
 import FreeCAD as App
 import FreeCADGui as Gui
+import Part
+import Sketcher
 from PySide import QtWidgets
 
 from PartDesignTests.Scenarios import models
@@ -227,6 +229,108 @@ class TestProblemMessagesGui(unittest.TestCase):
             self.spoil(pocket)
 
         self.assertEqual(self.popUps(edit), ["Failed: Pocket2. Made only in part: Fillet"])
+
+    def drivenSketches(self):
+        """A sketch, and the copy of it that a transferred document has beside it to give a feature
+        every region: hidden, without imprints, its dimensions driven by the sketch's. One line 20
+        long, its length given twice, as the variables a and b."""
+        sizes = self.doc.addObject("Spreadsheet::Sheet", "Sizes")
+        for cell, name in (("A1", "a"), ("A2", "b")):
+            sizes.set(cell, "20")
+            sizes.setAlias(cell, name)
+        self.doc.recompute()
+        made = []
+        for name, source in (("Drawn", "Sizes.{}"), ("Copied", "Drawn.Constraints.{}")):
+            sketch = self.doc.addObject("Sketcher::SketchObject", name)
+            sketch.addGeometry(Part.LineSegment(App.Vector(0, 0, 0), App.Vector(20, 0, 0)), False)
+            sketch.addConstraint(Sketcher.Constraint("Horizontal", 0))
+            for constraint in ("a", "b"):
+                kind = "DistanceX" if constraint == "a" else "Distance"
+                at = (0, 1, 0, 2) if constraint == "a" else (0,)
+                i = sketch.addConstraint(Sketcher.Constraint(kind, *at, 20.0))
+                sketch.renameConstraint(i, constraint)
+                sketch.setExpression("Constraints." + constraint, source.format(constraint))
+            made.append(sketch)
+        made[1].DisableImprinting = True
+        made[1].Visibility = False
+        self.doc.recompute()
+        for sketch in made:
+            self.assertTrue(sketch.isValid(), sketch.getStatusString())
+            self.assertNotIn("could not be solved", sketch.getStatusString())
+        return sizes, *made
+
+    def testAHiddenCopySaysNothingBesideItsSketch(self):
+        """ops#1593: both can't be solved; the sketch alone is named, once."""
+        sizes, drawn, copied = self.drivenSketches()
+        messages = self.popUps(lambda: sizes.set("A2", "25"))
+        for sketch in (drawn, copied):
+            self.assertRegex(sketch.getStatusString(), "could not be solved|conflict|redundant")
+        self.assertEqual(len(messages), 1, messages)
+        self.assertTrue(messages[0].startswith("Drawn: "), messages)
+        self.assertNotIn("Copied", messages[0])
+        self.assertIn("Copied: ", report(), "its own line in the report view")
+
+    def testACopyTheUserShowsIsNamed(self):
+        """Shown, it is a sketch like any other."""
+        sizes, _drawn, copied = self.drivenSketches()
+        copied.Visibility = True
+        messages = self.popUps(lambda: sizes.set("A2", "25"))
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("Drawn", messages[0])
+        self.assertIn("Copied", messages[0])
+
+    def testAHiddenCopyAloneInTroubleIsNamed(self):
+        """Its sketch is fine: the fault is the copy's own."""
+        _sizes, _drawn, copied = self.drivenSketches()
+
+        def edit():
+            copied.setExpression("Constraints.b", "Drawn.Constraints.b + 5 mm")
+
+        messages = self.popUps(edit)
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("Copied", messages[0])
+
+    def testAHiddenCopyLeftInTroubleIsNamed(self):
+        """The sketch's problem covers the copy's only while the sketch has it: another edit says
+        nothing, and once the sketch alone is fixed, the copy is named."""
+        sizes, drawn, copied = self.drivenSketches()
+        self.assertEqual(len(self.popUps(lambda: sizes.set("A2", "25"))), 1)
+        self.assertEqual(self.popUps(lambda: sizes.set("A2", "26")), [])
+
+        def fixTheSketch():
+            copied.setExpression("Constraints.b", "Drawn.Constraints.b + 5 mm")
+            sizes.set("A2", "20")
+
+        messages = self.popUps(fixTheSketch)
+        self.assertNotIn("could not be solved", drawn.getStatusString())
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("Copied", messages[0])
+
+    def testAHiddenCopyFixedWithItsSketchSaysNothing(self):
+        """Both could not be solved, and both can again; the next trouble is told as the first."""
+        sizes, drawn, copied = self.drivenSketches()
+        self.assertEqual(len(self.popUps(lambda: sizes.set("A2", "25"))), 1)
+        self.assertEqual(self.popUps(lambda: sizes.set("A2", "20")), [])
+        for sketch in (drawn, copied):
+            self.assertNotIn("could not be solved", sketch.getStatusString())
+        messages = self.popUps(lambda: sizes.set("A2", "25"))
+        self.assertEqual(len(messages), 1, messages)
+        self.assertTrue(messages[0].startswith("Drawn: "), messages)
+
+    def testAHiddenCopysNewTroubleBesideAnOldOneIsNamed(self):
+        """The sketch's problem is an old one, told before the copy had any."""
+        _sizes, drawn, copied = self.drivenSketches()
+        copied.setExpression("Constraints.b", None)
+        self.doc.recompute()
+        messages = self.popUps(lambda: drawn.setExpression("Constraints.b", "25 mm"))
+        self.assertEqual(len(messages), 1, messages)
+        self.assertTrue(messages[0].startswith("Drawn: "), messages)
+
+        messages = self.popUps(
+            lambda: copied.setExpression("Constraints.b", "Drawn.Constraints.b")
+        )
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("Copied", messages[0])
 
     def testAnOldProblemWithANewTextIsSilent(self):
         """P3: the fillet stays partial while its text changes."""

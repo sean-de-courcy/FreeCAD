@@ -344,7 +344,133 @@ class CompatCheckGuiTest(unittest.TestCase):
 
         # Assert
         self.assertTrue(dialog.text.text().startswith(report["headline"]), dialog.text.text())
-        notify.assert_called_once_with(doc, report["headline"])
+        notify.assert_called_once()
+        self.assertIs(notify.call_args.args[0], doc)
+        self.assertTrue(notify.call_args.args[1].startswith(report["headline"]), notify.call_args.args)
+
+    def _messages(self):
+        """Every message in the notification area, once per time it was raised"""
+        self._pump()
+        for button in Gui.getMainWindow().statusBar().findChildren(QtWidgets.QPushButton):
+            menu = button.menu()
+            tree = menu.findChild(QtWidgets.QTreeWidget) if menu else None
+            if tree is None:
+                continue
+            menu.aboutToShow.emit()  # moves the pushed notifications into the list
+            texts = []
+            for i in range(tree.topLevelItemCount()):
+                text = tree.topLevelItem(i).text(2)
+                times = re.search(r" \((\d+) times\)$", text)
+                texts += [text[: times.start()]] * int(times.group(1)) if times else [text]
+            return texts
+        self.fail("no notification area")
+
+    def _newMessages(self, before):
+        after = self._messages()
+        for text in before:
+            if text in after:
+                after.remove(text)
+        return [  # not Qt's own, off screen
+            text
+            for text in after
+            if not text.startswith(("This plugin does not support ", "No valid GL context"))
+            and not text.endswith(" is not supported on this platform.")
+        ]
+
+    @staticmethod
+    def _pump():
+        for _ in range(4):
+            QtWidgets.QApplication.processEvents()
+            time.sleep(0.05)
+
+    def testAnOpenGivesOneMessage(self):
+        """ops#1599: one message for a file that computes differently: the headline with its count,
+        what failed, and where the lines are. Every line is in the report view. A failure after the
+        open is told as always."""
+        # Arrange
+        path = self._saved()
+
+        def change(doc):
+            doc.getObject("Tool").Height = 1.5
+            doc.getObject("Fillet").Edges = [(1, 500.0, 500.0)]  # wider than the box: it fails
+
+        CompatCheck.beforeRecompute = change
+        before = self._messages()
+
+        # Act
+        doc, _seen = self._loaded(path, "OK")
+
+        # Assert
+        report = CompatCheck.reports[doc.Name]
+        self.assertEqual(report["verdict"], "differ")
+        self.assertFalse(doc.getObject("Fillet").isValid())
+        messages = self._newMessages(before)
+        self.assertEqual(len(messages), 1, messages)
+        self.assertTrue(messages[0].startswith(report["headline"]), messages)
+        self.assertIn("objects", report["headline"])
+        self.assertIn("Fillet", messages[0], "what failed")
+        self.assertIn("report view", messages[0])
+        view = Gui.getMainWindow().findChild(QtWidgets.QTextEdit, "Report view").toPlainText()
+        self.assertGreater(len(report["lines"]), 3)
+        for line in report["lines"]:
+            self.assertIn(line.strip(), view)
+
+        # the open is over: a new failure interrupts as before
+        doc.getObject("Fillet").Edges = [(1, 0.1, 0.1)]
+        doc.recompute()
+        self.assertTrue(doc.getObject("Fillet").isValid())
+        before = self._messages()
+        doc.getObject("Fillet").Edges = [(1, 500.0, 500.0)]
+        doc.recompute()
+        messages = self._newMessages(before)
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("Fillet", messages[0])
+
+    def testAMacrosOpenIsToldAtOnce(self):
+        """ops#1599: a file opened by a script, not by File > Open, has its one message too, once the
+        program is idle; the next open in the window shows the dialog without a second message."""
+        # Arrange
+        path = self._saved()
+        plain = self._saved("CompatCheckPlain", release=App.getForkRelease())
+
+        def change(doc):
+            doc.getObject("Tool").Height = 1.5
+            doc.getObject("Fillet").Edges = [(1, 500.0, 500.0)]  # wider than the box: it fails
+
+        CompatCheck.beforeRecompute = change
+        before = self._messages()
+
+        # Act
+        doc = App.openDocument(path)
+        CompatCheck.beforeRecompute = None
+        QtWidgets.QApplication.processEvents()
+
+        # Assert
+        messages = self._newMessages(before)
+        self.assertEqual(len(messages), 1, messages)
+        self.assertTrue(messages[0].startswith(CompatCheck.reports[doc.Name]["headline"]), messages)
+        self.assertIn("Fillet", messages[0], "what failed")
+        before = self._messages()
+        _, seen = self._loaded(plain, "OK")
+        self.assertEqual([title for title, *_ in seen], ["Computes Differently: " + doc.Label])
+        self.assertEqual(self._newMessages(before), [])
+
+    def testAFailureIsToldThoughAReportCannotBeShown(self):
+        """A report that can't be shown keeps no failure from the user."""
+        # Arrange
+        doc = App.newDocument("CompatCheckTold")
+        App.setCompatFlag(doc, "CheckErrors", "Box: failed")
+        CompatCheck.reports[doc.Name] = {"verdict": "legacy", "lines": []}
+        before = self._messages()
+
+        # Act
+        with mock.patch.object(CompatCheckGui, "_current", side_effect=RuntimeError("no")):
+            self.assertRaises(RuntimeError, CompatCheckGui.afterOpen)
+
+        # Assert
+        messages = self._newMessages(before)
+        self.assertEqual(len(messages), 1, messages)
+        self.assertIn("Box: failed", messages[0])
 
     def testOnlyDividedShowsNothing(self):
         """A file whose shapes are only divided differently (ops#1530): no window, no notification

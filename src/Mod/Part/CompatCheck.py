@@ -1090,6 +1090,16 @@ RESULT_CHANGES = [
         "dimension is edited, where the sketch has a figure like that; it could come out turned "
         "round, without a message (ops#1590)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1579",
+        "types": ("App::FeaturePython", "App::Link", "App::Part", "Assembly::AssemblyLink"),
+        "records": ("JointHoldsInWindow",),
+        "text": "in a file saved without a window, such as a transferred assembly, the joints hold "
+        "their parts again once it is opened in the window; before, they turned invalid there and "
+        "held nothing. Parts that were left out of place can move to where their joints hold them "
+        "(ops#1579)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
@@ -1242,8 +1252,14 @@ def _say(text, name=None):
         _report(name)["lines"].append(text)
 
 
-def _warn(text, name=None):
-    App.Console.PrintWarning(_PREFIX + text + "\n")
+def _warn(text, name=None, alone=False):
+    """A warning; with `name` also a line of that document's report. In the GUI such a line goes to
+    the report view only: CompatCheckGui tells the report in one message (ops#1599). Not a line that
+    stands `alone`, of a report without a verdict, which has no message."""
+    if name and App.GuiUp and not alone:
+        App.Console.PrintDeveloperWarning(_PREFIX + text + "\n")
+    else:
+        App.Console.PrintWarning(_PREFIX + text + "\n")
     if name:
         _report(name)["lines"].append(text)
 
@@ -2113,6 +2129,7 @@ def restored(checked, migrated):
                         f"'{doc.Label}': {len(unread)} objects not checked (could not be read); a "
                         f"save keeps the file as it was first",
                         doc.Name,
+                        alone=True,
                     )
                 if not state.get("limitedBefore") and not unread:
                     _leftOut(doc.FileName)
@@ -2214,6 +2231,10 @@ def finish(checked, migrated, stoppedDocs=()):
         _notWaitedFor.clear()
         _keys.clear()
         _opened = []  # the pending files of this open keep its list
+        if App.GuiUp and checked:
+            import CompatCheckGui
+
+            CompatCheckGui.tellSoon()
 
 
 # ---------------------------------------------------------------------------------------------

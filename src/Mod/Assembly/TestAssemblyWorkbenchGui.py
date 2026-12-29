@@ -21,8 +21,10 @@ from AssemblyTests.TestSnapModeGui import TestSnapModeGui  # ops#640, design C9
 True if TestSnapModeGui else False
 
 from AssemblyTests.TestFastenedPickOrderGui import TestFastenedPickOrderGui  # ops#772
+from AssemblyTests.TestJointWithoutViewGui import TestJointWithoutViewGui  # ops#1579
 
 True if TestFastenedPickOrderGui else False
+True if TestJointWithoutViewGui else False
 
 from AssemblyTests.TestJointDialogWrappersGui import TestJointDialogWrappersGui  # ops#790
 

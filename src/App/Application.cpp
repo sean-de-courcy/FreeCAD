@@ -1477,6 +1477,27 @@ static void recomputeAtOpen(const std::vector<DocumentT>& opened,
                 MigrationMark(const MigrationMark&) = delete;
                 MigrationMark& operator=(const MigrationMark&) = delete;
             } mark(doc, std::find(migrated.begin(), migrated.end(), doc) != migrated.end());
+            // What gets worse in the upgrade check's recompute is told with the check's own message
+            // (ops#1599)
+            struct CheckMark
+            {
+                const Document* doc;
+                CheckMark(const Document* d, bool on)
+                    : doc(on ? d : nullptr)
+                {
+                    if (doc) {
+                        setCompatFlag(doc, "CheckRunning", "1");
+                    }
+                }
+                ~CheckMark()
+                {
+                    if (doc) {
+                        setCompatFlag(doc, "CheckRunning", "");
+                    }
+                }
+                CheckMark(const CheckMark&) = delete;
+                CheckMark& operator=(const CheckMark&) = delete;
+            } checkMark(doc, checkedSet.count(doc) != 0);
             doc->recompute({}, false, &hasError, Document::DepNoXLinked);
         }
         catch (Base::Exception& e) {

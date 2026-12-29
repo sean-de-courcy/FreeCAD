@@ -27,7 +27,8 @@
 `CompatCheck.reports` and, once per report:
 - "differ": one dialog for the open's documents (what changed per feature, why, where the copy of
   the file as it was went; Select / Reopen as saved / OK) and a notification entry each; only the
-  entry for a document edited since its check (a macro's open, shown at the next GUI open);
+  entry for a document edited since its check (a macro's open; the dialog comes at the next GUI
+  open, the entry at once: `tellSoon()`, ops#1599);
 - "differ, warned before": a notification entry;
 - "legacy" (a legacy copy, or reopened as saved): a notification entry;
 - a quiet report (the shapes are only divided differently, ops#1530): nothing;
@@ -67,6 +68,21 @@ def _notify(doc, text):
         App.Console.PrintWarning(f"{doc.Label}: {text}\n")
 
 
+def _pointed(text):
+    """The headline of a report with more lines, and where they are (ops#1599)"""
+    return text.rstrip(".") + ". " + _translate("Every line of the check is in the report view.")
+
+
+def _takeProblems(doc):
+    """What got worse in the check's recompute, (text, whether something failed): Document::recompute()
+    left it to the check's message"""
+    failed = App.getCompatFlag(doc, "CheckErrors")
+    text = failed or App.getCompatFlag(doc, "CheckWarnings")
+    for name in ("CheckErrors", "CheckWarnings"):
+        App.setCompatFlag(doc, name, "")
+    return text, bool(failed)
+
+
 def _modalAllowed():
     """No modal dialog where tests open old files (the recompute prompt's switch too)."""
     try:
@@ -102,49 +118,16 @@ def _late(doc, report):
     )
 
 
+def tellSoon():
+    """After a check: what no GUI open tells, as a macro's `App.openDocument()` has none, is told
+    once the program is idle: the entries only. After a GUI open nothing is left to tell."""
+    QtCore.QTimer.singleShot(0, lambda: _tellReports(entriesOnly=True))
+
+
 def afterOpen():
     """Shows each open document's new report once (see the module's docstring): one dialog for
     all the documents of this open that compute differently."""
-    differ = []
-    asSaved = []
-    for name, report in list(CompatCheck.reports.items()):
-        if report.get("shown"):
-            continue
-        doc = _current(name, report)
-        if doc is None:
-            CompatCheck.reports.pop(name, None)  # of a document closed, or of another file
-            continue
-        report["shown"] = True
-        verdict = report.get("verdict")
-        lines = report.get("lines") or []
-        if report.get("quiet"):
-            continue
-        if verdict == "differ" and not report.get("objects"):
-            # Only divided differently, but some objects could not be read or checked
-            _notify(doc, lines[-1] if lines else _translate("not checked against this build"))
-        elif verdict == "differ":
-            _notify(doc, _headline(report) or _translate("computes differently in this build"))
-            if not _late(doc, report):
-                differ.append((doc, report))
-        elif verdict == "differ, warned before":
-            _notify(doc, lines[0] if lines else _translate("computes differently in this build"))
-        elif verdict == "legacy":
-            message = App.getCompatFlag(doc, "LegacyCopy") or (lines[0] if lines else "")
-            _notify(doc, message)
-        elif verdict == "not compared":
-            asSaved.append((name, report))
-        elif verdict in ("not checked", CompatCheck.SAME_IN_PART) and (
-            lines or CompatCheck.notCarriedThrough(doc.FileName)
-        ):
-            _notify(
-                doc,
-                lines[-1]
-                if lines
-                else _translate(
-                    "not checked against this build. Closed without saving, it is checked again at "
-                    "its next open; a save keeps the file as it was first"
-                ),
-            )
+    differ, asSaved = _tellReports()
     if differ and _modalAllowed():
         dialog = UpgradeDialog(differ)
         dialog.exec()
@@ -161,6 +144,82 @@ def afterOpen():
             report["told"] = True
             lines = report.get("lines") or []
             _notify(doc, lines[0] if lines else _translate("shown as saved, not compared with this build"))
+
+
+def _tellReports(entriesOnly=False):
+    """One notification entry for each document with something new to tell. Returns the documents
+    for the dialog and those shown as saved, [(document, report)] and [(name, report)]. With
+    `entriesOnly` the reports stay for the next GUI open, which has no second entry for them."""
+    problems = {}  # {name: (text, whether something failed)}, each told once, in one message with
+    for doc in App.listDocuments().values():  # the check's own where it has one (ops#1599)
+        text, failed = _takeProblems(doc)
+        if text:
+            problems[doc.Name] = (text, failed)
+
+    try:
+        return _tellEach(problems, entriesOnly)
+    finally:  # what no report's entry told, also if a report could not be shown
+        for name, (text, failed) in problems.items():
+            say = App.Console.PrintUserError if failed else App.Console.PrintUserWarning
+            say(App.getDocument(name).Label, text + "\n")
+
+
+def _tellEach(problems, entriesOnly):
+    """The entries of _tellReports(); takes out of `problems` what they tell"""
+    differ = []
+    asSaved = []
+
+    def tell(doc, text):
+        report = CompatCheck.reports[doc.Name]
+        if report.get("noted"):
+            return
+        report["noted"] = True
+        worse = problems.pop(doc.Name, None)
+        _notify(doc, f"{text} {worse[0].rstrip('.')}." if worse else text)
+
+    for name, report in list(CompatCheck.reports.items()):
+        if report.get("shown"):
+            continue
+        doc = _current(name, report)
+        if doc is None:
+            CompatCheck.reports.pop(name, None)  # of a document closed, or of another file
+            continue
+        if not entriesOnly:
+            report["shown"] = True
+        verdict = report.get("verdict")
+        lines = report.get("lines") or []
+        if report.get("quiet"):
+            continue
+        if verdict == "differ" and not report.get("objects"):
+            # Only divided differently, but some objects could not be read or checked
+            tell(doc, lines[-1] if lines else _translate("not checked against this build"))
+        elif verdict == "differ":
+            tell(
+                doc,
+                _pointed(_headline(report) or _translate("computes differently in this build")),
+            )
+            if not _late(doc, report):
+                differ.append((doc, report))
+        elif verdict == "differ, warned before":
+            tell(doc, lines[0] if lines else _translate("computes differently in this build"))
+        elif verdict == "legacy":
+            message = App.getCompatFlag(doc, "LegacyCopy") or (lines[0] if lines else "")
+            tell(doc, message)
+        elif verdict == "not compared":
+            asSaved.append((name, report))
+        elif verdict in ("not checked", CompatCheck.SAME_IN_PART) and (
+            lines or CompatCheck.notCarriedThrough(doc.FileName)
+        ):
+            tell(
+                doc,
+                lines[-1]
+                if lines
+                else _translate(
+                    "not checked against this build. Closed without saving, it is checked again at "
+                    "its next open; a save keeps the file as it was first"
+                ),
+            )
+    return differ, asSaved
 
 
 # The comparison beside the program (ops#1556): the one running, the timer that asks for its end,
@@ -354,7 +413,7 @@ def _look():
         doc = App.getDocument(name)
         report = CompatCheck.reports[name]
         report["shown"] = True
-        _notify(doc, _headline(report) or _translate("computes differently in this build"))
+        _notify(doc, _pointed(_headline(report) or _translate("computes differently in this build")))
         items.append((doc, report))
     if items and _modalAllowed():
         _found = UpgradeDialog(items)

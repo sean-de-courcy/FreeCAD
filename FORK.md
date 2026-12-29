@@ -835,6 +835,7 @@ names it.
 | `fix/i1588-pieces` | fix | ops#1588 | - | `fix/i1576-tests` `e883368086` | - | never (fork fix; two sketch lines on one piece of a cut edge stay apart when the sketch is reordered or a guess is accepted) |
 | `fix/i1597-piece-where-it-was` | fix | ops#1597 | - | `cand/train17` `e9f0ad34ad` | - | never (fork fix; a piece of an edge that joined and parted is guessed where it was) |
 | `fix/i1580-small-sketcher` | fix | ops#1580 | - | `cand/train18` `c354514b40` | - | never (fork fix; a sketch in a view taller than wide picks what is under the cursor; a sketch point read through Python keeps its id and construction flag, ops#1591) |
+| `fix/i1434-small` | fix | ops#1434 | - | `cand/train18` `42679b4d38` | - | never (fork fix; fewer and clearer messages: ops#1581, ops#1592, ops#1593, ops#1599; a joint saved without a window stays valid, ops#1579; which parts a tool touches is told without the exact distance, ops#1594) |
 | `cand/train18` | infra | ops#1303 | - | `cand/train17` `e9f0ad34ad` | - | never (train 18: the parts without a PR of their own: ops#1455, ops#1540, ops#1583, ops#1584, ops#1586, ops#1588, ops#1590, ops#1597) |
 
 ## Fork-only commits in carried topics

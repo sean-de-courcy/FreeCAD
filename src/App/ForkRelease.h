@@ -72,7 +72,8 @@ AppExport bool takeNewerFormatNotice(const Document* doc);
  * it was could be made; the GUI asks before a save in place. `ResultsCurrent` (ops#1491): the
  * check's cache vouches for every result the file holds (Document::fileResultsCurrent()).
  * `OlderResults` (ops#1556): the file was opened as saved; its message is OlderResults::file, which a
- * Revert sets again.
+ * Revert sets again. `CheckRunning` (ops#1599): the check's recompute is running; what gets worse in
+ * it is kept in `CheckErrors` or `CheckWarnings`, which the check's message at the open takes.
  * Each holds its message and the file
  * it was set for, and holds only while the document has that file; a save to it clears both.
  * An empty \a message clears the flag.
