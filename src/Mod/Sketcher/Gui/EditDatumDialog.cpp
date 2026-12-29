@@ -114,9 +114,10 @@ Gui::Dialog::DlgExpressionInput* visibleFormulaEditor(QWidget* field)
 class DatumInPlacePopup: public QDialog
 {
 public:
-    DatumInPlacePopup(QWidget* parent, std::function<bool()> apply)
+    DatumInPlacePopup(QWidget* parent, std::function<bool()> apply, std::function<bool()> keeps)
         : QDialog(parent, Qt::Popup | Qt::FramelessWindowHint)
         , apply(std::move(apply))
+        , keeps(std::move(keeps))
     {}
 
     void reject() override
@@ -127,11 +128,16 @@ public:
             done(InPlaceFormula);
             return;
         }
+        if (keeps()) {
+            done(EditDatumDialog::InPlaceKept);
+            return;
+        }
         done(apply() ? EditDatumDialog::InPlaceApplied : EditDatumDialog::InPlaceKept);
     }
 
 private:
     std::function<bool()> apply;
+    std::function<bool()> keeps;
 };
 
 /// Whether an expression refers to a property, e.g. a spreadsheet alias, rather than being a
@@ -366,6 +372,8 @@ void EditDatumDialog::setupValueEdit(QString& title, QString& label)
 {
     Base::Quantity init_val;
     double datum = Constr->getValue();
+    leftOut = !firstDatum && sketch->getLastSolvedAroundConflict()
+        && sketch->getLastNotApplied().contains(ConstrNbr);
 
     valueEdit->setEntryName(QByteArray("DatumValue"));
     if (Constr->Type == Sketcher::Angle) {
@@ -431,6 +439,7 @@ void EditDatumDialog::setupValueEdit(QString& title, QString& label)
             keptExpression.reset();
         }
     }
+    openedExpression = sketch->getExpression(path).expression;  // ops#1612
     valueEdit->bind(path);
     initialText = valueEdit->text().trimmed().toStdString();
 
@@ -530,11 +539,35 @@ bool EditDatumDialog::restoreKeptExpression(const std::string& field)
     if (!keptExpression || keptShownText.empty() || field != keptShownText) {
         return false;
     }
+    setLeftOutAgain();  // before the expression is back: a refusal leaves the field as it is
     // The kept text, unchanged: the expression goes back as it was (its unit, its comment),
     // not re-read as typed text. A dimensionless `1/8` stays 0.125 mm, not `(1/8) in`; an
     // angle's constant expression stays (ops#684 review F2).
     sketch->setExpression(sketch->Constraints.createPath(ConstrNbr), keptExpression);
     return true;
+}
+
+bool EditDatumDialog::keepsLeftOut() const
+{
+    return leftOut && liveTextShown()
+        && liveText == (keptShownText.empty() ? initialText : keptShownText)
+        && sketch->getExpression(sketch->Constraints.createPath(ConstrNbr)).expression == openedExpression;
+}
+
+void EditDatumDialog::setLeftOutAgain()
+{
+    const Sketcher::Constraint* constr = sketch->Constraints.getValues()[ConstrNbr];
+    if (!leftOut || !isLengthDimension(constr)) {
+        return;
+    }
+    double value = constr->getValue();
+    if (const auto bound = sketch->getExpression(sketch->Constraints.createPath(ConstrNbr)).expression) {
+        const App::ExpressionPtr result = bound->eval();
+        if (const auto* number = freecad_cast<App::NumberExpression*>(result.get())) {
+            value = number->getQuantity().getValue();
+        }
+    }
+    Gui::cmdAppObjectArgs(sketch, "setDatum(%i,App.Units.Quantity('%.17g mm'))", ConstrNbr, value);
 }
 
 std::string EditDatumDialog::keptLengthText(const std::string& text) const
@@ -723,7 +756,11 @@ int EditDatumDialog::execInPlace(bool hasNext, bool hasPrevious)
         return InPlaceKept;
     }
 
-    DatumInPlacePopup popup(Gui::getMainWindow(), [this]() { return applyInPlace(); });
+    DatumInPlacePopup popup(
+        Gui::getMainWindow(),
+        [this]() { return applyInPlace(); },
+        [this]() { return keepsLeftOut(); }
+    );
     popup.setObjectName(QStringLiteral("SketcherDatumInPlace"));
     popup.setAttribute(Qt::WA_NoMouseReplay);  // the click that closes it does nothing else
 
@@ -1096,6 +1133,7 @@ void EditDatumDialog::accepted()
 
             if (!ui_ins_datum->cbDriving->isChecked()) {
                 if (ui_ins_datum->labelEdit->hasExpression()) {
+                    setLeftOutAgain();
                     ui_ins_datum->labelEdit->apply();
                 }
                 else if (liveTextShown() && restoreKeptExpression(liveText)) {
@@ -1281,6 +1319,9 @@ bool hasVisualFeature(App::DocumentObject* obj, App::DocumentObject* rootObj, Gu
 
 void EditDatumDialog::performAutoScale(double newDatum)
 {
+    if (leftOut) {
+        return;  // FreeCAD-CH (ops#1612): the drawing doesn't have the old value, which the scale is taken from
+    }
     const std::vector<Sketcher::Constraint*>& constraints = sketch->Constraints.getValues();
     for (auto* constr : constraints) {
         if (constr->Type == Sketcher::Group || constr->Type == Sketcher::Text) {

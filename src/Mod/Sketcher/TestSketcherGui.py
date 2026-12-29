@@ -85,6 +85,9 @@ from SketcherTests.TestSketchCancelGui import TestSketchCancelGui  # FreeCAD-CH,
 from SketcherTests.TestSketchEditModifiedGui import TestSketchEditModifiedGui  # FreeCAD-CH, ops#1395
 from SketcherTests.TestSketchReleaseGui import TestSketchReleaseGui  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchHeldAsSavedGui import TestSketchHeldAsSavedGui  # FreeCAD-CH, ops#1557
+from SketcherTests.TestSketchLeftOutTypedAgainGui import (  # FreeCAD-CH, ops#1612
+    TestSketchLeftOutTypedAgainGui,
+)
 from SketcherTests.TestSketchNewcomerGui import TestSketchNewcomerGui  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchSaddleStartGui import TestSketchSaddleStartGui  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchTurnedMarkGui import TestSketchTurnedMarkGui  # FreeCAD-CH, ops#1455
@@ -153,6 +156,7 @@ from SketcherTests.TestSketchTallViewGui import TestSketchTallViewGui  # FreeCAD
     and TestSketchEditModifiedGui
     and TestSketchReleaseGui
     and TestSketchHeldAsSavedGui
+    and TestSketchLeftOutTypedAgainGui
     and TestSketchNewcomerGui
     and TestSketchTurnedMarkGui
     and TestSketchTallViewGui
