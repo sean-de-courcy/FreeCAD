@@ -42,9 +42,9 @@
   "objectTypes": [
    "PartDesign::FeatureApply (the step of a studio's Revolution or Groove)"
   ],
-  "release": "27",
-  "text": "Where the tip of a cone lies on the part's wall, or within 0.5 mm of a conical one, the step's result is kept only if the same cut or fuse computed another way has its volume; an Add is tried with the revolution first, too. Otherwise the step fails with a message. Before, it could add or remove a wrong volume without one. An Add that joins several parts is not checked."
+  "release": 29,
+  "text": "Where the tip of a cone lies on the part's wall, or within 0.5 mm of a conical one, the step's result is kept only if the same cut or fuse computed another way gives the same volume; an Add is tried with the revolution first, too. Otherwise the step fails with a message. A few right results with the tip beside the wall's seam are refused too. Before, it could add or remove a wrong volume without a message. An Add that joins several parts is not checked."
  },
- "releaseNote": "A studio's revolution or groove whose cone has its tip on the part's wall no longer has a silently wrong volume: it is built right, or fails with a message.",
+ "releaseNote": "A studio's revolution or groove whose cone has its tip on the part's wall no longer has a silently wrong volume: it is built right, or fails with a message. A few right results with the tip beside the wall's seam are refused too.",
  "why": "ops#1611; notes/cone-tip-on-cone-1607.md in the ops repo. A Body's revolution checks its own result (ops#1048, ops#1607), a studio's step did not. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases. The release number is a stand-in for the train that takes it."
 }
