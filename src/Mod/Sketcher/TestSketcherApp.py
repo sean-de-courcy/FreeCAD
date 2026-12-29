@@ -114,6 +114,9 @@ from SketcherTests.TestSketchEditJumps import TestSketchEditJumps  # FreeCAD-CH,
 from SketcherTests.TestSketchPointReadBack import TestSketchPointReadBack  # FreeCAD-CH, ops#1591
 from SketcherTests.TestSketchSplitOutline import TestSketchSplitOutline  # FreeCAD-CH, ops#1586
 from SketcherTests.TestSketchSideTurns import TestSketchSideTurns  # FreeCAD-CH, ops#1590
+from SketcherTests.TestSketchFirstEditAfterOpening import (  # FreeCAD-CH, ops#1554
+    TestSketchFirstEditAfterOpening,
+)
 from SketcherTests.TestSketchExternalFrames import TestSketchExternalFrames  # FreeCAD-CH, ops#1455 1b r3
 from SketcherTests.TestSketchFramesAfterUndo import TestSketchFramesAfterUndo  # FreeCAD-CH, ops#1570
 from SketcherTests.TestSketchResizedSource import TestSketchResizedSource  # FreeCAD-CH, ops#1574
