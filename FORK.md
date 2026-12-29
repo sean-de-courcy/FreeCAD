@@ -837,6 +837,10 @@ names it.
 | `fix/i1580-small-sketcher` | fix | ops#1580 | - | `cand/train18` `c354514b40` | - | never (fork fix; a sketch in a view taller than wide picks what is under the cursor; a sketch point read through Python keeps its id and construction flag, ops#1591) |
 | `fix/i1434-small` | fix | ops#1434 | - | `cand/train18` `42679b4d38` | - | never (fork fix; fewer and clearer messages: ops#1581, ops#1592, ops#1593, ops#1599; a joint saved without a window stays valid, ops#1579; which parts a tool touches is told without the exact distance, ops#1594) |
 | `cand/train18` | infra | ops#1303 | - | `cand/train17` `e9f0ad34ad` | - | never (train 18: the parts without a PR of their own: ops#1455, ops#1540, ops#1583, ops#1584, ops#1586, ops#1588, ops#1590, ops#1597) |
+| `fix/i1601-following-constraint` | fix | ops#1601, ops#1603 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; an edit or a drag takes a constraint that follows from the others along; a dimension with no figure is refused sooner) |
+| `fix/i1606-split-again` | fix | ops#1606 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; a reference to a piece of a split face finds its piece when the face is split again) |
+| `feat/i870-undo-readers` | feat | ops#870 | - | `cand/train18` `9ca352ade0` | - | never (fork feature; undo and redo run only what reads the change) |
+| `cand/train19` | infra | ops#1303 | - | `cand/train18` `e2f6d115a3` | - | never (train 19: the parts without a PR of their own: ops#870, ops#1599, ops#1601, ops#1603, ops#1606) |
 
 ## Fork-only commits in carried topics
 

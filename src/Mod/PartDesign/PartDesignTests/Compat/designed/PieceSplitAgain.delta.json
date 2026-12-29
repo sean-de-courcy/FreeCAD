@@ -38,7 +38,7 @@
  "issue": "ops#1606",
  "label": "compat-change",
  "registry": {
-  "release": 26,
+  "release": 27,
   "issue": "ops#1606",
   "types": [
    "App::FeaturePython",

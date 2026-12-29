@@ -1102,7 +1102,7 @@ RESULT_CHANGES = [
         "(ops#1579)",
     },
     {
-        "release": 26,
+        "release": 27,
         "issue": "ops#1606",
         "types": (
             "App::FeaturePython",
