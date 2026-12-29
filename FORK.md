@@ -845,7 +845,12 @@ names it.
 | `fix/i1601-following-constraint` | fix | ops#1601, ops#1603 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; an edit or a drag takes a constraint that follows from the others along; a dimension with no figure is refused sooner) |
 | `fix/i1606-split-again` | fix | ops#1606 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; a reference to a piece of a split face finds its piece when the face is split again) |
 | `feat/i870-undo-readers` | feat | ops#870 | - | `cand/train18` `9ca352ade0` | - | never (fork feature; undo and redo run only what reads the change) |
-| `cand/train19` | infra | ops#1303 | - | `cand/train18` `e2f6d115a3` | (fork PR 875) | never (train 19: the parts without a PR of their own: ops#870, ops#1599, ops#1601, ops#1603, ops#1606) |
+| `cand/train19` | infra | ops#1303 | - | `cand/train18` `e2f6d115a3` | `7daa89f7f9` (fork PR 875), 2026-12-29 | never (train 19: the parts without a PR of their own: ops#870, ops#1599, ops#1601, ops#1603, ops#1606) |
+| `fix/i1605-own-name` | fix | ops#1605 | - | `fix/i1606-split-again` `b32157a6f3` | - | never (fork fix; a reference to an edge or a face merged with another feature's keeps its own feature's name) |
+| `fix/i1602-after-refusal` | fix | ops#1602 | - | `fix/i1601-following-constraint` `72f731c8a4` | - | never (fork fix; a large dimension change right after a refused one is reached) |
+| `fix/i1604-edit-jumps` | fix | ops#1604 | - | `fix/i1601-following-constraint` `72f731c8a4` | - | never (fork fix; an edit leaves a part it need not move where it is, not at its mirror image) |
+| `fix/i1554-on-train20` | fix | ops#1554 | - | `cand/train19` `ed7cc6eb45` | - | never (fork fix; a large dimension change is reached, and a line keeps its side of a circle, as the first edit after opening the file too) |
+| `cand/train20` | infra | ops#1303 | - | `cand/train19` `ed7cc6eb45` | (fork PR 876) | never (train 20: the parts without a PR of their own: ops#1554, ops#1602, ops#1604, ops#1605) |
 
 ## Fork-only commits in carried topics
 

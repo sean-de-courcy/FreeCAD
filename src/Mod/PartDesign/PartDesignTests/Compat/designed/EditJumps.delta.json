@@ -1,0 +1,108 @@
+{
+ "approved": "FreeCAD Coordinator, 2026-12-29; on the designed geometry",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchEditJumps.testJointStaysInOneEdit",
+   "integration": "broken",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testJointStaysThereAndBack",
+   "integration": "broken",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testJointStaysByAFormula",
+   "integration": "broken",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testAReferenceDimensionTellsTheJoint",
+   "integration": "broken",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testADragAfterTheEdit",
+   "integration": "broken",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testJointStaysInTheFirstEditAfterOpening",
+   "integration": "broken",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testToothStays",
+   "integration": "broken",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testSmallEditsStay",
+   "integration": "right",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testToothStaysInASmallerEdit",
+   "integration": "right",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testJointFollowsItsOwnDimension",
+   "integration": "right",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testJointKeepsItsSideOfAMovingCentre",
+   "integration": "right",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testAFreeSketchStillTakesTheEdit",
+   "integration": "right",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testALineKeepsItsCrossingBesideTheJoint",
+   "integration": "right",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testAPointKeepsItsSideOfAMovingPitchCircle",
+   "integration": "right",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testAPointStaysUnderAMovingPitchCircle",
+   "integration": "broken",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testAFigureTravelsWithAReferenceEdge",
+   "integration": "right",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  },
+  {
+   "case": "TestSketchEditJumps.testAPerpendicularEndKeepsItsCrossing",
+   "integration": "right",
+   "here": "right (measured on train 20, 30d9198e6e)"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1604",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1604",
+  "release": 28,
+  "text": "when a dimension of a fully constrained sketch is changed, a part of the sketch that the change need not move, such as the joint of two arcs or a tooth drawn close to its mirror image, stays where it is. It could end up at its mirror image without a message, with every dimension met. A file opens as it was saved: a part that has already gone to its mirror image stays there (ops#1604)",
+  "records": [
+   "EditJumps"
+  ],
+  "types": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "releaseNote": "Changing a dimension no longer flips a part of the sketch that did not need to move to its mirror image.",
+ "why": "A silent wrong result: the figure met every dimension, but a part that the edit need not move was at its other place. Only an edit is affected, by hand or by a formula; a recompute with unchanged values solves as before. Not cured: a sketch with something free, with a B-spline, a Group or a Text constraint, an edit that the ladder serves by moving the dimension's own entity alone, and the first edit after a refused one."
+}

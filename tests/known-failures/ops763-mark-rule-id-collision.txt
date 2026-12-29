@@ -10,11 +10,12 @@ issue: ops#763
 reason: under a forced ID collision the split-piece mark rule keeps a mark it drops otherwise ("expanded names after a recompute" differ)
 cli  PartDesignTests.TestNamingLoad.TestNamingLoadCollision.testLinearPatternAll
 cli  PartDesignTests.TestNamingLoad.TestNamingLoadCollision.testPatternStepsAll
-# Order-dependent (fork PR 447): under a forced ID collision the two "One" tests fail in some test orders, on
-# either platform, and pass in others with the same code. 2026-11-17: testLinearPatternOne failed on Windows in
+# Random draw (measured 2026-12-29, ops#763): the two "One" tests force a collision of the first ID that qualifies, and
+# the IDs hash the documents' tags, drawn anew in every run. So each run tests another ID, on either platform:
+# testLinearPatternOne is red for 3 of the 37 it can draw, with the same code. 2026-11-17: testLinearPatternOne failed on Windows in
 # fork PR 474's run 44125594746 attempt 1 (green in attempt 2); testPatternStepsOne failed on macOS in fork PR
 # 475's run 44111316102 attempt 2 (green in attempt 5) and on Windows in fork PR 477's run 44157298177. Listed on
 # every platform; a pass shows as a "listed but not failing" warning only.
-reason: order-dependent: under a forced ID collision it fails in some test orders, on Windows and macOS
+reason: random draw: each run forces the collision of another ID, and a few of them fail, on Windows and macOS
 cli  PartDesignTests.TestNamingLoad.TestNamingLoadCollision.testLinearPatternOne
 cli  PartDesignTests.TestNamingLoad.TestNamingLoadCollision.testPatternStepsOne

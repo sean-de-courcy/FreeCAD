@@ -85,6 +85,7 @@ RELEASE_TAGS = {
     25: "fork-2.4.7",
     26: "fork-2.4.8",
     27: "fork-2.4.9",
+    28: "fork-2.4.10",
 }
 
 # Every type that refines its result: a change of refine itself can show in each of them, not only in
@@ -1125,14 +1126,70 @@ RESULT_CHANGES = [
         "issue": "ops#1601",
         "types": ("Sketcher::SketchObject",),
         "records": ("FollowingConstraint",),
-        "text": "a dimension edited, by hand or by a formula, in a sketch where a constraint already "
-        "follows from the others, as Trim and Split can leave, moves the figure where one is found "
-        "that meets every constraint and turns no side round. Before, the dimension could be left "
-        "out as a conflict with a warning, and the figure stayed as it was. A true contradiction "
-        "is refused and named as before. The first such edit after opening a file can still be "
-        "left out (ops#1554). Opening or recomputing a file changes nothing, and a sketch saved "
-        "with such an edit left out stays as it is, also when the same value is typed again "
-        "(ops#1612; ops#1601)",
+        "text": "in some sketches where a constraint already follows from the others, as Trim and "
+        "Split can leave, a dimension edited by hand or by a formula now moves the figure, "
+        "where it was left out as a conflict with a warning; in others it is still left out, "
+        "as before. A true contradiction is refused and named as before. Opening or "
+        "recomputing a file changes nothing, and a sketch saved with such an edit left out "
+        "stays as it is, also when the same value is typed again (ops#1612; ops#1601)",
+    },
+    {
+        "release": 28,
+        "issue": "ops#1605",
+        "types": (
+            "App::FeaturePython",
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Mirrored",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("MergedEdgeOwnName",),
+        "text": "a reference to an edge or a face that an edit merges with another feature's along the same "
+        "line or plane stays with its own feature's when the two separate again. Before, it could be "
+        "lost with 'moved and ... sits where it was', or go along with the other feature's. Opening a "
+        "file changes nothing; a reference already saved under the other feature's name stays as it is "
+        "(ops#1605)",
+    },
+    {
+        "release": 28,
+        "issue": "ops#1602",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("EditAfterRefusal",),
+        "text": "a large change of a dimension right after a refused edit is reached in steps, as without "
+        "that refusal, in most sketches; it was left out with a warning, too (ops#1602)",
+    },
+    {
+        "release": 28,
+        "issue": "ops#1604",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("EditJumps",),
+        "text": "when a dimension of a fully constrained sketch is changed, a part of the sketch that the "
+        "change need not move, such as the joint of two arcs or a tooth drawn close to its mirror "
+        "image, stays where it is. It could end up at its mirror image without a message, with "
+        "every dimension met. A file opens as it was saved: a part that has already gone to its "
+        "mirror image stays there (ops#1604)",
+    },
+    {
+        "release": 28,
+        "issue": "ops#1554",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("FirstEditAfterOpening",),
+        "text": "the first dimension edited after opening a file gives what the same edit gives in the "
+        "session that saved it; it could be left out with a warning, or put a line's end on the "
+        "other side of its circle. That holds for the edits of ops#1601 too, whose first one after opening was "
+        "still left out in release 27. Not where geometry the sketch uses moves in the same recompute: that "
+        "goes as before (ops#1554)",
     },
 ]
 

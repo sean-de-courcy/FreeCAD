@@ -2910,6 +2910,7 @@ bool SketchObject::solveFromFigure(const RememberedFigure& figure)
     auto externals = std::exchange(externalsBeforeRebuild, {});
     const auto datums = lastSolvedDatums;
     const auto fileDatums = savedDatums;
+    const WalkStart walk = walkStart;
     const auto settled = settledInputs;
     const auto notes = turnedNow;
     const bool aroundConflict = lastSolvedAroundConflict;
@@ -2921,6 +2922,7 @@ bool SketchObject::solveFromFigure(const RememberedFigure& figure)
         writeFigure(figure.geometry, figure.state);
         // no dimension was changed from this figure: nothing to ramp, to keep or to turn
         lastSolvedDatums.clear();
+        walkStart = {};
         noteSavedDatums();
         settledInputs = figure.state.heldAsSaved ? std::optional(solveInputs()) : std::nullopt;
         solved = solveAsDrawn(true) == 0
@@ -2948,6 +2950,7 @@ bool SketchObject::solveFromFigure(const RememberedFigure& figure)
     externalsBeforeRebuild = std::move(externals);
     lastSolvedDatums = datums;
     savedDatums = fileDatums;
+    walkStart = walk;
     settledInputs = settled;
     turnedNow = notes;
     lastSolvedAroundConflict = aroundConflict;
@@ -3052,6 +3055,7 @@ void SketchObject::onUndoRedoFinished()
     // FreeCAD-CH (ops#1523): the values last solved are of the step undone: this state's own count, as on
     // opening a file, or a width that comes back in conflict looks edited and turns a line
     lastSolvedDatums.clear();
+    walkStart = {};
     noteSavedDatums();
     {
         Base::StateLocker pausing(figuresPaused, true);
