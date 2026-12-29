@@ -1,0 +1,70 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchFirstEditAfterOpening.testArcTyped",
+   "here": "right: the new Angle, no warning, as in the session (expected, not run yet)",
+   "integration": "left out with a warning, the arc as drawn"
+  },
+  {
+   "case": "TestSketchFirstEditAfterOpening.testArcThroughASpreadsheet",
+   "here": "right, as in the session (expected, not run yet)",
+   "integration": "left out with a warning"
+  },
+  {
+   "case": "TestSketchFirstEditAfterOpening.testBarsThroughASpreadsheet",
+   "here": "right, as in the session (expected, not run yet)",
+   "integration": "left out with a warning"
+  },
+  {
+   "case": "TestSketchFirstEditAfterOpening.testUndoAndRedoOfTheFirstEdit",
+   "here": "right; undo gives the drawn figure, redo the edited one (expected, not run yet)",
+   "integration": "the edit is left out with a warning"
+  },
+  {
+   "case": "TestSketchFirstEditAfterOpening.testALineKeepsItsSideOfTheCircle",
+   "here": "right: the line's end stays on its side of the circle (expected, not run yet)",
+   "integration": "the line's end jumps to the other side of the circle, with no warning"
+  },
+  {
+   "case": "TestSketchFirstEditAfterOpening.testAConstraintThatFollows",
+   "here": "right, by hand and by a formula, as in the session (expected, not run yet)",
+   "integration": "left out with a warning (measured on 72f731c8a4)"
+  },
+  {
+   "case": "TestSketchFirstEditAfterOpening.testAfterARefusedFirstEdit",
+   "here": "right: the edit after the refused one is met (expected, not run yet)",
+   "integration": "left out with a warning, too"
+  },
+  {
+   "case": "TestSketchFirstEditAfterOpening.testUnchangedSketchStaysExactly",
+   "here": "unchanged",
+   "integration": "a recompute with no edit leaves the figure as opened"
+  },
+  {
+   "case": "TestSketchFirstEditAfterOpening.testValueNothingMeets",
+   "here": "unchanged",
+   "integration": "left out with a warning, the sketch as drawn"
+  },
+  {
+   "case": "TestSketchFirstEditAfterOpening.testSavedWithARefusedValue",
+   "here": "unchanged",
+   "integration": "a file saved with a refused value gives what the session gives"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1554",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1554",
+  "objectTypes": [
+   "Sketcher::SketchObject (the first dimension edited after opening a file)"
+  ],
+  "release": 28,
+  "text": "The values saved in the file serve as the ones the drawing was last solved with, if the drawing meets every constraint with them. So the first edit after opening gives what the same edit gives in the session that saved the file. Before, a large change was left out with a warning, and some smaller ones put a line's end on the other side of its circle without one. This also holds for the edits of ops#1601: in release 27 the first one after opening could still be left out. Not covered: a first edit in whose recompute geometry the sketch uses moves, too; that goes as before. Nothing changes when a file is opened or recomputed without an edit, nor for a file saved with a value that was left out."
+ },
+ "releaseNote": "The first dimension you change after opening a file now gives the same shape as it would have before you closed it, unless geometry the sketch uses moves with it.",
+ "why": "ops#1554 in the ops repo. A refusal with a warning becomes a solution, and a figure on the wrong side the drawn one (MANDATE R3). No test has run on a build with this change yet: \"here\" is what the tests ask for. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases. The release number is a stand-in for the train that takes it."
+}

@@ -845,7 +845,8 @@ names it.
 | `fix/i1602-after-refusal` | fix | ops#1602 | - | `fix/i1601-following-constraint` `72f731c8a4` | - | never (fork fix; a large dimension change right after a refused one is reached) |
 | `fix/i1595-full-round` | fix | ops#1595 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; a fillet whose two rounds meet along one line redoes a cut that lost a tool) |
 | `fix/i1604-edit-jumps` | fix | ops#1604 | - | `fix/i1601-following-constraint` `72f731c8a4` | - | never (fork fix; an edit leaves a part it need not move where it is, not at its mirror image) |
-| `cand/train20` | infra | ops#1303 | - | `cand/train19` `ed7cc6eb45` | - | never (train 20: the parts without a PR of their own: ops#1595, ops#1602, ops#1604, ops#1605) |
+| `fix/i1554-on-train20` | fix | ops#1554 | - | `cand/train19` `ed7cc6eb45` | - | never (fork fix; a large dimension change is reached, and a line keeps its side of a circle, as the first edit after opening the file too) |
+| `cand/train20` | infra | ops#1303 | - | `cand/train19` `ed7cc6eb45` | - | never (train 20: the parts without a PR of their own: ops#1554, ops#1595, ops#1602, ops#1604, ops#1605) |
 
 ## Fork-only commits in carried topics
 
