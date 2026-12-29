@@ -5148,15 +5148,12 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             return false;
         }
         const std::vector<Constraint*>& constraints = Constraints.getValues();
-        // an edited dimension: a recompute that only follows other geometry stays as it was
-        const auto& known = lastSolvedDatums.empty() ? savedDatums : lastSolvedDatums;
-        bool edited = false;
-        for (std::size_t i = 0; i < std::min(constraints.size(), known.size()) && !edited; ++i) {
-            const Constraint* c = constraints[i];
-            edited = c->isDriving && c->isActive && c->isDimensional()
-                && known[i].first == datumIdentity(*c) && std::isfinite(known[i].second)
-                && isAnotherValue(known[i].second, c->getValue());
-        }
+        // an edited dimension, against the values the drawing was solved with, as a continuation takes them: none
+        // after a refused value, also where the file was closed since. A recompute that only follows other
+        // geometry stays as it was
+        const bool edited = std::ranges::any_of(changedValues(), [](const auto& change) {
+            return isAnotherValue(change.second, change.first->getValue());
+        });
         if (!edited || std::ranges::any_of(constraints, [](const Constraint* c) {
                 return c->Type == Sketcher::Group || c->Type == Sketcher::Text;
             })) {
