@@ -5358,8 +5358,9 @@ static bool runsWhereItDid(const ElementFingerprint& saved, const ElementFingerp
 }
 
 // solveOwner() in the target's frame as it is: every saved place is read in it. solveOwner()
-// judges the entries whose frame moved first (ops#557).
-static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
+// judges the entries whose frame moved first (ops#557), and hands on the input it was given:
+// \a given says of an entry judged so that its target moved, \a input no longer.
+static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input, const SolveInput& given)
 {
     NameAncestry ancestry(input.measure);
     std::vector<SolveOutcome> outcomes(input.entries.size());
@@ -7583,7 +7584,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
     //    where it covers the old place, the marks can't tell a join from the other piece grown
     //    over it: a guess;
     // 6. where the names alone took the face without a word, and nothing above speaks against it:
-    //    a guess, so that a reference that was right stays;
+    //    a guess, so that a reference that was right stays. A piece without marks (a Part
+    //    boolean's or an import's) counts where the face shares a part of its place;
+    //    (in a frame that moved, 1 and 5 are guesses at most or break in 3, which has no exception)
     // 7. otherwise it breaks.
     auto solveLastPiece = [&](GroupState& state,
                               const std::vector<int>& members,
@@ -7651,6 +7654,11 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             saved = nullptr;
         }
         state.saved = saved;
+        // Nor is it a proof where the frame moved and nothing is at the old global place, so that
+        // the part is taken as moved with it: the other piece can lie where the old one would be
+        const bool moved = std::any_of(members.begin(), members.end(), [&](int member) {
+            return given.entries[member].frame || given.entries[member].turned;
+        });
         const ElementFingerprint& now = fingerprintOf(pool.elements[k]);
         const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
         const bool unchanged = saved && now.isValid()
@@ -7698,7 +7706,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
             outcome.candidateDistances = {nan};
             return true;
         };
-        if (unchanged) {
+        if (unchanged && !moved) {
             return take("where the old piece was");
         }
         if (marks->isPiece()) {
@@ -7706,7 +7714,7 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         }
         const bool holdsPoint = holdsPlace();
         const bool holds = holdsPoint || sharesPlace();
-        if (marks->isOther() && !(holds && marks->onlyTool())) {
+        if (marks->isOther() && !(holds && marks->onlyTool() && !moved)) {
             outcome.evidence = "the old piece is gone: " + index
                 + ", the one face left of the split face, is another piece (" + count + ")";
             outcome.refused = index;
@@ -7719,7 +7727,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
         if (covers && marks->base > 0 && marks->baseHeld + marks->basePieces == marks->base) {
             return take("the old piece within it (" + count + ")");
         }
-        if (holdsPoint && marks->marks > 0 && marks->held == marks->marks && !marks->baseEdge) {
+        if (holdsPoint && !moved && marks->marks > 0 && marks->held == marks->marks
+            && !marks->baseEdge) {
             return take(count + ", over the old piece's place");
         }
         if (covers) {
@@ -7727,7 +7736,9 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input)
                 return guess("over the old piece's place (" + count + ")");
             }
         }
-        else if (mayGuess && (marks->held > 0 || marks->pieceHeld || !marks->baseEdge)
+        else if (mayGuess
+                 && (marks->held > 0 || marks->pieceHeld || !marks->baseEdge
+                     || (marks->marks == 0 && holds))
                  && (!matchSource(whole).empty() || NameAncestry::topAgrees(oldName, whole))) {
             return guess("perhaps another piece (" + count + ")");
         }
@@ -11100,7 +11111,7 @@ std::vector<SolveOutcome> solveOwner(const SolveInput& input)
         return (e.frame || e.turned) && e.fingerprint.isValid();
     });
     if (!framed) {
-        return solveOwnerInFrame(input);
+        return solveOwnerInFrame(input, input);
     }
     SolveInput local = input;
     // Per type, the elements with their names, merged by index as the pools are
@@ -11334,7 +11345,7 @@ std::vector<SolveOutcome> solveOwner(const SolveInput& input)
         local.entries[i].fingerprint = ElementFingerprint();
         local.entries[i].frame.reset();
     }
-    auto outcomes = solveOwnerInFrame(local);
+    auto outcomes = solveOwnerInFrame(local, input);
     for (auto& [i, outcome] : decided) {
         outcomes[i] = std::move(outcome);
     }
