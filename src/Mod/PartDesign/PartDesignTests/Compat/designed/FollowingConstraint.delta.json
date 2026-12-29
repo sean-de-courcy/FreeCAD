@@ -1,0 +1,53 @@
+{
+ "approved": "FreeCAD Coordinator, 2026-12-29; on the designed geometry",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchFollowingConstraint.testTheEditArrives (gap 42.5 to 25.5, and back)",
+   "integration": "refused: solve() gives -3, the dimension is left out as a conflict and the figure stays",
+   "here": "right: the gap is 25.5, every constraint holds, no line turned; back at 42.5 the first figure"
+  },
+  {
+   "case": "TestSketchFollowingConstraint.testByAFormula (the same edit from a spreadsheet cell)",
+   "integration": "refused: solve() gives -3, the dimension is left out as a conflict and the figure stays",
+   "here": "right: the gap is 25.5 and every constraint holds"
+  },
+  {
+   "case": "TestSketchFollowingConstraint.testAFreeEndFollows (one drag step of 0.36 mm)",
+   "integration": "silent: the end does not move, 0.36 mm from the pointer",
+   "here": "right: the end follows"
+  },
+  {
+   "case": "TestSketchFollowingConstraint.testThirtySteps (a drag of 3.6 mm in 30 steps)",
+   "integration": "silent: the end does not move, 3.6 mm from the pointer",
+   "here": "right: the end follows"
+  },
+  {
+   "case": "the same edit (42.5 to 25.5) as the first one after opening the file, by hand or by a formula (work/tr1/reopen1601.py)",
+   "integration": "refused, the figure stays",
+   "here": "the same: refused, the figure stays (ops#1554)"
+  },
+  {
+   "case": "a file saved with this edit left out, opened and recomputed three times (work/tr1/saved1601.py)",
+   "integration": "the figure stays to the last bit",
+   "here": "the same"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1601",
+ "label": "compat-change",
+ "registry": {
+  "release": 27,
+  "issue": "ops#1601",
+  "types": [
+   "Sketcher::SketchObject"
+  ],
+  "records": [
+   "FollowingConstraint"
+  ],
+  "text": "a dimension edited, by hand or by a formula, in a sketch where a constraint already follows from the others, as Trim and Split can leave, moves the figure where one is found that meets every constraint and turns no side round. Before, the dimension could be left out as a conflict with a warning, and the figure stayed as it was. A true contradiction is refused and named as before. The first such edit after opening a file can still be left out (ops#1554). Opening or recomputing a file changes nothing, and a sketch saved with such an edit left out stays as it is, also when the same value is typed again (ops#1612; ops#1601)"
+ },
+ "releaseNote": "In a sketch with a constraint that already follows from the others, as Trim and Split can leave, an edited dimension is taken and a free end can be dragged in cases where both were refused.",
+ "why": "notes/following-constraint-1601.md in the ops repo. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases. 'integration' was measured on e2f6d115a3 (train 18), 2026-12-29; TestSketchFollowingConstraint gives the same on a15d319db3 (train 16). 'here' was measured on 72f731c8a4, 2026-12-29: its 10 tests are green, 4 of them red on train 18. Opening and recomputing were measured on two files saved by e2f6d115a3, one sound and one with the edit left out; the corpus was not measured. The new solve starts only when a dimension's value differs from the last one solved with, and none is known when a file has just been opened. ops#1603, on the same branch, stops a refused edit's search earlier; it has no record, since no edit is known to end differently: the batteries are still running."
+}
