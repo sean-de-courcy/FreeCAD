@@ -1698,6 +1698,34 @@ TEST(SolveOwner, uniqueOverlapSurvivorResolves)
     EXPECT_EQ(outcomes[0].evidence, "overlap 0.80, sources overlap");
 }
 
+TEST(SolveOwner, mergedElementIsWrittenByTheOldElementsOwnName)
+{
+    // ops#1605: the element merged with another feature's holds that one's name too, which sorts
+    // first: the reference takes the name that shares most with the old one.
+    OuterWire names;
+    const auto others = generated({sketchEdge(0, 6)}, 7, "Extrude", 'F', 1);
+    ASSERT_LT(others, names.newTop);
+    SolveInput input;
+    input.pool["Face"] = {
+        element("Face1", {names.side}),
+        element("Face2", {others, names.newTop}),
+    };
+    input.entries = {missing(names.oldTop)};
+
+    auto outcomes = Data::solveOwner(input);
+
+    EXPECT_EQ(outcomes[0].status, SolveStatus::Resolved);
+    EXPECT_EQ(outcomes[0].element, "Face2");
+    EXPECT_EQ(outcomes[0].name, names.newTop);
+
+    //   of two that share alike, the first by bytes, as before
+    const auto alike = lowFace(
+        {sketchEdge(1), sketchEdge(2), sketchEdge(3), sketchEdge(4), sketchEdge(6)}
+    );
+    input.pool["Face"][1] = element("Face2", {alike, names.newTop});
+    EXPECT_EQ(Data::solveOwner(input)[0].name, std::min(alike, names.newTop));
+}
+
 TEST(SolveOwner, twoEqualSurvivorsBreak)
 {
     OuterWire names;
