@@ -891,3 +891,44 @@ class TestPieceOfASplitFace(unittest.TestCase):
         self.assertTrue(self.warned(reader))
         self.boxAt(-100, 29.99, 0, -35, 47.99, 5)
         self.holds(reader, -60, 40, 0)
+
+    def testAnAttachmentKeepsAPieceOfTheFaceLeft(self):
+        """ops#1606, a guard: a sketch attached to the first slab's bottom less a corner; whole; then a
+        strip cuts it in two. Both halves place the sketch the same, so it stays, without a warning."""
+        self.slabsAndBox(35, 25, 0, 41, 31, 5)
+        sketch = self.doc.addObject("Sketcher::SketchObject", "Attached")
+        sketch.AttachmentSupport = (self.doc.Fuse, [self.faceWith(5, 5, 0)])
+        sketch.MapMode = "FlatFace"
+        self.doc.recompute()
+        for box, faces in (
+            ((119.5, 0, -2, 125.5, 1, 5), [(5, 5, 0)]),
+            ((12, -1, 0, 22, 31, 5), [(5, 5, 0), (30, 5, 0)]),
+        ):
+            self.boxAt(*box)
+            self.assertTrue(sketch.isValid(), sketch.getStatusString())
+            self.assertIn(sketch.AttachmentSupport[0][1][0], [self.faceWith(*p) for p in faces])
+            self.assertLess(sketch.Placement.Base.Length, 1e-9)
+            self.assertFalse(self.warned(sketch))
+
+    def testADressUpTakesEveryPieceOfTheFaceLeft(self):
+        """ops#1606, a guard: the first slab's bottom less a strip, picked for a thickness and a draft;
+        whole; then the box splits it. Both take both pieces, with a warning. Only the picks are looked
+        at: neither feature is one that can be built."""
+        self.slabsAndBox(39.99, -1, 0, 104.99, 39, 5)
+        features = []
+        for kind in ("Thickness", "Draft"):
+            body = self.doc.addObject("PartDesign::Body", f"{kind}Body")
+            body.BaseFeature = self.doc.Fuse
+            self.doc.recompute()
+            features.append(body.newObject(f"PartDesign::{kind}", kind))
+            features[-1].Base = (body.Group[0], [self.faceWith(5, 5, 0)])
+        self.doc.recompute()
+        self.boxAt(119.5, 0, -2, 125.5, 1, 5)
+        for feature in features:
+            self.assertEqual(feature.Base[1], [self.faceWith(5, 5, 0)])
+        self.boxAt(15, 12, 0, 21, 30, 8)
+        for feature in features:
+            self.assertEqual(
+                sorted(feature.Base[1]), sorted([self.faceWith(5, 5, 0), self.faceWith(18, 20, 0)])
+            )
+            self.assertTrue(self.warned(feature))
