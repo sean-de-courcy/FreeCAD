@@ -1461,10 +1461,12 @@ class TestSketchExtendGui(SketchSplitTestCase):
         FreeCADGui.runCommand("Sketcher_Extend")
         self.flush_gui(200)
 
-    def pick_a_near_its_end(self):
-        self.trace((4.5, 5), (5.2, 5), (5.5, 5))
+    def pick_a_near_its_end(self, before=1.0):
+        """before: mm from A's end, outside the end point's own reach (about 11 px, ops#1580)"""
+        x = 6 - before
+        self.trace((x - 1, 5), (x - 0.3, 5), (x, 5))
         self.require_preselection()
-        self.click_at(5.5, 5.0)
+        self.click_at(x, 5.0)
 
     def test_a_click_past_a_line_stops_the_end_on_it(self):
         self.start_extend()
@@ -1486,6 +1488,29 @@ class TestSketchExtendGui(SketchSplitTestCase):
         self.assert_near(self.sketch.getPoint(0, 2), 8, 5, "A's end")
         self.assertEqual(len(self.sketch.Constraints), 0, f"Expected nothing stored: {self.sketch.Constraints}")
         self.assertEqual(self.modals["seen"], [])
+
+    def extend_in_a_window(self, width, tall):
+        """The first click 14 px before A's end, in a view of the given shape (ops#1580)"""
+        window = FreeCADGui.getMainWindow()
+        window.show()
+        self._saved_main_window_size = window.size()  # tearDown restores it
+        window.resize(width, window.height())
+        self.flush_gui(200)
+        self.start_extend()
+        across, up = self.view.getSize()
+        self.assertEqual(up > across, tall, f"the view is {across} x {up}")
+        left, right = (self.view.getPoint(across // 2 + d, up // 2).x for d in (-50, 50))
+        self.pick_a_near_its_end(14 * (right - left) / 100)
+        self.trace((7, 5), (7.5, 5))
+        self.click_at(8.0, 5.0)
+        self.assert_near(self.sketch.getPoint(0, 2), 8, 5, "A's end")
+        self.assertEqual(self.modals["seen"], [])
+
+    def test_a_click_14_px_before_the_end_extends_in_a_tall_view(self):
+        self.extend_in_a_window(800, True)
+
+    def test_a_click_14_px_before_the_end_extends_in_a_wide_view(self):
+        self.extend_in_a_window(1500, False)
 
 
 class TestSketchTrimDragGui(SketchSplitTestCase):
