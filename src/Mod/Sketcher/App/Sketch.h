@@ -100,10 +100,16 @@ public:
      * degrees at r 4 m: the end travels about 14 m) is more than the solver's trust region covers
      * in its iterations, since its steps leave the curve. Only DogLeg, as solve()'s first try.
      *
+     * @p mayStart (ops#1602), when given, is asked with the drawn geometry and the values it would
+     * start from set up: nothing is tried where it says no.
+     *
      * @return GCS::Success with the geometry written as solve() writes it; otherwise GCS::Failed
      *         with the parameters as they were. The datums are at their set up values either way.
      */
-    int solveByContinuation(const std::map<const Constraint*, double>& from);
+    int solveByContinuation(
+        const std::map<const Constraint*, double>& from,
+        const std::function<bool()>& mayStart = {}
+    );
     /// FreeCAD-CH (ops#656): sets the whole sketch up again after solveHolding(); with @p solved,
     /// finishes the solve as solve() does. Returns GCS::Success when that finish succeeded.
     int endHolding(bool solved);
