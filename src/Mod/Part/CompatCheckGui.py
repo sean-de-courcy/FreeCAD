@@ -120,7 +120,8 @@ def _late(doc, report):
 
 def tellSoon():
     """After a check: what no GUI open tells, as a macro's `App.openDocument()` has none, is told
-    once the program is idle: the entries only. After a GUI open nothing is left to tell."""
+    once the program is idle: the entries only. After a GUI open nothing is left to tell. When the
+    next file is being checked by then, its own open tells it (_underWay)."""
     QtCore.QTimer.singleShot(0, lambda: _tellReports(entriesOnly=True))
 
 
@@ -146,12 +147,20 @@ def afterOpen():
             _notify(doc, lines[0] if lines else _translate("shown as saved, not compared with this build"))
 
 
+def _underWay(name, entriesOnly):
+    """Whether the document's check hasn't ended: the timer of an earlier open can fire while the
+    check handles events, and the report has no result yet (ops#1599)"""
+    return entriesOnly and name in CompatCheck._state
+
+
 def _tellReports(entriesOnly=False):
     """One notification entry for each document with something new to tell. Returns the documents
     for the dialog and those shown as saved, [(document, report)] and [(name, report)]. With
     `entriesOnly` the reports stay for the next GUI open, which has no second entry for them."""
     problems = {}  # {name: (text, whether something failed)}, each told once, in one message with
     for doc in App.listDocuments().values():  # the check's own where it has one (ops#1599)
+        if _underWay(doc.Name, entriesOnly):
+            continue
         text, failed = _takeProblems(doc)
         if text:
             problems[doc.Name] = (text, failed)
@@ -178,7 +187,7 @@ def _tellEach(problems, entriesOnly):
         _notify(doc, f"{text} {worse[0].rstrip('.')}." if worse else text)
 
     for name, report in list(CompatCheck.reports.items()):
-        if report.get("shown"):
+        if report.get("shown") or _underWay(name, entriesOnly):
             continue
         doc = _current(name, report)
         if doc is None:
