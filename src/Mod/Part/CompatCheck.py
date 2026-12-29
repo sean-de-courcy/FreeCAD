@@ -1113,13 +1113,11 @@ RESULT_CHANGES = [
         "records": ("PieceSplitAgain",),
         "text": "a binder, a joint, a mirror plane or another reference to one face that is a piece of a "
         "split face, and had gone over to the one face left when the other pieces went or joined it, "
-        "looks for its own piece when an edit splits that face again. Before, it broke, or went to "
-        "the piece at the old place with a warning. It has a warning where the new piece is not "
-        "surely the old one, as when it is at another place, much smaller or curved. Where the piece "
-        "is not found, the reference breaks with a message, also where it held a piece before. What is "
-        "attached to such a face, and a face picked for a draft or a thickness, does not change. "
-        "Opening a file changes nothing but a reference saved broken this way, which can come back at "
-        "its next recompute (ops#1606)",
+        "looks for its own piece when an edit splits that face again, and has a warning where that is "
+        "not surely the old one. Before, it broke, or went to the piece at the old place with a "
+        "warning; it still does where its own piece is not found. What is attached to such a face, and "
+        "a face picked for a draft or a thickness, does not change. Opening a file changes nothing, but "
+        "a reference saved broken this way can come back at its next recompute (ops#1606)",
     },
 ]
 
