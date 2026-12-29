@@ -4617,6 +4617,54 @@ bool solveElementReferences(DocumentObject* feature,
                            && standby->second->oldName == entry.oldName;
                    });
         };
+        // An attachment or an up-to face held without a warning on the face that is split again
+        // (ops#1608). By the rule for what it holds, each such reference of the owner solved so: where
+        // every piece gives the consumer one result, its original's pick isn't warned of if it is a
+        // piece too and gives that result, nothing being there to look at. A pick that is no piece of
+        // the face held is not taken: the reference stays with what that rule gives
+        std::set<std::size_t> oneResult;
+        std::vector<std::size_t> unproven;
+        for (std::size_t i = 0; i < entries.size() && i < outcomes.size(); ++i) {
+            const auto standby = standbys.find(entries[i]);
+            const auto& outcome = outcomes[i];
+            if (standby != standbys.end()
+                && entries[i]->policy == PropertyLinkBase::ElementPolicy::Equivalent
+                && entries[i]->heldBySource->guess.kind == "equivalent" && input.entries[i].equivalent
+                && !outcome.element.empty()
+                && (outcome.status == Data::SolveStatus::Guessed
+                    || (outcome.status == Data::SolveStatus::Resolved
+                        && (outcome.tier >= 2 || !provenPiece(*entries[i], outcome.element))))
+                && passThroughOf(*standby->second) == PassThrough::None) {
+                unproven.push_back(i);
+            }
+        }
+        if (!unproven.empty()) {
+            auto asHeld = input;
+            for (std::size_t i = 0; i < entries.size(); ++i) {
+                if (const auto standby = standbys.find(entries[i]); standby != standbys.end()) {
+                    asHeld.entries[i] = itemOf(standby->second);
+                    asHeld.targetFailed = asHeld.targetFailed
+                        || passThroughOf(*standby->second) != PassThrough::None;
+                }
+            }
+            const auto held = Data::solveOwner(asHeld);
+            for (const std::size_t i : unproven) {
+                if (held[i].status != Data::SolveStatus::Resolved || held[i].tier >= 2) {
+                    continue;
+                }
+                const auto* standby = standbys.at(entries[i]);
+                if (outcomes[i].element == held[i].element
+                    || (Data::lastPieceMarks(plainName(outcomes[i].name), plainName(standby->oldName), {})
+                        && input.entries[i].equivalent(held[i].element, outcomes[i].element))) {
+                    oneResult.insert(i);
+                }
+                else {
+                    entries[i] = standby;
+                    input.entries[i] = std::move(asHeld.entries[i]);
+                    outcomes[i] = held[i];
+                }
+            }
+        }
         // Flat faces only, and only as a new break: no guess record, no piece of an expansion, on a
         // target that built, stayed where it was and is no pass-through (ops#1545)
         const auto bySource = solveBySource(
@@ -4879,6 +4927,26 @@ bool solveElementReferences(DocumentObject* feature,
                     continue;
                 }
             }
+            if (oneResult.count(i)) {
+                // Its original's pick, and every piece gives it the same (ops#1608): the original
+                // stays in the silent record, for the next time
+                SolverResolution resolution;
+                resolutionFor(entry, outcome.element, mapForm(outcome.name), resolution);
+                resolution.status = SolverResolution::Status::Guessed;
+                resolution.guess = guessRecordFor(entry, "equivalent");
+                resolution.keepSecond = true;
+                resolutions[entry.prop].push_back(resolution);
+                ReferenceReport::Entry item;
+                item.status = ReferenceReport::Status::Resolved;
+                item.tier = outcome.tier;
+                item.newIndex = outcome.element;
+                item.evidence = "every piece gives one result";
+                report(entry, std::move(item));
+                FC_LOG(referenceName(entry.prop)
+                       << "[" << entry.index << "]: " << oldName << " -> " << outcome.element << " ("
+                       << outcome.evidence << "; every piece gives one result)");
+                continue;
+            }
             ReferenceReport::Entry item;
             item.evidence = outcome.evidence;
             if (outcome.status == Data::SolveStatus::Resolved && !outcome.elements.empty()) {
@@ -5033,12 +5101,14 @@ bool solveElementReferences(DocumentObject* feature,
                     // rejected one that structure resolves to another element is resolved.)
                     resolution.status = SolverResolution::Status::Guessed;
                     resolution.guess = entry.guess;
-                    if (entry.guess.kind == "equivalent" && !outcome.lastPiece && besideFound(entry)) {
+                    if (entry.guess.kind == "equivalent" && !outcome.lastPiece
+                        && !outcome.equivalentPieces && besideFound(entry)) {
                         resolution.guess.kind = "rejoin";  // no silent record for it (ops#1606)
                     }
                     item.kind = resolution.guess.kind;
                 }
-                else if (outcome.equivalentPieces && entry.guess.empty() && !followed
+                else if (outcome.equivalentPieces && entry.guess.empty()
+                         && (!followed || provenPiece(entry, outcome.element))
                          && isAttachmentSupport(entry)) {
                     // A piece standing for pieces that give the consumer one result (an
                     // attachment kept on a face a later feature split, SW20): it holds the

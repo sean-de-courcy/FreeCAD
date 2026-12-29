@@ -3885,11 +3885,12 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
             }
             // Held on the one face left of a split face, which is split again (ops#1606): that face's
             // name can't tell the new pieces, the original's can. Solved as the original, as if it had
-            // stayed broken since; where that finds nothing it is solved as what it holds. Only a link
-            // to one element: an attachment or an up-to face keeps a piece where all give it the same
-            // result, a dress-up takes them all, and neither may break for this
+            // stayed broken since; where that finds nothing it is solved as what it holds. An
+            // attachment or an up-to face too (ops#1608): where every piece gives it one result, one
+            // is picked by the names' order, and it goes along with that piece later. Not a dress-up,
+            // which takes every piece
             if (guess && !indexOnly && !batch.reverse && !originalNamed
-                && prop->getElementPolicy() == PropertyLinkBase::ElementPolicy::One
+                && prop->getElementPolicy() != PropertyLinkBase::ElementPolicy::Expand
                 && App::leftOfSplitFace(*guess, App::bareMappedName(shadow.newName))
                 && addOriginalOfSourceHit(prop, feature, obj, owner, *guess, subs[i], shadow, batch)) {
                 auto& original = batch.entries.back();

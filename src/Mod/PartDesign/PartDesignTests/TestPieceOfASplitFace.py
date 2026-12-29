@@ -968,3 +968,59 @@ class TestPieceOfASplitFace(unittest.TestCase):
             sorted([self.faceWith(30, 5, 0), self.faceWith(90, 5, 0)]),
         )
         self.assertTrue(self.warned(reader))
+
+    def testAnAttachmentStaysWithItsOwnPiece(self):
+        """ops#1608: a sketch attached to the first slab's bottom less a strip. The box leaves it, comes
+        back through the slab, its bottom level with the slab's, and leaves again to z -2. The sketch
+        is on the slab's own piece all along, so it stays at z 0, without a warning."""
+        self.slabsAndBox(39.99, -1, 0, 104.99, 39, 5)
+        sketch = self.doc.addObject("Sketcher::SketchObject", "Attached")
+        sketch.AttachmentSupport = (self.doc.Fuse, [self.faceWith(5, 5, 0)])
+        sketch.MapMode = "FlatFace"
+        self.doc.recompute()
+        for _ in range(2):
+            for box in ((119.5, 0, -2, 125.5, 1, 5), (15, 12, 0, 21, 30, 8)):
+                self.boxAt(*box)
+                self.assertTrue(sketch.isValid(), sketch.getStatusString())
+                self.assertEqual(sketch.AttachmentSupport[0][1][0], self.faceWith(5, 5, 0))
+                self.assertLess(sketch.Placement.Base.Length, 1e-9)
+                self.assertFalse(self.warned(sketch))
+
+    def testAnAttachmentBesideANarrowStrip(self):
+        """ops#1608: a sketch attached to the first slab's bottom less a small corner; whole; then a
+        narrow strip near its end cuts it. Every piece places the sketch the same: no warning, and none
+        when the strip goes again."""
+        self.slabsAndBox(38, 28, 0, 41, 31, 5)
+        sketch = self.doc.addObject("Sketcher::SketchObject", "Attached")
+        sketch.AttachmentSupport = (self.doc.Fuse, [self.faceWith(5, 5, 0)])
+        sketch.MapMode = "FlatFace"
+        self.doc.recompute()
+        for _ in range(2):
+            for box in ((119.5, 0, -2, 125.5, 1, 5), (0.1, -1, 0, 0.2, 31, 5)):
+                self.boxAt(*box)
+                self.assertTrue(sketch.isValid(), sketch.getStatusString())
+                self.assertEqual(sketch.AttachmentSupport[0][1][0], self.faceWith(20, 5, 0))
+                self.assertLess(sketch.Placement.Base.Length, 1e-9)
+                self.assertFalse(self.warned(sketch))
+
+    def testAPadUpToItsOwnPiece(self):
+        """ops#1608: a pad from z -20 up to the first slab's bottom less a strip, with the same edits. The
+        slab's own piece ends it all along, so it stays 20 long, without a warning."""
+        self.slabsAndBox(39.99, -1, 0, 104.99, 39, 5)
+        body = self.doc.addObject("PartDesign::Body", "Upper")
+        sketch = body.newObject("Sketcher::SketchObject", "Foot")
+        sketch.Placement.Base = V(0, 0, -20)
+        p = [V(3, 3), V(7, 3), V(7, 7), V(3, 7)]
+        sketch.addGeometry([Part.LineSegment(p[i], p[(i + 1) % 4]) for i in range(4)], False)
+        pad = body.newObject("PartDesign::Pad", "UpTo")
+        pad.Profile, pad.Type = sketch, "UpToFace"
+        pad.UpToFace = (self.doc.Fuse, [self.faceWith(5, 5, 0)])
+        self.doc.recompute()
+        for _ in range(2):
+            for box in ((119.5, 0, -2, 125.5, 1, 5), (15, 12, 0, 21, 30, 8)):
+                self.boxAt(*box)
+                self.assertTrue(pad.isValid(), pad.getStatusString())
+                self.assertEqual(pad.UpToFace[1], [self.faceWith(5, 5, 0)])
+                self.assertAlmostEqual(pad.Shape.BoundBox.ZMax, 0, 6)
+                self.assertAlmostEqual(pad.Shape.Volume, 320, 4)
+                self.assertFalse(self.warned(pad))
