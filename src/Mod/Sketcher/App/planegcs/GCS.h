@@ -144,6 +144,7 @@ private:
 
     int dofs;
     std::set<Constraint*> redundant;
+    std::set<Constraint*> leftOutDependent;  // FreeCAD-CH (ops#1601): those of redundant that the diagnosis did not name
     VEC_I conflictingTags, redundantTags, partiallyRedundantTags;
 
     bool hasUnknowns;   // if plist is filled with the unknown parameters
@@ -690,6 +691,13 @@ public:
     /// FreeCAD-CH (ops#1455): whether solve() can take the constraints tagged DragConstraint: with
     /// them the exact ones are still independent of each other
     bool canHoldDragConstraints();
+    /// FreeCAD-CH (ops#1601): leaves out of the system initSolution() set up the constraints that depend
+    /// on the others there and that the diagnosis did not name: it names one for two dependencies,
+    /// and with one left in solve() takes no step at a target. They are checked at each solution, as the
+    /// named ones. Until takeBackDependent() or a new diagnosis. @return whether there are any
+    bool leaveOutDependent();
+    /// initSolution() is still to be called
+    void takeBackDependent();
     /// FreeCAD-CH (ops#658): the next solve starts from the current parameters (a continuation's
     /// steps), not from those of initSolution()
     void startFromCurrent()

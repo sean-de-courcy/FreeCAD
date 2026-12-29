@@ -346,3 +346,33 @@ class TestSketchFollowingConstraint(unittest.TestCase):
         for i in range(1, steps + 1):
             sk.moveGeometries([(geo, pos)], start + by * (i / steps))
         return (sk.getPoint(geo, pos) - start - by).Length
+
+    def testAFreeEndFollows(self):
+        sk = self._crossed_slot()
+        self.assertLess(self._dragged(sk, 7, 2, V(0.3, 0.2, 0)), 1e-3)
+        self._holds(sk)
+        self._solved(sk)
+
+    def testThirtySteps(self):
+        sk = self._crossed_slot()
+        self.assertLess(self._dragged(sk, 7, 2, V(3.0, 2.0, 0), 30), 1e-3)
+        self._holds(sk)
+        self._solved(sk)
+
+    def testAFullyConstrainedFigureStays(self):
+        """with a constraint that follows from the others too: nothing moves, and nothing gives way"""
+        sk = self._sketch(
+            [_line(0, 0, 40, 0), _line(40, 0, 40, 12), _line(40, 12, 0, 12), _line(0, 12, 0, 0)],
+            [C("Coincident", i, 2, (i + 1) % 4, 1) for i in range(4)]
+            + [C("Coincident", 0, 1, -1, 1), C("Horizontal", 0), C("Horizontal", 2)]
+            + [C("Vertical", 1), C("Vertical", 3), C("DistanceY", 1, 1, 1, 2, 12.0)]
+            + [C("DistanceX", 0, 1, 0, 2, 40.0), C("Parallel", 0, 2), C("Perpendicular", 0, 1)],
+        )
+        self.assertNotEqual(list(sk.RedundantConstraints), [])
+        before = self._figure(sk)
+        try:
+            self._dragged(sk, 1, 2, V(5, 3, 0), 4)
+        except (ValueError, RuntimeError):
+            pass
+        self._same(self._figure(sk), before)
+        self._solved(sk)

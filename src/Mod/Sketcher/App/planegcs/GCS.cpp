@@ -539,6 +539,7 @@ void System::clear()
     reference.clear();
     clearSubSystems();
     deleteAllContent(clist);
+    leftOutDependent.clear();
     drivenConstraints.clear();
     c2p.clear();
     p2c.clear();
@@ -2541,6 +2542,52 @@ bool System::canHoldDragConstraints()
         }
     }
     return true;
+}
+
+bool System::leaveOutDependent()
+{
+    if (!isInit) {
+        return false;
+    }
+    bool any = false;
+    for (SubSystem* exact : subSystems) {
+        if (!exact) {
+            continue;
+        }
+        std::vector<Constraint*> constraints;
+        exact->getConstraintList(constraints);
+        Eigen::MatrixXd J;
+        exact->redirectParams();
+        exact->calcJacobi(J);
+        exact->revertParams();
+        // as in the diagnosis, what makes a curve what it is stays in: then the drag is as without this
+        const auto rows = qp_dependent_rows(J);
+        if (std::ranges::any_of(rows, [&](int row) {
+                return constraints[row]->getTag() <= 0
+                    || constraints[row]->isInternalAlignment()
+                    == Constraint::Alignment::InternalAlignment;
+            })) {
+            continue;
+        }
+        for (const int row : rows) {
+            if (redundant.insert(constraints[row]).second) {
+                leftOutDependent.insert(constraints[row]);
+                any = true;
+            }
+        }
+    }
+    if (any) {
+        initSolution();
+    }
+    return any;
+}
+
+void System::takeBackDependent()
+{
+    for (Constraint* constr : leftOutDependent) {
+        redundant.erase(constr);
+    }
+    leftOutDependent.clear();
 }
 
 void System::setReference()
@@ -5494,6 +5541,7 @@ int System::diagnose(Algorithm alg)
     }
 
     redundant.clear();
+    leftOutDependent.clear();
     conflictingTags.clear();
     redundantTags.clear();
     partiallyRedundantTags.clear();

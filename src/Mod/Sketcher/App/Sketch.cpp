@@ -28,6 +28,7 @@
 #include <numbers>
 #include <iostream>
 #include <limits>
+#include <utility>
 
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRep_Builder.hxx>
@@ -6292,6 +6293,8 @@ int Sketch::initMove(const std::vector<GeoElementId>& geoEltIds, bool fine, Move
 {
     dragHolds = {};
     moveKind = kind;
+    saysStuckDrag = false;
+    GCSsys.takeBackDependent();
     if (hasConflicts()) {
         // don't try to move sketches that contain conflicting constraints
         isInitMove = false;
@@ -6303,6 +6306,7 @@ int Sketch::initMove(const std::vector<GeoElementId>& geoEltIds, bool fine, Move
     addMoveTargets(geoEltIds);
     GCSsys.initSolution();
     if (kind == MoveKind::Dragged) {
+        saysStuckDrag = GCSsys.leaveOutDependent();  // FreeCAD-CH (ops#1601)
         chooseDragHolds(geoEltIds);
     }
     isInitMove = true;
@@ -6886,6 +6890,7 @@ void Sketch::resetInitMove()
     isInitMove = false;
     moveKind = MoveKind::Placed;
     dragHolds = {};
+    GCSsys.takeBackDependent();
 }
 
 int Sketch::initBSplinePieceMove(int geoId, PointPos pos, const Base::Vector3d& firstPoint, bool fine)
@@ -6893,6 +6898,7 @@ int Sketch::initBSplinePieceMove(int geoId, PointPos pos, const Base::Vector3d& 
     isFine = fine;
     moveKind = MoveKind::Placed;
     dragHolds = {};
+    GCSsys.takeBackDependent();
 
     geoId = checkGeoId(geoId);
 
@@ -7032,6 +7038,10 @@ int Sketch::moveGeometries(
         if (result == GCS::Success) {
             applyGroupTransformations();
         }
+    }
+    // FreeCAD-CH (ops#1601): the figure stays where the last step that held left it. Said once a drag
+    if (result != GCS::Success && std::exchange(saysStuckDrag, false)) {
+        Base::Console().log("Drag: no step taken, a constraint that depends on the others would not hold\n");
     }
     return result;
 }
