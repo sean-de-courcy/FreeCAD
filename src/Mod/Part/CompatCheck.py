@@ -1188,6 +1188,17 @@ RESULT_CHANGES = [
         "route as before. In a studio step over several parts, a part whose fillet failed this way "
         "and was passed through unrounded is now rounded (ops#1595)",
     },
+    {
+        "release": 28,
+        "issue": "ops#1604",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("EditJumps",),
+        "text": "when a dimension of a fully constrained sketch is changed, a part of the sketch that the "
+        "change need not move, such as the joint of two arcs or a tooth drawn close to its mirror "
+        "image, stays where it is. It could end up at its mirror image without a message, with "
+        "every dimension met. A file opens as it was saved: a part that has already gone to its "
+        "mirror image stays there (ops#1604)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
