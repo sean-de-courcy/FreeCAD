@@ -2489,6 +2489,7 @@ int SketchObject::solveLadderOrPlain(const std::vector<Constraint*>& constraints
 {
     const int refusedBefore = solvedSketch.trialsRefused();
     int status = solveLadder(constraints, newcomer, false);
+    lastSolvedByLadder = status == 0;  // ops#1604
     if (status != 0) {
         status = solvedSketch.solve();
     }
@@ -2496,6 +2497,7 @@ int SketchObject::solveLadderOrPlain(const std::vector<Constraint*>& constraints
         const int retried = solveLadder(constraints, -1, true);
         if (retried == 0) {
             status = 0;
+            lastSolvedByLadder = true;
         }
     }
     return status;
@@ -5062,6 +5064,64 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         return false;
     };
+    // FreeCAD-CH (ops#1604, notes/edit-jumps-1604.md): a changed dimension, solved at once, can leave a part that
+    // it need not move at its mirror image. Solved once more with a whole first step, and that figure taken where
+    // all that differs moved less. Only with nothing free: there a difference is another figure, elsewhere drift
+    auto keepsTheNearFigure = [&]() {
+        if (!plainFirst || lastSolvedByLadder || way != Found::AsIs || held || lastDoF != 0
+            || lastSolvedAroundConflict || !solvedSketch.getSkippedConstraints().empty()) {
+            return false;
+        }
+        const std::vector<Constraint*>& constraints = Constraints.getValues();
+        // an edited dimension: a recompute that only follows other geometry stays as it was
+        const auto& known = lastSolvedDatums.empty() ? savedDatums : lastSolvedDatums;
+        bool edited = false;
+        for (std::size_t i = 0; i < std::min(constraints.size(), known.size()) && !edited; ++i) {
+            const Constraint* c = constraints[i];
+            edited = c->isDriving && c->isActive && c->isDimensional()
+                && known[i].first == datumIdentity(*c) && std::isfinite(known[i].second)
+                && isAnotherValue(known[i].second, c->getValue());
+        }
+        if (!edited || std::ranges::any_of(constraints, [](const Constraint* c) {
+                return c->Type == Sketcher::Group || c->Type == Sketcher::Text;
+            })) {
+            return false;
+        }
+        try {
+            const std::set<int> firstReversed = reversedLines(*this, solvedSketch);
+            const auto corners = untiedTwinCorners(*this);
+            const bool firstTurned = turnsATiedPoint(*this, solvedSketch, externalsBefore);
+            const auto accept = [&]() {
+                return everyConstraintHolds(constraints, solvedSketch)
+                    && !collapsesACurve(*this, solvedSketch)
+                    && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No
+                    && !leavesTheDrawnSide(*this, solvedSketch, 1e-3, true, /*namedOnly*/ true)
+                    && !leavesItsCrossing(*this, solvedSketch)  // else keepsTheOutline() is asked
+                    && (firstTurned || !turnsATiedPoint(*this, solvedSketch, externalsBefore))
+                    && !opensACorner(solvedSketch, corners) && !shrinksACircle(*this, solvedSketch)
+                    && arcsOverThemselves(*this, solvedSketch, arcsInPieces(*this)).empty()
+                    && blockedCurvesStay(*this, solvedSketch, [this](int geoId) {
+                           return getGeometry(geoId);
+                       })
+                    && std::ranges::includes(firstReversed, reversedLines(*this, solvedSketch));
+            };
+            if (solvedSketch.solveNearer(accept) != GCS::Success) {
+                return false;
+            }
+        }
+        catch (const Base::Exception&) {  // the first solution stands
+            return false;
+        }
+        catch (const Standard_Failure&) {
+            return false;
+        }
+        catch (const std::exception&) {
+            return false;
+        }
+        way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
+        together = true;        // but one from there does
+        return true;
+    };
     // FreeCAD-CH (ops#1586, notes/split-outline-1586.md): a solve that meets every constraint and gives another
     // outline than the drawn one: an arc in pieces that lies over itself, or a line's end at the other
     // crossing of its circle. Solved again with the split points moving along; the arc is refused where a
@@ -5368,6 +5428,9 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         else if (err == 0 && updateGeoAfterSolving && newcomer < 0 && keepsDrawnSides()) {
             // solved again, the sides as drawn (ops#1590)
+        }
+        else if (err == 0 && updateGeoAfterSolving && newcomer < 0 && keepsTheNearFigure()) {
+            // solved once more, nearer the drawing (ops#1604)
         }
         else if (err == 0 && updateGeoAfterSolving && newcomer < 0 && keepsTheOutline()) {
             // solved again, or the edited dimension left out
