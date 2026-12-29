@@ -110,6 +110,7 @@ from SketcherTests.TestSketchEditSweep import TestSketchCarriedStart  # FreeCAD-
 from SketcherTests.TestSketchEndsPass import TestSketchEndsPass  # FreeCAD-CH, ops#1455 row 5
 from SketcherTests.TestSketchLoosePoint import TestSketchLoosePoint  # FreeCAD-CH, ops#1455
 from SketcherTests.TestSketchFollowingConstraint import TestSketchFollowingConstraint  # FreeCAD-CH, ops#1601
+from SketcherTests.TestSketchLeftOutTypedAgain import TestSketchLeftOutTypedAgain  # FreeCAD-CH, ops#1612
 from SketcherTests.TestSketchEditJumps import TestSketchEditJumps  # FreeCAD-CH, ops#1604
 from SketcherTests.TestSketchPointReadBack import TestSketchPointReadBack  # FreeCAD-CH, ops#1591
 from SketcherTests.TestSketchSplitOutline import TestSketchSplitOutline  # FreeCAD-CH, ops#1586

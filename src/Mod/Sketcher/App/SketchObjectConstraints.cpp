@@ -5654,6 +5654,47 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     return err;
 }
 
+std::optional<double> SketchObject::drawnLength(int constrId, double value) const
+{
+    const Constraint* dimension = Constraints.getValues()[constrId];
+    const bool isLength = dimension->Type == Distance || dimension->Type == DistanceX
+        || dimension->Type == DistanceY || dimension->Type == Radius || dimension->Type == Diameter;
+    const auto isExternal = [](int geoId) {
+        return geoId != GeoEnum::GeoUndef && geoId <= GeoEnum::RefExt;
+    };
+    if (!isLength || !dimension->isDriving || !dimension->isActive || isExternal(dimension->First)
+        || isExternal(dimension->Second) || isExternal(dimension->Third)) {
+        return std::nullopt;
+    }
+    // copies, since a reference is written; in a sketch of its own, since solvedSketch holds the last solution
+    std::vector<std::unique_ptr<Constraint>> copies;
+    std::vector<Constraint*> constraints;
+    for (const Constraint* c : Constraints.getValues()) {
+        copies.emplace_back(c->clone());
+        constraints.push_back(copies.back().get());
+    }
+    Constraint* reference = constraints[constrId];
+    reference->isDriving = false;
+    Sketch probe;
+    if (probe.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount()) < 0
+        || !everyConstraintHolds(constraints, probe)) {
+        return std::nullopt;
+    }
+    probe.readReferences();
+    const double length = reference->getValue();
+    if (!std::isfinite(length) || length * value <= 0
+        || std::abs(length - dimension->getValue()) < 1e-7) {
+        return std::nullopt;
+    }
+    // a Distance to a line is read without its side: dragged across the line, the point doesn't meet it
+    reference->isDriving = true;
+    if (probe.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount()) < 0
+        || !everyConstraintHolds(constraints, probe)) {
+        return std::nullopt;
+    }
+    return length;
+}
+
 int SketchObject::setDatum(int ConstrId, double Datum)
 {
     const bool first = std::exchange(firstDatum, false);  // FreeCAD-CH (ops#1455): this call only
@@ -5680,10 +5721,36 @@ int SketchObject::setDatum(int ConstrId, double Datum)
     // copy the list
     std::vector<Constraint*> newVals(vals);
     double oldDatum = newVals[ConstrId]->getValue();
+    // FreeCAD-CH (ops#1612, notes/left-out-value-typed-again-1612.md): a dimension left out so far, in a file
+    // or by the edit before, has a value that the drawing doesn't meet, so no solve knows where to start
+    std::optional<double> drawn;
+    if (!first && lastSolvedDatums.empty() && lastSolvedAroundConflict
+        && lastNotApplied.contains(ConstrId)) {
+        drawn = drawnLength(ConstrId, Datum);
+    }
     newVals[ConstrId] = newVals[ConstrId]->clone();
     newVals[ConstrId]->setValue(Datum);
 
     this->Constraints.setValues(std::move(newVals));
+
+    // The edit then goes as one of a sketch that was solved with the length drawn. A solve writes these
+    // again, or clears them where it leaves something out; one that ends otherwise must not leave them
+    struct DrawnStart
+    {
+        SketchObject& sketch;
+        bool given {false};
+        ~DrawnStart()
+        {
+            if (given) {
+                sketch.lastSolvedDatums.clear();
+            }
+        }
+    } drawnStart {*this};
+    if (drawn) {
+        lastSolvedDatums = datumsOf(Constraints.getValues());
+        lastSolvedDatums[ConstrId].second = *drawn;
+        drawnStart.given = true;
+    }
 
     if (first && type != Tangent && type != Perpendicular) {  // FreeCAD-CH (ops#1455)
         pendingNewcomer = ConstrId;
@@ -5695,6 +5762,9 @@ int SketchObject::setDatum(int ConstrId, double Datum)
     if (err) {
         this->Constraints.getValues()[ConstrId]->setValue(oldDatum);// newVals is a shell now
         settledInputs = std::move(settled);
+    }
+    else {
+        drawnStart.given = false;
     }
 
     return err;

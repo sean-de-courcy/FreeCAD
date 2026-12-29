@@ -1058,7 +1058,7 @@ App::DocumentObjectExecReturn* SketchObject::execute()
             // FreeCAD-CH (ops#1557)
             conflictWarning += "This was so before, and nothing it depends on has changed: the sketch "
                                "stays as it is. Change a dimension or a constraint of the sketch, or "
-                               "switch a constraint off and on, to apply them\n";
+                               "switch a constraint off and on, to try again to apply them\n";
         }
     }
     // FreeCAD-CH (ops#656): repeated constraints that agree with the others solved (solve()

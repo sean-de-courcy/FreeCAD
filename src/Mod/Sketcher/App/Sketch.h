@@ -139,6 +139,8 @@ public:
     );
     /// FreeCAD-CH (ops#656): every constraint's error at the current parameters, by tag, one pass
     std::map<int, double> calculateConstraintErrors() const;
+    /// FreeCAD-CH (ops#1612): writes the reference dimensions as the geometry set up has them, without a solve
+    void readReferences();
     /// FreeCAD-CH (ops#1523): what linesTurnedByLeastMotion() finds
     struct TurnedLines
     {

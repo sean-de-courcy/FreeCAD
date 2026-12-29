@@ -5616,6 +5616,12 @@ bool Sketch::updateNonDrivingConstraints()
     return true;
 }
 
+void Sketch::readReferences()
+{
+    GCSsys.evaluateDrivenConstraints();
+    updateNonDrivingConstraints();
+}
+
 // solving ==========================================================
 
 int Sketch::solve()
