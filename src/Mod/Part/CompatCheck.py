@@ -1079,7 +1079,7 @@ RESULT_CHANGES = [
         "records": ("LineCrossing",),
         "text": "a line that ends on a circle or an arc stays on its side of it when an edited "
         "dimension resizes or moves the curve past that end; the end could jump to the far side, "
-        "without a message (ops#1586)",
+        "without a message. The first edit after opening a file can still do that (ops#1586)",
     },
     {
         "release": 26,

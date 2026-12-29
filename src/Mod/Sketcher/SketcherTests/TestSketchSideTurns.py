@@ -144,6 +144,7 @@ class TestSketchSideTurns(unittest.TestCase):
         """a dimension just added to a rough drawing isn't an edit: as before"""
         sk = self._outline(_stair(HEIGHT), (0, 2, 3), HEIGHT)
         sk.delConstraint(sk.ConstraintCount - 1)
+        self.doc.recompute()  # else the new dimension passes for the deleted one with another value
         sk.addConstraint(C("Distance", -1, 1, 4, 18.0))
         self.doc.recompute()
         self.assertEqual(sk.solve(), 0)
