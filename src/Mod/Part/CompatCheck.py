@@ -1199,7 +1199,8 @@ RESULT_CHANGES = [
         "types": ("PartDesign::Groove", "PartDesign::Revolution"),
         "records": ("ConeTipOnCone",),
         "text": "a revolution or groove with a cone's tip on or close beside a conical face adds or "
-        "removes the right volume, or fails with a message; at some angles it was silently wrong "
+        "removes the right volume, or fails with a message; at some angles it was silently "
+        "wrong. A few right results with the tip beside the wall's seam are refused too. "
         "(ops#1607)",
     },
     {
@@ -1208,7 +1209,8 @@ RESULT_CHANGES = [
         "types": ("PartDesign::FeatureApply",),
         "records": ("StudioConeTip",),
         "text": "a studio's revolution or groove whose cone has its tip on or close beside the part's "
-        "wall adds or removes the right volume, or fails with a message; it could be silently wrong "
+        "wall adds or removes the right volume, or fails with a message; it could be silently "
+        "wrong. A few right results with the tip beside the wall's seam are refused too. "
         "(ops#1611)",
     },
     {
