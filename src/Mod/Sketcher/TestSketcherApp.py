@@ -44,6 +44,7 @@ from SketcherTests.TestSketchMissingExternal import (
     TestSketchFaceLinkPairing4m,
 )
 from SketcherTests.TestSketchD4Solve import TestSketchDatumAtScale, TestSketchAngleCycle  # ops#656 D4
+from SketcherTests.TestSketchD4Solve import TestSketchDatumAfterARefusal  # ops#1602
 from SketcherTests.TestSketchExternalTypes import TestSketchExternalTypes
 from SketcherTests.TestSketchExternalTypes import TestSketchImplicitExternals  # ops#634
 from SketcherTests.TestSketchWithheldConstraints import TestSketchWithheldConstraints  # ops#1525
