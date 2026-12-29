@@ -157,14 +157,84 @@ class TestNamingSolver(unittest.TestCase):
             self.assertEqual(doc.Fillet.Base[1], picked)
             self.assertAlmostEqual(doc.Fillet.Shape.Volume, volume, 6)
 
-    def testPickOnAnotherMakersEdgeStaysLostOnAShorterOne(self):
-        """ops#1584: 5, 5.25, 4.9: the slot's own edge is back, but shorter than the one picked,
-        so it could be a piece of it: the pick stays missing, and says so."""
+    def testPickOnAnotherMakersEdgeComesBackShorter(self):
+        """ops#1605: 5, 5.25, 4.9: the slot's own edge is back, but shorter than the one picked.
+        The pick kept the slot's name on the merged edge, so it ends where the edit from 5 to 4.9
+        alone puts it: on the slot's edge, not on the second cut's, which goes on along the same
+        line from y = 5. Before, only the second cut's name was kept, and the pick was lost."""
+        # Arrange
+        straight, becomeStraight = self.wallWithSlot(5)
+        becomeStraight(4.9)
         fillet, become = self.wallWithSlot(5)
+
+        # Act
         become(5.25)
         become(4.9)
-        self.assertFalse(fillet.isValid())
-        self.assertIn("Missing edge reference", fillet.getStatusString())
+
+        # Assert
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        self.assertEqual(len(fillet.Base[1]), 1)
+        ends = [v.Point for v in fillet.Base[0].Shape.getElement(fillet.Base[1][0]).Vertexes]
+        for y in (0, 4.9):
+            self.assertTrue(any(p.isEqual(App.Vector(5, y, 15), 1e-6) for p in ends), ends)
+        self.assertAlmostEqual(fillet.Shape.Volume, straight.Shape.Volume, 6)
+
+    def testPickOnTheSecondCutsEdgeComesBackToIt(self):
+        """ops#1605: the second cut's edge picked at 4.9, then 5.25 and 4.9: the two are one edge in
+        between, and the pick goes back to the second cut's, not to the slot's."""
+        fillet, become = self.wallWithSlot(5)
+        become(4.9)
+        rest = fillet.Base[0]
+        beyond = edge("line", direction=(0, 1, 0), contains=(5, 5.5, 15))
+        fillet.Base = (rest, beyond.one(rest.Shape))
+        fillet.Document.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        become(5.25)
+        become(4.9)
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        ends = [v.Point for v in rest.Shape.getElement(fillet.Base[1][0]).Vertexes]
+        for y in (5, 5.9):
+            self.assertTrue(any(p.isEqual(App.Vector(5, y, 15), 1e-6) for p in ends), ends)
+
+    def testPickOnAnotherMakersEdgeCutInTwoStaysLost(self):
+        """ops#1605: a cross cut, made before the slot, divides the picked edge at y 2..3 while it is
+        one with the second cut's. The pick doesn't take one of the two pieces: it is missing, says
+        so and names both, also at 4.9. With the cross cut away again it is on the slot's edge."""
+        # Arrange
+        fillet, become = self.wallWithSlot(5)
+        doc, rest = fillet.Document, fillet.Base[0]
+        body = rest.getParentGeoFeatureGroup()
+        sketch = models.sketch(doc, "CrossSketch", models.rectangle(12, 2, 16, 3), body)
+        beside, across = App.Vector(0, 0, 17), App.Vector(-9, 0, 17)
+        sketch.Placement.Base = beside
+        cross = doc.addObject("PartDesign::Pocket", "Cross")
+        body.insertObject(cross, doc.Slot.BaseFeature, True)
+        cross.Profile, cross.Length = sketch, 5
+        become(5.25)
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+
+        # Act
+        sketch.Placement.Base = across
+        doc.recompute()
+
+        # Assert
+        for value, far in ((5.25, 6.25), (4.9, 4.9)):
+            with self.subTest(value=value):
+                become(value)
+                self.assertFalse(fillet.isValid())
+                self.assertIn("Missing edge reference", fillet.getStatusString())
+                pieces = [
+                    edge("line", direction=(0, 1, 0), contains=(5, y, 15)).one(rest.Shape)[0]
+                    for y in (1, 0.5 * (3 + far))
+                ]
+                self.assertNotEqual(*pieces)
+                for piece in pieces:
+                    self.assertIn(piece, fillet.getStatusString())
+        sketch.Placement.Base = beside
+        doc.recompute()
+        self.assertTrue(fillet.isValid(), fillet.getStatusString())
+        whole = edge("line", direction=(0, 1, 0), contains=(5, 1, 15)).one(rest.Shape)
+        self.assertEqual(fillet.Base[1], whole)
 
     def slotMeetingAChannel(self, corner, channelFirst=False, depth=10, y=1):
         """A block 40 wide, 60 deep and 60 high; a slot 10 wide and 5 high, `depth` deep, from its

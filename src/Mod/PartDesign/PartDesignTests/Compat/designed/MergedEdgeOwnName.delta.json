@@ -17,6 +17,21 @@
    "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnASlotApartFromItsChannelBreaks (10, then 7, straight or over 9.5, then 10)",
    "integration": "at 7 broken with a message both ways; back at 10 right the straight way, broken over 9.5 (measured on train 18)",
    "here": "at 7 broken with a message both ways, back at 10 right both ways (expected, not run yet)"
+  },
+  {
+   "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnAnotherMakersEdgeComesBackShorter (a slot's depth 5, 5.25, 4.9; a fillet on the slot's edge)",
+   "integration": "lost at 4.9 with a message (\"Missing edge reference\"); measured on train 19, ed7cc6eb45",
+   "here": "at 4.9 on the slot's edge, the solid of the edit from 5 to 4.9 alone, no message; measured on train 20, c8852afcf9"
+  },
+  {
+   "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnTheSecondCutsEdgeComesBackToIt (the second cut's edge picked at 4.9, then 5.25 and 4.9)",
+   "integration": "lost at 4.9 with a message; measured on train 19, ed7cc6eb45",
+   "here": "on the second cut's edge again, no message; measured on train 20, c8852afcf9"
+  },
+  {
+   "case": "PartDesignTests.TestNamingSolver.TestNamingSolver.testPickOnAnotherMakersEdgeCutInTwoStaysLost (a cross cut before the slot divides the picked edge at 5.25, then 4.9, then the cross cut away)",
+   "integration": "at 5.25 on one of the two pieces only, with a warning; at 4.9 lost with a message, also with the cross cut away; measured on train 19, ed7cc6eb45",
+   "here": "lost at 5.25 and at 4.9 with a message that names both pieces; on the slot's edge with the cross cut away; measured on train 20, c8852afcf9"
   }
  ],
  "format": 1,
