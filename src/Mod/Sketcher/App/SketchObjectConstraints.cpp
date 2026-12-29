@@ -5170,13 +5170,26 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     // towards the refused value, and neither does a recompute. Nothing that solves comes here
     auto continuesOrLeavesOut = [&](const std::vector<int>& tags) {
         const bool leftOut = solveAroundConflict(tags);
-        if (held || !lastSolvedDatums.empty()) {
-            return leftOut;  // not from a figure solved around a conflict: the steps were tried before
+        if (held || !lastSolvedDatums.empty() || heldTangents != Sketch::HeldTangents::UnlessMet) {
+            // not from a figure solved around a conflict: the steps were tried before. Nor in a second
+            // form of a tangency at a point, whose solution could lie on the other side
+            return leftOut;
         }
         const std::map<const Constraint*, double> edited = changedFrom(walkStart.asked);
         const std::map<const Constraint*, double> from = changedFrom(walkStart.met);
         const std::vector<Constraint*>& constraints = Constraints.getValues();
         const auto isEdited = [&](int index) { return edited.count(constraints[index]) > 0; };
+        // where freedom is left, a line held by an Angle may have to turn round: without a refusal before
+        // it, solveTurningLines() finds that first, by lastSolvedDatums. Left out as before then, not
+        // solved another way without a word
+        const auto isLine = [&](int geoId) {
+            return geoId != GeoEnum::GeoUndef
+                && dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
+        };
+        const auto isLineAngle = [&](const Constraint* c) {
+            return c->Type == Angle && c->isDriving && c->isActive && c->Third == GeoEnum::GeoUndef
+                && isLine(c->First);
+        };
         if (edited.empty() || from.empty() || (leftOut && std::ranges::none_of(lastNotApplied, isEdited))) {
             return leftOut;
         }
@@ -5187,9 +5200,8 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         };
         const auto holds = [&] { return everyConstraintHolds(constraints, solvedSketch); };
         const int dof = setUp({});
-        // where freedom is left a line can turn round on the way. The step that turns lines on purpose
-        // (ops#1523) goes by lastSolvedDatums and did not run: left out as before, not turned silently
-        if (dof >= 0 && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts()
+        if (dof >= 0 && !(dof > 0 && std::ranges::any_of(constraints, isLineAngle))
+            && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts()
             && solvedSketch.solveByContinuation(from, holds) == GCS::Success && holds()
             && !collapsesACurve(*this, solvedSketch)
             && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No
@@ -5207,6 +5219,9 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             return false;
         }
         // the solution with it left out again, which the steps wrote over
+        for (const auto& [constraint, value] : references) {
+            constraint->setValue(value);
+        }
         setUp(lastNotApplied);
         lastSolverStatus = solvedSketch.solve();
         return lastSolverStatus == 0 || solveAroundConflict(tags);

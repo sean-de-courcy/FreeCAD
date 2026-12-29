@@ -1105,8 +1105,8 @@ RESULT_CHANGES = [
         "issue": "ops#1602",
         "types": ("Sketcher::SketchObject",),
         "records": ("EditAfterRefusal",),
-        "text": "a dimension edited right after a refused edit is reached where it is reached without "
-        "that refusal; it could be left out with a warning, too (ops#1602)",
+        "text": "a large change of a dimension right after a refused edit is reached in steps, as without "
+        "that refusal, in most sketches; it was left out with a warning, too (ops#1602)",
     },
 ]
 
