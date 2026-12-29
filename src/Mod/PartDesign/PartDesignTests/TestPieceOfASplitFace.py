@@ -932,3 +932,39 @@ class TestPieceOfASplitFace(unittest.TestCase):
                 sorted(feature.Base[1]), sorted([self.faceWith(5, 5, 0), self.faceWith(18, 20, 0)])
             )
             self.assertTrue(self.warned(feature))
+
+    def testAPieceHeldWhereTheOriginalIsNotFound(self):
+        """ops#1606: the first slab's bottom less a corner; whole; then a strip across it leaves two
+        pieces that list the same number of the old one's edges, so the old one isn't found. The reader
+        keeps the piece that holds the whole face's middle (20, 15), with a warning; whole again, it is
+        on the whole face."""
+        self.slabsAndBox(35, 25, 0, 41, 31, 5)
+        reader = self.readerAt(5, 5, 0)
+        for _ in range(2):
+            self.boxAt(119.5, 0, -2, 125.5, 1, 5)
+            self.holds(reader, 5, 5, 0)
+            self.boxAt(8, -1, 0, 15, 31, 8)
+            self.assertNotEqual(self.faceWith(5, 5, 0), self.faceWith(30, 5, 0))
+            self.holds(reader, 30, 5, 0)
+            self.assertTrue(self.warned(reader))
+
+    def testThePieceHeldBesideAnotherReference(self):
+        """ops#1606: one list with the first slab's bottom and the second's, each less a part that the
+        box covers; whole; then a strip across the first slab alone. The first reference keeps the
+        piece at the middle, as in the test before; the second stays on its whole face."""
+        self.slabsAndBox(35, 25, 0, 65, 31, 5)
+        reader = self.doc.addObject("App::FeaturePython", "Reader")
+        reader.addProperty("App::PropertyXLinkSubList", "Ref")
+        reader.Ref = [(self.doc.Fuse, (self.faceWith(5, 5, 0), self.faceWith(90, 5, 0)))]
+        self.doc.recompute()
+        self.boxAt(119.5, 0, -2, 125.5, 1, 5)
+        self.assertEqual(
+            sorted(sub for _, subs in reader.Ref for sub in subs),
+            sorted([self.faceWith(5, 5, 0), self.faceWith(90, 5, 0)]),
+        )
+        self.boxAt(8, -1, 0, 15, 31, 8)
+        self.assertEqual(
+            sorted(sub for _, subs in reader.Ref for sub in subs),
+            sorted([self.faceWith(30, 5, 0), self.faceWith(90, 5, 0)]),
+        )
+        self.assertTrue(self.warned(reader))

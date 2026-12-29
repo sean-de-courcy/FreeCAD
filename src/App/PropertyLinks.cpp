@@ -3885,7 +3885,7 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
             }
             // Held on the one face left of a split face, which is split again (ops#1606): that face's
             // name can't tell the new pieces, the original's can. Solved as the original, as if it had
-            // stayed broken since; where that finds nothing the reference stays as it is. Only a link
+            // stayed broken since; where that finds nothing it is solved as what it holds. Only a link
             // to one element: an attachment or an up-to face keeps a piece where all give it the same
             // result, a dress-up takes them all, and neither may break for this
             if (guess && !indexOnly && !batch.reverse && !originalNamed
@@ -3897,7 +3897,7 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
                 if (froms && i < froms->size()) {
                     original.from = (*froms)[i];
                 }
-                continue;
+                entry.standby = true;
             }
             entry.kind = App::SolverEntry::Kind::Missing;
         }

@@ -1438,7 +1438,8 @@ std::set<std::size_t> solveBySource(
  * \a entries, its owner's, are solved: the \a resolutions the solve wrote for the original stand; without
  * one it holds the original again if that is exact, and is missing by the original's name if not. The
  * original's fingerprint comes back with either. Nothing is written for one that stays as it is,
- * nor for a piece followed onto the one face left whose original isn't found (ops#1606).
+ * nor for a piece followed onto the one face left whose original isn't found and which can't be
+ * solved as what it holds yet (ops#1606).
  */
 void settleHeldBySource(
     const std::vector<const SolverEntry*>& entries,
@@ -2365,6 +2366,7 @@ bool solveElementReferences(DocumentObject* feature,
     // Pass 2. Keep the references to feature's elements, by owner.
     std::optional<SolverSiteTimer> framesTimer(std::in_place, SolverSite::Pass2Frames);
     std::map<std::string, std::vector<const SolverEntry*>> owners;  // by full name
+    std::map<const SolverEntry*, const SolverEntry*> standbys;      // by their originals' entries
     // The target's frame now and the solver's tolerances, for the entries' frames (ops#557): read
     // at the first record that has a frame
     bool frameRead = false;
@@ -2490,11 +2492,21 @@ bool solveElementReferences(DocumentObject* feature,
             // is refused at both: the lookup has taken its mark off already
             if ((entry.frame || entry.rigid || entry.turned) && !entry.nameRejected()
                 && shapeAwaitsFrame(geo)) {
+                if (entry.standby) {  // its original waits with it (ops#1606)
+                    auto& waiting = owners[entry.owner->getFullName()];
+                    if (!waiting.empty() && waiting.back() == &entry - 1) {
+                        waiting.pop_back();
+                    }
+                }
                 entry.frame.reset();
                 entry.rigid.reset();
                 entry.turned.reset();
                 continue;
             }
+        }
+        if (entry.standby) {
+            standbys.emplace(&entry - 1, &entry);
+            continue;
         }
         owners[entry.owner->getFullName()].push_back(&entry);
     }
@@ -3098,6 +3110,14 @@ bool solveElementReferences(DocumentObject* feature,
                         || (reverse && !e->storedIndex.empty() && e->storedIndex != e->oldIndex));
             });
         };
+        // On a pass-through the original isn't asked for: its record is older than that of what the
+        // reference holds, and would keep the owner's other references from a guess (ops#1606)
+        for (auto& entry : entries) {
+            const auto standby = standbys.find(entry);
+            if (standby != standbys.end() && passThroughOf(*entry) != PassThrough::None) {
+                entry = standby->second;
+            }
+        }
         // Under rule PT an entry the batch would skip is checked too: a hit held by its name alone
         // (no fingerprint, moved alone, unmeasurable) is what the veto is for (ops#549)
         const bool ownerPassThrough = std::any_of(entries.begin(), entries.end(), [&](const auto* e) {
@@ -4398,7 +4418,7 @@ bool solveElementReferences(DocumentObject* feature,
                 return elementUpToPathFunction(geo, name.c_str(), saved, point);
             };
         }
-        for (const auto* entry : entries) {
+        auto itemOf = [&](const SolverEntry* entry) {
             Data::SolveInput::Entry item;
             item.type = indexType(entry->oldIndex);
             item.policy = solvePolicy(entry->policy);
@@ -4547,11 +4567,42 @@ bool solveElementReferences(DocumentObject* feature,
             if (input.pool.find(item.type) == input.pool.end()) {
                 input.pool[item.type] = pool(item.type);
             }
-            input.entries.push_back(std::move(item));
+            return item;
+        };
+        for (const auto* entry : entries) {
+            input.entries.push_back(itemOf(entry));
         }
 
         std::optional<SolverSiteTimer> ownerTimer(std::in_place, SolverSite::SolveOwner);
         auto outcomes = Data::solveOwner(input);
+        // A piece followed onto the one face left, whose original isn't found where that face is split
+        // again (ops#1606), is solved as what it holds, so that a piece it keeps so isn't lost. The
+        // owner is solved again whole, its references being told apart together
+        for (bool again = !standbys.empty(); again;) {
+            again = false;
+            for (std::size_t i = 0; i < entries.size() && i < outcomes.size(); ++i) {
+                const auto standby = standbys.find(entries[i]);
+                if (standby == standbys.end()) {
+                    continue;
+                }
+                if (outcomes[i].status != Data::SolveStatus::Broken) {
+                    continue;
+                }
+                FC_LOG(referenceName(entries[i]->prop)
+                       << "[" << entries[i]->index << "]: the original " << entries[i]->oldIndex
+                       << " isn't found (" << outcomes[i].evidence << "), solved as what it holds");
+                entries[i] = standby->second;
+                input.entries[i] = itemOf(entries[i]);
+                again = true;
+            }
+            if (again) {
+                input.targetFailed = feature->isError()
+                    || std::any_of(entries.begin(), entries.end(), [&](const auto* e) {
+                           return passThroughOf(*e) != PassThrough::None;
+                       });
+                outcomes = Data::solveOwner(input);
+            }
+        }
         // Flat faces only, and only as a new break: no guess record, no piece of an expansion, on a
         // target that built, stayed where it was and is no pass-through (ops#1545)
         const auto bySource = solveBySource(
