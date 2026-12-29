@@ -2469,6 +2469,7 @@ int SketchObject::solveLadderOrPlain(const std::vector<Constraint*>& constraints
 {
     const int refusedBefore = solvedSketch.trialsRefused();
     int status = solveLadder(constraints, newcomer, false);
+    lastSolvedByLadder = status == 0;  // ops#1604
     if (status != 0) {
         status = solvedSketch.solve();
     }
@@ -2476,6 +2477,7 @@ int SketchObject::solveLadderOrPlain(const std::vector<Constraint*>& constraints
         const int retried = solveLadder(constraints, -1, true);
         if (retried == 0) {
             status = 0;
+            lastSolvedByLadder = true;
         }
     }
     return status;
@@ -5044,8 +5046,8 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     // it need not move at its mirror image. Solved once more with a whole first step, and that figure taken where
     // all that differs moved less. Only with nothing free: there a difference is another figure, elsewhere drift
     auto keepsTheNearFigure = [&]() {
-        if (!plainFirst || way != Found::AsIs || held || lastDoF != 0 || lastSolvedAroundConflict
-            || !solvedSketch.getSkippedConstraints().empty()) {
+        if (!plainFirst || lastSolvedByLadder || way != Found::AsIs || held || lastDoF != 0
+            || lastSolvedAroundConflict || !solvedSketch.getSkippedConstraints().empty()) {
             return false;
         }
         const std::vector<Constraint*>& constraints = Constraints.getValues();
@@ -5065,16 +5067,16 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         try {
             const std::set<int> firstReversed = reversedLines(*this, solvedSketch);
-            const bool firstCrossed = leavesItsCrossing(*this, solvedSketch);
+            const auto corners = untiedTwinCorners(*this);
             const bool firstTurned = turnsATiedPoint(*this, solvedSketch, externalsBefore);
             const auto accept = [&]() {
                 return everyConstraintHolds(constraints, solvedSketch)
                     && !collapsesACurve(*this, solvedSketch)
                     && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No
                     && !leavesTheDrawnSide(*this, solvedSketch, 1e-3, true, /*namedOnly*/ true)
-                    && (firstCrossed || !leavesItsCrossing(*this, solvedSketch))
+                    && !leavesItsCrossing(*this, solvedSketch)  // else keepsTheOutline() is asked
                     && (firstTurned || !turnsATiedPoint(*this, solvedSketch, externalsBefore))
-                    && !shrinksACircle(*this, solvedSketch)
+                    && !opensACorner(solvedSketch, corners) && !shrinksACircle(*this, solvedSketch)
                     && arcsOverThemselves(*this, solvedSketch, arcsInPieces(*this)).empty()
                     && blockedCurvesStay(*this, solvedSketch, [this](int geoId) {
                            return getGeometry(geoId);
@@ -5089,6 +5091,9 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             return false;
         }
         catch (const Standard_Failure&) {
+            return false;
+        }
+        catch (const std::exception&) {
             return false;
         }
         way = Found::OtherWay;  // a plain solve from the drawing does not repeat it

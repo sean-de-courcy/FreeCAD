@@ -1805,6 +1805,7 @@ private:
     int lastSolverStatus;
     float lastSolveTime;
     bool lastSolvedAroundConflict {false};
+    bool lastSolvedByLadder {false};  // FreeCAD-CH (ops#1604): set by solveLadderOrPlain()
     std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
     /// FreeCAD-CH (ops#1486): noteEdgeSides()'s marks by constraint index, over the solves of one
     /// execute(); no other solve writes them

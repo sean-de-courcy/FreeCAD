@@ -66,6 +66,9 @@ class TestSketchEditJumps(unittest.TestCase):
     def _set(self, sk, value, name="Height", dof=0):
         sk.setDatum(name, App.Units.Quantity(value, App.Units.Length))
         # before any further solve: what the edit itself left
+        points = lambda: [sk.getPoint(i, pos) for i, geo in enumerate(sk.Geometry)
+                          for pos in ((1,) if isinstance(geo, Part.Point) else (1, 2))]
+        left = points()
         self.assertEqual(sk.DoF, dof)
         self.assertEqual(sk.FullyConstrained, dof == 0)
         self.assertEqual(list(sk.RedundantConstraints), [])
@@ -73,6 +76,8 @@ class TestSketchEditJumps(unittest.TestCase):
         self.doc.recompute()
         self.assertEqual(sk.solve(), 0)
         self.assertNotIn("Warning", sk.State)
+        for before, after in zip(left, points()):
+            self.assertLess((after - before).Length, TOL, "a further solve moved it")
 
     def _assertPoint(self, point, x, y, what):
         self.assertLess((point - V(x, y, 0)).Length, TOL, f"{what}: {point}, expected ({x}, {y})")
@@ -144,7 +149,7 @@ class TestSketchEditJumps(unittest.TestCase):
 
     def testJointStaysThereAndBack(self):
         sk = self._joint(6, 60)
-        for value in (36, 60, 20, 90, 60):
+        for value in (36, 60, 20, 90, 75):
             self._set(sk, value)
             self._assertJoint(sk, 6, value)
 
@@ -157,6 +162,21 @@ class TestSketchEditJumps(unittest.TestCase):
         self.doc.recompute()
         sheet.set("A1", "36 mm")
         self.doc.recompute()
+        self._assertJoint(sk, 6, 36)
+
+    def testAReferenceDimensionTellsTheJoint(self):
+        sk = self._joint(6, 60)
+        across = sk.addConstraint(C("DistanceY", 4, 3, 4, 2, 5 * math.sin(math.radians(6))))
+        sk.setDriving(across, False)
+        self.doc.recompute()
+        self._set(sk, 36)
+        self.assertAlmostEqual(sk.Constraints[across].Value, 5 * math.sin(math.radians(6)), delta=TOL)
+
+    def testADragAfterTheEdit(self):
+        """nothing is free, so a drag right after the edit leaves the figure"""
+        sk = self._joint(6, 60)
+        sk.setDatum("Height", App.Units.Quantity(36, App.Units.Length))
+        sk.moveGeometry(4, 2, V(45, 29, 0))
         self._assertJoint(sk, 6, 36)
 
     def testJointStaysInTheFirstEditAfterOpening(self):
@@ -202,3 +222,30 @@ class TestSketchEditJumps(unittest.TestCase):
         for i, (x, y) in enumerate(((10, 5), (30, 40), (35, 43), (40, 46))):
             self._assertPoint(sk.getPoint(i, 1), x, y, f"point {i}")
         self._assertPoint(sk.Geometry[4].Center, 40, 30, "centre")
+
+    def testALineKeepsItsCrossingBesideTheJoint(self):
+        """one value drives the joint's sketch and the radius of a circle that a line ends on; the line's
+        end stays on the near side of it (ops#1586), whatever the joint does"""
+        sk = self._joint(6, 25)
+        sk.addGeometry([Part.Circle(V(0, 0, 0), V(0, 0, 1), 10), Part.Circle(V(45, 0, 0), V(0, 0, 1), 6),
+                        Part.LineSegment(V(10, 0, 0), V(39, 0, 0))])
+        sk.addConstraint([
+            C("Coincident", 6, 3, -1, 1), C("PointOnObject", 7, 3, -1), C("PointOnObject", 8, 1, 6),
+            C("PointOnObject", 8, 2, 7), C("Horizontal", 8), C("PointOnObject", 8, 1, -1), C("Radius", 6, 10),
+            C("DistanceX", -1, 1, 7, 3, 45),
+        ])
+        sk.renameConstraint(sk.addConstraint(C("Radius", 7, 6)), "Round")
+        sheet = self.doc.addObject("Spreadsheet::Sheet", "Sheet")
+        sheet.set("A1", "0 mm")
+        self.doc.recompute()
+        sk.setExpression("Constraints.Height", "25 mm - Sheet.A1")
+        sk.setExpression("Constraints.Round", "6 mm + Sheet.A1 * 2")
+        self.doc.recompute()
+        self.assertEqual(sk.DoF, 0)
+        sheet.set("A1", "10 mm")
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertAlmostEqual(sk.Geometry[7].Radius, 26, delta=TOL)
+        self._assertPoint(sk.getPoint(8, 1), 10, 0, "the line's start")
+        self._assertPoint(sk.getPoint(8, 2), 19, 0, "the line's end")
+        self._assertPoint(sk.getPoint(1, 1), 30, 20, "point 1")

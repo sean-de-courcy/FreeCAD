@@ -5800,9 +5800,13 @@ int Sketch::solveNearer(const std::function<bool()>& accept)
             *Parameters[i] = values[i];
         }
     };
-    // every curve's points, and its radius
+    // every curve's points, its radius, and a conic's focus
     const auto places = [this]() {
         std::vector<Base::Vector3d> all;
+        const auto conic = [&all](const auto& curve) {
+            all.emplace_back(*curve.focus1.x, *curve.focus1.y, 0.0);
+            all.emplace_back(*curve.radmin, 0.0, 0.0);
+        };
         for (int geoId = 0; geoId < static_cast<int>(Geoms.size()); ++geoId) {
             for (const PointPos pos : {PointPos::start, PointPos::end, PointPos::mid}) {
                 if (getPointId(geoId, pos) != -1) {
@@ -5814,6 +5818,19 @@ int Sketch::solveNearer(const std::function<bool()>& accept)
             }
             else if (Geoms[geoId].type == Arc) {
                 all.emplace_back(*Arcs[Geoms[geoId].index].rad, 0.0, 0.0);
+            }
+            else if (Geoms[geoId].type == Ellipse) {
+                conic(Ellipses[Geoms[geoId].index]);
+            }
+            else if (Geoms[geoId].type == ArcOfEllipse) {
+                conic(ArcsOfEllipse[Geoms[geoId].index]);
+            }
+            else if (Geoms[geoId].type == ArcOfHyperbola) {
+                conic(ArcsOfHyperbola[Geoms[geoId].index]);
+            }
+            else if (Geoms[geoId].type == ArcOfParabola) {
+                const GCS::Point& focus = ArcsOfParabola[Geoms[geoId].index].focus1;
+                all.emplace_back(*focus.x, *focus.y, 0.0);
             }
         }
         return all;

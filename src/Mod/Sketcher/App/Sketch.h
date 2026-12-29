@@ -107,8 +107,8 @@ public:
     /** FreeCAD-CH (ops#1604): after a solve that succeeded, solves once more from the drawn geometry, the
      * first step the whole Gauss-Newton one. A solve starts with short steps downhill, which carry parts
      * along that the changed dimension need not move; one drawn close to its mirror image can end up as
-     * that. The whole step leaves such parts where they are. The second figure is taken only if every point
-     * and radius that differs moved less than in the first, and @p accept agrees.
+     * that. The whole step leaves such parts where they are. The second figure is taken only if every point,
+     * radius and focus that differs moved less than in the first, and @p accept agrees.
      *
      * @return GCS::Success with the second figure; otherwise GCS::Failed with the first, to the bit
      */
