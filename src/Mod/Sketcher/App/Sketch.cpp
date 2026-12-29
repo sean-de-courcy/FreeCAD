@@ -5642,7 +5642,10 @@ int Sketch::solve()
     return result;
 }
 
-int Sketch::solveByContinuation(const std::map<const Constraint*, double>& from)
+int Sketch::solveByContinuation(
+    const std::map<const Constraint*, double>& from,
+    const std::function<bool()>& mayStart
+)
 {
     if (isInitMove) {
         return GCS::Failed;
@@ -5668,6 +5671,19 @@ int Sketch::solveByContinuation(const std::map<const Constraint*, double>& from)
     if (ramps.empty()) {
         return GCS::Failed;
     }
+    auto rampTo = [&ramps](double t) {
+        for (const Ramp& ramp : ramps) {
+            *ramp.value = t >= 1.0 ? ramp.target : ramp.start + t * (ramp.target - ramp.start);
+        }
+    };
+    if (mayStart) {
+        rampTo(0.0);
+        const bool may = mayStart();
+        rampTo(1.0);
+        if (!may) {
+            return GCS::Failed;
+        }
+    }
 
     captureGroupStates();
     // the fallbacks of internalSolve() leave the system uninitialised (the augmented system's
@@ -5682,11 +5698,6 @@ int Sketch::solveByContinuation(const std::map<const Constraint*, double>& from)
     for (const double* param : Parameters) {
         before.push_back(*param);
     }
-    auto rampTo = [&ramps](double t) {
-        for (const Ramp& ramp : ramps) {
-            *ramp.value = t >= 1.0 ? ramp.target : ramp.start + t * (ramp.target - ramp.start);
-        }
-    };
     // From the drawn geometry (the start values, t = 0) in steps that double while the solver
     // converges and halve when it does not; bounded, since a step is a solve of the whole sketch.
     // Each step may take ten times solve()'s iterations: at r 4 m DogLeg's steps stay a few mm
