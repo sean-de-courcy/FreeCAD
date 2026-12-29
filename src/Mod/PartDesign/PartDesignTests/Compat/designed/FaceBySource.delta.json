@@ -1,5 +1,5 @@
 {
- "approved": "pending: FreeCAD Coordinator",
+ "approved": "FreeCAD Coordinator (c909), 2026-12-29; Onshape row not read yet",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
@@ -23,9 +23,9 @@
    "PartDesign::Thickness",
    "Sketcher::SketchObject"
   ],
-  "release": "to be set by the train",
+  "release": 25,
   "text": "A cut can leave a trimmed face without saying which face it came from; its name is then made from its edges, and a reference to it broke as soon as an edit trimmed the face or no longer did. A reference to a flat face that would break is now also looked for by the name of the face it came from, and stays when exactly one face on the same plane and sharing a part with the old face has it (ops#1545)."
  },
  "releaseNote": "Sketches and features on a flat face now stay on it when a cut newly reaches the face or leaves it again, in many cases where they broke.",
- "why": "ops#1545; notes/second-name-back-1545.md in the ops repo. No element name changes. Added to the file: the second names in the element map, the source's name in a reference's fingerprint (version 11) and a silent record of kind source. A reference the solver finds or guesses is not touched. A copy made while such a record stands takes the copies' names in it. An edit that moves the face later breaks the reference with today's warning, and the move back finds it again. Draft: the code is not built and the tests have not run on it; the counts are measured on trains 10 and 12 and on b2be0acd67."
+ "why": "ops#1545; notes/second-name-back-1545.md in the ops repo. No element name changes. Added to the file: the second names in the element map, the source's name in a reference's fingerprint (version 11) and a silent record of kind source. A reference the solver finds or guesses is not touched. A copy made while such a record stands takes the copies' names in it. An edit that moves the face later breaks the reference with today's warning, and the move back finds it again. All 18 tests of TestFaceFoundBySource pass on train 17's build (145d77e0fa, 2026-12-28); the counts in the note are measured on trains 10 and 12 and on b2be0acd67."
 }

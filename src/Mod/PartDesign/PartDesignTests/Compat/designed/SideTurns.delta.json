@@ -1,5 +1,5 @@
 {
- "approved": "pending: FreeCAD Coordinator",
+ "approved": "FreeCAD Coordinator, 2026-12-29; on the designed geometry; Onshape row tr1-2 not read yet",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
@@ -92,9 +92,9 @@
   "objectTypes": [
    "Sketcher::SketchObject (a level or upright line with a plain length and a Horizontal or Vertical of its own, when a changed dimension makes the solver turn it round)"
   ],
-  "release": "26",
+  "release": 26,
   "text": "The line keeps the direction it was drawn in, if the sketch has a figure like that. Before, it could come out turned round, for example a step pointing down instead of up, with every value met and without a message. Where no such figure is found, or only one that turns another line, the result is the same as before. Nothing changes when a file is opened or recomputed without an edit, and a sketch saved with a line turned round is not repaired by that. A file that is only opened and recomputed meets this only if the recompute gives a dimension another value than the saved one: from an expression, a spreadsheet or a linked file."
  },
  "releaseNote": "Changing a dimension no longer turns a level or upright line with a fixed length round, where the sketch can be solved as drawn. Before, a step could flip from up to down without a message.",
- "why": "notes/side-turns-round-1590.md in the ops repo. Whether Onshape gives the same figure is not read yet (row tr1-2), so the texts do not name Onshape. No test has run on a build with this change yet: \"integration\" is measured on train 16, \"here\" is what the tests ask for. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+ "why": "notes/side-turns-round-1590.md in the ops repo. Whether Onshape gives the same figure is not read yet (row tr1-2), so the texts do not name Onshape. All 16 tests of TestSketchSideTurns pass on train 18's build (e2f6d115a3, 2026-12-29); \"integration\" is measured on train 16. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
 }

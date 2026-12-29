@@ -1,8 +1,28 @@
 {
- "approved": "pending: FreeCAD Coordinator",
+ "approved": "FreeCAD Coordinator (c909), 2026-12-29; Onshape row not read yet",
  "changes": {},
- "corpusEntries": 0,
+ "corpusEntries": 20,
  "designedCases": [
+  {
+   "case": "review390r2gs_split.LeftPieceGoes, LeftPieceGoesLoneRef (right), RightPieceGoes, RightPieceGoesLoneRef (left); review390r2g.R2gSlotLeftGoes (top_right), R2gSlotRightGoes (top_left); review390s_slots.SlotToTheLeftEdge (R), SlotToTheRightEdge (L)",
+   "here": "right: the reference stays on the piece that is left",
+   "integration": "broken"
+  },
+  {
+   "case": "review390r2_groove.GrooveCoversTheTopSide (top_m), GrooveCoversTheBottomSide (top_p); review390r2bs_groove.R2bsStartSeamInArcCoversTop (top_m)",
+   "here": "on the right piece, as a guess with a warning",
+   "integration": "broken"
+  },
+  {
+   "case": "anchor_paths.TransformedHoleLBackAcross90 (A.f2, B.f4, B.h): a part turned back past 90 degrees",
+   "here": "right",
+   "integration": "broken"
+  },
+  {
+   "case": "anchor_paths.TransformedHoleLBackAcross90, TransformedLBackAcross90, TransformedLBackAcross90TowardsTheProfile (A.f1, A.f3 of each)",
+   "here": "on the right face, as a guess with a warning",
+   "integration": "broken"
+  },
   {
    "case": "TestPieceOfASplitFace.testInnerRingGone, testOuterRingGone (pad)",
    "here": "the reader of the ring that stays is on it, no warning; the reader of the ring that is gone is broken",
@@ -33,9 +53,9 @@
    "PartDesign::Thickness",
    "Sketcher::SketchObject"
   ],
-  "release": "to be set by the train",
-  "text": "When an edit leaves one piece of a face that a cut had split, a reference to that piece stays on it; a reference to a piece that is gone breaks instead of moving to the other piece (ops#1568)."
+  "release": 25,
+  "text": "when a cut had split a face and an edit leaves only one of the pieces, a reference to that piece stays on it, and one to a piece that is gone breaks: before, both broke, or on an imported solid the second went to the other piece without a message. Where flat pieces join, a reference stays on the joined face and returns to its piece when they part again; a warning shows only where the face left can be another piece. On a curved face, such as the wall of a bore that a Part boolean had cut in two, a reference to a piece breaks with a message where the pieces join, also where an earlier version kept one of them on the whole wall, and comes back when they part again (ops#1568)"
  },
  "releaseNote": "When a cut splits a face and a later edit leaves only one of the pieces, sketches and features on that piece keep it, and those on the piece that is gone say so.",
- "why": "ops#1568. The one piece left of a split face gets the undivided face's name, whichever piece it is. The solver now asks which piece it is: a piece's name lists its own bounding edges, and an edge that stays keeps its name. Nothing is renamed and no file data is added. Draft: the code is not built and the tests have not run on it; the counts behind the rule are measured on train 14."
+ "why": "ops#1568. The one piece left of a split face gets the undivided face's name, whichever piece it is. The solver now asks which piece it is: a piece's name lists its own bounding edges, and an edge that stays keeps its name. Nothing is renamed and no file data is added. All 38 tests of TestPieceOfASplitFace pass on train 17's final build (f901715eef, 2026-12-29); the counts behind the rule are measured on train 14."
 }

@@ -1,5 +1,5 @@
 {
- "approved": "pending: FreeCAD Coordinator",
+ "approved": "FreeCAD Coordinator, 2026-12-29; on the designed geometry; Onshape row ls1-3 not read yet",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
@@ -102,9 +102,9 @@
   "objectTypes": [
    "Sketcher::SketchObject (an arc in pieces, when a changed dimension moves an end of the arc past the point where it was cut)"
   ],
-  "release": "26",
+  "release": 26,
   "text": "The point where the arc was cut moves along it, and the outline is that of the arc in one piece. Before, the pieces lay over each other, a full turn too long, without a message. Where the point is held, or a piece's own sweep no longer fits, the changed dimension is now left out with a warning. Nothing changes when a file is opened or recomputed without an edit, and a sketch saved with the wrong outline is not repaired by that. A file that is only opened and recomputed meets this only if the recompute gives a dimension another value than the saved one: from an expression, a spreadsheet or a linked file."
  },
  "releaseNote": "Changing a dimension so far that an arc's end passes a point where the arc was split now gives the right outline. Before, the pieces lay over each other without a message.",
- "why": "notes/split-outline-1586.md in the ops repo. Whether Onshape gives the same figure is not read yet (rows ls1-1 to ls1-3), so the texts do not name Onshape. No test has run on a build with this change yet: \"integration\" is measured on train 16, \"here\" is what the tests ask for. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+ "why": "notes/split-outline-1586.md in the ops repo. Whether Onshape gives the same figure is not read yet (rows ls1-1 to ls1-3), so the texts do not name Onshape. All 25 tests of TestSketchSplitOutline pass on train 18's build (e2f6d115a3, 2026-12-29); \"integration\" is measured on train 16. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
 }

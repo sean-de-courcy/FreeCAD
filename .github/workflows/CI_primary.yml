@@ -22,55 +22,56 @@
 # ***************************************************************************
 
 # This is the CI workflow for FreeCAD-CH, the Crawlspace Habitats fork.
-# It runs on pushes to `integration`, on PRs into `integration` and by hand.
+# It runs by hand only: no push and no PR starts it (ops#1535).
 # FreeCAD's label-gated CI_approved.yml and its Linux build are not carried:
 # the fork builds and tests on the two platforms it ships, Windows and
 # macOS arm64, with the same pixi environment as the release builds.
 # This workflow runs Windows and Lint; macOS runs in CI_macos.yml (ops#533).
-# CI pacing (ops#1235, Ward 12-01): a draft PR runs nothing (its run's jobs are skipped);
-# marking it ready for review runs it. Windows runs on every push to a non-draft PR and
-# on every push to integration; macOS runs only when a PR is ready to merge (CI_macos.yml).
+#
+# By hand (ops#1535): GitHub stopped the fork's Actions for the scale of their usage, so CI
+# runs once on a final head, not on every push:
+#   `gh workflow run CI_primary.yml --ref <PR branch> -f pr=<n>`
+# builds the PR merged onto integration (refs/pull/<n>/merge) and reports on the head of the
+# branch, where the ops repo's merge_pr.sh reads it. Without `pr` it builds the ref itself.
+# Only runs on integration save the caches that the other runs restore:
+#   `gh workflow run CI_primary.yml --ref integration` refreshes them.
+# A dispatched run has no changed-files list: Lint's Pylint and clang-tidy steps are skipped,
+# and a Markdown-only change is built like any other.
 
 name: FreeCAD CI primary
 
 on:
-  workflow_dispatch: ~
-  push:
-    branches:
-      - integration
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches:
-      - integration
+  workflow_dispatch:
+    inputs:
+      # The in-fork PR to build merged onto integration (refs/pull/<pr>/merge), as in
+      # CI_macos.yml; empty builds the dispatched ref itself.
+      pr:
+        description: "Fork PR number to build merged onto integration (empty = the ref itself)"
+        default: ""
+        required: false
+        type: string
 
 permissions:
   contents: read
 
-# A PR's new push cancels its running CI. Push runs on integration share one group too
-# (ops#58), so a batch of merges ends with one finished push run and one ccache set, and
-# the last run tests the combined state; each PR's own run has passed already. Runs
-# started by hand are never cancelled.
+# Every run is started by hand, and none cancels another.
 concurrency:
-  group: FC-CI-primary-${{ github.head_ref || (github.event_name == 'push' && github.ref) || github.run_id }}
-  cancel-in-progress: true
+  group: FC-CI-primary-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
-  # Skipped on a draft PR (ops#1235), and with it every job that needs it.
   Prepare:
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     uses: ./.github/workflows/sub_prepare.yml
     with:
       artifactBasename: Prepare-${{ github.run_id }}
 
-  # Skipped for a changeset of Markdown files only. A skipped job counts as passed for
-  # required checks, so this keeps working if integration gets them.
   Pixi:
     needs: [Prepare]
-    if: needs.Prepare.outputs.docsOnly != 'true'
     uses: ./.github/workflows/sub_buildPixi.yml
     with:
       artifactBasename: Pixi-${{ github.run_id }}
       platforms: '["windows-2022"]'
+      checkoutRef: ${{ inputs.pr && format('refs/pull/{0}/merge', inputs.pr) || '' }}
 
   Lint:
     needs: [Prepare]
@@ -88,7 +89,7 @@ jobs:
         Pixi,
         Lint
       ]
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: always()
     uses: ./.github/workflows/sub_wrapup.yml
     with:
       previousSteps: ${{ toJSON(needs) }}
