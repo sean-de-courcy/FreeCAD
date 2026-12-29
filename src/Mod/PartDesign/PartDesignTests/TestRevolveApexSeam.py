@@ -631,7 +631,9 @@ class TestConeTipOnConicalWall(unittest.TestCase):
         cone = math.pi * w * w * abs(h) / 3
         inside = frustumInside(z, beside, h, w, scale)
         change = None
-        if turn.isValid():
+        if turn.isValid() and scale == 1:
+            change = turn.Shape.Volume - frustum.Volume
+        elif turn.isValid():
             box = turn.AddSubShape.BoundBox
             box.enlarge(1)
             box = Part.makeBox(

@@ -4131,11 +4131,11 @@ TopoShape Revolved::confirmedAtConeTip(
     const double witnessVolume = volume(witness);
     const double toolVolume = std::abs(volume(tool));
     const double close = 5e-5 * toolVolume + Precision::Confusion();
-    // outside the box only as close as whole volumes are known
+    // and the rest of the part as close as whole volumes are known: cutting a faulty result with the
+    // box can heal it (1 of 82 wrong results, off by 3e-4 of the tool, looked right inside)
     const double baseVolume = volume(base);
     const double baseOutside = baseVolume - volume(baseInside);
-    const double coarse = 1e-6 * (std::abs(baseVolume) + toolVolume) + 1e-3 * toolVolume
-        + Precision::Confusion();
+    const double coarse = 1e-6 * (std::abs(baseVolume) + toolVolume) + close;
     auto agrees = [&](const TopoShape& shape) {
         if (!sound(shape)) {
             return false;
