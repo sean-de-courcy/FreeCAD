@@ -110,6 +110,16 @@ public:
         const std::map<const Constraint*, double>& from,
         const std::function<bool()>& mayStart = {}
     );
+    /** FreeCAD-CH (ops#1604): after a solve that succeeded, solves once more from the drawn geometry, the
+     * first step the whole Gauss-Newton one. A solve starts with short steps downhill, which carry parts
+     * along that the changed dimension need not move; one drawn close to its mirror image can end up as
+     * that. The whole step leaves such parts where they are. The second figure is taken only if every point,
+     * radius and focus that differs moved less than in the first, also as seen from the other points of
+     * its curve and from the point that a constraint holds it apart from, and @p accept agrees.
+     *
+     * @return GCS::Success with the second figure; otherwise GCS::Failed with the first, to the bit
+     */
+    int solveNearer(const std::function<bool()>& accept);
     /// FreeCAD-CH (ops#656): sets the whole sketch up again after solveHolding(); with @p solved,
     /// finishes the solve as solve() does. Returns GCS::Success when that finish succeeded.
     int endHolding(bool solved);
@@ -851,6 +861,7 @@ private:
 
     // solving parameters
     std::vector<double*> Parameters;        // with memory allocation
+    std::vector<double> drawnParameters;    // FreeCAD-CH (ops#1604): their values as set up
     std::vector<double*> DrivenParameters;  // with memory allocation
     std::vector<double*> FixParameters;     // with memory allocation
     std::vector<double> MoveParameters, InitParameters;
