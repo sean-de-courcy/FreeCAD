@@ -1182,6 +1182,17 @@ RESULT_CHANGES = [
         "every dimension met. A file opens as it was saved: a part that has already gone to its "
         "mirror image stays there (ops#1604)",
     },
+    {
+        "release": 28,
+        "issue": "ops#1554",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("FirstEditAfterOpening",),
+        "text": "the first dimension edited after opening a file gives what the same edit gives in the "
+        "session that saved it; it could be left out with a warning, or put a line's end on the "
+        "other side of its circle. That holds for the edits of ops#1601 too, whose first one after opening was "
+        "still left out in release 27. Not where geometry the sketch uses moves in the same recompute: that "
+        "goes as before (ops#1554)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
