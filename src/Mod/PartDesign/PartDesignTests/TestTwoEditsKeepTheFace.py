@@ -8,9 +8,14 @@ the reader's record the name of the face the first edit left, a name made from o
 went on to the slab's end face at x = 60 at the second edit, without a warning: that face had the
 name by then. The record has to keep the name of the face the reader took.
 
+ops#1546: the same when the reader is made after the first edit, on the face with the name made from
+one edge. The name is found, on the end face; the reader goes to the front face, with a warning. A
+front face that the sketch turned keeps the name and the reader, with a warning too.
+
 Designed geometry only.
 """
 
+import math
 import os
 import tempfile
 import unittest
@@ -43,13 +48,13 @@ class TestTwoEditsKeepTheFace(unittest.TestCase):
         pad.Profile, pad.Length = sketch, 5
         return body
 
-    def build(self, every_face):
+    def build(self, every_face, place=OFF):
         plate = self.doc.addObject("Part::Compound", "Plate")
         plate.Links = [self.slab(t, x) for t, x in zip("ABC", (0, 60, 120))]
         self.box = self.doc.addObject("Part::Box", "Box")
         self.cut = self.doc.addObject("Part::Cut", "Cut")
         self.cut.Base, self.cut.Tool, self.cut.Refine = plate, self.box, False
-        self.move(OFF)
+        self.move(place)
         reader = self.doc.addObject("App::FeaturePython", "Reader")
         reader.addProperty("App::PropertyLinkSubList", "Refs")
         front = self.front()
@@ -108,3 +113,70 @@ class TestTwoEditsKeepTheFace(unittest.TestCase):
             self.assertOnFront()
             self.move(SLITS["from the end"])
             self.assertOnFront()
+
+    def kinds(self):
+        """The kinds of the reader's records, its warnings."""
+        return [row.get("guess_kind") for row in App.getReferenceReport(self.reader)]
+
+    def turnFront(self, degrees):
+        """The middle slab's front line turned about its right end."""
+        sketch = self.doc.SketchB
+        start = V(60, 40 * math.tan(math.radians(degrees)), 0)
+        geometry = sketch.Geometry
+        geometry[0].StartPoint = start
+        geometry[3].EndPoint = start
+        sketch.Geometry = geometry
+        self.doc.recompute()
+        self.assertTrue(self.cut.isValid())
+
+    def testReaderOnTheEdgeMadeFace(self):
+        for every_face in (False, True):
+            for name, slit in SLITS.items():
+                with self.subTest(slit=name, every_face=every_face):
+                    self.build(every_face, CORNER)
+                    self.assertOnFront()
+                    self.move(slit)
+                    self.assertOnFront()
+                    if not every_face:
+                        self.assertEqual(self.kinds(), ["tier3"])
+                    self.move(CORNER)
+                    self.assertOnFront()
+                    if not every_face:
+                        self.assertNotIn("tier3", self.kinds())
+                self.tearDown()
+                self.setUp()
+
+    def testReaderOnTheEdgeMadeFaceReopened(self):
+        self.build(False, CORNER)
+        with tempfile.TemporaryDirectory() as folder:
+            self.reopen(os.path.join(folder, "edge.FCStd"))
+            self.move(SLITS["from the end"])
+            self.assertOnFront()
+
+    def testFrontTurned(self):
+        for degrees in (5, 30):
+            with self.subTest(degrees=degrees):
+                self.build(False, CORNER)
+                self.turnFront(degrees)
+                (sub,) = [s for _, names in self.reader.Refs for s in names]
+                normal = self.cut.Shape.getElement(sub).normalAt(0, 0)
+                angle = math.degrees(normal.getAngle(V(0, -1, 0)))
+                self.assertAlmostEqual(angle, degrees, places=3)
+                self.assertEqual(self.kinds(), ["moved"])
+                self.turnFront(0)
+                self.assertOnFront()
+                self.assertNotIn("moved", self.kinds())
+            self.tearDown()
+            self.setUp()
+
+    def testFrontTurnedBackInTwoEdits(self):
+        """The turn goes in one edit, a lower pad in the next: the warning goes with the second."""
+        self.build(False, CORNER)
+        self.turnFront(30)
+        self.doc.PadB.Length = 4
+        self.turnFront(0)
+        self.assertOnFront()
+        self.doc.PadB.Length = 5
+        self.doc.recompute()
+        self.assertOnFront()
+        self.assertNotIn("moved", self.kinds())

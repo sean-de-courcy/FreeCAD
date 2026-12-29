@@ -167,6 +167,9 @@ void Constraint::Save(Writer& writer) const
                         << "InternalAlignmentIndex=\"" << InternalAlignmentIndex << "\" ";
     }
     writer.Stream() << "Orientation=\"" << Orientation.toUnderlyingType() << "\" ";
+    if (turned.isSet) {
+        writer.Stream() << "Turned=\"1\" ";  // FreeCAD-CH (ops#1486): other releases skip it
+    }
     writer.Stream() << "Value=\"" << Value << "\" "
                     << "LabelDistance=\"" << LabelDistance << "\" "
                     << "LabelPosition=\"" << LabelPosition << "\" "
@@ -226,6 +229,8 @@ void Constraint::Restore(XMLReader& reader)
     else {
         Orientation = ConstraintOrientations::None;
     }
+    turned = {};
+    turned.isSet = reader.hasAttribute("Turned") && reader.getAttribute<bool>("Turned");
 
     // Read the distance a constraint label has been moved
     if (reader.hasAttribute("LabelDistance")) {

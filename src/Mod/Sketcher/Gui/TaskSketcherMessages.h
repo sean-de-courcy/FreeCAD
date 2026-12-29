@@ -25,6 +25,9 @@
 #pragma once
 
 #include <QPointer>
+#include <QTimer>
+
+#include <vector>
 
 #include <Gui/TaskView/TaskSolverMessages.h>
 
@@ -71,6 +74,10 @@ private:
     /// that hold, beside the DoF state; hidden otherwise
     void updateRepeatedLink(const QString& state);
     void createRepeatedLink();
+    /// FreeCAD-CH (ops#1455): the lines a recompute turned to a guessed side, accepted in one undo
+    /// step. Only the link does it, so no command, key or macro accepts what the line doesn't show
+    void offerTurnedLines(const std::vector<int>& constraints);
+    void acceptTurnedLines();
 
 protected:
     ViewProviderSketch* sketchView;
@@ -80,6 +87,11 @@ private:
     QPointer<QWidget> titleBox;
     QString lastState;
     QPointer<Gui::UrlLabel> repeatedLink;
+    /// FreeCAD-CH (ops#1455): the constraints whose turned lines the link now offers to accept, and
+    /// whether it has shown them for long enough that a click is meant for them
+    std::vector<int> offered;
+    bool offerShown = false;
+    QTimer offerTimer;
 };
 
 }  // namespace SketcherGui

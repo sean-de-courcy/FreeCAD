@@ -1283,6 +1283,66 @@ TEST(ElementFingerprint, digestRoundTrip)
     EXPECT_FALSE(ElementFingerprint::fromString(fields + "Dx:0123456789abcdef").isValid());
 }
 
+TEST(ElementFingerprint, soleEdgeRoundTrip)
+{
+    // ops#1560: what shows a closed edge's piece, version 13's field 21, with ends and without
+    ElementFingerprint edge;
+    edge.type = 'E';
+    edge.kind = "Circle";
+    edge.size = 5;
+    edge.center = Base::Vector3d(7, 7, 20);
+    edge.extentMin = Base::Vector3d(5, 5, 20);
+    edge.extentMax = Base::Vector3d(9, 9, 20);
+    const auto again = [](const ElementFingerprint& record) {
+        const std::string text = record.toString();
+        EXPECT_EQ(text.substr(0, 3), "13|") << text;
+        const auto parsed = ElementFingerprint::fromString(text);
+        EXPECT_TRUE(parsed.isValid()) << text;
+        EXPECT_EQ(parsed, record) << text;
+    };
+    for (const auto& faces : std::vector<std::vector<std::uint64_t>> {{}, {0x5, 0xabcdef0123456789ULL}}) {
+        // A lone piece: a count of 1, no centroid
+        auto lone = edge;
+        lone.twinCount = 1;
+        lone.soleEdge = faces;
+        const std::string text = lone.toString();
+        const std::string tail = std::string("|_|_|_|")
+            + (faces.empty() ? "so" : "s0000000000000005,abcdef0123456789");
+        ASSERT_GE(text.size(), tail.size());
+        EXPECT_EQ(text.substr(text.size() - tail.size()), tail);
+        again(lone);
+        auto one = lone;
+        one.twinCentroid = Base::Vector3d(0, 0, 20);
+        one.twinCount = 3;
+        again(one);
+        one.ends = {{0x3}, {0x4}};
+        again(one);
+        one.codeSiblings = 1;
+        one.frame = Base::Placement(Base::Vector3d(1, 2, 3), Base::Rotation());
+        again(one);
+    }
+    //   malformed: no fingerprint
+    edge.soleEdge = std::vector<std::uint64_t> {0x5, 0x6};
+    const std::string text = edge.toString();
+    const std::string fields = text.substr(0, text.rfind('|') + 1);
+    for (const char* bad :
+         {"_", "", "s", "o", "s0000000000000005", "s0000000000000006,0000000000000005",
+          "s0000000000000005,0000000000000005", "s0000000000000005,",
+          "s0000000000000005,0000000000000006,0000000000000007", "so,0000000000000005"}) {
+        EXPECT_FALSE(ElementFingerprint::fromString(fields + bad).isValid()) << bad;
+    }
+    //   one that isn't as it is written, or a face's, isn't written
+    auto other = edge;
+    other.soleEdge = std::vector<std::uint64_t> {0x5};
+    EXPECT_NE(other.toString().substr(0, 3), "13|");
+    other = edge;
+    other.type = 'F';
+    EXPECT_NE(other.toString().substr(0, 3), "13|");
+    //   the digest of a face's names doesn't depend on their order
+    EXPECT_EQ(ElementFingerprint::namesDigest({"a", "b"}), ElementFingerprint::namesDigest({"b", "a"}));
+    EXPECT_NE(ElementFingerprint::namesDigest({"a", "b"}), ElementFingerprint::namesDigest({"ab"}));
+}
+
 TEST(ElementFingerprint, endsRoundTrip)
 {
     // ops#1472: a twin edge's end faces, version 10's field 18 after the count or `_`
@@ -1338,6 +1398,64 @@ TEST(ElementFingerprint, endsRoundTrip)
     //   the digest of a name: FNV-1a, the same on every platform
     EXPECT_EQ(ElementFingerprint::nameDigest(""), ElementFingerprint::DigestSeed);
     EXPECT_EQ(ElementFingerprint::nameDigest("a"), 0xaf63dc4c8601ec8cULL);
+}
+
+TEST(ElementFingerprint, cornerRoundTrips)
+{
+    // Arrange
+    //   a crossing's record with its corner (ops#1455)
+    ElementFingerprint vertex;
+    vertex.type = 'V';
+    vertex.kind = "Point";
+    vertex.center = Base::Vector3d(8, -6, 5);
+    vertex.twinCount = 1;
+    const std::string before = vertex.toString();
+    vertex.corner = ElementFingerprint::Corner {{1, 2, 0xffffffffffffffffULL}, true};
+
+    // Act
+    const std::string text = vertex.toString();
+    const auto parsed = ElementFingerprint::fromString(text);
+
+    // Assert
+    EXPECT_NE(before.substr(0, 3), "12|");
+    EXPECT_EQ(text.substr(0, 3), "12|");
+    EXPECT_EQ(
+        text.substr(text.rfind('|')),
+        "|k0000000000000001,0000000000000002,ffffffffffffffff,+"
+    );
+    ASSERT_TRUE(parsed.isValid());
+    EXPECT_EQ(parsed, vertex);
+    EXPECT_FALSE(ElementFingerprint::fromString(before).corner);
+    vertex.corner->rightHanded = false;
+    EXPECT_EQ(ElementFingerprint::fromString(vertex.toString()), vertex);
+    EXPECT_NE(ElementFingerprint::fromString(text), vertex);
+    vertex.codeSiblings = 2;
+    EXPECT_EQ(ElementFingerprint::fromString(vertex.toString()), vertex);
+    //   a motion of the target leaves it as it is
+    EXPECT_EQ(
+        vertex.transformed(Base::Placement(Base::Vector3d(1, 2, 3), Base::Rotation(Base::Vector3d(1, 1, 0), 1.0)), 1e-6)
+            .corner,
+        vertex.corner
+    );
+    //   malformed: no fingerprint
+    const std::string fields = text.substr(0, text.rfind('|') + 1);
+    for (const char* corner : {
+             "",
+             "_",
+             "k",
+             "k0000000000000001,0000000000000002,0000000000000003",
+             "k0000000000000001,0000000000000002,0000000000000003,1",
+             "k0000000000000001,0000000000000001,0000000000000003,+",
+             "k0000000000000002,0000000000000001,0000000000000003,+",
+             "k0000000000000001,0000000000000002,000000000000000G,+",
+             "k0000000000000001,0000000000000002,+",
+             "e0000000000000001,0000000000000002,0000000000000003,+"}) {
+        EXPECT_FALSE(ElementFingerprint::fromString(fields + corner).isValid()) << corner;
+    }
+    //   only a vertex has one
+    vertex.type = 'E';
+    vertex.kind = "Line";
+    EXPECT_NE(vertex.toString().substr(0, 3), "12|");
 }
 
 TEST(ElementFingerprint, foldDigest)

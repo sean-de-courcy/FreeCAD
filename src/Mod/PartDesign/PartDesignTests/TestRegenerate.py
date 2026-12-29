@@ -27,6 +27,8 @@ x, y 1..5 on its top, its sketch attached to the block's top face; a hole of rad
 vertical edge at (20, 0). Every volume is computed from these numbers."""
 
 import math
+import os
+import tempfile
 import unittest
 
 import FreeCAD as App
@@ -468,6 +470,69 @@ class TestRegenerate(RegenerateModel, unittest.TestCase):
         self.edit("Edit Boss", preview)
         self.assertEqual(self.doc.UndoNames, ["Edit Boss"])
         self.assertRegenerated(total(boss=8))
+
+    def reopen(self):
+        """The model saved, closed and opened again"""
+        members = ("body", "blockSketch", "block", "bossSketch", "boss", "holeSketch", "hole", "fillet")
+        names = {member: getattr(self, member).Name for member in members}
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "Regenerate.FCStd")
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)
+        self.doc.UndoMode = 1
+        self.regenerate(True)
+        for member, name in names.items():
+            setattr(self, member, self.doc.getObject(name))
+
+    def testFirstEditOfAnOpenedFileIsUndoneAndRedone(self):
+        """The first recompute after the opening is part of the step, as in a dialog with a preview:
+        undo and redo regenerate the whole model."""
+        self.reopen()
+
+        def change():
+            self.block.Length = 12
+            self.doc.recompute()
+
+        self.assertEqual(self.body._ElementMapVersion, "")
+        self.edit("Edit Block", change)
+        self.assertEqual(self.doc.UndoNames, ["Edit Block"])
+        self.assertRegenerated(total(length=12))
+        self.doc.undo()
+        self.assertRegenerated(total())
+        self.doc.redo()
+        self.assertRegenerated(total(length=12))
+
+    def testAnAddedTransientPropertyIsAStep(self):
+        """What a script or an addon added is its own to call an input"""
+        self.block.addProperty("App::PropertyInteger", "Mark", "Script", "", 2)  # Prop_Transient
+        count = self.doc.UndoCount
+        self.edit("Set Mark", lambda: setattr(self.block, "Mark", 5))
+        self.assertEqual(self.doc.UndoCount, count + 1)
+        self.doc.undo()
+        self.assertEqual(self.block.Mark, 0)
+
+    def testFirstRecomputeOfAnOpenedFileLeavesNoStep(self):
+        """Every feature recomputed for the first time after the file was opened, each with the shape
+        it had: the Body's version of the names is written, which no file keeps and no user sets:
+        no step. A Length changed is a step, and its undo restores the Length."""
+        self.reopen()
+
+        def refresh():
+            for feature in self.features():
+                feature.touch()
+            self.doc.recompute()
+
+        self.assertEqual(self.body._ElementMapVersion, "", "nothing left to write")
+        self.edit("Refresh", refresh)
+        self.assertNotEqual(self.body._ElementMapVersion, "")
+        self.assertEqual(self.doc.UndoNames, [])
+        self.assertRegenerated(total())
+        self.edit("Edit Boss", self.setLength(self.boss, 8))
+        self.assertEqual(self.doc.UndoNames, ["Edit Boss"])
+        self.doc.undo()
+        self.assertAlmostEqual(self.boss.Length.Value, 5, places=6)
+        self.assertRegenerated(total())
 
     def testInputChangeLeavesOneStep(self):
         """A Length change with the preview's recompute: one step, whose undo restores the

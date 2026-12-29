@@ -1,0 +1,145 @@
+{
+ "approved": "FreeCAD Coordinator (c909), 2026-12-28",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchTouchingCorner.testHalfCircleByDimensions",
+   "here": "right: one closed profile",
+   "integration": "wrong: the ends part by up to about 1e-4 mm, the profile is open"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testHalfCircleByAnotherSketch",
+   "here": "right: one closed profile",
+   "integration": "wrong: the ends part by up to about 1e-4 mm, the profile is open"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testTwoArcs",
+   "here": "right: the arcs meet on the line of centres",
+   "integration": "wrong: the ends part by up to about 5e-4 mm, the profile is open"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testALongLever",
+   "here": "right: the line and the arc meet",
+   "integration": "wrong: the ends part by up to about 2e-5 mm, the profile is open"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testCornerSizeThereAndBack",
+   "here": "right: on its place",
+   "integration": "the end up to 8e-5 mm beside its place"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testCornerRadius",
+   "here": "right: on its place",
+   "integration": "the end up to 8e-5 mm beside its place"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testLineEndOnACircle",
+   "here": "right: on its place",
+   "integration": "the end up to 8e-5 mm beside its place"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testWhatFollowsTheEnd",
+   "here": "right: on its place, and what follows it too",
+   "integration": "the end up to 8e-5 mm beside its place"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testRoundAsWideAsTheStrip",
+   "here": "right: built at every size",
+   "integration": "wrong: refused after some edits, the strip is too narrow by the drift"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testAFreeCornerIsNotClosed",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testAFreeCornerIsNotOpened",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testTwoLoopsThatTouchMayPart",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testAnOutsideVertexStays",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testTangentCornersAtOneMetre",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testADragElsewhereMovesNothingHere",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testAGroupedLineStays",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testAReferenceReadsWhatIsDrawn",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testAShortLineKeepsItsLength",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testBesideARepeatSolvedByEquation",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testAFreeEndIsNotMoved",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testATiedFreeEndIsNotMoved",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testADimensionedOffsetIsKept",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testNoEditNoMove",
+   "here": "unchanged",
+   "integration": "right"
+  },
+  {
+   "case": "TestSketchTouchingEnd.testLargeEditsOneAfterAnother",
+   "here": "right: on its place",
+   "integration": "the end up to 9e-5 mm beside its place"
+  },
+  {
+   "case": "TestSketchTouchingCorner.testALineTurnsAfterAnEdit",
+   "here": "right: the edit is applied and the line turns",
+   "integration": "wrong: constraints left out, with a warning"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1557",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1557",
+  "objectTypes": [
+   "Sketcher::SketchObject (an end of a line or arc held on two curves that only touch there, a circle or arc and a line, or two arcs)"
+  ],
+  "release": "24",
+  "text": "Such an end is a double root: within the solver's accuracy it lay anywhere up to about 5e-4 mm along the curves after an edit. It is now put on the touching point, with what follows it, if every constraint then holds as well as before and the end is not free. Only ends that a solve moved: a file that is only opened or recomputed stays as saved, and so does one saved with the ends apart, until an edit moves them."
+ },
+ "releaseNote": "A sketch profile no longer opens by a hair after an edit where a line ends at the widest point of an arc, and a round as wide as its face no longer fails for the same reason.",
+ "why": "ops#1557 case 1, ops#1561 (notes/sketcher-touching-corner-1557.md and sketcher-touching-end-1561.md in the ops repo). No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}

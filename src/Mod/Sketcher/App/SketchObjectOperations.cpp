@@ -107,6 +107,7 @@ int SketchObject::moveGeometries(const std::vector<GeoElementId>& geoEltIds, con
         for (auto* geo :  geomlist) {
             delete geo;
         }
+        forgetTurned(geoEltIds);  // FreeCAD-CH (ops#1486)
     }
 
     solvedSketch.resetInitMove();// reset solver point moving mechanism

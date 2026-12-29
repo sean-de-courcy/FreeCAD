@@ -61,6 +61,8 @@ from PartDesignTests.TestShownAfterEditGui import TestShownAfterEditGui, TestNew
 from PartDesignTests.TestShownAfterEditGui import TestShownAfterDeleteGui  # FreeCAD-CH, ops#1457
 from PartDesignTests.TestTaskStatusGui import TestTaskStatusGui
 from PartDesignTests.TestProblemNavigationGui import TestProblemNavigationGui
+from PartDesignTests.TestMarksInsideGui import TestMarksInsideGui  # FreeCAD-CH, ops#1455
+from PartDesignTests.TestProblemMessagesGui import TestProblemMessagesGui  # FreeCAD-CH, ops#1455
 from PartDesignTests.TestCrossBodyGui import TestCrossBodyGui
 from PartDesignTests.TestCrossBodyGui import TestResultBoxGui  # FreeCAD-CH, ops#630
 from PartDesignTests.TestCrossBodyGui import TestSiblingsGui  # FreeCAD-CH, ops#630
@@ -131,6 +133,8 @@ from PartDesignTests.TestBooleanDialogGui import TestBooleanDialogGui  # FreeCAD
 from PartDesignTests.TestBooleanDialogGui import TestPartsListGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestBooleanOkUntouchedGui import TestBooleanOkUntouchedGui  # FreeCAD-CH, ops#1395
 from PartDesignTests.TestFileInputRetryGui import TestFileInputRetryGui  # FreeCAD-CH, ops#1491
+from PartDesignTests.TestBooleanToolsDisplayGui import TestBooleanToolsDisplayGui  # FreeCAD-CH, ops#1303
+from PartDesignTests.TestLinkHiddenChildGui import TestLinkHiddenChildGui  # FreeCAD-CH, ops#1303
 from PartDesignTests.TestDialogFlowGui import TestOpeningOperationGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestDialogFlowGui import TestDialogKeysGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestDialogFlowGui import TestAnotherToolGui  # FreeCAD-CH, ops#640
@@ -159,6 +163,8 @@ from PartDesignTests.TestStudioRevolveHoleGui import TestStudioRevolveHoleGui  #
 from PartDesignTests.TestStudioFeatureGui import (  # FreeCAD-CH, ops#654 S4 fix
     TestExtrudePrefillGui,
     TestLeavingNewGui,
+    TestUndoAfterNewGui,
+    TestUndoOfATickGui,
 )
 from PartDesignTests.TestStudioFeatureGui import TestListOnFirstUseGui  # FreeCAD-CH, ops#654
 from PartDesignTests.TestStudioHistoryGui import TestStudioHistoryGui  # FreeCAD-CH, ops#654

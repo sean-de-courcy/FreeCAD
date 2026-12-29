@@ -95,6 +95,14 @@ struct AppExport SolverEntry
             ? guess.held[static_cast<std::size_t>(heldLevel)].fingerprint
             : guess.origFingerprint;
     }
+    /// The lookup has just given a missing reference, whose rejected element held the original's own
+    /// name, that name's element again (ops#1503): it only counts where the original was as saved.
+    /// A pick made since the rejection carries no such record (pairRewrite()).
+    bool nameRejected() const
+    {
+        return kind == Kind::Exact && !guessed && guess.rejectsOriginalName()
+            && exactName == guess.origName;
+    }
     /// \a oldFingerprint parsed, at the first call: pass 1 writes the text, the solve only reads it
     /// (ops#1303: the solve parsed each record three times).
     const Data::ElementFingerprint& oldRecord() const
@@ -500,12 +508,46 @@ using ElementEndFacesFunction
     = bool (*)(const GeoFeature* geo, const char* element, std::vector<std::vector<std::string>>& ends);
 AppExport void setElementEndFacesFunction(ElementEndFacesFunction function);
 
+/** Whether the edge \a element (`Edge7`) of \a geo's shape is the one edge that two faces share, with
+ * \a faces those two (index names), or the only edge of the shape, with \a faces empty (ops#1560). An
+ * arc or a whole closed edge. False otherwise, for another element type, or when it can't be told.
+ * Part sets it; without it no edge is.
+ */
+using ElementSoleEdgeFunction
+    = bool (*)(const GeoFeature* geo, const char* element, std::vector<std::string>& faces);
+AppExport void setElementSoleEdgeFunction(ElementSoleEdgeFunction function);
+
+/** What shows the edge \a element of \a geo, a piece of a closed edge by its name
+ * (Data::isClosedTwinName()), without its order among the pieces, as the record keeps it
+ * (ElementFingerprint's soleEdge, ops#1560). None for another edge, for one that shares its two
+ * faces with a second one, or with a name of theirs that holds an order at any depth.
+ */
+AppExport std::optional<std::vector<std::uint64_t>> elementSoleEdge(const GeoFeature* geo, const char* element);
+
 /** The end faces of the edge \a element of \a geo as the record keeps them (ElementFingerprint's
  * ends, ops#1472, `notes/rim-twin-ends-1472.md` D1): per end, the sorted digests of every name,
  * plain, of every face there. Empty when the edge has none, an end has no named face, or an end has
  * more than ElementFingerprint::MaxEndFaces digests.
  */
 AppExport std::vector<std::vector<std::uint64_t>> elementEndFaces(const GeoFeature* geo, const char* element);
+
+/** The edges of \a geo's shape that end at the vertex \a element (`Vertex7`): each one's index name
+ * and its unit direction away from the vertex, a closed edge's both (ops#1455). False for another
+ * element type or when it can't be told. Part sets it; without it no vertex has a corner.
+ */
+using ElementEdgesAtFunction = bool (*)(const GeoFeature* geo,
+                                        const char* element,
+                                        std::vector<std::pair<std::string, Base::Vector3d>>& edges);
+AppExport void setElementEdgesAtFunction(ElementEdgesAtFunction function);
+
+/** The corner of the vertex \a element of \a geo as the record keeps it (ElementFingerprint's
+ * corner, ops#1455, `notes/lone-crossing-corner-1455.md` R1): only of a vertex named by the side its
+ * edge goes to (Data::isCrossingName()), where three edges meet, each with a name of its own and once,
+ * whose directions don't lie in one plane. A vertex \a geo carries from another object, without
+ * its edges, has that object's corner (GeoFeature::carriedElement(), R3).
+ */
+AppExport std::optional<Data::ElementFingerprint::Corner> elementCorner(const GeoFeature* geo,
+                                                                       const char* element);
 
 /// The digests of every face name of \a geo's shape, plain (ops#1472): the end faces that survive.
 AppExport std::set<std::uint64_t> faceNameDigests(const GeoFeature* geo);

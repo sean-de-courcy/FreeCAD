@@ -397,6 +397,7 @@ public:
     void selectItems(SelectionReason reason = SR_SELECT);
 
     void testStatus();
+    QVariant data(int column, int role) const override;
     void setData(int column, int role, const QVariant& value) override;
     void populateItem(DocumentObjectItem* item, bool refresh = false, bool delayUpdate = true);
     /// Puts the roll-back bar row where the item's view provider wants it (ops#127)
@@ -412,6 +413,16 @@ public:
 
     bool showHidden() const;
     void setShowHidden(bool show);
+
+    /** The strongest mark (failed 3, warning 2, "same place" 1, none 0) among the objects the row
+     * of \a obj keeps from sight: all below it when the row is closed, only those hidden from the
+     * tree when it is \a expanded. Null: the document's own row (FreeCAD-CH ops#1455)
+     */
+    int markInside(const App::DocumentObject* obj, bool expanded) const;
+    /// What that mark stands for: "Inside: 1 failed, 2 warnings (Fillet, Pad, ...)", or empty
+    QString insideText(const App::DocumentObject* obj, bool expanded) const;
+    /// The document row's icon, with that mark
+    void updateDocumentIcon();
 
     TreeWidget* getTree() const;
     const char* getTreeName() const;
@@ -492,6 +503,13 @@ private:
     std::unordered_map<App::DocumentObject*, DocumentObjectDataPtr> ObjectMap;
     std::unordered_map<App::DocumentObject*, std::set<App::DocumentObject*>> _ParentMap;
     std::vector<App::DocumentObject*> PopulateObjects;
+
+    // The marks inside each row, made anew by testStatus() (ops#1455); key null: the document
+    void collectMarks(const std::vector<std::pair<App::DocumentObject*, int>>& marked);
+    template<typename Visit>
+    void walkUp(App::DocumentObject* obj, Visit&& visit) const;
+    std::unordered_map<const App::DocumentObject*, int> marksBelow;
+    std::unordered_map<const App::DocumentObject*, int> marksOfHidden;
 
     ExpandInfoPtr _ExpandInfo;
     void restoreItemExpansion(const ExpandInfoPtr&, DocumentObjectItem*);

@@ -169,6 +169,52 @@ std::optional<long> parseWhole(std::string_view text)
     return std::stol(std::string(text));
 }
 
+// A digest as the records write it: 16 hex digits, lower case
+std::optional<std::uint64_t> parseDigest(std::string_view text)
+{
+    if (text.size() != 16) {
+        return std::nullopt;
+    }
+    std::uint64_t value = 0;
+    for (char c : text) {
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (d < 0) {
+            return std::nullopt;
+        }
+        value = (value << 4) | static_cast<std::uint64_t>(d);
+    }
+    return value;
+}
+
+std::string digestText(std::uint64_t digest)
+{
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(digest));
+    return hex;
+}
+
+// Version 12's corner: `k`, three digests, sorted and distinct, and `+` or `-`
+std::optional<ElementFingerprint::Corner> parseCorner(std::string_view text)
+{
+    if (text.empty() || text[0] != 'k') {
+        return std::nullopt;
+    }
+    const auto parts = split(text.substr(1), listDelimiter);
+    ElementFingerprint::Corner corner;
+    if (parts.size() != corner.edges.size() + 1 || (parts.back() != "+" && parts.back() != "-")) {
+        return std::nullopt;
+    }
+    for (std::size_t i = 0; i < corner.edges.size(); ++i) {
+        const auto digest = parseDigest(parts[i]);
+        if (!digest || (i > 0 && *digest <= corner.edges[i - 1])) {
+            return std::nullopt;
+        }
+        corner.edges[i] = *digest;
+    }
+    corner.rightHanded = parts.back() == "+";
+    return corner;
+}
+
 // Version 7's sides: `_`, or entries separated by `/`, each a unit direction or `c+`, `c-`, `c0`
 bool parseSides(std::string_view text, std::vector<ElementFingerprint::Side>& sides)
 {
@@ -394,6 +440,22 @@ std::uint64_t ElementFingerprint::nameDigest(std::string_view name)
     return digest;
 }
 
+std::uint64_t ElementFingerprint::namesDigest(std::vector<std::string> names)
+{
+    std::sort(names.begin(), names.end());
+    std::string all;
+    for (const auto& name : names) {
+        all += name;
+        all += '\n';
+    }
+    return nameDigest(all);
+}
+
+bool ElementFingerprint::validSoleEdge(const std::vector<std::uint64_t>& faces)
+{
+    return faces.empty() || (faces.size() == 2 && faces[0] < faces[1]);
+}
+
 bool ElementFingerprint::validEnds(const std::vector<std::vector<std::uint64_t>>& ends)
 {
     return ends.size() == 2 && std::all_of(ends.begin(), ends.end(), [](const auto& end) {
@@ -499,14 +561,23 @@ std::string ElementFingerprint::toString() const
     // Version 10 for a twin edge's record with its end faces (ops#1472): version 9's fields, then
     // the ends
     const bool withEnds = type == 'E' && validEnds(ends);
-    const bool withFrame = frame.has_value() || !sources.empty() || codeSiblings >= 1 || withEnds;
+    // Version 12 for a crossing's record with its corner (ops#1455): version 10's fields, one empty,
+    // then the corner
+    const bool withCorner = type == 'V' && corner.has_value();
+    // Version 13 for a closed edge's piece's record with its soleEdge (ops#1560): version 12's
+    // fields, the corner empty, then the faces
+    const bool withSole = type == 'E' && soleEdge && validSoleEdge(*soleEdge);
+    const bool withFrame = frame.has_value() || !sources.empty() || codeSiblings >= 1 || withEnds
+        || withCorner || withSole;
     // Version 9 for a record of an element with code siblings (ops#1334): version 8's fields, then
     // the count
-    const bool withCodes = codeSiblings >= 1 || withEnds;
+    const bool withCodes = codeSiblings >= 1 || withEnds || withCorner || withSole;
     // Version 7 for any element with sides or marks (ops#526 D2), a vertex included
     const bool withSides = !sides.empty() || !marks.empty() || marksPartial || withFrame;
     std::string text = std::to_string(
-        withEnds         ? VersionWithEnds
+        withSole         ? VersionWithSoleEdge
+            : withCorner ? VersionWithCorner
+            : withEnds   ? VersionWithEnds
             : withCodes  ? VersionWithCodeSiblings
             : withFrame  ? VersionWithFrame
             : withSides  ? VersionWithSides
@@ -668,7 +739,6 @@ std::string ElementFingerprint::toString() const
             // Version 10: the end faces, `/` between the ends (ops#1472)
             text += fieldDelimiter;
             text += 'e';
-            char hex[17];
             for (std::size_t end = 0; end < ends.size(); ++end) {
                 if (end > 0) {
                     text += '/';
@@ -677,10 +747,35 @@ std::string ElementFingerprint::toString() const
                     if (k > 0) {
                         text += listDelimiter;
                     }
-                    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(ends[end][k]));
-                    text += hex;
+                    text += digestText(ends[end][k]);
                 }
             }
+        }
+        if (withCorner) {
+            // Version 12: the corner (ops#1455), after the ends and version 11's field, both empty
+            for (int empty = 0; empty < 2; ++empty) {
+                text += fieldDelimiter;
+                text += emptyField;
+            }
+            text += fieldDelimiter;
+            text += 'k';
+            for (const std::uint64_t edge : corner->edges) {
+                text += digestText(edge);
+                text += listDelimiter;
+            }
+            text += corner->rightHanded ? '+' : '-';
+        }
+        if (withSole) {
+            // Version 13: the faces (ops#1560), after the ends, version 11's field and the corner
+            for (int empty = withEnds ? 1 : 0; empty < 3; ++empty) {
+                text += fieldDelimiter;
+                text += emptyField;
+            }
+            text += fieldDelimiter;
+            text += 's';
+            text += soleEdge->empty()
+                ? std::string("o")
+                : digestText(soleEdge->front()) + listDelimiter + digestText(soleEdge->back());
         }
         return text;
     }
@@ -714,10 +809,19 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
     const bool withUpTo = fields.size() == fieldCount + 6
         && fields[0] == std::to_string(VersionWithUpTo) && (fields[1] == "F" || fields[1] == "E");
     // Version 10: version 9's fields, the count or `_`, and a twin edge's ends (ops#1472)
-    const bool withEnds = fields.size() == fieldCount + 12
-        && fields[0] == std::to_string(VersionWithEnds) && fields[1] == "E";
+    // Version 13: version 10's fields, the ends or `_`, two more `_`, and the soleEdge (ops#1560)
+    const bool withSole = fields.size() == fieldCount + 15
+        && fields[0] == std::to_string(VersionWithSoleEdge) && fields[1] == "E"
+        && fields[19] == emptyField && fields[20] == emptyField;
+    const bool withEnds = (withSole && fields[18] != emptyField)
+        || (fields.size() == fieldCount + 12 && fields[0] == std::to_string(VersionWithEnds)
+            && fields[1] == "E");
+    // Version 12: version 10's fields and one more, both `_`, and the corner (ops#1455), a vertex's
+    const bool withCorner = fields.size() == fieldCount + 14
+        && fields[0] == std::to_string(VersionWithCorner) && fields[1] == "V"
+        && fields[18] == emptyField && fields[19] == emptyField;
     // Version 9: version 8's fields and the count of code siblings (ops#1334)
-    const bool withCodes = withEnds
+    const bool withCodes = withEnds || withCorner || withSole
         || (fields.size() == fieldCount + 11 && fields[0] == std::to_string(VersionWithCodeSiblings)
             && (fields[1] == "F" || fields[1] == "E" || fields[1] == "V"));
     // Version 8: version 7's fields and the frame (ops#557)
@@ -867,7 +971,7 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
             }
         }
         // Version 9: `c<count>`, 1 or more (ops#1334)
-        if (withCodes && !(withEnds && fields[17] == emptyField)) {
+        if (withCodes && !((withEnds || withCorner || withSole) && fields[17] == emptyField)) {
             const std::string_view field = fields[17];
             int count = 0;
             if (field.size() < 2 || field.size() > 6 || field[0] != 'c'
@@ -893,24 +997,45 @@ ElementFingerprint ElementFingerprint::fromString(std::string_view text)
             for (auto part : split(field.substr(1), '/')) {
                 std::vector<std::uint64_t> end;
                 for (auto item : split(part, listDelimiter)) {
-                    if (item.size() != 16) {
+                    const auto value = parseDigest(item);
+                    if (!value) {
                         return {};
                     }
-                    std::uint64_t value = 0;
-                    for (char c : item) {
-                        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-                        if (d < 0) {
-                            return {};
-                        }
-                        value = (value << 4) | static_cast<std::uint64_t>(d);
-                    }
-                    end.push_back(value);
+                    end.push_back(*value);
                 }
                 result.ends.push_back(std::move(end));
             }
             if (!validEnds(result.ends)) {
                 return {};
             }
+        }
+        // Version 12: `k<hex>,<hex>,<hex>,<sign>` (ops#1455)
+        if (withCorner) {
+            result.corner = parseCorner(fields[20]);
+            if (!result.corner) {
+                return {};
+            }
+        }
+        // Version 13: `s<hex>,<hex>` or `so` (ops#1560)
+        if (withSole) {
+            const std::string_view field = fields[21];
+            std::vector<std::uint64_t> faces;
+            if (field != "so") {
+                if (field.empty() || field[0] != 's') {
+                    return {};
+                }
+                for (auto item : split(field.substr(1), listDelimiter)) {
+                    const auto value = parseDigest(item);
+                    if (!value) {
+                        return {};
+                    }
+                    faces.push_back(*value);
+                }
+                if (faces.empty() || !validSoleEdge(faces)) {
+                    return {};
+                }
+            }
+            result.soleEdge = std::move(faces);
         }
     }
     result.type = fields[1][0];

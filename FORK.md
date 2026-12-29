@@ -791,9 +791,32 @@ names it.
 | `fix/i1455-trim-retry-state` | fix | ops#1455 | - | `cand/train11` `553238fb2b` | (fork PR 852) | never (fork fix; a refused solve leaves no values behind) |
 | `cand/train12` | infra | ops#1303 | - | `cand/train11` `553238fb2b` (fork PR 848) | (fork PR 857) | never (train 12: 840, 850, 851, 852, 853, and the parts without a PR of their own: ops#1455, ops#1471, ops#1528) |
 | `fix/i1509-carried-start` | fix | ops#1509 | - | `cand/train12` `61ec279c1d` | (fork PR 819) | never (fork fix; a sketch whose references all turn by 60 degrees or more turns with them, except one with a figure at a distance straight from a reference's point) |
-| `fix/i1471-held-arc-half-turn` | fix | ops#1471 | - | `cand/train12` `647601635e` | (fork PR 863) | never (fork fix; an arc held at a point may grow past a half turn) |
+| `fix/i1471-held-arc-half-turn` | fix | ops#1471 | - | `cand/train12` `647601635e` | - | never (fork fix; an arc held at a point may grow past a half turn) |
 | `cand/train13` | infra | ops#1303 | - | `cand/train12` `647601635e` (fork PR 857) | `50bb5783a4` (fork PR 863), 2026-12-28 | never (train 13: 819, and the parts without a PR of their own: ops#1471; the steps of ops#1512 and ops#1506 taken out) |
-| `infra/i1560-older-file-records` | test | ops#1560 | - | `integration` `50bb5783a4` | (fork PR 870) | never (fork tests: an older file is made from version 13 records too) |
+| `infra/i1560-older-file-records` | test | ops#1560 | - | `integration` `50bb5783a4` | `d1cde94a33` (fork PR 870), 2026-12-28 | never (fork tests: an older file is made from version 13 records too) |
+| `fix/i1447-gui-gaps` | fix | ops#1447 | - | `integration` `b2071fab04` | (fork PR 796) | never (fork fix; one-shot GUI port gaps: a skip dot's click selects nothing under it, a popup's focus-back keeps the field its choice armed, the GIL in PythonGroupCommand, the card opens a folded first box) |
+| `feat/i1442-gui-g2` | feat | ops#1442 | - | `integration` `4a32756a77` | (fork PR 797) | never (fork GUI; card forms: Extrude, Fillet and Chamfer in Onshape's row order with a Direction gate) |
+| `fix/i1492-sketcher-cutoffs` | fix | ops#1492 | - | `integration` `4a32756a77` | (fork PR 798) | never (fork test fix; the Sketcher card forms' width checks skip when Qt has no fonts, and Validate Sketch's gets its own test) |
+| `fix/i1303-gui-open-mesh-defer` | fix | ops#1303 | - | `integration` `750f2eab58` | (fork PR 804) | never (fork fix; a Boolean meshes its tools display only when it can be seen; a Link forces a claimed child to mesh only once the child is shown or a non-child snapshot needs it, so a through-all length made at an open follows the exact shape's box as in the console; `PartGui.coinGeometryBuildCount()`) |
+| `fix/i1557-held-as-saved` | fix | ops#1557, ops#1555 | - | `cand/train13` `000dd0e034` | - | never (fork fix; a sketch saved with constraints left out stays as saved until something it depends on changes, and an aborted step leaves a sketch as an undo does) |
+| `fix/i1303-contract-misreads-2` | fix | ops#1303, ops#1471 | - | `cand/train11` `553238fb2b` | (fork PR 859) | never (fork fix; the dress-up contract's misread classes fixed and its verdict measured against the copy a result was built on, refusing no round train 11 keeps; replaces fork PRs 756 and 800) |
+| `fix/i1523-turned-edge` | fix | ops#1523 | - | `cand/train13` `1323d193e8` | - | never (fork fix; a line whose ends an edited dimension takes past each other turns round) |
+| `feat/i1530-quiet-upgrade-check` | feat | ops#1530, ops#1543 | - | `cand/train12` `647601635e` | - | never (fork feature; the upgrade check is silent about shapes only divided or stored differently, and reports one that moved with equal values) |
+| `fix/i1497-quiet-lone-crossing` | fix | ops#1497 | - | `cand/train11` `553238fb2b` | (fork PR 858) | never (fork fix; a moved crossing is kept without a warning where geometry allows only one) |
+| `feat/i1455-lone-corner` | feat | ops#1455 | - | `fix/i1497-quiet-lone-crossing` `4ca2bbb30c` (fork PR 858) | - | never (fork feature; a crossing that slides along a round wall is kept by its three named edges) |
+| `fix/i1303-gltf-missing-mesh` | fix | ops#1303 | - | `cand/train11` `553238fb2b` | (fork PR 855) | never (fork fix; the glTF export meshes what has no display mesh) |
+| `fix/i1546-edge-made-face` | fix | ops#1546 | - | `cand/train13` `1323d193e8` | - | never (fork fix; a face named by its edges keeps its name through two edits in a row) |
+| `fix/i1547-long-arc-edge-on` | fix | ops#1547 | - | `cand/train14` `77e4dd9858` | - | never (fork fix; the used line of an arc over half a turn, seen edge-on, spans the arc) |
+| `fix/i1531-turn-past-90` | fix | ops#1531, ops#1534 | - | `cand/train14` `b2be0acd67` | - | never (fork fix; a constraint keeps its side of a projected line that its own dimensions turn past 90 degrees, by the saved names of the line's ends) |
+| `cand/train14` | infra | ops#1303 | - | `cand/train13` `1323d193e8` | - | never (train 14: 796, 797, 798, 804, 855, 858, 859, and the parts without a PR of their own: ops#1455, ops#1523, ops#1530, ops#1543, ops#1546, ops#1547) |
+| `cand/train15` | infra | ops#1303 | - | `cand/train14` `2f6ca86f0e` (fork PR 860) | (fork PR 868) | never (train 15: 864, 866, 867, and the parts without a PR of their own: ops#1486, ops#1519, ops#1530, ops#1531, ops#1549, ops#1552, ops#1555, ops#1556, ops#1557, ops#1575; the quiet messages of ops#1455 and fork PR 865 taken out) |
+| `feat/i1455-i1570-train16` | feat | ops#1455, ops#1486, ops#1570 | - | `b0d2f0cc81` | - | never (fork feature; fewer sketch messages, a constraint whose line turned to a side that is to be checked stays marked until it is seen to, and a source that turns over after an undo takes the figure along) |
+| `fix/i1560-closed-rim-ends` | fix | ops#1560 | - | `b2be0acd67` | - | never (fork fix; a closed edge's piece that is its faces' only edge keeps its name) |
+| `fix/i1455-ends-pass` | fix | ops#1455 | - | `b2be0acd67` | - | never (fork fix; a line whose side only a distance fixes turns round when an edit takes its ends past each other) |
+| `fix/i1557-touching-place` | fix | ops#1557, ops#1561 | - | `3eaaac462f` | - | never (fork fix; ends held where two curves only touch are put on the touching point) |
+| `fix/i1551-value-back` | fix | ops#1551 | - | `b0d2f0cc81` | - | never (fork fix; a value typed back gives the sketch the figure it had) |
+| `fix/i1557-opened-file-undo-step` | fix | ops#1557, ops#1575 | - | `b58fc5b496` | - | never (fork fix; the first recompute of an opened file leaves no undo step, and the upgrade check compares volumes and refined types more exactly) |
+| `cand/train16` | infra | ops#1303 | - | `cand/train15` | (fork PR 869) | never (train 16: the parts without a PR of their own: ops#1455, ops#1486, ops#1551, ops#1557, ops#1560, ops#1561, ops#1570, ops#1575) |
 
 ## Fork-only commits in carried topics
 

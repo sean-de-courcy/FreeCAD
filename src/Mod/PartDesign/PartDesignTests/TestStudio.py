@@ -82,29 +82,35 @@ def inside(shape, point):
 
 
 def outOfScope(doc, objects):
-    """Whether recomputing objects warns "links are out of scope" (DocumentObject::recompute,
-    GeoFeatureGroupExtension::isLinkValid). The warning goes through the console's std observer
-    to stderr: fd 2 is caught meanwhile. Every test that expects no warning also has a control
-    that expects one, so a capture that fails can't pass unseen. (The dependency graph's orange
-    edges don't show these links: its edges join property nodes.)"""
+    """Whether recomputing objects finds their links out of scope (DocumentObject::recompute,
+    GeoFeatureGroupExtension::isLinkValid), which it writes to the log (ops#1455). Every test
+    that expects none also has a control that expects one, so a capture that fails can't pass
+    unseen. (The dependency graph's orange edges don't show these links: its edges join property
+    nodes.)"""
+    for obj in objects:
+        obj.touch()
+    return b"links are out of scope" in stderrOf(doc.recompute, "Log")
+
+
+def stderrOf(run, level):
+    """What run() prints for level ("Log", "Wrn") and what is always on. It goes through the
+    console's std observer to stderr: fd 2 is caught meanwhile."""
     observers = App.Console.GetObservers()
     if "Console" not in observers:
         raise unittest.SkipTest("no console observer to catch the warning")
-    status = App.Console.GetStatus("Console", "Wrn")
-    App.Console.SetStatus("Console", "Wrn", True)
+    status = App.Console.GetStatus("Console", level)
+    App.Console.SetStatus("Console", level, True)
     saved = os.dup(2)
     with tempfile.TemporaryFile() as caught:
         os.dup2(caught.fileno(), 2)
         try:
-            for obj in objects:
-                obj.touch()
-            doc.recompute()
+            run()
         finally:
             os.dup2(saved, 2)
             os.close(saved)
-            App.Console.SetStatus("Console", "Wrn", bool(status))
+            App.Console.SetStatus("Console", level, bool(status))
         caught.seek(0)
-        return b"links are out of scope" in caught.read()
+        return caught.read()
 
 
 def globalBox(feature, shape=None):
@@ -163,9 +169,9 @@ try:
     doc.recompute()
     out["assemblyStudio"] = PartDesign.studioOf(x) is not None
     out["assemblyPick"] = PartDesign.isStudioPick(xPad, yPad, "Face1")
-    # App's scope rule: the warning of the Cross pad's recompute, caught on fd 2
+    # App's scope rule: the log line of the Cross pad's recompute, caught on fd 2
     import tempfile
-    App.Console.SetStatus("Console", "Wrn", True)
+    App.Console.SetStatus("Console", "Log", True)
     saved = os.dup(2)
     with tempfile.TemporaryFile() as caught:
         os.dup2(caught.fileno(), 2)
@@ -771,6 +777,106 @@ class TestStudio(unittest.TestCase):
         self.assertTrue(outOfScope(self.doc, [holeL]))
         self.doc.removeObject(link.Name)
         self.assertFalse(outOfScope(self.doc, [holeL]))
+
+    # ------------------------------------------- the message and the mark (ops#1455)
+
+    def testOutOfScopeAtOnePlaceIsSilent(self):
+        """A reader in another App::Part at the same place: right, and nothing to do. The log has
+        it; no warning is printed and the tree has no mark."""
+        part = self.doc.addObject("App::Part", "Part")
+        lower, upper, padL, padU = self.twoBodies(part)
+        ext = self.externalEdge(upper, lower, padL)
+        other = self.doc.addObject("App::Part", "Other")
+        other.addObject(lower)
+        self.assertTrue(outOfScope(self.doc, [ext]))  # the control: it is out of scope
+        ext.touch()
+        self.assertNotIn(b"Ext", stderrOf(self.doc.recompute, "Wrn"))
+        self.assertNotIn("Warning", ext.getStatusString())
+
+    def testAReaderOfAMovedContainerIsMarked(self):
+        """The Body it reads is moved: a mirrored part is not recomputed and reads the shape where
+        it was. Its mark says so, without a printed warning, and goes when the Body is back. So too
+        when the container around the Body is moved."""
+        lower, upper, padL, padU = self.twoBodies()
+        reader = self.doc.addObject("Part::Mirroring", "Mirrored")
+        reader.Source = padL
+        reader.Normal = V(1, 0, 0)
+        self.doc.recompute()
+        self.assertNotIn("Warning", reader.getStatusString())
+        lower.Placement = App.Placement(V(0, 5, 0), App.Rotation())
+        self.assertNotIn(b"placed apart", stderrOf(self.doc.recompute, "Wrn"))
+        self.assertIn("reads LowerPad of Lower, which is placed apart", reader.getStatusString())
+        self.assertTrue(reader.isValid())
+        # what the text says: a recompute of the reader doesn't take the place into account
+        reader.touch()
+        self.doc.recompute()
+        self.assertAlmostEqual(reader.Shape.BoundBox.YMin, 0, 6)
+        self.assertEqual(reader.getStatusString().count("placed apart"), 1)
+        lower.Placement = App.Placement()
+        self.doc.recompute()
+        self.assertNotIn("Warning", reader.getStatusString())
+        around = self.doc.addObject("App::Part", "Around")
+        around.addObject(lower)
+        around.Placement = App.Placement(V(5, 0, 0), App.Rotation())
+        self.doc.recompute()
+        self.assertIn("placed apart", reader.getStatusString())
+
+    def testASketchOnAMovedBodysEdgeIsNotMarked(self):
+        """A sketch takes a used edge where it stands: either Body moved, the line is on the edge,
+        and there is nothing to warn of."""
+        for name in ("Lower", "Upper"):
+            for move in (V(0, 5, 0), V(3, 0, 7)):
+                with self.subTest(moved=name, by=move):
+                    lower, upper, padL, padU = self.twoBodies()
+                    ext = self.externalEdge(upper, lower, padL)
+                    moved = lower if name == "Lower" else upper
+                    moved.Placement = App.Placement(move, App.Rotation())
+                    self.assertTrue(outOfScope(self.doc, [ext]))  # the control
+                    self.doc.recompute()
+                    self.assertNotIn("Warning", ext.getStatusString())
+                    line = ext.ExternalGeo[2]
+                    place = upper.Placement.multiply(ext.Placement)
+                    ends = [place.multVec(p) for p in (line.StartPoint, line.EndPoint)]
+                    at = lower.Placement.Base
+                    self.assertEqual(
+                        sorted((round(p.x, 6), round(p.y, 6)) for p in ends),
+                        [(at.x, at.y), (at.x + 40, at.y)],
+                    )
+                    for name in [obj.Name for obj in self.doc.Objects]:  # a Body takes its own
+                        if self.doc.getObject(name):
+                            self.doc.removeObject(name)
+
+    def testTheMarkLeavesOtherWarnings(self):
+        """A pocket that misses its part has a warning of its own: it is printed as before and
+        stays when the line about the moved Body comes and goes."""
+        lower, upper, padL, padU = self.twoBodies()
+        away = sketch(lower, "AwaySk", xyPlane(lower), (100, 100, 110, 110))
+        cut = lower.newObject("PartDesign::Pocket", "Cut")
+        cut.Profile = away
+        cut.Type = "ThroughAll"
+        cut.addProperty("App::PropertyLink", "Extra")
+        cut.Extra = padU
+        self.assertIn(b"Selected tools and targets do not intersect", stderrOf(self.doc.recompute, "Wrn"))
+        own = cut.getStatusString()
+        self.assertIn("Selected tools and targets do not intersect", own)
+        upper.Placement = App.Placement(V(0, 0, 7), App.Rotation())
+        cut.touch()
+        self.assertNotIn(b"Cut:", stderrOf(self.doc.recompute, "Wrn"))  # its text didn't change
+        self.assertIn("Selected tools and targets do not intersect", cut.getStatusString())
+        self.assertIn("reads UpperPad of Upper, which is placed apart", cut.getStatusString())
+        upper.Placement = App.Placement()
+        self.doc.recompute()
+        self.assertEqual(cut.getStatusString(), own)
+
+    def testAnObjectWithoutAPlaceIsNotMarked(self):
+        """A measured variable reads into a moved Body: it has no place of its own."""
+        lower, upper, padL, padU = self.twoBodies()
+        reader = self.doc.addObject("App::FeaturePython", "Reader")
+        reader.addProperty("App::PropertyLinkSub", "Reference")
+        reader.Reference = (padL, ["Face1"])
+        lower.Placement = App.Placement(V(0, 0, 7), App.Rotation())
+        self.assertTrue(outOfScope(self.doc, [reader]))
+        self.assertNotIn("Warning", reader.getStatusString())
 
     def testMovesCarryTheirLinksAsBefore(self):
         """D-t3: what moves together with an object is unchanged. A Body moved into an App::Part

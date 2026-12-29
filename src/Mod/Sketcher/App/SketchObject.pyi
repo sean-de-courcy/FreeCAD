@@ -733,6 +733,29 @@ class SketchObject(Part2DObject):
         ...
 
     @constmethod
+    def getTurnedConstraints(self) -> list[int]:
+        """
+        Get the constraints whose line a recompute turned to a side that is still to be checked.
+
+        getTurnedConstraints()
+
+            Returns:
+                The zero-based indices of the constraints that carry the mark.
+        """
+        ...
+
+    def acceptTurnedConstraints(self, constraintIndices: list[int], /) -> None:
+        """
+        Take the mark of a turned line off constraints: their lines stay as they run.
+
+        acceptTurnedConstraints(constraintIndices:list)
+
+            Args:
+                constraintIndices: The zero-based indices of the constraints to accept.
+        """
+        ...
+
+    @constmethod
     def getLabelPosition(self, constraintIndex: int, /) -> float:
         """
         Get label position of the constraint.

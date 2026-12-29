@@ -109,6 +109,9 @@ public:
      * Body. No recompute; no transaction. Returns false and sets why when the projection has
      * errors (nothing is changed then) */
     bool reconcile(std::string* why = nullptr);
+    /// Whether a list is being reconciled: what is written, made and removed now is derived from the
+    /// owners and the list, no edit of the user's (ops#1519, the feature dialogs' history)
+    static bool isReconciling();
 
     /// The step of owner in body, or null
     static Feature* stepOf(const App::DocumentObject* owner, const Body* body);

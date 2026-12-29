@@ -25,6 +25,8 @@
 #include <cassert>
 #include <limits>
 
+#include <App/Document.h>
+#include <App/DocumentObject.h>
 #include <App/ExpressionParser.h>
 #include <App/ObjectIdentifier.h>
 #include <Base/QuantityPy.h>
@@ -135,6 +137,57 @@ void PropertyConstraintList::set1Value(const int idx, const Constraint* lValue)
         delete oldVal;
         hasSetValue();
     }
+}
+
+void PropertyConstraintList::changeOrientations(
+    const std::function<ConstraintOrientation(const Constraint&)>& changed
+)
+{
+    std::vector<std::pair<Constraint*, ConstraintOrientation>> changes;
+    for (Constraint* constr : _lValueList) {
+        const ConstraintOrientation wanted = changed(*constr);
+        if (wanted.toUnderlyingType() != constr->Orientation.toUnderlyingType()) {
+            changes.emplace_back(constr, wanted);
+        }
+    }
+    if (changes.empty()) {
+        return;
+    }
+    aboutToSetValue();
+    for (const auto& [constr, wanted] : changes) {
+        constr->Orientation = wanted;
+    }
+    hasSetValue();
+}
+
+namespace
+{
+bool isSameMark(const TurnedMark& a, const TurnedMark& b)
+{
+    return a.isSet == b.isSet && a.from.has_value() == b.from.has_value()
+        && (!a.from
+            || (a.from->first == b.from->first && a.from->second == b.from->second
+                && a.from->side.toUnderlyingType() == b.from->side.toUnderlyingType()));
+}
+}  // namespace
+
+void PropertyConstraintList::changeTurned(const std::function<TurnedMark(const Constraint&)>& changed)
+{
+    std::vector<std::pair<Constraint*, TurnedMark>> changes;
+    for (Constraint* constr : _lValueList) {
+        TurnedMark wanted = changed(*constr);
+        if (!isSameMark(wanted, constr->turned)) {
+            changes.emplace_back(constr, std::move(wanted));
+        }
+    }
+    if (changes.empty()) {
+        return;
+    }
+    aboutToSetValue();
+    for (auto& [constr, wanted] : changes) {
+        constr->turned = std::move(wanted);
+    }
+    hasSetValue();
 }
 
 void PropertyConstraintList::setValue(const Constraint* lValue)
@@ -341,11 +394,19 @@ void PropertyConstraintList::Restore(Base::XMLReader& reader)
     // get the value of my attribute
     int count = reader.getAttribute<long>("count");
 
+    // FreeCAD-CH (ops#1486): a sketch copied or inserted from a file has not turned itself
+    const auto* owner = freecad_cast<const App::DocumentObject*>(getContainer());
+    const bool copied = owner && owner->getDocument()
+        && owner->getDocument()->testStatus(App::Document::Importing);
+
     std::vector<Constraint*> values;
     values.reserve(count);
     for (int i = 0; i < count; i++) {
         Constraint* newC = new Constraint();
         newC->Restore(reader);
+        if (copied) {
+            newC->turned = {};
+        }
         // To keep upward compatibility ignore unknown constraint types
         if (newC->Type < Sketcher::NumConstraintTypes) {
             values.push_back(newC);

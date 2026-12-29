@@ -47,9 +47,11 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 
 import FreeCAD as App
+import Part
 
 import CompatRecord
 
@@ -59,7 +61,8 @@ SKIP, CHECK, LEGACY = 0, 1, 2
 # The beta, fork-0.7.0: files of earlier releases are not checked (decision 58)
 BETA_RELEASE = 8
 
-# The tag of each release number (ForkRelease.h), appended by the release routine (WORKFLOW 6)
+# The tag of each release number (ForkRelease.h), appended by the release routine (WORKFLOW 6). A
+# number whose release was never tagged has the name of the release that brought its changes
 RELEASE_TAGS = {
     8: "fork-0.7.0",
     9: "fork-0.8.1",
@@ -74,8 +77,92 @@ RELEASE_TAGS = {
     18: "fork-2.4.0",
     19: "fork-2.4.1",
     20: "fork-2.4.2",
-    21: "fork-2.4.3",
+    21: "fork-2.4.5",
+    22: "fork-2.4.5",
+    23: "fork-2.4.5",
+    24: "fork-2.4.6",
 }
+
+# Every type that refines its result: a change of refine itself can show in each of them, not only in
+# those of the corpus models (testRefineChangesNameEveryRefiningType)
+_REFINING = (
+    "Part::Common",
+    "Part::Cut",
+    "Part::Fuse",
+    "Part::MultiCommon",
+    "Part::MultiFuse",
+    "Part::Refine",
+    "Part::Section",
+    "PartDesign::AdditiveBox",
+    "PartDesign::AdditiveCone",
+    "PartDesign::AdditiveCylinder",
+    "PartDesign::AdditiveEllipsoid",
+    "PartDesign::AdditiveHelix",
+    "PartDesign::AdditiveLoft",
+    "PartDesign::AdditivePipe",
+    "PartDesign::AdditivePrism",
+    "PartDesign::AdditiveSphere",
+    "PartDesign::AdditiveTorus",
+    "PartDesign::AdditiveWedge",
+    "PartDesign::Boolean",
+    "PartDesign::Box",
+    "PartDesign::Chamfer",
+    "PartDesign::Cone",
+    "PartDesign::CurvePattern",
+    "PartDesign::Cylinder",
+    "PartDesign::Defeaturing",
+    "PartDesign::Draft",
+    "PartDesign::DressUp",
+    "PartDesign::Ellipsoid",
+    "PartDesign::FaceLinearPattern",
+    "PartDesign::FaceMirrored",
+    "PartDesign::FacePattern",
+    "PartDesign::FacePolarPattern",
+    "PartDesign::FeatureAddSub",
+    "PartDesign::FeatureAddSubPython",
+    "PartDesign::FeatureAdditivePython",
+    "PartDesign::FeatureApply",
+    "PartDesign::FeatureExtrude",
+    "PartDesign::FeaturePrimitive",
+    "PartDesign::FeatureRefine",
+    "PartDesign::FeatureRefinePython",
+    "PartDesign::FeatureSubtractivePython",
+    "PartDesign::Fillet",
+    "PartDesign::Groove",
+    "PartDesign::Helix",
+    "PartDesign::Hole",
+    "PartDesign::LinearPattern",
+    "PartDesign::Loft",
+    "PartDesign::Mirrored",
+    "PartDesign::MultiTransform",
+    "PartDesign::Pad",
+    "PartDesign::Pipe",
+    "PartDesign::Pocket",
+    "PartDesign::PolarPattern",
+    "PartDesign::Prism",
+    "PartDesign::ProfileBased",
+    "PartDesign::Revolution",
+    "PartDesign::Scaled",
+    "PartDesign::Sphere",
+    "PartDesign::Split",
+    "PartDesign::SubShapeBinder",
+    "PartDesign::SubShapeBinderPython",
+    "PartDesign::SubtractiveBox",
+    "PartDesign::SubtractiveCone",
+    "PartDesign::SubtractiveCylinder",
+    "PartDesign::SubtractiveEllipsoid",
+    "PartDesign::SubtractiveHelix",
+    "PartDesign::SubtractiveLoft",
+    "PartDesign::SubtractivePipe",
+    "PartDesign::SubtractivePrism",
+    "PartDesign::SubtractiveSphere",
+    "PartDesign::SubtractiveTorus",
+    "PartDesign::SubtractiveWedge",
+    "PartDesign::Thickness",
+    "PartDesign::Torus",
+    "PartDesign::Transformed",
+    "PartDesign::Wedge",
+)
 
 # The registry of result changes: one entry per change, added by the PR that makes it (a
 # `compat-change` PR): {"release": the first release with it, "issue": "ops#n", "types": the object
@@ -84,17 +171,12 @@ RELEASE_TAGS = {
 # testDesignedChangesAreRegistered fails for a designed record no entry names (ops#1303)
 # The types are those of the objects the PR's delta.json files record as changed, read from the
 # corpus models (a Body is left out: its result is its tip's, and with it every difference in a
-# Body would be explained)
+# Body would be explained); a change of refine has all of _REFINING
 RESULT_CHANGES = [
     {
         "release": 17,
         "issue": "ops#1428",
-        "types": (
-            "Part::Fuse",
-            "PartDesign::Pocket",
-            "PartDesign::SubtractiveCylinder",
-            "PartDesign::SubtractiveTorus",
-        ),
+        "types": _REFINING,
         "text": "refine joins a whole circle left in pieces into one edge, so chamfers and "
         "fillets on it are one exact face (fork PR 722)",
     },
@@ -109,25 +191,7 @@ RESULT_CHANGES = [
     {
         "release": 16,
         "issue": "ops#1488",
-        "types": (
-            "Part::Common",
-            "Part::Cut",
-            "Part::Fuse",
-            "Part::MultiCommon",
-            "Part::MultiFuse",
-            "Part::Refine",
-            "PartDesign::Boolean",
-            "PartDesign::CurvePattern",
-            "PartDesign::FeatureApply",
-            "PartDesign::Groove",
-            "PartDesign::LinearPattern",
-            "PartDesign::Mirrored",
-            "PartDesign::MultiTransform",
-            "PartDesign::Pad",
-            "PartDesign::Pocket",
-            "PartDesign::PolarPattern",
-            "PartDesign::Revolution",
-        ),
+        "types": _REFINING,
         "text": "refine merges the pieces of one elliptic-cylinder wall (an ellipse extruded off "
         "its normal) into one face, with fewer edges and vertices on it (fork PR 671)",
     },
@@ -436,6 +500,67 @@ RESULT_CHANGES = [
         "saved with it broken resolves it when opened (fork PR 805)",
     },
     {
+        "release": 22,
+        "issue": "ops#1497",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LoneCrossingQuiet",),
+        "text": "in a PartDesign Body, a sketch's reference to the vertex where a straight edge goes "
+        "through a flat face follows that vertex without a warning when it moved by less than the "
+        "edges at it are long: only one such vertex can exist (ops#1497)",
+    },
+    {
+        "release": 22,
+        "issue": "ops#1455",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("LoneCrossingCorner",),
+        "text": "a reference to the vertex where an edge goes through a round face, or to a binder of "
+        "such a vertex alone, follows that vertex when it moved, with a warning, where it broke and "
+        "its sketch kept the old place; the edge's other crossing under the same name still breaks "
+        "it (ops#1455)",
+    },
+    {
+        "release": 23,
+        "issue": "ops#1552",
+        "types": (
+            "PartDesign::Boolean",
+            "PartDesign::Chamfer",
+            "PartDesign::Draft",
+            "PartDesign::Fillet",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("RepairedToolNames",),
+        "text": "a boolean that has to repair a tool keeps the names of the faces the repair leaves "
+        "as they were, so a value typed back brings the old names back; a reference saved on a "
+        "name the repair had changed stays on the same edge or face, with a warning until the "
+        "guess is accepted or the reference picked again; a lost reference to a B-spline face can "
+        "be found again by its surface",
+    },
+    {
+        "release": 22,
+        "issue": "ops#1546",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("EdgeMadeFaceTurned",),
+        "text": "a reference to a face that a boolean named from its edges no longer goes "
+        "silently to the neighbouring face when an edit gives that one the name: it goes "
+        "to the flat face that covers the old one, with a warning; a face that turned or "
+        "became another kind of surface keeps the reference, with a warning",
+    },
+    {
         "release": 19,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
@@ -598,6 +723,17 @@ RESULT_CHANGES = [
         "(ops#1509, fork PR 819)",
     },
     {
+        "release": 23,
+        "issue": "ops#1531",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("RedrawnLineSide",),
+        "text": "a dimension or tangency to a projected line keeps its side when the line's own sketch "
+        "or solid turns it by 90 degrees or more, or the plate it bounds is turned over by its "
+        "sketch; the figure went to the other side of the line with no message. It needs the "
+        "names of the line's ends, which a sketch saves from its next recompute on; without "
+        "them it is solved as before (ops#1531)",
+    },
+    {
         "release": 21,
         "issue": "ops#1471",
         "types": ("Sketcher::SketchObject",),
@@ -608,6 +744,14 @@ RESULT_CHANGES = [
         "as saved, though not at the point, is solved as before (ops#1471)",
     },
     {
+        "release": 23,
+        "issue": "ops#1557",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("HeldAsSaved",),
+        "text": "a sketch saved with constraints left out keeps its drawing, with a warning that says "
+        "how to apply them, until something it depends on is changed (ops#1557)",
+    },
+    {
         "release": 21,
         "issue": "ops#1455",
         "types": ("Sketcher::SketchObject",),
@@ -615,6 +759,114 @@ RESULT_CHANGES = [
         "text": "a sketch whose lines end where an arc or circle is widest follows that circle when it "
         "moves along the lines, or grows past them, where the sketch was called a conflict and "
         "solved around with a warning (ops#1455, train 12)",
+    },
+    {
+        "release": 22,
+        "issue": "ops#1523",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TurnedEdge",),
+        "text": "an edited dimension that takes the ends of an edge with an Angle past each other turns "
+        "that edge round and leaves the rest where it is, as Onshape does, where the edge kept its "
+        "length and something else moved; the Angle keeps its value. An older build doesn't know "
+        "the turned Angle (ops#1523)",
+    },
+    {
+        "release": 22,
+        "issue": "ops#1547",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LongArcEdgeOn",),
+        "text": "the used line of an arc over half a turn, seen edge-on, spans the arc, where it lay "
+        "at the arc's opening; what is tied to either end of that line moves with it (ops#1547)",
+    },
+    {
+        "release": 23,
+        "issue": "ops#1539",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("ShrunkCircle",),
+        "text": "a circle that touches a line keeps its size and its side when an edit moves the line past "
+        "its centre and nothing decides its radius; it shrank to a point, or nearly, with no "
+        "message (ops#1539)",
+    },
+    {
+        "release": 23,
+        "issue": "ops#1486",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TurnedLineAtUsedEdge",),
+        "text": "a sketch line held parallel or perpendicular to a used edge that an edit turns by "
+        "a right angle goes along with the edge where the edge's direction is known; where "
+        "it is not, the line keeps its direction, that constraint is left out and the "
+        "sketch says so, or the sketch says which line may have turned the wrong way. "
+        "Before, the line could turn to either side with no message (ops#1486)",
+    },
+    {
+        "release": 23,
+        "issue": "ops#1549",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("TurnedPartReferences",),
+        "text": "references to faces and edges of a symmetric part that an edit turns are judged "
+        "the same in every session. Before, when a reference to a Part shape had been made "
+        "or read before PartDesign was loaded, they could stay at the old place on the "
+        "turned part with no message, until FreeCAD was started again (ops#1549)",
+    },
+    {
+        "release": 24,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("EndsPass",),
+        "text": "an edited dimension that takes the ends of a line past each other turns that "
+        "line round also where only a distance to the line fixes its side; the dimension was left out "
+        "with a warning and the figure stayed as it was (ops#1455)",
+    },
+    {
+        "release": 24,
+        "issue": "ops#1557",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TouchingEnds",),
+        "text": "an end held where a circle or arc only touches a line or another arc lies on the touching "
+        "point after an edit, where it came out up to about 0.0005 mm beside it: a profile whose "
+        "ends meet there without being joined stays closed, and a fillet as wide as the face "
+        "beside it builds (ops#1557, ops#1561)",
+    },
+    {
+        "release": 24,
+        "issue": "ops#1570",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TurnedOverAfterUndo",),
+        "text": "a sketch figure dimensioned to a projected edge goes along when the edge's part is "
+        "turned over after an undo, a redo or a cancelled step, where it could end up on the "
+        "other side of the edge with no message (ops#1570)",
+    },
+    {
+        "release": 24,
+        "issue": "ops#1560",
+        "types": ("PartDesign::Point", "PartDesign::SubShapeBinder", "Sketcher::SketchObject"),
+        "records": ("SoleRimPiece",),
+        "text": "a reference to a piece of a cut circle's edge is kept when an edit changes "
+        "the circle's size or place, if the piece is the only edge between its two "
+        "faces, or the only edge of its shape, and still covers about the same stretch "
+        "of the circle. Before, the reference broke with an error, or in a sketch with "
+        "a warning. In an older file this holds once it has been opened in this "
+        "release and nothing in it is left to recompute (ops#1560)",
+    },
+    {
+        "release": 24,
+        "issue": "ops#1551",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("ValueBack",),
+        "text": "a dimension changed and set back while the file is open, or a used line turned and "
+        "turned back, gives the sketch the figure it had, and so the features after it, "
+        "unless a curve or a constraint was added, deleted or moved by hand in between. "
+        "Before, a free part could stay moved, or the figure end on the other side of a point "
+        "or a line. Opening or recomputing a file changes nothing, and a sketch saved on the "
+        "wrong side stays as it is (ops#1551)",
     },
 ]
 
@@ -632,6 +884,17 @@ beforeRecompute = None
 # The reasons for leaving an object out that the file itself holds: a "same" with only these is
 # cached
 OWN_REASONS = ("saved touched",)
+
+# The reasons for leaving an object out after which the check's recompute still ran it on inputs this
+# file and this build give it, so that its result says something: the saved one again, it counts as
+# compared; another one, it is named (ops#1528). Document.cpp records them. Not a missing link target
+LOOKED_AT_REASONS = OWN_REASONS + (
+    "an expression run at the restore changed a value",
+    "a link's target changed",
+)
+
+# How many of those with another result the report names
+CHANGED_SHOWN = 8
 
 # Why a frozen object is not compared: it keeps its saved result, so nothing is known of this
 # build's. Unlike the reasons above it says nothing against what depends on the object, which is
@@ -652,6 +915,14 @@ SAME_IN_PART = "same in part"
 # How many objects that couldn't be read the report names (ops#1520)
 UNREAD_SHOWN = 8
 
+# How long a document's tests of whole shapes may take (_onlyDivided, then _movedUnseen)
+SAME_BODY_SECONDS = 10.0
+
+# From where on a shape whose counts, volume, area, centre and box all agree counts as changed: of its
+# size, and in mm (ops#1543). Ten times the check's tolerance: a recompute alone moves the walls of real
+# models by up to 0.00002 mm where these values stay within it, and nobody is to be told of that
+MOVED_TOLERANCE = tuple(10 * t for t in CompatRecord.CROSS_PLATFORM_TOLERANCE)
+
 _state = {}  # document name -> what the hooks found, for one openDocuments call
 
 # The files of an older release opened here whose check has not been carried through (ops#1517), by
@@ -666,7 +937,9 @@ _opened = []
 # The check's report of each document since this session started, by document name: "verdict"
 # ("same", "same in part", "differ", "differ, warned before", "legacy", "not checked"), "lines"
 # (what the report view showed), and for a difference "objects" {name: summary line}, "copy" and "explained" (the
-# registry's texts). E2's dialog and the tests read it.
+# registry's texts). E2's dialog and the tests read it. "folded": the objects that are the same
+# shape, only divided or stored differently, which "objects" leaves out; "quiet":
+# nothing else differs and every object was compared, so the user is told nothing (ops#1530).
 reports = {}
 _PREFIX = "Compatibility check: "
 
@@ -685,6 +958,15 @@ def releaseName(release):
     if release in RELEASE_TAGS:
         return RELEASE_TAGS[release]
     return f"release {release}"
+
+
+def savedBy(release):
+    """The release that saved a file, as the user knows it. An earlier build under this build's own
+    name (its number was never tagged) is called that, or a difference would be one between
+    fork-2.4.5 and fork-2.4.5."""
+    build = App.getForkRelease()
+    name = releaseName(release)
+    return f"an earlier build of {name}" if release < build and name == releaseName(build) else name
 
 
 def buildName():
@@ -720,6 +1002,16 @@ def _say(text, name=None):
 
 def _warn(text, name=None):
     App.Console.PrintWarning(_PREFIX + text + "\n")
+    if name:
+        _report(name)["lines"].append(text)
+
+
+def _tell(text, name=None, quiet=False):
+    """A line of the report; of a quiet one (ops#1530) only the log gets it in the GUI."""
+    if not (quiet and App.GuiUp):
+        _warn(text, name)
+        return
+    App.Console.PrintLog(_PREFIX + text + "\n")
     if name:
         _report(name)["lines"].append(text)
 
@@ -793,8 +1085,52 @@ def edited(doc):
         return set()
 
 
+def _withUsedLines(rec, doc):
+    """`rec` with the ends of each sketch's used lines, for `_lineAtTheOpening` (ops#1547)."""
+    for name, entry in rec.get("objects", {}).items():
+        obj = doc.getObject(name)
+        if obj is None or not obj.isDerivedFrom("Sketcher::SketchObject"):
+            continue
+        try:
+            entry["usedLines"] = [
+                (tuple(g.StartPoint), tuple(g.EndPoint)) if g.TypeId == "Part::GeomLineSegment" else None
+                for g in obj.ExternalGeo[2:]
+            ]
+        except Exception:
+            pass
+    return rec
+
+
+def _lineAtTheOpening(before, after):
+    """Whether a used line lay at the opening of an arc seen edge-on and now spans the arc (ops#1547):
+    it keeps the one end where the arc ends, goes the other way from there and is longer. No other
+    change of a used line counts, such as its ends the other way round: what it moves is in the
+    sketch's own geometry."""
+    tolerance = CompatRecord.CROSS_PLATFORM_TOLERANCE[1]
+    old, new = ([App.Vector(*p) for p in ends] for ends in (before, after))
+    for i in range(2):
+        for j in range(2):
+            if old[i].distanceToPoint(new[j]) > tolerance:
+                continue
+            one, two = old[1 - i] - old[i], new[1 - j] - new[j]
+            if two.Length <= one.Length + tolerance:
+                continue
+            # an opening that ends next to the arc's farthest point left a line of almost no length
+            if one.Length <= tolerance or one.normalize().distanceToPoint(-two.normalize()) < 1e-6:
+                return True
+    return False
+
+
+def _linesAtTheOpening(before, after):
+    """The indexes of the used lines of one sketch's two entries that `_lineAtTheOpening` finds."""
+    old, new = before.get("usedLines") or [], after.get("usedLines") or []
+    if len(old) != len(new):
+        return []
+    return [i for i, (a, b) in enumerate(zip(old, new)) if a and b and _lineAtTheOpening(a, b)]
+
+
 def _record(doc, failed=None):
-    return _reduced(CompatRecord.record(doc, names=False, failed=failed))
+    return _withUsedLines(_reduced(CompatRecord.record(doc, names=False, failed=failed)), doc)
 
 
 # The open's records (ops#1449): measuring every shape twice cost several times the recompute
@@ -812,7 +1148,20 @@ def _recordHeld(doc, only=None, failed=None):
     record. `failed` (a dict) gets the objects that couldn't be read, and why (ops#1520)."""
     shapes = {}
     rec = _reduced(CompatRecord.record(doc, names=False, shapes=shapes, only=only, failed=failed))
-    return rec, shapes
+    return _withUsedLines(rec, doc), shapes
+
+
+def _remakeLines(doc, shapes):
+    """The endless edge of a datum line that a release before fork-1.0.5 wrote can't be read
+    (ops#956). The open makes it anew from the line's placement (`Line::onDocumentRestored`), but
+    only after the snapshot: made here the same way, or every such line counts as changed. The
+    placement is the shape's own, since the saved shapes can be shown again (`_showSavedResults`)."""
+    for name, shape in shapes.items():
+        obj = doc.getObject(name)
+        if shape.isNull() and obj.TypeId == "PartDesign::Line":
+            edge = Part.Line(App.Vector(), App.Vector(0, 0, 1)).toShape()
+            edge.Placement = obj.Placement
+            shapes[name] = edge
 
 
 def _digests(shapes):
@@ -993,7 +1342,7 @@ def _build():
 
 def _storeCache(
     key, verdict, copy=None, partial=None, objects=None, complete=None, limited=(), build=None,
-    left=None,
+    left=None, folded=(), quiet=False,
 ):
     data = _loadCache() or {"format": 1, "entries": {}}
     entry = dict(key)
@@ -1014,6 +1363,10 @@ def _storeCache(
         entry["left"] = left  # "same", but for objects the file itself leaves out (OWN_REASONS, FROZEN)
     if objects is not None:
         entry["objects"] = sorted(objects)
+    if folded:
+        entry["folded"] = sorted(folded)
+    if quiet:
+        entry["quiet"] = True  # "differ", but only in how the shapes are divided (ops#1530)
     if complete is not None:
         # "same" for every object, none left out (ops#1491: the cache then vouches for every
         # result the file holds, and a refusal on them may be retried after recomputing them)
@@ -1028,6 +1381,10 @@ def _storeCache(
             : len(entries) - CACHE_LIMIT
         ]:
             del entries[path]
+    _writeCache(data)
+
+
+def _writeCache(data):
     path = cachePath()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1037,6 +1394,26 @@ def _storeCache(
         os.replace(temp, path)
     except OSError as e:
         _warn(f"the record of checked files could not be written ({e})")
+
+
+def _noteCopies(copies):
+    """Tells the cache's quiet entries that their file is kept now, so that a later save makes no
+    second copy (ops#1530). `copies`: {source path: copy path}."""
+    data = _loadCache()
+    noted = False
+    for source, copy in copies.items():
+        entry = data["entries"].get(_canonical(source)) if data else None
+        if not isinstance(entry, dict) or entry.get("quiet") is not True:
+            continue
+        try:  # the entry may be of another version of the file
+            alike = fileKey(copy)["sha256"] == entry.get("sha256")
+        except OSError:
+            continue
+        if alike:
+            entry["copy"] = copy
+            noted = True
+    if noted:
+        _writeCache(data)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1060,9 +1437,9 @@ def snapshot(doc):
             release = App.getForkRelease(doc)
             what = "shown as saved (reopened without the check)" if asSaved else "a legacy copy"
             message = (
-                f"{what}: it shows the file as {releaseName(release)} saved it, and recomputes "
+                f"{what}: it shows the file as {savedBy(release)} saved it, and recomputes "
                 f"in this build's code. To edit it with the old results, open it in "
-                f"{releaseName(release)}'s build; Save As to another folder makes it a file of "
+                f"{savedBy(release)}; Save As to another folder makes it a file of "
                 f"its own, checked at its next open"
             )
             reports[doc.Name] = {
@@ -1109,7 +1486,13 @@ def snapshot(doc):
                 # warned at an earlier open of this release: reported again in one line, not
                 # recomputed (ops#1449); the naming migration at the open still runs
                 objects = cached.get("objects")
-                _warnedBefore(doc, state, objects if isinstance(objects, list) else [])
+                objects = objects if isinstance(objects, list) else []
+                if cached.get("quiet") is True:
+                    _quietBefore(doc, state, objects)
+                    return SKIP
+                folded = cached.get("folded")
+                state["folded"] = folded if isinstance(folded, list) else []
+                _warnedBefore(doc, state, objects)
                 return SKIP
             if state["cached"] == SAME_IN_PART and isinstance(cached.get("partial"), list):
                 # "same" but for these objects, not compared then: only they are checked now, and
@@ -1120,6 +1503,7 @@ def snapshot(doc):
                 state["partialBuild"] = cached.get("build")
         state["unread"] = {}
         state["before"], state["beforeShapes"] = _recordHeld(doc, only, state["unread"])
+        _remakeLines(doc, state["beforeShapes"])
         state["beforeDigests"] = _digests(state["beforeShapes"])
         return CHECK
     except Exception as e:  # never "same" on a failure: not checked
@@ -1180,17 +1564,25 @@ def restored(checked, migrated):
         try:
             reasons = dict(App.getRestoreTouches(doc))
             frozen = [obj.Name for obj in doc.Objects if _isFrozen(obj)]
-            for obj in doc.Objects:
-                if obj.Name in reasons or obj.Name in frozen:
-                    continue
-                for dep in obj.OutListRecursive:
+
+            def readsOutside(objName):
+                """Why what the object reads in another document leaves it out, or None"""
+                obj = doc.getObject(objName)
+                for dep in obj.OutListRecursive if obj is not None else ():
                     other = dep.Document
                     if other is None or other.Name == name:
                         continue
                     why = outside(other).get(dep.Name)
                     if why:
-                        reasons[obj.Name] = why
-                        break
+                        return why
+                return None
+
+            for obj in doc.Objects:
+                if obj.Name in reasons or obj.Name in frozen:
+                    continue
+                why = readsOutside(obj.Name)
+                if why:
+                    reasons[obj.Name] = why
             notCompared = dict(reasons)
             for objName, why in reasons.items():
                 obj = doc.getObject(objName)
@@ -1202,6 +1594,11 @@ def restored(checked, migrated):
             for objName in frozen:
                 notCompared.setdefault(objName, FROZEN)
             state["notCompared"] = notCompared
+            own = {n for n, why in reasons.items() if why in LOOKED_AT_REASONS and not readsOutside(n)}
+            state["lookedAt"] = _withDependants(doc, own, {}, "")
+            state["lookedAt"] -= _withDependants(doc, set(reasons) - own, {}, "")
+            state["lookedAt"] -= set(frozen)  # never run; what depends on them is
+            state["inputsChanged"] = own
             state["invalidBefore"] = invalidNow(doc)
             # "same" is cached only when every exclusion is the file's own: one that comes from
             # another file, or that the next open may not repeat, leaves the file checked again
@@ -1285,6 +1682,14 @@ def finish(checked, migrated, stoppedDocs=()):
                 _finishOne(App.getDocument(name), state)
             except Exception as e:
                 _warn(f"'{state.get('label', name)}' not checked ({type(e).__name__}: {e})")
+        for name in checked:
+            # After every document is judged: a copy made for another one may be of this file too
+            state = _state.get(name)
+            if state and state.get("quiet") and name in App.listDocuments():
+                try:
+                    _closeQuiet(App.getDocument(name), state)
+                except Exception as e:
+                    _warn(f"'{state.get('label', name)}': no record ({type(e).__name__}: {e})")
         for name in migrated:
             state = _state.get(name)
             if state and state.get("cached") == "same" and name in App.listDocuments():
@@ -1304,6 +1709,14 @@ def finish(checked, migrated, stoppedDocs=()):
                     _recopy(doc, state)
                 except Exception as e:
                     _warn(f"'{state.get('label', name)}': no copy ({type(e).__name__}: {e})")
+            try:
+                if state.get("quiet"):
+                    _closeQuiet(doc, state)
+                elif state.get("warnedOf"):
+                    copy = reports.get(name, {}).get("copy")
+                    _writeRecord(doc, state, copy, _labels(doc, state["warnedOf"]))
+            except Exception as e:
+                _warn(f"'{state.get('label', name)}': no record ({type(e).__name__}: {e})")
     finally:
         _state.clear()
         _opened = []  # the pending files of this open keep its list
@@ -1348,7 +1761,194 @@ def compareRecords(before, after, notCompared=()):
     for line in lines:
         objName = re.split(r"[.:\s\[]", line, maxsplit=1)[0]
         found.setdefault(objName, []).append(line)
+    for name in sorted(set(b["objects"]) & set(a["objects"])):
+        for index in _linesAtTheOpening(b["objects"][name], a["objects"][name]):
+            # first: the log shows only an object's first lines
+            found.setdefault(name, []).insert(
+                0, f"{name}.usedLines[{index}]: lay at the opening of the used arc, now spans the arc"
+            )
     return found
+
+
+# How the text on an object ends that Part.sameBodies didn't settle in time
+NOT_EXAMINED = "not examined further"
+
+_PLACEMENT_ROW = re.compile(r"[^.\s]+\.Placement\.(base|rotation)\[\d\]")
+
+
+def _storedOnly(obj, lines):
+    """Whether an object's difference lines are only counts of its own shape's faces, edges or
+    vertices, and, for a PartDesign feature, its own Placement: the recompute takes that from its
+    sketch or base, so it may change while the shape stays where it is (another origin of the same
+    sketch plane). Not a primitive, whose Placement is the user's or its attachment's, nor a feature
+    read by anything without a shape the check compares: a Link puts its own Placement in place of
+    the feature's and a spreadsheet cell may show it, and neither's record says that it changed."""
+    rows = [line.split(": ", 1)[0] for line in lines]
+    if (
+        obj is not None
+        and obj.isDerivedFrom("PartDesign::Feature")
+        and not obj.hasExtension("Part::AttachExtension")
+        and all(
+            reader.isDerivedFrom("Part::Feature")
+            and not reader.hasExtension("App::LinkBaseExtension")
+            for reader in obj.InList
+        )
+    ):
+        rows = [row for row in rows if not _PLACEMENT_ROW.fullmatch(row)]
+    return bool(lines) and all(CompatRecord.COUNTS_ROW.fullmatch(row) for row in rows)
+
+
+_VOLUME_LINE = re.compile(r"[^.\s]+\.shape\.volume: expected (\S+), got (\S+)")
+
+
+def _withoutVolumeShift(lines, shape):
+    """An object's difference lines without the one on its volume, when its counts changed too and
+    the volume moved by no more than a surface that stays within the check's tolerance (a length)
+    can move it: that length times the area (of the bounded part, as recorded). Joining the pieces of an edge moves the computed volume
+    a little on the same body (ops#1575). Part.sameBodies still has to find the shapes alike."""
+    if shape is None or not any(".shape.counts[" in line for line in lines):
+        return lines
+    kept = []
+    most = None
+    for line in lines:
+        values = _VOLUME_LINE.fullmatch(line)
+        try:
+            if values:
+                if most is None:
+                    bounded = CompatRecord._bounded(shape)[0]
+                    most = CompatRecord.CROSS_PLATFORM_TOLERANCE[1] * bounded.Area if bounded else 0.0
+                if abs(float(values[2]) - float(values[1])) <= most:
+                    continue
+        except Exception:
+            pass  # not a number, or no area: the line stays
+        kept.append(line)
+    return kept
+
+
+def _onlyDivided(doc, found, beforeShapes, afterShapes, seconds=None):
+    """Of the objects that differ (`found`) those that are the same shape in the same place, only
+    divided into other faces, edges or vertices or stored at another Placement, and what is known of
+    the others `_storedOnly` picks: (set of names, {name: text}). Equal counts, volume, area, centre
+    and box don't prove it (four holes turned on their circle keep them all), so Part.sameBodies
+    compares the shapes (ops#1530)."""
+    divided = set()
+    known = {}
+    left = {n: _withoutVolumeShift(lines, beforeShapes.get(n)) for n, lines in found.items()}
+    names = [n for n, lines in left.items() if _storedOnly(doc.getObject(n), lines)]
+    seconds = SAME_BODY_SECONDS if seconds is None else seconds
+    results = _sameBodies(doc, names, beforeShapes, afterShapes, seconds)
+    for name, (same, why, distance) in results.items():
+        if same:
+            divided.add(name)
+            continue
+        if left[name] != found[name]:
+            continue  # its volume differs: listed with that, as any object with a changed value
+        if same is None:
+            counts = any(".shape.counts[" in line for line in found[name])
+            text = f"{'counts differ' if counts else 'Placement changed'}, {NOT_EXAMINED}"
+        elif distance is not None and distance > CompatRecord.CROSS_PLATFORM_TOLERANCE[1]:
+            text = f"shape changed, at least {distance:.2g} mm off; volume and area equal"
+        else:
+            text = f"shape changed ({why})"
+        known[name] = text
+    return divided, known
+
+
+def _movedUnseen(doc, names, beforeShapes, afterShapes, seconds):
+    """Of the objects `names`, whose shape the recompute changed though its counts, volume, area,
+    centre and box agree: those that did move ({name: text}) and the names of those the time didn't
+    reach. Four holes turned on their circle keep all these values (ops#1543)."""
+    results = _sameBodies(doc, names, beforeShapes, afterShapes, seconds, MOVED_TOLERANCE)
+    moved = {}
+    unknown = set()
+    for name, (same, why, distance) in results.items():
+        if same is False:
+            far = distance is not None and distance > MOVED_TOLERANCE[1]
+            what = f"at least {distance:.2g} mm off" if far else why
+            moved[name] = f"shape changed, {what}; counts, volume and area equal"
+        elif same is None:
+            unknown.add(name)
+            App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {name}: shape not examined ({why})\n")
+    return moved, unknown
+
+
+def _lookAt(doc, state, before, after, shapes, seconds, unread):
+    """Of the objects left out because their inputs changed since the file was saved (`lookedAt`),
+    those the recompute gave their saved result again, and those it gave another: (same, changed).
+    In neither: one it did not carry through (behind a roll-back bar, stopped, time limited), one
+    that was invalid, could not be read, is only divided differently or took too long, and one with
+    nothing recorded that would show a change, such as a Link (ops#1528)."""
+    leftOut = state.get("notCompared", {})
+    invalid = state.get("invalidBefore", ())
+    recorded = set(before.get("objects", {})) | set(after.get("objects", {}))
+    names = state.get("lookedAt", set()) & set(before.get("objects", {})) & set(after.get("objects", {}))
+    names = names - state.get("barClosure", set()) - set(invalid) - set(unread)
+    # finish() asked these three only of the objects the check compares
+    others = set(leftOut) - names
+    if not names or stopped(doc, others):
+        return set(), set()
+    names -= set(stillTouched(doc, others, invalid))
+    limited = set(timeLimited(doc, others, invalid))
+    limited |= set(_readsLimited(doc, state.get("limitedAll", ()), others))
+    names -= _withDependants(doc, limited, {}, "")
+    start = time.monotonic()
+    found = compareRecords(before, after, recorded - names)
+    divided, known = _onlyDivided(doc, found, *shapes, seconds)
+    unsettled = {n for n, text in known.items() if text.endswith(NOT_EXAMINED)}
+    unseen = [n for n in state["measured"] if n in names and n not in found]
+    moved, unknown = _movedUnseen(doc, unseen, *shapes, seconds - (time.monotonic() - start))
+    changed = (set(found) & names) - divided - unsettled | set(moved)
+    same = names - changed - divided - unsettled - unknown
+    # The record of an object without a shape (a Link, a spreadsheet, a group) doesn't show that what
+    # it reads changed: the same only if its own inputs didn't, nor any left out object it reads
+    shapeless = {n for n in same if not after["objects"][n].get("shape")}
+    same -= shapeless & state.get("inputsChanged", set())
+    while True:
+        misled = {
+            n
+            for n in shapeless & same
+            if any(dep.Document is doc and dep.Name in set(leftOut) - same for dep in doc.getObject(n).OutList)
+        }
+        if not misled:
+            return same, changed
+        same -= misled
+
+
+def _sameBodies(doc, names, beforeShapes, afterShapes, seconds, tolerance=None):
+    """{name: (same, why not, distance)} by Part.sameBodies for those of `names` it can judge: not a
+    sketch, whose geometry the check compares, and no unbounded shape, which can't be sampled."""
+    pairs = []  # [before, after, [names]]: a Body and its tip share their shape
+    for name in sorted(names):
+        obj = doc.getObject(name)
+        before, after = beforeShapes.get(name), afterShapes.get(name)
+        if obj is None or before is None or after is None:
+            continue
+        if obj.isDerivedFrom("Sketcher::SketchObject"):
+            continue
+        try:
+            if CompatRecord._infinite(before) or CompatRecord._infinite(after):
+                continue  # can't be sampled
+            for one, other, alike in pairs:
+                if one.isEqual(before) and other.isEqual(after):
+                    alike.append(name)
+                    break
+            else:
+                pairs.append([before, after, [name]])
+        except Exception:
+            continue
+    if not pairs:
+        return {}
+    rel, tol = tolerance or CompatRecord.CROSS_PLATFORM_TOLERANCE
+    try:
+        results = Part.sameBodies([(b, a) for b, a, _names in pairs], max(seconds, 0.0), tol, rel)
+    except Exception as e:
+        App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': shapes not examined ({e})\n")
+        results = [(None, str(e), None, 0, 0)] * len(pairs)
+    return {
+        name: (same, why, distance)
+        for (_before, _after, alike), (same, why, distance, _nb, _na) in zip(pairs, results)
+        for name in alike
+    }
 
 
 def _percent(old, new):
@@ -1359,16 +1959,24 @@ def _percent(old, new):
     return 100.0 * (new - old) / abs(old)
 
 
+def _differs(old, new):
+    """Whether two recorded values differ by more than the check's tolerance."""
+    comparison = CompatRecord._Comparison(CompatRecord.CROSS_PLATFORM_TOLERANCE)
+    comparison.value("", old, new)
+    return bool(comparison.lines)
+
+
 def summary(objName, before, after):
     """One line for an object that differs: label; volume and area in %; counts before -> after;
-    the largest box shift; references whose element moved; valid -> invalid."""
+    the largest box shift; references whose element moved; valid -> invalid; without any of these,
+    the properties. Nothing within the check's tolerance: it isn't why the object is listed."""
     e = before.get("objects", {}).get(objName, {})
     a = after.get("objects", {}).get(objName, {})
     parts = []
     es, as_ = e.get("shape") or {}, a.get("shape") or {}
     for field, label in (("volume", "volume"), ("area", "area")):
         p = _percent(es.get(field), as_.get(field))
-        if p is not None and abs(p) > 0:
+        if p is not None and _differs(es.get(field), as_.get(field)):
             parts.append(f"{label} {p:+.4g} %")
     if es.get("counts") != as_.get("counts") and (es.get("counts") or as_.get("counts")):
         parts.append(f"solids/faces/edges/vertices {es.get('counts')} -> {as_.get('counts')}")
@@ -1380,12 +1988,20 @@ def summary(objName, before, after):
     moved = []
     for ref, er in (e.get("refs") or {}).items():
         ar = (a.get("refs") or {}).get(ref)
-        if ar is None or er.get("key") != ar.get("key"):
+        if ar is None or _differs(er.get("key"), ar.get("key")):
             moved.append(f"{ref} ({er.get('sub')})")
     if moved:
         parts.append("references moved: " + ", ".join(moved[:5]) + (" ..." if len(moved) > 5 else ""))
     if e.get("invalid") is False and a.get("invalid") is True:
         parts.append("valid -> invalid")
+    if _linesAtTheOpening(e, a):
+        parts.append("the line of a used arc now spans the arc, where it lay at the arc's opening")
+    if not parts:
+        ep, ap = e.get("props") or {}, a.get("props") or {}
+        changed = [p for p in sorted(ep) if p not in ap or _differs(ep[p], ap[p])]
+        if changed:
+            more = " ..." if len(changed) > 5 else ""
+            parts.append("properties changed: " + ", ".join(changed[:5]) + more)
     return "; ".join(parts) if parts else "properties changed"
 
 
@@ -1402,16 +2018,27 @@ def explanations(types, release):
 def _warnedBefore(doc, state, objects):
     """A file found to compute differently at an earlier open of this release, unchanged since (the
     cache key matched): one line, no recompute and no comparison (ops#1449: a large file took
-    20 minutes at every open until it was saved). The first open's dialog, copy and Meta are not
+    20 minutes at every open until it was saved). The first open's dialog and copy are not
     repeated; the copy is made again only when it is gone, at finish() (with every file of the
-    open, as the first copy was)."""
-    old = releaseName(state["release"])
+    open, as the first copy was). The line names the objects, and finish() writes the record in the
+    document again, which was lost if the first open was closed without saving (ops#1550)."""
+    old = savedBy(state["release"])
     new = buildName()
     state["warned"] = True
-    _report(doc.Name, verdict="differ, warned before", objects={n: "" for n in objects})
+    state["warnedOf"] = sorted({*objects, *state.get("folded", ())})
+    names = ", ".join(_labels(doc, objects[:CHANGED_SHOWN]))
+    if len(objects) > CHANGED_SHOWN:
+        names += f" and {len(objects) - CHANGED_SHOWN} more"
+    _report(
+        doc.Name,
+        verdict="differ, warned before",
+        objects={n: "" for n in objects},
+        folded=list(state.get("folded", ())),
+    )
     _warn(
         f"'{doc.Label}' (saved by {old}) computes differently in {new}: "
-        f"{len(objects) if objects else 'some'} objects (warned before; shown as saved, not "
+        f"{len(objects) if objects else 'some'} objects{': ' + names if names else ''} (warned "
+        f"before; shown as saved, not "
         f"recomputed: recompute and save it once to keep {new}'s results; the file as it was: "
         f"{state.get('copy') or 'none'})",
         doc.Name,
@@ -1422,6 +2049,68 @@ def _warnedBefore(doc, state, objects):
     else:
         _report(doc.Name, copy=copy)
         _carriedThrough(state["path"])
+
+
+def _quietBefore(doc, state, objects):
+    """`_warnedBefore` for a file whose shapes were only divided differently (ops#1530): shown as
+    saved and left touched like it, but the user was told nothing then and is told nothing now. The
+    first open's record in the document was lost if it was closed without saving, so finish()
+    writes it again."""
+    state["warned"] = True
+    state["quiet"] = list(objects)
+    if not os.path.isfile(state.get("copy") or ""):
+        state["copy"] = None
+        _leftOut(state["path"], quiet=True)
+    else:
+        _carriedThrough(state["path"])
+    _report(
+        doc.Name,
+        verdict="differ, warned before",
+        quiet=True,
+        objects={},
+        folded=list(objects),
+        copy=state["copy"],
+    )
+    _tell(
+        f"'{doc.Label}' (saved by {savedBy(state['release'])}): {len(objects)} objects are the "
+        f"same shape in {buildName()}, only divided or stored differently (found at an "
+        f"earlier open; shown as saved, not recomputed)",
+        doc.Name,
+        quiet=True,
+    )
+
+
+def _closeQuiet(doc, state):
+    """The end of an open for a file whose shapes are only divided differently (ops#1530): the
+    cache's entry at its first open, the record in the document, and no "Save changes?" for it."""
+    copy = state.get("copy")
+    copy = copy if os.path.isfile(copy or "") else None
+    objects = state["quiet"]
+    _report(doc.Name, copy=copy)
+    if not state.get("warned"):
+        _storeCache(state["key"], "differ", copy, objects=objects, quiet=True)
+    _writeRecord(doc, state, copy, _labels(doc, objects), quiet=True)
+    _resetModified(doc)
+
+
+def _labels(doc, names):
+    """The objects' labels; the name of one that isn't there."""
+    objects = [(n, doc.getObject(n)) for n in names]
+    return [obj.Label if obj is not None else n for n, obj in objects]
+
+
+def _writeRecord(doc, state, copy, labels, quiet=False):
+    """The record in the document of what an upgrade changed."""
+    what = "only divided or stored differently; " if quiet else ""
+    kept = copy or ("kept beside the file at the first save" if quiet else "none")
+    try:
+        meta = dict(doc.Meta)
+        meta[f"ForkCH.Upgrade.{releaseName(state['release'])}"] = (
+            f"to {buildName()}; {what}legacy copy {kept}; features: {', '.join(labels)}"
+        )
+        doc.Meta = meta
+    except Exception as e:
+        _warn(f"  the record in the document could not be written ({e})")
 
 
 def _touchAll(doc):
@@ -1442,7 +2131,9 @@ def _recopy(doc, state):
     _report(doc.Name, copy=copy)
     if copy:
         _warn(f"  the file as it was is kept as {copy}", doc.Name)
-        _storeCache(state["key"], "differ", copy, objects=objects)
+        _storeCache(
+            state["key"], "differ", copy, objects=objects, folded=state.get("folded", ())
+        )
     else:
         _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
         _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
@@ -1460,6 +2151,16 @@ def _warnUnread(doc, unread):
 
 
 def _finishOne(doc, state):
+    # Before anything is solved or measured: nothing of it would be used, and after an Esc the
+    # window doesn't react until it is done (ops#1556)
+    if state.get("halted"):
+        _report(doc.Name, verdict="not checked")
+        _warn(
+            f"'{doc.Label}' not checked: its recompute was stopped. Closed without saving, it is "
+            f"checked again at its next open; a save keeps the file as it was first",
+            doc.Name,
+        )
+        return
     _solveAssemblies(doc)
     before = state["before"]
     unread = dict(state.get("unread", {}))
@@ -1474,14 +2175,6 @@ def _finishOne(doc, state):
     )
     # how many shapes the recompute changed (measured): the tests read it
     _report(doc.Name, measured=len(state["measured"]))
-    if state.get("halted"):
-        _report(doc.Name, verdict="not checked")
-        _warn(
-            f"'{doc.Label}' not checked: its recompute was stopped. Closed without saving, it is "
-            f"checked again at its next open; a save keeps the file as it was first",
-            doc.Name,
-        )
-        return
     notCompared = dict(state.get("notCompared", {}))
     limited = state.get("limited")
     if limited is None:
@@ -1507,6 +2200,7 @@ def _finishOne(doc, state):
         notCompared.update(held)
         state["cacheable"] = False
     unread.update(lost)
+    notRead = set(unread) | set(changedInPlace)
     # An object that couldn't be read costs its own comparison, not the document's; what depends on
     # it has results of its own, which are compared (ops#1520)
     unread = {n: why for n, why in unread.items() if n not in notCompared}
@@ -1515,6 +2209,25 @@ def _finishOne(doc, state):
         state["cacheable"] = False
         _warnUnread(doc, unread)
     found = compareRecords(before, after, notCompared)
+    # Before the saved results are put back below: the shapes held here stay as they were
+    start = time.monotonic()
+    shapes = (state.get("beforeShapes", {}), afterShapes)
+    folded, known = _onlyDivided(doc, found, *shapes)
+    unseen = [n for n in state["measured"] if n not in found and n not in notCompared]
+    left = SAME_BODY_SECONDS - (time.monotonic() - start)
+    moved, unknown = _movedUnseen(doc, unseen, *shapes, left)
+    # Not known to be the same: no window for it, but the file is kept at the first save
+    notCompared.update({n: "its shape changed, and could not be examined in time" for n in unknown})
+    known.update(moved)
+    found.update({n: [f"{n}.shape: {text}"] for n, text in moved.items()})
+    # Those left out for their changed inputs: one with its saved result again counts as compared,
+    # and those with another are named, since nobody can tell the edit from the build (ops#1528)
+    left = SAME_BODY_SECONDS - (time.monotonic() - start)
+    again, otherwise = _lookAt(doc, state, before, after, shapes, left, notRead)
+    leftOut = set(notCompared)  # what the next open checks again when nothing vouches for the file
+    for objName in again:
+        notCompared.pop(objName, None)
+    _report(doc.Name, changedLeftOut=sorted(otherwise))
     if limitedClosure:
         _showSavedResults(doc, state, limited, limitedClosure, foreign)
     if not found:
@@ -1529,16 +2242,31 @@ def _finishOne(doc, state):
         )
     # Still unchecked: what the limit stopped or couldn't be read now, or then and is left out now
     unchecked = limitedClosure | set(unread) | (state.get("limitedBefore", set()) & set(notCompared))
-    old = releaseName(state["release"])
+    old = savedBy(state["release"])
     new = buildName()
+    matters = [n for n in sorted(found) if n not in folded]
+    # Nothing to tell the user: none of the objects compared differs in more than how its shape is
+    # divided (ops#1530); the file is kept at the first save, whatever was left out
+    quiet = bool(found) and not matters and state.get("cacheable", True) and not unchecked
     for objName, why in sorted(notCompared.items()):
         App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': {objName} not compared: {why}\n")
     if len(notCompared) > len(unread):
-        _say(
+        text = (
             f"'{doc.Label}': {len(notCompared) - len(unread)} objects not compared (inputs changed since saved, "
-            f"or not recomputed)",
-            doc.Name,
+            f"not recomputed, or not examined in time)"
         )
+        if otherwise:
+            objs = [doc.getObject(n) for n in sorted(otherwise)]
+            names = ", ".join(obj.Label for obj in objs[:CHANGED_SHOWN] if obj is not None)
+            more = len(objs) - CHANGED_SHOWN
+            text += (
+                f"; {len(objs)} of them came out differently, by those inputs or by {new}: {names}"
+                + (f" and {more} more" if more > 0 else "")
+            )
+        if quiet and not otherwise:
+            _tell(text, doc.Name, quiet=True)
+        else:
+            _say(text, doc.Name)
     if not found:
         if unchecked:
             _report(doc.Name, verdict=SAME_IN_PART, notCompared=notCompared)
@@ -1583,7 +2311,7 @@ def _finishOne(doc, state):
             # Not "same" for every object: the ones neither this check nor the last (a check of
             # the objects in "partial") compared are checked at the next open (ops#1449)
             partial = state.get("partial")
-            uncovered = {n for n in notCompared if partial is None or n in partial}
+            uncovered = {n for n in leftOut if partial is None or n in partial}
             # What the time limit stopped is checked at the next open even outside "partial"
             uncovered |= unchecked
             if uncovered:
@@ -1594,6 +2322,42 @@ def _finishOne(doc, state):
                 _storeCache(state["key"], "same")
         _resetModified(doc)
         return
+    if not matters:
+        # The old file is kept at the first save, not at a mere look at it
+        _report(
+            doc.Name,
+            verdict="differ",
+            quiet=quiet,
+            objects={},
+            folded=sorted(folded),
+            notCompared=notCompared,
+            edits=documentState(doc),
+        )
+        if quiet:
+            _leftOut(state["path"], quiet=True)
+            state["quiet"] = sorted(folded)  # finish() ends it, once every document is judged
+        _tell(
+            f"'{doc.Label}' (saved by {old}): {len(folded)} objects are the same shape in {new}, "
+            f"only divided or stored differently",
+            doc.Name,
+            quiet=quiet,
+        )
+        for objName in sorted(folded):
+            obj = doc.getObject(objName)
+            line = f"  {obj.Label if obj is not None else objName}: {summary(objName, before, after)}"
+            App.Console.PrintLog(f"{_PREFIX}{line}\n") if App.GuiUp else _warn(line)
+        if not quiet:
+            # Not in the cache: the next open checks the whole file again
+            count = len(unchecked)
+            left = f"{count} objects not checked" if count else "some objects not compared"
+            _warn(
+                f"Checked '{doc.Label}' (saved by {old}) against {new}: the same shapes, but for "
+                f"{left}. Closed without saving, it is checked again at its next open; a save "
+                f"keeps the file as it was first",
+                doc.Name,
+            )
+            _resetModified(doc)
+        return
     copy, where = _legacyCopy(doc, state)
     _carriedThrough(state["path"])  # copied, or flagged NoLegacyCopy below
     labels = []
@@ -1603,23 +2367,31 @@ def _finishOne(doc, state):
         doc.Name,
         verdict="differ",
         objects=objects,
+        folded=sorted(folded),
         notCompared=notCompared,
         copy=copy,
         edits=documentState(doc),
     )
-    headline = f"'{doc.Label}' (saved by {old}) computes differently in {new}: {len(found)} objects"
+    headline = f"'{doc.Label}' (saved by {old}) computes differently in {new}: {len(matters)} objects"
     _report(doc.Name, headline=headline)  # the GUI's first sentence: other lines may come before
     _warn(headline, doc.Name)
     for objName in sorted(found):
         obj = doc.getObject(objName)
         label = obj.Label if obj is not None else objName
         labels.append(label)
+        if objName in folded:
+            continue
         if obj is not None:
             types.add(obj.TypeId)
-        objects[objName] = summary(objName, before, after)
+        objects[objName] = known.get(objName) or summary(objName, before, after)
         _warn(f"  {label}: {objects[objName]}", doc.Name)
         for line in found[objName][:8]:
             App.Console.PrintLog(f"{_PREFIX}    {line}\n")
+    if folded:
+        _warn(
+            f"  {len(folded)} more are the same shape, only divided or stored differently",
+            doc.Name,
+        )
     texts = explanations(types, state["release"])
     _report(doc.Name, explained=texts)
     for text in texts:
@@ -1631,15 +2403,8 @@ def _finishOne(doc, state):
     else:
         _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
         _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
-    try:
-        meta = dict(doc.Meta)
-        meta[f"ForkCH.Upgrade.{old}"] = (
-            f"to {new}; legacy copy {copy if copy else 'none'}; features: {', '.join(labels)}"
-        )
-        doc.Meta = meta
-    except Exception as e:
-        _warn(f"  the record in the document could not be written ({e})")
-    _storeCache(state["key"], "differ", copy, objects=sorted(found))
+    _writeRecord(doc, state, copy, labels)
+    _storeCache(state["key"], "differ", copy, objects=matters, folded=folded)
 
 
 def documentState(doc):
@@ -1745,7 +2510,7 @@ def _copySet(folder, files):
     with open(os.path.join(folder, LEGACY_RECORD), "a", encoding="utf-8") as fh:
         for path, release in files:
             fh.write(
-                f"{os.path.basename(copies[path])}\tsaved by {releaseName(release)}\t"
+                f"{os.path.basename(copies[path])}\tsaved by {savedBy(release)}\t"
                 f"copied {stamp} by {buildName()}\n"
             )
     return copies
@@ -1756,12 +2521,14 @@ def _carriedThrough(path):
     _pending.pop(_canonical(path), None)
 
 
-def _leftOut(path):
-    """The check of the file `path` came to its end, but some objects were not compared: a save
-    still keeps the file as it was first (ops#1527)"""
+def _leftOut(path, quiet=False):
+    """The check of the file `path` came to its end, but some objects were not compared (ops#1527),
+    or, `quiet`, their shapes are only divided differently (ops#1530): a save still keeps the file
+    as it was first"""
     pending = _pending.get(_canonical(path))
     if pending is not None:
         pending["left"] = True
+        pending["quiet"] = quiet
 
 
 def notCarriedThrough(path):
@@ -1791,6 +2558,8 @@ def noteRecovered(path):
         _pending[_canonical(path)] = {"path": path, "release": release, "key": key, "files": []}
         if cached.get("verdict") in ("same", SAME_IN_PART) and not cached.get("limited"):
             _leftOut(path)
+        elif cached.get("verdict") == "differ" and cached.get("quiet") is True:
+            _leftOut(path, quiet=True)
     except Exception as e:
         _warn(f"'{path}': not read ({type(e).__name__}: {e})")
 
@@ -1822,10 +2591,14 @@ def keepBeforeSave(path):
         copy, where = _legacyCopy(None, pending, pending["files"])
     except Exception as e:
         copy, where = None, f"{type(e).__name__}: {e}"
+    quiet = bool(pending.get("quiet"))
+    if quiet and copy:
+        _tell(f"'{os.path.basename(path)}' as it was is kept as {copy}", quiet=True)
+        return ""
     what = "did not compare every object" if pending.get("left") else "was not carried through"
     if copy:
         _warn(
-            f"the check of '{os.path.basename(path)}' (saved by {releaseName(pending['release'])}) "
+            f"the check of '{os.path.basename(path)}' (saved by {savedBy(pending['release'])}) "
             f"{what}: the file as it was is kept as {copy}"
         )
         return ""
@@ -1839,6 +2612,11 @@ def keepBeforeSave(path):
     for doc in App.listDocuments().values():
         if doc.FileName and _canonical(doc.FileName) == place:
             _flag(doc, "NoLegacyCopy", why)
+    if quiet:
+        return (
+            f"{buildName()} divides or stores its shapes differently than "
+            f"{savedBy(pending['release'])}, which saved it, and {why}. Save again to replace it"
+        )
     return f"its check against {buildName()} {what}, and {why}. Save again to replace it"
 
 
@@ -1846,6 +2624,10 @@ def _copied(copies, path, state):
     """_legacyCopy()'s result: every file of the set is kept now, so no later save copies it"""
     for source in copies:
         _carriedThrough(source)
+    for other in _state.values():
+        if other.get("path") in copies:
+            other["copy"] = copies[other["path"]]
+    _noteCopies(copies)
     state["copy"] = copies[path]
     return copies[path], ""
 

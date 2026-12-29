@@ -125,6 +125,8 @@ private:
     int skipDotAt(const SbVec2s& point) const;
     void toggleSkipped(long i, long j);
     static void skipDotCallback(void* data, SoEventCallback* node);
+    /// A dot's press is over: the viewer selects again
+    void endDotPress();
 
     PartGui::PatternParametersWidget* parametersWidget = nullptr;
     PartGui::PatternParametersWidget* parametersWidget2 = nullptr;
@@ -144,6 +146,7 @@ private:
     std::vector<SkipDot> dots;
     bool dotCallback = false;
     bool dotPressed = false;
+    bool dotSelectionOff = false;
 };
 
 

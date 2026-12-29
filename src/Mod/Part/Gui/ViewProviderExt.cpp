@@ -87,6 +87,8 @@
 
 #include <boost/algorithm/string/predicate.hpp>
 
+#include <atomic>
+
 #include <App/Application.h>
 #include <App/Document.h>
 #include <Base/Console.h>
@@ -119,6 +121,9 @@ using namespace PartGui;
 
 namespace
 {
+
+// FreeCAD-CH (ops#1303): the meshes setupCoinGeometry() has built, for tests
+std::atomic<unsigned long> coinGeometryBuilds {0};
 
 // FreeCAD-CH (ops#600): whether the face meets itself smoothly (G1) across this seam, as Onshape's
 // faces always do: there a closed face that isn't smooth (a B-spline that closes at a corner) is
@@ -1217,6 +1222,11 @@ void ViewProviderPartExt::unsetEdit(int ModNum)
     }
 }
 
+unsigned long ViewProviderPartExt::coinGeometryBuildCount()
+{
+    return coinGeometryBuilds.load();
+}
+
 void ViewProviderPartExt::setupCoinGeometry(
     TopoDS_Shape shape,
     SoCoordinate3* coords,
@@ -1229,6 +1239,7 @@ void ViewProviderPartExt::setupCoinGeometry(
     bool normalsFromUV
 )
 {
+    ++coinGeometryBuilds;
     if (Part::Tools::isShapeEmpty(shape)) {
         coords->point.setNum(0);
         norm->vector.setNum(0);
@@ -1783,7 +1794,9 @@ void ViewProviderPartExt::forceUpdate(bool enable)
 {
     if (enable) {
         if (++forceUpdateCount == 1) {
-            if (!isShow() && VisualTouched) {
+            // FreeCAD-CH (ops#1303 fix 2): a Link asks for it when its object is shown, also in the
+            // scene only (no Visibility change meshes it then); was `!isShow() && VisualTouched`
+            if (VisualTouched) {
                 updateVisual();
             }
         }

@@ -1,0 +1,41 @@
+{
+ "approved": "FreeCAD Coordinator (c909), 2026-12-28",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchSaddleStart.testT30FarEndFollowsTheEdge",
+   "integration": "silent: the line can turn to the other side",
+   "here": "right: the line goes along with the used edge, whose direction is known"
+  },
+  {
+   "case": "TestSketchSaddleStart.testT31UnknownEdgeKeepsTheWarning",
+   "integration": "silent: the line turns to a side nobody chose",
+   "here": "warned: the line keeps its direction, its Parallel or Perpendicular is left out and the sketch says so until the user settles it"
+  },
+  {
+   "case": "TestSketchSaddleStart.testT33GuessedSideIsTold",
+   "integration": "silent",
+   "here": "warned once: 'turned a right angle ... check its direction'"
+  },
+  {
+   "case": "TestSketchSaddleStart.testT34OffTheRightAngleIsQuiet",
+   "integration": "right",
+   "here": "unchanged",
+   "note": "a guard: turns of 89.9 and 90.1 degrees"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1486",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1486",
+  "objectTypes": [
+   "Sketcher::SketchObject"
+  ],
+  "release": "23",
+  "text": "a sketch line held parallel or perpendicular to a used edge that an edit turns by a right angle goes along with the edge where the edge's direction is known; where it is not, the line keeps its direction, that constraint is left out and the sketch says so, or the sketch says which line may have turned the wrong way. Before, the line could turn to either side with no message"
+ },
+ "releaseNote": "When an edit turns a used edge by a right angle, a sketch line parallel or perpendicular to it now turns with it, or the sketch says that the line's direction needs a look. Before, it could end up on the wrong side without a word.",
+ "why": "notes/sketcher-turned-line-silent-1486.md in the ops repo; commits 789d526e49 and 899eaf371d. Known limit: the message about a guessed side is cleared by the sketch's next recompute (the lasting mark is planned for train 16). Opening alone changes nothing: 18 designed files saved by fork-2.4.1's code, before the edge turned and after a turn of 90 and 270 degrees, kept their lines at the first open and after a recompute, with no warning (run by hand, 2026-12-28). So a line that already turned the wrong way in an older file is neither put back nor marked. No corpus entry changed through it in the Tier F of trains 14 to 16 (04df6a67a3, 2026-12-28: 0 regressed, 0 changed), so this record sits outside the generation folders and lists the designed cases."
+}

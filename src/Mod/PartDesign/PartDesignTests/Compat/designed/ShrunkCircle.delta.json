@@ -1,0 +1,40 @@
+{
+ "approved": "FreeCAD Coordinator (c909), 2026-12-28",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchCircleCollapse.testBlockedCircleKeepsItsSizePastTheCentre",
+   "integration": "silent: the circle shrinks to a point",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchCircleCollapse.testFreeCircleKeepsItsSizePastTheCentre",
+   "integration": "silent: the circle shrinks to a point",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchCircleCollapse.testMovedAlongTheLineToo",
+   "integration": "silent: the circle ends at a small fraction of its size",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchCircleCollapse.testTwoEqualCircles",
+   "integration": "silent: both circles shrink to a point",
+   "here": "right"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1539",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1539",
+  "objectTypes": [
+   "Sketcher::SketchObject (a circle tangent to a line that an edit moves past its centre, where nothing decides its radius)"
+  ],
+  "release": "23",
+  "text": "The circle keeps its size and stays on its side of the line; what is tied to it and free to move goes with it. Before, it shrank to a point or to less than a tenth of its size, with no message. Nothing changes when a file is opened or recomputed without an edit; a circle that has shrunk already stays as it is."
+ },
+ "releaseNote": "Moving a line past the centre of a circle that touches it now takes the circle along at its size, where it shrank to nothing without a word.",
+ "why": "notes/reject-and-circle-collapse-1503-1539.md in the ops repo. Onshape's own answer for a circle with nothing on its radius is not read yet (row i1503-2). No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}

@@ -273,6 +273,59 @@ class KernelBudgetTest(unittest.TestCase):
         self.assertTrue(late.isValid(), late.getStatusString())
         self.assertAlmostEqual(late.Shape.Volume, 64, places=6)
 
+    def testACheckStoppedByTheLimitSaysWhereTheTimeWent(self):
+        """ops#1516: the error of a check the limit stopped was "The check of the result did not finish:
+        the feature took longer than ...", also where the check never started or the clock's backstop
+        stopped it. It says now which, and how much of the time was the check's. Here the check of a
+        plate with 900 square holes, made before the recompute, under a 0.3 s limit"""
+
+        def square(x, y, a):
+            return Part.makePolygon(
+                [V(x, y, 0), V(x + a, y, 0), V(x + a, y + a, 0), V(x, y + a, 0), V(x, y, 0)]
+            )
+
+        holes = [square(4 * i + 1, 4 * j + 1, 2).reversed() for i in range(30) for j in range(30)]
+        plate = Part.Face([square(0, 0, 120)] + holes).extrude(V(0, 0, 2))
+
+        class Ready:
+            def __init__(self, obj):
+                obj.Proxy = self
+
+            def execute(self, obj):
+                obj.AddSubShape = plate
+                obj.Shape = plate
+
+            def dumps(self):
+                return None
+
+            def loads(self, state):
+                return None
+
+        doc = FreeCAD.newDocument("KernelBudgetCheck")
+        self.docs.append(doc)
+        body = doc.addObject("PartDesign::Body", "Body")
+        ready = doc.addObject("PartDesign::FeatureAdditivePython", "Ready")
+        Ready(ready)
+        body.addObject(ready)
+        self.setLimit(0.3)
+        doc.recompute()
+        self.assertFalse(ready.isValid())
+        error = ready.getStatusString()
+        self.assertIn("the feature's geometry took longer than", error)
+        self.assertIn("GeometryTimeLimit", error)
+        self.assertIn("the feature is not built", error)
+        self.assertNotIn("did not finish", error)
+        if "The check of the result was stopped" in error:
+            self.assertIn("s of computing time in this step", error)
+        else:
+            # The steps before it had used the limit up
+            self.assertIn("could not start", error)
+        self.setLimit(60)
+        ready.touch()
+        doc.recompute()
+        self.assertTrue(ready.isValid(), ready.getStatusString())
+        self.assertAlmostEqual(ready.Shape.Volume, (120 * 120 - 900 * 4) * 2, delta=1e-4)
+
     def testOnlyPartDesignFeaturesHaveTheLimit(self):
         """The limit is PartDesign features' (the ruling of 11-11): a Part::Cut over it, as an
         Arch/BIM object's boolean (bimtests.TestArchCovering), runs to its end; a Pocket of the

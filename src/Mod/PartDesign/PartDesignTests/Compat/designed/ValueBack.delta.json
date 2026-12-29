@@ -1,0 +1,48 @@
+{
+ "approved": "FreeCAD Coordinator (c909), 2026-12-28",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchValueBack.testFreeChainComesBack",
+   "integration": "silent: the free part ends 0.74 or 0.48 mm from where it was",
+   "here": "right: the first figure"
+  },
+  {
+   "case": "TestSketchValueBack.testDistanceThroughZeroAndBack",
+   "integration": "silent: the line's end is on the other side of the point, 2 mm off",
+   "here": "right: the first figure"
+  },
+  {
+   "case": "TestSketchValueBack.testUsedLineTurnedAndBack (89, 90, 135)",
+   "integration": "the circle is on another place at the used line: 40 mm off after 89 and 90 degrees, 10 mm after 135",
+   "here": "right: the first figure"
+  },
+  {
+   "case": "TestSketchValueBack.testTheCutCornerComesBack",
+   "integration": "the outline's free height is 0.47 mm off, the cut's end 0.81 mm",
+   "here": "right: the first figure"
+  },
+  {
+   "case": "TestSketchMovedReference.testUsedLineRedrawnAndBack (89, 90, 135)",
+   "integration": "the circle is 40 mm off after 89 and 90 degrees, 10 mm after 135",
+   "here": "right: the first figure"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1551",
+ "label": "compat-change",
+ "registry": {
+  "release": 24,
+  "issue": "ops#1551",
+  "types": [
+   "Sketcher::SketchObject"
+  ],
+  "records": [
+   "ValueBack"
+  ],
+  "text": "a dimension changed and set back while the file is open, or a used line turned and turned back, gives the sketch the figure it had, and so the features after it, unless a curve or a constraint was added, deleted or moved by hand in between. Before, a free part could stay moved, or the figure end on the other side of a point or a line. Opening or recomputing a file changes nothing, and a sketch saved on the wrong side stays as it is (ops#1551)"
+ },
+ "releaseNote": "A value changed and typed back now gives the sketch back as it was.",
+ "why": "notes/sketcher-value-typed-back-1551.md in the ops repo. Onshape's own rows for this (wb-1 to wb-5) are not read yet. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases. 'integration' was measured on 2736a373f7, the sources of fork-2.4.2, 2026-12-28; fork-2.4.1 was not measured. 'here' was measured on 047c4bcd4f and again on a15d319db3 (train 16), 2026-12-28: every case is right. Opened and recomputed files are unchanged: the newest Windows file of each of the 52 corpus models with a sketch (122 sketches, 981 objects), opened, recomputed, and recomputed twice more with everything touched, gives the same figures and the same shapes' sizes to the last bit on a15d319db3 as on b0d2f0cc81 (train 15, without this change)."
+}

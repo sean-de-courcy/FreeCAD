@@ -1,0 +1,51 @@
+{
+ "approved": "c909, 2026-12-28 (build)",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestTwoEditsKeepTheFace.testReaderOnTheEdgeMadeFace",
+   "here": "on the front face, warned (tier 3, record `tier3`); no record once the edit is taken back",
+   "integration": "on the neighbouring end face, no warning"
+  },
+  {
+   "case": "TestTwoEditsKeepTheFace.testReaderOnTheEdgeMadeFaceReopened",
+   "here": "on the front face",
+   "integration": "on the neighbouring end face, no warning"
+  },
+  {
+   "case": "TestTwoEditsKeepTheFace.testFrontTurned (5 and 30 degrees)",
+   "here": "on the front face, warned (tier 4, record `moved`); no record once turned back",
+   "integration": "on the front face, no warning"
+  },
+  {
+   "case": "TestTwoEditsKeepTheFace.testFrontTurnedBackInTwoEdits",
+   "here": "unchanged at the end, warned in between",
+   "integration": "on the front face, no warning"
+  },
+  {
+   "case": "TestTwoEditsKeepTheFace.testCornerThenSlit",
+   "here": "unchanged",
+   "integration": "on the front face"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1546",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1546",
+  "objectTypes": [
+   "PartDesign::CoordinateSystem",
+   "PartDesign::Draft",
+   "PartDesign::Line",
+   "PartDesign::Plane",
+   "PartDesign::Point",
+   "PartDesign::Thickness",
+   "Sketcher::SketchObject"
+  ],
+  "release": "fork-2.4.5",
+  "text": "A reference to a face that a boolean named from its edges no longer goes silently to the neighbouring face when an edit gives that one the name: it goes to the flat face that covers the old one, with a warning; a face that turned or became another kind of surface keeps the reference, with a warning (ops#1546)."
+ },
+ "releaseNote": "A reference to a cut face no longer moves silently to the neighbouring face when a later edit gives that face its name: it finds the old face, or stays, and says so.",
+ "why": "ops#1546. A face a boolean leaves without history is named from its edges, often from one, and the face across that edge can get the same name. A pass in ElementSolverBatch.cpp after the solver's outcomes checks a hit on such a name whose kind or direction is not the record's. It never breaks a reference. No new record kind and no change of names. A neighbour in the same plane is not caught. The `here` rows are what the tests assert. Note: edge-made-names-1546.md in the ops repo."
+}

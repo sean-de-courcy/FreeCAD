@@ -1043,6 +1043,63 @@ class TestSketchCarriedStart(unittest.TestCase):
         self._solved(sk)
         self.assertLess((sk.Geometry[0].EndPoint - V(3.6, 4.8, 0)).Length, 2e-6)
 
+    def testRedrawnLineAfterAWayBack(self):
+        """The line redrawn from its other end lies as one turned half round. The triangle on it stays on
+        its side, whatever the line did before: a figure it had on the turned line does not come back
+        (ops#1551)"""
+        C = Sketcher.Constraint
+        turned = App.Placement(V(), App.Rotation(V(0, 0, 1), 180), V(5, 0, 0))
+
+        def reopened(folder):
+            path = os.path.join(folder, "line.FCStd")
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)  # tearDown closes it
+            return self.doc.getObject(line), self.doc.getObject(sketch)
+
+        for turns, reopenWhen in (
+            (0, None), (1, None), (2, None), (0, "back"), (1, "back"), (1, "turned"), (1, "redrawn")
+        ):
+            with self.subTest(turns=turns, reopened=reopenWhen), tempfile.TemporaryDirectory() as folder:
+                src = self.doc.addObject("Part::Line", "Line")
+                src.X1, src.X2 = 0, 10
+                src.Y1 = src.Z1 = src.Y2 = src.Z2 = 0
+                sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+                line, sketch = src.Name, sk.Name
+                self.doc.recompute()
+                sk.addExternal(line, "Edge1")
+                apex = V(6.4, 4.8, 0)
+                sk.addGeometry([Part.LineSegment(V(0, 0, 0), apex), Part.LineSegment(V(10, 0, 0), apex)])
+                sk.addConstraint(
+                    [
+                        C("Coincident", 0, 1, -3, 1),
+                        C("Coincident", 1, 1, -3, 2),
+                        C("Coincident", 0, 2, 1, 2),
+                        C("Distance", 0, 8.0),
+                        C("Distance", 1, 6.0),
+                    ]
+                )
+                self._solved(sk)
+                for _ in range(turns):
+                    src.Placement = turned
+                    self._solved(sk)
+                    self.assertLess((sk.Geometry[0].EndPoint - V(3.6, -4.8, 0)).Length, 2e-6)
+                    if reopenWhen == "turned":
+                        src, sk = reopened(folder)
+                    src.Placement = App.Placement()
+                    self._solved(sk)
+                    self.assertLess((sk.Geometry[0].EndPoint - apex).Length, 2e-6)
+                if reopenWhen == "back":
+                    src, sk = reopened(folder)
+                src.X1, src.X2 = 10, 0
+                self._solved(sk)
+                self.assertLess((sk.Geometry[0].EndPoint - V(3.6, 4.8, 0)).Length, 2e-6)
+                if reopenWhen == "redrawn":
+                    src, sk = reopened(folder)
+                src.X1, src.X2 = 0, 10
+                self._solved(sk)
+                self.assertLess((sk.Geometry[0].EndPoint - apex).Length, 2e-6)
+
     def testChangedDimensionIsNotCarried(self):
         """A dimension edited in the same recompute has no carried sketch: the new value holds"""
         sk = self._tangentArc()

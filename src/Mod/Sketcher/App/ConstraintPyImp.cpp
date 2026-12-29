@@ -1260,6 +1260,16 @@ Py::Boolean ConstraintPy::getDriving() const
     return Py::Boolean(this->getConstraintPtr()->isDriving);
 }
 
+Py::Boolean ConstraintPy::getHalfTurn() const
+{
+    return Py::Boolean(this->getConstraintPtr()->isHalfTurn());
+}
+
+Py::Boolean ConstraintPy::getTurned() const
+{
+    return Py::Boolean(this->getConstraintPtr()->turned.isSet);
+}
+
 Py::Boolean ConstraintPy::getInVirtualSpace() const
 {
     return Py::Boolean(this->getConstraintPtr()->isInVirtualSpace);

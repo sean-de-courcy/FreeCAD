@@ -201,6 +201,9 @@ std::vector<ReferenceRow> referenceRows(const DocumentObject* obj)
             row.originalIndex = slot.guess.origIndex;
             row.originalName = slot.guess.origName;
             row.alternatives = slot.guess.alternatives;
+            std::erase_if(row.alternatives, [](const auto& alternative) {
+                return alternative.role == GuessRecord::rejectedNameRole;  // no element to offer
+            });
         }
         else if (entry) {
             row.hasOriginal = true;
@@ -328,7 +331,9 @@ void markReferenceBroken(PropertyLinkBase* prop, int localIndex)
     // The original, missing, as the solver breaks a guess: the owner fails with it. The record
     // becomes a rejection: the solver never offers the rejected elements for it again, and the
     // fingerprint (the rejected element's) goes, so geometry can't find it either. The original's
-    // name coming back still snaps it back.
+    // name coming back still snaps it back. Not to the element rejected, though: one that held the
+    // original's own name (the original moved) marks the record, and the name then counts only
+    // where the original was (ops#1503, solveOwner()).
     GuessRecord rejected;
     rejected.kind = "rejected";
     rejected.origName = guess.origName;
@@ -343,7 +348,22 @@ void markReferenceBroken(PropertyLinkBase* prop, int localIndex)
             GuessRecord::Alternative alternative;
             alternative.index = element;
             alternative.role = "rejected";
-            rejected.alternatives.push_back(std::move(alternative));
+            rejected.alternatives.push_back(alternative);
+            if (!guess.origName.empty() && !rejected.rejectsOriginalName()
+                && bareMappedName(reference.shadows[i].newName) == guess.origName) {
+                alternative.role = GuessRecord::rejectedNameRole;
+                rejected.alternatives.push_back(std::move(alternative));
+                // Rejected where the original was (a guess made for its names): being there is no
+                // reason to take it again either
+                const auto fingerprints = prop->getElementFingerprints();
+                const auto held = static_cast<std::size_t>(i) < fingerprints.size()
+                    ? Data::ElementFingerprint::fromString(fingerprints[i])
+                    : Data::ElementFingerprint();
+                const auto original = Data::ElementFingerprint::fromString(guess.origFingerprint);
+                if (held.isValid() && original.isValid() && fingerprintsAgree(original, held, 1.0)) {
+                    rejected.origFingerprint.clear();
+                }
+            }
         }
     }
     SolverResolution resolution;

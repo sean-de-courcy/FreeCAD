@@ -1,0 +1,60 @@
+{
+ "approved": "FreeCAD Coordinator (c909), 2026-12-29; Onshape row not read yet",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchEdgeThroughZero.testTurnsRound",
+   "integration": "unlike Onshape: the edge keeps its length and the height grows; below a width of 6.2 it ends anywhere, silently",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testInSteps",
+   "integration": "unlike Onshape: the edge keeps its length and the height grows, by an amount that depends on the steps",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testMeetsHalfway",
+   "integration": "unlike Onshape: the edge keeps its length and the height grows",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testReferenceLength",
+   "integration": "unlike Onshape: the edge keeps its length and the height grows",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testTwoLinesAtOnce",
+   "integration": "unlike Onshape: the edge keeps its length and the height grows",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testSheetAfterReopening",
+   "integration": "unlike Onshape: the edge keeps its length and the height grows",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testAngleBetweenTwoLines",
+   "integration": "not covered: ends by rounding",
+   "here": "right"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testBlockedLineStays",
+   "integration": "the edit is refused or solved around",
+   "here": "right"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1523",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1523",
+  "objectTypes": [
+   "Sketcher::SketchObject (a line with a driving Angle, alone or to another line, when a changed dimension moves its ends past each other)"
+  ],
+  "release": "22",
+  "text": "The edge turns round and the rest stays, as in Onshape; its Angle keeps its value and gets a saved half-turn flag. Before, the edge kept its length and something else moved. Nothing changes when a file is opened or recomputed without an edit. A build before release 22 ignores the flag and sees an Angle that is missed. Where the outline then crosses itself, a Pad on it gives two solids; in a Body with Allow Compound off it fails, with 'Result has multiple solids', where the same edit gave one solid. A file that is only opened and recomputed meets this only if the recompute gives a dimension another value than the saved one: from an expression, a spreadsheet or a linked file."
+ },
+ "releaseNote": "Changing a dimension so far that an angled edge's ends pass each other now turns the edge round and leaves the other dimensions alone, as Onshape does.",
+ "why": "notes/sketcher-turned-edge-1523.md in the ops repo, on Onshape's own answer. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}

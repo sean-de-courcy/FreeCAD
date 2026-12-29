@@ -540,6 +540,25 @@ bool TaskBox::isGroupVisible() const
     return !myGroup->isHidden() || m_foldDirection == 1;
 }
 
+void TaskBox::showGroupBox()
+{
+    // An animation's timer is still to come: it ends the fold (or the unfold) itself
+    if (m_foldStep != 0.0 || !myGroup->isHidden()) {
+        return;
+    }
+    m_foldDirection = 1;
+    m_foldPixmap = QPixmap();
+    myDummy->hide();
+    myGroup->show();
+    myHeader->setFold(true);
+    // hideGroupBox() and the fold fixed the height to the header's; m_fullHeight is only an
+    // estimate before the first layout (a box folded before it was shown), so the layout decides
+    setMinimumHeight(0);
+    setMaximumHeight(QWIDGETSIZE_MAX);
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    updateGeometry();
+}
+
 void TaskBox::actionEvent(QActionEvent* e)
 {
     QAction* action = e->action();

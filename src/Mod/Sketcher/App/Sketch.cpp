@@ -2263,7 +2263,7 @@ int Sketch::addConstraint(const Constraint* constraint)
                     rtn = addTangentAtContactPoint(
                         constraint->First,
                         constraint->Second,
-                        constraint->Orientation,
+                        orientationAfterTurn(*constraint),
                         contact->second
                     );
                 }
@@ -2271,7 +2271,7 @@ int Sketch::addConstraint(const Constraint* constraint)
                     rtn = addTangentConstraint(
                         constraint->First,
                         constraint->Second,
-                        constraint->Orientation
+                        orientationAfterTurn(*constraint)
                     );
                 }
 
@@ -2380,7 +2380,7 @@ int Sketch::addConstraint(const Constraint* constraint)
                     constraint->First,
                     constraint->Second,
                     c.value,
-                    constraint->Orientation,
+                    orientationAfterTurn(*constraint),
                     c.driving
                 );
             }
@@ -2399,7 +2399,7 @@ int Sketch::addConstraint(const Constraint* constraint)
                         constraint->FirstPos,
                         constraint->Second,
                         c.value,
-                        constraint->Orientation,
+                        orientationAfterTurn(*constraint),
                         c.driving
                     );
                 }
@@ -2457,7 +2457,8 @@ int Sketch::addConstraint(const Constraint* constraint)
                     constraint->Second,
                     constraint->SecondPos,
                     c.value,
-                    c.driving
+                    c.driving,
+                    isHalfTurn(*constraint)
                 );
             }
             else if (constraint->Second != GeoEnum::GeoUndef) {  // angle between two lines
@@ -2470,7 +2471,13 @@ int Sketch::addConstraint(const Constraint* constraint)
                     DrivenParameters.push_back(c.value);
                 }
 
-                rtn = addAngleConstraint(constraint->First, constraint->Second, c.value, c.driving);
+                rtn = addAngleConstraint(
+                    constraint->First,
+                    constraint->Second,
+                    c.value,
+                    c.driving,
+                    isHalfTurn(*constraint)
+                );
             }
             else if (constraint->First != GeoEnum::GeoUndef) {  // orientation angle of a line
                 c.value = new double(constraint->getValue());
@@ -2482,7 +2489,12 @@ int Sketch::addConstraint(const Constraint* constraint)
                     DrivenParameters.push_back(c.value);
                 }
 
-                rtn = addAngleConstraint(constraint->First, c.value, c.driving);
+                rtn = addAngleConstraint(
+                    constraint->First,
+                    c.value,
+                    c.driving,
+                    isHalfTurn(*constraint)
+                );
             }
             break;
         case Radius: {
@@ -4339,7 +4351,7 @@ int Sketch::addDiameterConstraint(int geoId, double* value, bool driving)
 }
 
 // line orientation angle constraint
-int Sketch::addAngleConstraint(int geoId, double* value, bool driving)
+int Sketch::addAngleConstraint(int geoId, double* value, bool driving, bool halfTurn)
 {
     geoId = checkGeoId(geoId);
 
@@ -4347,7 +4359,7 @@ int Sketch::addAngleConstraint(int geoId, double* value, bool driving)
         GCS::Line& l = Lines[Geoms[geoId].index];
 
         int tag = ++ConstraintsCounter;
-        GCSsys.addConstraintP2PAngle(l.p1, l.p2, value, tag, driving);
+        GCSsys.addConstraintP2PAngle(halfTurn ? l.p2 : l.p1, halfTurn ? l.p1 : l.p2, value, tag, driving);
         return ConstraintsCounter;
     }
     else if (Geoms[geoId].type == Arc) {
@@ -4361,7 +4373,7 @@ int Sketch::addAngleConstraint(int geoId, double* value, bool driving)
 }
 
 // line to line angle constraint
-int Sketch::addAngleConstraint(int geoId1, int geoId2, double* value, bool driving)
+int Sketch::addAngleConstraint(int geoId1, int geoId2, double* value, bool driving, bool halfTurn)
 {
     geoId1 = checkGeoId(geoId1);
     geoId2 = checkGeoId(geoId2);
@@ -4374,12 +4386,25 @@ int Sketch::addAngleConstraint(int geoId1, int geoId2, double* value, bool drivi
     GCS::Line& l2 = Lines[Geoms[geoId2].index];
 
     int tag = ++ConstraintsCounter;
-    GCSsys.addConstraintL2LAngle(l1, l2, value, tag, driving);
+    if (halfTurn) {
+        GCSsys.addConstraintL2LAngle(l1.p1, l1.p2, l2.p2, l2.p1, value, tag, driving);
+    }
+    else {
+        GCSsys.addConstraintL2LAngle(l1, l2, value, tag, driving);
+    }
     return ConstraintsCounter;
 }
 
 // line to line angle constraint (with explicitly given start points)
-int Sketch::addAngleConstraint(int geoId1, PointPos pos1, int geoId2, PointPos pos2, double* value, bool driving)
+int Sketch::addAngleConstraint(
+    int geoId1,
+    PointPos pos1,
+    int geoId2,
+    PointPos pos2,
+    double* value,
+    bool driving,
+    bool halfTurn
+)
 {
     geoId1 = checkGeoId(geoId1);
     geoId2 = checkGeoId(geoId2);
@@ -4410,6 +4435,9 @@ int Sketch::addAngleConstraint(int geoId1, PointPos pos1, int geoId2, PointPos p
 
     if (!l1p1 || !l2p1) {
         return -1;
+    }
+    if (halfTurn) {
+        std::swap(l2p1, l2p2);
     }
 
     int tag = ++ConstraintsCounter;
@@ -5923,8 +5951,50 @@ std::map<int, double> Sketch::calculateConstraintErrors() const
     return GCSsys.calculateConstraintErrorsByTag();
 }
 
-std::optional<std::vector<int>> Sketch::anglesTurnedByLeastMotion(
-    const std::function<bool(int geoId, PointPos pos, int index)>& isFree)
+ConstraintOrientation Sketch::orientationAfterTurn(const Constraint& constraint) const
+{
+    ConstraintOrientation orientation = constraint.Orientation;
+    if (turnedLines.empty()) {
+        return orientation;
+    }
+    const auto isLine = [this](int geoId) {
+        return geoId >= 0 && geoId < static_cast<int>(Geoms.size()) && Geoms[geoId].type == Line;
+    };
+    if (constraint.Type == Angle) {
+        if (constraint.isDriving && constraint.Third == GeoEnum::GeoUndef
+            && turnedLines.count(constraint.First) != turnedLines.count(constraint.Second)) {
+            orientation.setFlag(
+                ConstraintOrientations::HalfTurn,
+                !orientation.testFlag(ConstraintOrientations::HalfTurn)
+            );
+        }
+        return orientation;
+    }
+    int line = GeoEnum::GeoUndef;  // the one the side is read against, from its start to its end
+    if (constraint.Type == Distance) {
+        line = constraint.Second;
+    }
+    else if (constraint.Type == Tangent && isLine(constraint.First) != isLine(constraint.Second)) {
+        line = isLine(constraint.First) ? constraint.First : constraint.Second;
+    }
+    const bool ccw = orientation.testFlag(ConstraintOrientations::CounterClockwise);
+    const bool cw = orientation.testFlag(ConstraintOrientations::Clockwise);
+    if (ccw != cw && turnedLines.count(line)) {
+        orientation.setFlag(ConstraintOrientations::CounterClockwise, cw);
+        orientation.setFlag(ConstraintOrientations::Clockwise, ccw);
+    }
+    return orientation;
+}
+
+bool Sketch::isHalfTurn(const Constraint& constraint) const
+{
+    // a reference reads the drawing
+    return constraint.isDriving
+        && orientationAfterTurn(constraint).testFlag(ConstraintOrientations::HalfTurn);
+}
+
+std::optional<Sketch::TurnedLines> Sketch::linesTurnedByLeastMotion(
+    const std::function<bool(int geoId, PointPos pos, int index)>& isFree, bool sided)
 {
     // dense: the cost grows with the cube of this
     constexpr int maxUnknowns = 600;
@@ -5938,7 +6008,43 @@ std::optional<std::vector<int>> Sketch::anglesTurnedByLeastMotion(
             }
         }
     }
-    return GCSsys.anglesTurnedByLeastMotion(maxUnknowns, held);
+    const auto found = GCSsys.linesTurnedByLeastMotion(maxUnknowns, held, sided);
+    if (!found) {
+        return std::nullopt;
+    }
+    TurnedLines turned;
+    if (found->lines.empty()) {
+        return turned;
+    }
+    std::set<std::pair<double*, double*>> ends;
+    for (const auto& [one, other] : found->lines) {
+        ends.emplace(one, other);
+        ends.emplace(other, one);
+    }
+    for (int geoId = 0; geoId < static_cast<int>(Geoms.size()); ++geoId) {
+        if (Geoms[geoId].type == Line) {
+            const GCS::Line& line = Lines[Geoms[geoId].index];
+            if (ends.count({line.p1.x, line.p2.x})) {
+                turned.geoIds.insert(geoId);
+            }
+        }
+    }
+    std::vector<std::pair<double*, double>> drawn;
+    for (const auto& [param, value] : found->end) {
+        drawn.emplace_back(param, *param);
+        *param = value;
+    }
+    const bool placed = updateGeometry();
+    if (placed) {
+        for (Part::Geometry* geo : extractGeometry()) {
+            turned.geometry.emplace_back(geo);
+        }
+    }
+    for (const auto& [param, value] : drawn) {
+        *param = value;
+    }
+    updateGeometry();
+    return placed ? std::optional(std::move(turned)) : std::nullopt;
 }
 
 int Sketch::internalSolve(std::string& solvername, int level)

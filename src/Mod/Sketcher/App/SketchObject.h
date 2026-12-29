@@ -610,6 +610,12 @@ public:
     /// toggle the driving status of this constraint
     int toggleActive(int ConstrId);
 
+    /// FreeCAD-CH (ops#1486): the constraints that carry the mark of a turned line (Constraint::turned)
+    std::vector<int> getTurnedConstraints() const;
+    /// FreeCAD-CH (ops#1486): takes the mark off these constraints: the user accepts how their lines run.
+    /// The warning goes with the next recompute. -1, with nothing changed, when an index is invalid
+    int acceptTurnedConstraints(const std::vector<int>& constrIds);
+
     /// set the label position of the constraint
     int setLabelPosition(int ConstrId, float value);
     /// get the label position of the constraint
@@ -1421,6 +1427,24 @@ protected:
     /// FreeCAD-CH (ops#1455, saddle start round 2): how Onshape runs the edge behind an external line,
     /// against the line as stored: +1 the same way, -1 the other way, 0 not known
     int externalEdgeSense(int geoId) const;
+    /// FreeCAD-CH (ops#1486): the constraints (1-based) that hold a line to a used edge, drawn a right
+    /// angle off, and that the solver's solution meets against the way Onshape's edge is known to run
+    std::vector<int> pairsAgainstTheirEdge() const;
+    /// FreeCAD-CH (ops#1486): notes in turnedNow each constraint whose line the solver's solution turned a
+    /// right angle to a used edge, to a side that is a guess (the edge's direction is not known) or against
+    /// the edge. \a externalsBefore: the external geometry from before its rebuild, or empty
+    void noteEdgeSides(const std::vector<std::unique_ptr<Part::Geometry>>& externalsBefore);
+    /// FreeCAD-CH (ops#1486): after the last solve of execute(): marks the constraints in turnedNow, takes
+    /// the mark off where the lines are back or run as the edge does, and returns the warning's lines
+    std::string settleTurnedMarks();
+    /// FreeCAD-CH (ops#1455): the lines of the warning, or of a failed sketch's error, for the marked
+    /// Distances and Tangents: one per external line
+    std::string turnedSideNotes() const;
+    /// FreeCAD-CH (ops#1455): whether a marked Distance or Tangent has its external line running as before
+    /// the turn (within 60 degrees), and its side
+    bool isSideBack(const Constraint& constr) const;
+    /// FreeCAD-CH (ops#1486): takes the mark off the constraints of a line the user edits
+    void forgetTurned(const std::vector<GeoElementId>& edited);
     /// FreeCAD-CH (ops#656 D4 row 1): a dimension whose value changed moves its own entity first
     /// (the ladder); returns 0 when a rung solved the sketch, -1 when today's solve should run.
     /// \a newcomer: the index of the constraint the user has just added, or -1
@@ -1432,17 +1456,100 @@ protected:
     /// FreeCAD-CH (ops#1455): puts the entity a just added constraint moves where Onshape puts it;
     /// true when that solved the sketch, false with the solver as it was
     bool placeNewcomer(const std::vector<Constraint*>& constraints, int newcomer);
+    /// FreeCAD-CH (ops#1557): what a solve goes by, to tell whether anything was changed: the
+    /// constraints in force, and where the outside geometry they name lies
+    struct SolveInputs
+    {
+        struct Rule
+        {
+            std::vector<long> what;  // type, orientation, alignment, then each element, its position
+                                     // and the Id of outside geometry
+            double value;            // of a dimension, a Tangent or a Perpendicular, else 0
+            std::string text;        // of a Text: what it says and how
+        };
+        std::vector<Rule> rules;
+        /// by Id: the kind, and the points and sizes that say where it lies
+        std::map<long, std::pair<std::string, std::vector<Base::Vector3d>>> outside;
+
+        bool isSame(const SolveInputs& other) const;
+    };
+    SolveInputs solveInputs() const;
+    /// FreeCAD-CH (ops#1551, notes/sketcher-value-typed-back-1551.md): a figure this sketch had, by what it
+    /// was solved with. When those values and that used geometry return, so does the figure
+    struct FigureState
+    {
+        SolveInputs inputs;  ///< without the constraints' sides, which are put back with the figure
+        std::vector<Base::Vector3d> frame;       ///< the sketch's own place
+        std::map<long, std::string> seenFrom;    ///< by Id: how the source of a used line is seen (getEndNames)
+        /// by link: where the object of a used link is placed. A line turned half round and one redrawn from
+        /// its other end can lie the same and have the same names: only this tells them apart
+        std::map<std::string, std::vector<Base::Vector3d>> placedAt;
+        std::vector<long> structure;  ///< which constraints and curves there are, those not in force too
+        std::vector<ConstraintOrientations> sides;  ///< of each constraint
+        std::vector<TurnedMark> turned;  ///< of each constraint: ops#1486's mark, which goes with the figure
+        std::uint64_t figure {0};     ///< of the curves' places and sizes, to the bit
+        bool heldAsSaved {false};     ///< ops#1557: with settledInputs
+        bool clean {false};           ///< all constraints hold (or are held as saved), nothing used is missing
+        bool returned {false};        ///< this figure was put back
+
+        bool hasSameInputs(const FigureState& other) const;
+    };
+    struct RememberedFigure
+    {
+        FigureState state;
+        std::vector<std::unique_ptr<Part::Geometry>> geometry;
+        std::vector<double> values;  ///< of each constraint: the reference dimensions' go with the figure
+
+        RememberedFigure() = default;
+        ~RememberedFigure() = default;
+        RememberedFigure(const RememberedFigure&) = delete;
+        RememberedFigure& operator=(const RememberedFigure&) = delete;
+        RememberedFigure(RememberedFigure&&) = default;
+        RememberedFigure& operator=(RememberedFigure&&) = default;
+    };
+    FigureState figureStateNow() const;
+    /// Whether each curve lies where \a figure has it, within 1e-7
+    bool liesAsIn(const RememberedFigure& figure) const;
+    /// Writes the places and sizes of \a figure into the curves as they are now (their Ids, construction
+    /// and other extensions stay), and the sides and the turned marks of \a state into the constraints
+    void writeFigure(const std::vector<std::unique_ptr<Part::Geometry>>& figure,
+                     const FigureState& state);
+    /// Forgets the figures when something else than a solve moved a curve, turned a side, or added or
+    /// removed a curve or a constraint since the last one. Before the used geometry is rebuilt. A turned
+    /// mark that is gone since then was seen to by the user: it is taken from every figure
+    void forgetFiguresIfEdited();
+    /// Keeps the figure the last solve left if the inputs have changed since, then puts back the one
+    /// that belongs to them now. True: it is the sketch's solution, solved and written
+    bool returnToFigure();
+    bool solveFromFigure(const RememberedFigure& figure);
+    std::vector<double> constraintValues() const;
+    /// Writes \a values into the reference dimensions, as a solve does
+    void writeReferences(const std::vector<double>& values);
+    /// Notes the state a solve, an open or an undo left. \a clean: as FigureState::clean
+    void noteFigure(bool clean);
+    void noteSolvedFigure();
+    /// what solve() does when no remembered figure returns
+    int solveAsDrawn(bool updateGeoAfterSolving);
+    /// Whether nothing was changed since settledInputs were noted; empties them once something was
+    bool inputsAreSettled();
+    /// Whether each curve lies where the other list has it, at the same size, within 1e-7
+    static bool liesTheSame(const std::vector<Part::Geometry*>& a, const std::vector<Part::Geometry*>& b);
     /// the ladder's rungs in order, each saying what may move; false if it does not apply
     bool ladderRungs(const std::vector<Constraint*>& constraints,
                      std::vector<std::function<bool(int geoId, PointPos pos, int index)>>& rungs,
                      std::map<int, double>& allowedErrors) const;
     /// FreeCAD-CH (ops#1523): notes the dimensions as they are in the restored file
     void noteSavedDatums();
-    /// FreeCAD-CH (ops#1523): when a changed dimension would take a line with an Angle through zero
-    /// length, solves with that line's drawn length kept, then under the sketch's own constraints
-    /// alone. True: the solver holds that solution. False: no such line, or refused, with the
-    /// solver set up as before
-    bool solveKeepingTurnedLines();
+    /// FreeCAD-CH (ops#1523): when a changed dimension takes the ends of a line with an Angle past each
+    /// other, solves with that line turned round. True: the solver holds that solution, the lines are
+    /// in its getTurnedLines() and writeTurnedLines() is due with the geometry. False: no such line,
+    /// or refused, with the solver set up as before. \a from: the drawing, which the solver is set up
+    /// at, or the figure next to it that it is set up at instead
+    /// \a sided (ops#1455): lines without an Angle too, where a distance is measured from them. Only
+    /// for an edit that did not solve: it is another figure than a plain solve finds
+    bool solveTurningLines(const std::vector<Part::Geometry*>& from, bool sided = false);
+    /// FreeCAD-CH (ops#1523): writes what the turned lines mean for their constraints
+    void writeTurnedLines();
     /// FreeCAD-CH (ops#1455 group D): when the solution just found opens a profile corner that was
     /// closed as drawn and whose mirrored twin is tied, solve again with that corner tied in the
     /// solver only. True: the solver holds the closed solution of the sketch's own constraints.
@@ -1450,6 +1557,17 @@ protected:
     /// then external geometry, for the caller to write; the solver is set up at it)
     /// \a newcomer as for solveLadder()
     bool closeTwinCorners(std::vector<std::unique_ptr<Part::Geometry>>& kept, int newcomer);
+    /// FreeCAD-CH (ops#1557, ops#1561): puts the ends that this solve moved and that lie where two
+    /// curves only touch on the touching point, which the solver finds to some 1e-5 only. \a kept as
+    /// for closeTwinCorners(), which comes first: the solution if not empty. True: `kept` is the figure
+    /// with the ends placed, and the solver holds it. False: nothing to place (`kept` as it was), or
+    /// refused (`kept`: the solution, with the solver set up at it). \a byEquation: the solution was
+    /// found by the retry that leaves out one equation of a repeat, not the whole constraint
+    bool placeTouchingEnds(std::vector<std::unique_ptr<Part::Geometry>>& kept, bool byEquation);
+    /// FreeCAD-CH (ops#1557): takes the degrees of freedom, the repeats and the free ends from beside the
+    /// place of the ends that lie on their touching point, in the solution. \a kept as above: the
+    /// solution, if there are such ends. The solver is set up at the solution
+    void diagnoseBesideTouchingEnds(std::vector<std::unique_ptr<Part::Geometry>>& kept);
 
     // retrieves whether a geometry blocked state corresponds to this constraint
     // returns true of the constraint is of Block type, false otherwise
@@ -1524,10 +1642,13 @@ private:
     /// when @p turnedOver, then the re-read when it references @p reversedGeoIds. A signed
     /// constraint left to today's rule that wrote a side, or that touches a decided link, takes
     /// the trust from the links it references (lineage).
+    /// @p unsureLines: the external lines that came back reversed and off their old carrier, with their
+    /// directions before: a side read again against one may be wrong, and marks its constraint (turned)
     void orientConstraintsAfterRebuild(const std::set<int>& reversedGeoIds,
                                        const std::map<std::string, bool>& decided,
                                        const std::set<int>& decidedReversed,
-                                       bool turnedOver);
+                                       bool turnedOver,
+                                       const std::map<int, Base::Vector3d>& unsureLines);
     /// Inverts the side of every signed constraint touching an external (execute()'s turn-over)
     static bool invertSignedSide(Constraint* constr);
 
@@ -1582,8 +1703,10 @@ private:
     /// still matches (the link's Ids, lines, other geometry and sides) becomes a pending record
     /// and frame seen, and its link is trusted; the first rebuild that reads the sources
     /// decides with it when the sources' digests are the saved ones. Any other entry, an entry
-    /// of another version, a paste or a sketch saved in error arms nothing
-    void armExternalLineage();
+    /// of another version, a paste or a sketch saved in error arms nothing.
+    /// @p afterUndo (ops#1570): the same after an undo, a redo or an abort (onUndoRedoFinished()), where
+    /// the records are of the step undone: also for a link still trusted, and no property is written
+    void armExternalLineage(bool afterUndo = false);
     /// The records and frames seen restored from ExternalLineage, and their links' trust, gone
     /// (a rebuild while the document is restoring)
     bool dropPendingLineage();
@@ -1591,10 +1714,13 @@ private:
     /// recorded sides a frame may decide. A link's Ids go in when addExternal creates it in this
     /// session, and one leaves when a rebuild that does not decide its link writes a side on a
     /// constraint touching it (the turn-over inversion, a re-read) or changes the link's
-    /// geometry. None comes back: Ids are never given twice, and undo, redo and an abort keep
-    /// this set. Links present at open never get in, since a saved side may be a wrong fallback
+    /// geometry. Ids are never given twice, and undo, redo and an abort keep this set; one comes
+    /// back only with an entry of ExternalLineage that holds after them (ops#1570). Links present at open never get in, since a saved side may be a wrong fallback
     /// of an earlier session. A link is trusted when all its Ids are here. Transient.
     std::set<long> trustedExternalIds;
+    /// FreeCAD-CH (ops#1570): the Ids whose trust came back with an undo, and how many steps could be
+    /// redone then. With fewer left the step that lost the trust is redone, and it goes again. Transient.
+    std::map<long, int> trustedByUndo;
     /// Per link, the sub-shape and frame the last rebuild read, whatever the fingerprint, and
     /// the sides it left: the evidence that a link the next rebuild does not decide did not
     /// turn over (a turn-over about the line itself leaves the line as it was). Transient.
@@ -1609,6 +1735,10 @@ private:
         bool fromFile = false;
     };
     std::map<std::string, ExternalFrameSeen> externalFramesSeen;
+    /// FreeCAD-CH (ops#1455): the frame each link was seen in before the one in externalFramesSeen, where
+    /// an undo can have put the sketch's external geometry back to. Only to tell a side that is right
+    /// from one that is a guess (execute()), never to compute one. Without the whole shapes. Transient.
+    std::map<std::string, ExternalFrameSeen> externalFramesEarlier;
     /// The Ids of the external geometry link @p ref gave
     std::vector<long> idsOf(const std::string& ref) const;
     std::vector<long> idsOf(const std::string& ref, const std::vector<Part::Geometry*>& geos) const;
@@ -1650,6 +1780,10 @@ private:
     float lastSolveTime;
     bool lastSolvedAroundConflict {false};
     std::set<int> lastNotApplied;     // FreeCAD-CH (ops#1455 PR 4)
+    /// FreeCAD-CH (ops#1486): noteEdgeSides()'s marks by constraint index, over the solves of one
+    /// execute(); no other solve writes them
+    std::map<int, TurnedMark> turnedNow;
+    bool notingEdgeSides {false};
     bool lastSolveAccepted {false};   // FreeCAD-CH (ops#1455 PR 4)
     /// FreeCAD-CH (ops#1455): the external geometry from before its rebuild, lent to the next solve()
     std::vector<std::unique_ptr<Part::Geometry>> externalsBeforeRebuild;
@@ -1678,6 +1812,18 @@ private:
     bool firstDatum {false};   // FirstDatumScope: the next setDatum() is the user's first value
     // FreeCAD-CH (ops#1523): the same as the file was saved, until the first solve
     std::vector<std::pair<std::array<int, 7>, double>> savedDatums;
+    /// FreeCAD-CH (ops#1557): the inputs of a drawing that came as it is: from the file, or by an undo,
+    /// a redo or an aborted step. Never noted after a solve, never saved. None once an input changed
+    std::optional<SolveInputs> settledInputs;
+    bool lastSolveHeld {false};  // the last solve kept what the drawing misses as it came
+    /// FreeCAD-CH (ops#1551): the figures a changed input left, at most maxFigures: the first stays, the
+    /// others are the latest. All with the constraints and curves of `standing`. Never saved
+    std::vector<RememberedFigure> figures;
+    std::optional<FigureState> standing;  // the figure the sketch was last left in
+    static constexpr std::size_t maxFigures = 8;
+    bool figuresPaused {false};   // a solve is running, or one that takes no figure
+    bool figureReturned {false};  // the last solve put one back
+    bool executing {false};
 
     std::vector<int> lastConflicting;
     std::vector<int> lastRedundant;

@@ -77,6 +77,7 @@
 #include "DrawSketchHandlerScale.h"
 #include "DrawSketchHandlerSymmetry.h"
 #include "DrawSketchHandlerPattern.h"
+#include "PickRefusal.h"  // FreeCAD-CH (ops#1455): wrongPick
 #include "SnapManager.h"
 
 // Hint: this is to prevent to re-format big parts of the file. Remove it later again.
@@ -481,9 +482,9 @@ void CmdSketcherSelectConstraints::activated(int iMsg)
 
     // only one sketch with its subelements are allowed to be selected
     if (selection.size() != 1) {
-        Gui::TranslatedUserWarning(doc->getDocument(),
-                                   QObject::tr("Wrong selection"),
-                                   QObject::tr("Select elements from a single sketch."));
+        wrongPick(doc->getDocument(),
+                  QObject::tr("Wrong selection"),
+                  QObject::tr("Select elements from a single sketch."));
 
         return;
     }
@@ -1082,9 +1083,9 @@ void CmdSketcherRestoreInternalAlignmentGeometry::activated(int iMsg)
 
     // only one sketch with its subelements are allowed to be selected
     if (selection.size() != 1) {
-        Gui::TranslatedUserWarning(doc->getDocument(),
-                                   QObject::tr("Wrong selection"),
-                                   QObject::tr("Select elements from a single sketch."));
+        wrongPick(doc->getDocument(),
+                  QObject::tr("Wrong selection"),
+                  QObject::tr("Select elements from a single sketch."));
 
         return;
     }
@@ -1565,9 +1566,9 @@ void SketcherCopy::activate(SketcherCopy::Op op)
 
     // only one sketch with its subelements are allowed to be selected
     if (selection.size() != 1) {
-        Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
-                                   QObject::tr("Wrong selection"),
-                                   QObject::tr("Select elements from a single sketch."));
+        wrongPick(getActiveGuiDocument()->getDocument(),
+                  QObject::tr("Wrong selection"),
+                  QObject::tr("Select elements from a single sketch."));
 
         return;
     }
@@ -1575,9 +1576,9 @@ void SketcherCopy::activate(SketcherCopy::Op op)
     // get the needed lists and objects
     const std::vector<std::string>& SubNames = selection[0].getSubNames();
     if (SubNames.empty()) {
-        Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
-                                   QObject::tr("Wrong selection"),
-                                   QObject::tr("Select elements from a single sketch."));
+        wrongPick(getActiveGuiDocument()->getDocument(),
+                  QObject::tr("Wrong selection"),
+                  QObject::tr("Select elements from a single sketch."));
 
         return;
     }
@@ -1636,7 +1637,7 @@ void SketcherCopy::activate(SketcherCopy::Op op)
     }
 
     if (geoids < 1) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("A copy requires at least one selected non-external geometric element"));
@@ -2169,9 +2170,9 @@ void CmdSketcherRectangularArray::activated(int iMsg)
 
     // only one sketch with its subelements are allowed to be selected
     if (selection.size() != 1) {
-        Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
-                                   QObject::tr("Wrong selection"),
-                                   QObject::tr("Select elements from a single sketch."));
+        wrongPick(getActiveGuiDocument()->getDocument(),
+                  QObject::tr("Wrong selection"),
+                  QObject::tr("Select elements from a single sketch."));
 
         return;
     }
@@ -2179,9 +2180,9 @@ void CmdSketcherRectangularArray::activated(int iMsg)
     // get the needed lists and objects
     const std::vector<std::string>& SubNames = selection[0].getSubNames();
     if (SubNames.empty()) {
-        Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
-                                   QObject::tr("Wrong selection"),
-                                   QObject::tr("Select elements from a single sketch."));
+        wrongPick(getActiveGuiDocument()->getDocument(),
+                  QObject::tr("Wrong selection"),
+                  QObject::tr("Select elements from a single sketch."));
         return;
     }
 
@@ -2242,7 +2243,7 @@ void CmdSketcherRectangularArray::activated(int iMsg)
     }
 
     if (geoids < 1) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("A copy requires at least one selected non-external geometric element"));
@@ -2464,9 +2465,9 @@ void CmdSketcherRemoveAxesAlignment::activated(int iMsg)
 
     // only one sketch with its subelements are allowed to be selected
     if (selection.size() != 1) {
-        Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
-                                   QObject::tr("Wrong selection"),
-                                   QObject::tr("Select elements from a single sketch."));
+        wrongPick(getActiveGuiDocument()->getDocument(),
+                  QObject::tr("Wrong selection"),
+                  QObject::tr("Select elements from a single sketch."));
 
         return;
     }
@@ -2474,9 +2475,9 @@ void CmdSketcherRemoveAxesAlignment::activated(int iMsg)
     // get the needed lists and objects
     const std::vector<std::string>& SubNames = selection[0].getSubNames();
     if (SubNames.empty()) {
-        Gui::TranslatedUserWarning(getActiveGuiDocument()->getDocument(),
-                                   QObject::tr("Wrong selection"),
-                                   QObject::tr("Select elements from a single sketch."));
+        wrongPick(getActiveGuiDocument()->getDocument(),
+                  QObject::tr("Wrong selection"),
+                  QObject::tr("Select elements from a single sketch."));
         return;
     }
 
@@ -2520,7 +2521,7 @@ void CmdSketcherRemoveAxesAlignment::activated(int iMsg)
     }
 
     if (geoids < 1) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             Obj,
             QObject::tr("Wrong selection"),
             QObject::tr("Removal of axes alignment requires at least one selected "
@@ -2656,7 +2657,7 @@ void CmdSketcherOffset::activated(int iMsg)
 
     // only one sketch with its subelements are allowed to be selected
     if (selection.size() != 1) {
-        Gui::TranslatedUserWarning(
+        wrongPick(
             getActiveGuiDocument(),
             QObject::tr("Wrong selection"),
             QObject::tr("Select elements from a single sketch."));

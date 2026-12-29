@@ -1137,7 +1137,7 @@ class PatternGapCloseCases:
 
     # -- C25: copies buried in a part of many faces (ops#1303) -------------------------------------
 
-    def buriedPegs(self, n=6, gap=0.004):
+    def buriedPegs(self, n=6, gap=0.004, post=False):
         """ops#1303 (ops repo corpus/perf/gapclose_bigpart.py, notes/gap-close-speed-1303.md): a plate 60 x 60,
         z 0 .. 10, with n x n blind pockets in its underside (z 0 .. 1: faces only), a boss 20 x 20, z 10 .. 13,
         and a peg padded from a sketch at z 4, inside the plate, x 10 + gap .. 14 + gap, y -2 .. 2, z 4 .. 12,
@@ -1173,6 +1173,10 @@ class PatternGapCloseCases:
         pad("Boss", sk, 3.0)
         pegSketch = planeSketch(body, "PegSketch", 4.0)
         rect(pegSketch, 10 + gap, -2, 14 + gap, 2)
+        if post:
+            sk = planeSketch(body, "PostSketch", 10.0)
+            rect(sk, -16, 20, -10 - gap, 26)
+            pad("Post", sk, 3.0)
         peg = pad("Peg", pegSketch, 8.0)
         self.doc.recompute()
         pat = body.newObject("PartDesign::PolarPattern", "Ring")
@@ -1246,6 +1250,68 @@ class PatternGapCloseCases:
         self.assertAlmostEqual(shape.Volume, plate + 4 * 32.0 + 3 * 8.0 * 0.004, delta=2e-4)
         self.assertEqual(counts.get("gap.seatedSkipped", 0), 3 * 4, counts)
         self.assertEqual(counts.get("gap.seatedAsked", 0), 0, counts)
+
+    def testC25APlaneInTheGapFacesOwnPlaneIsAskedLast(self):
+        """ops#1516: a plane of the part that the gap ray meets at its own sample is asked last, and only
+        where another face's hit is beyond the tolerance. Here a post on the plate has a side in the plane
+        of the 180 degree copy's gap face, away from it: the ray meets both that plane, at 0, and the boss's
+        wall, 0.004 off. The gap is closed as without the post (5.996 x 6 x 3, five faces): a guard, the same
+        before ops#1516"""
+        n = 6
+        plate = 36000.0 - n * n * (30.0 / n) ** 2 + 1200.0
+        peg, pat = self.buriedPegs(n, 0.004, post=True)
+        self.assertTrue(pat.isValid(), pat.getStatusString())
+        shape = pat.Shape
+        self.assertEqual(len(shape.Solids), 1)
+        self.assertEqual(len(shape.Faces), 6 + 5 * n * n + 5 + 5 + 3 * 4 + 5)
+        self.assertAlmostEqual(
+            shape.Volume, plate + 4 * 32.0 + 3 * 8.0 * 0.004 + 5.996 * 6 * 3, delta=2e-4)
+
+    def testC25CopiesLyingOnThePartsPlanesAskNone(self):
+        """ops#1516: a copy whose faces lie in the part's own planes has no gap there, and the part's faces
+        in those planes, each answer a walk along all their edges, are not asked. A plate 60 x 60 x 10
+        with a tab 4 x 10 past the middle of one side, its foot 2 inside the plate and its top and bottom
+        in the plate's, repeated on the four sides: 36000 + 4 * 4 * 10 * 10, refined to a top, a bottom,
+        two pieces of each side and three sides of each tab. Also 100 times smaller, where the tolerance
+        (10 x the diagonal x 1e-7: 9e-7) is under the 1e-6 the probe allows for rounding"""
+        for scale in (1.0, 0.01):
+            with self.subTest(scale=scale):
+                App.closeDocument(self.doc.Name)
+                self.doc = App.newDocument("PartDesignTestPatternRules")
+                body = self.doc.addObject("PartDesign::Body", "Body")
+
+                def pad(name, x0, y0, x1, y1):
+                    sk = planeSketch(body, name + "Sketch", 0.0)
+                    p = [V(x0, y0, 0), V(x1, y0, 0), V(x1, y1, 0), V(x0, y1, 0)]
+                    for i in range(4):
+                        sk.addGeometry(Part.LineSegment(p[i] * scale, p[(i + 1) % 4] * scale))
+                    f = body.newObject("PartDesign::Pad", name)
+                    f.Profile = sk
+                    f.Length = 10.0 * scale
+                    return sk, f
+
+                sketch, _ = pad("Plate", -30, -30, 30, 30)
+                _, tab = pad("Tab", 28, -5, 34, 5)
+                self.doc.recompute()
+                pat = body.newObject("PartDesign::PolarPattern", "Ring")
+                pat.Originals = [tab]
+                pat.Axis = (sketch, ["N_Axis"])
+                pat.Angle = 360
+                pat.Occurrences = 4
+                pat.Reapply = True
+                pat.Refine = True
+                body.Tip = pat
+                Part.stepTimes(True)
+                self.doc.recompute()
+                counts = {k: v[1] for k, v in Part.stepTimes(True).items()}
+                self.assertTrue(pat.isValid(), pat.getStatusString())
+                shape = pat.Shape
+                self.assertEqual(len(shape.Solids), 1)
+                self.assertEqual(len(shape.Faces), 1 + 1 + 4 * 2 + 4 * 3)
+                volume = (36000.0 + 4 * 4 * 10 * 10) * scale ** 3
+                self.assertAlmostEqual(shape.Volume, volume, delta=1e-7 * volume)
+                if os.environ.get("FREECAD_CH_GAP_ORDER") not in ("off", "verify"):
+                    self.assertGreater(counts.get("gap.planesNotAsked", 0), 0, counts)
 
     def testC26ProbeStoresPlaneCurvesOnAPartBase(self):
         """ops#1303 (review prsp10b-r1): C25's pegs on a Part base whose plane faces lack some

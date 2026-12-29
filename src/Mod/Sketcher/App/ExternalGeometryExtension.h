@@ -69,6 +69,13 @@ public:
     virtual const std::string& getSource() const = 0;
 
     virtual void setSource(const std::string& source) = 0;
+
+    // FreeCAD-CH (ops#1531): the source's two vertices a projected line runs between and which way up
+    // the sketch saw the source, "<start>;<end>;+z" (or -, x, y) with hashes of their names, from the last
+    // rebuild. Empty where either has no name of its own
+    virtual const std::string& getEndNames() const = 0;
+
+    virtual void setEndNames(const std::string& names) = 0;
 };
 
 class SketcherExport ExternalGeometryExtension: public Part::GeometryMigrationPersistenceExtension,
@@ -188,6 +195,16 @@ public:
         Source = source;
     }
 
+    const std::string& getEndNames() const override
+    {
+        return EndNames;
+    }
+
+    void setEndNames(const std::string& names) override
+    {
+        EndNames = names;
+    }
+
     static bool getFlagsFromName(std::string str, ExternalGeometryExtension::Flag& flag);
 
 protected:
@@ -212,6 +229,7 @@ private:
     // END_CREDIT_BLOCK: Credit under LGPL for this block to Zheng, Lei (realthunder)
     // <realthunder.dev@gmail.com>
     std::string Source;
+    std::string EndNames;  // FreeCAD-CH (ops#1531)
 };
 
 }  // namespace Sketcher

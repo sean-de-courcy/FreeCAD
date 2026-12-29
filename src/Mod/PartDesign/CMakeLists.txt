@@ -155,6 +155,7 @@ set(PartDesign_TestScripts
     PartDesignTests/TestRegionGrownPick.py
     PartDesignTests/TestPieceBorderMoved.py
     PartDesignTests/TestTwoEditsKeepTheFace.py
+    PartDesignTests/TestRepairedToolNames.py
     PartDesignTests/TestImportReferences.py
     PartDesignTests/TestStudioPatterns.py
     PartDesignTests/TestDerivedFiles.py
@@ -209,6 +210,8 @@ if(BUILD_GUI)
         PartDesignTests/TestShownAfterEditGui.py
         PartDesignTests/TestTaskStatusGui.py
         PartDesignTests/TestProblemNavigationGui.py
+        PartDesignTests/TestMarksInsideGui.py
+        PartDesignTests/TestProblemMessagesGui.py
         PartDesignTests/TestToolbarsGui.py
         PartDesignTests/TestContextMenuGui.py
         PartDesignTests/TestMergeScopeGui.py
@@ -220,6 +223,8 @@ if(BUILD_GUI)
         PartDesignTests/TestSketchPlaneGui.py
         PartDesignTests/TestBooleanDialogGui.py
         PartDesignTests/TestBooleanOkUntouchedGui.py
+        PartDesignTests/TestBooleanToolsDisplayGui.py
+        PartDesignTests/TestLinkHiddenChildGui.py
         PartDesignTests/TestDialogFlowGui.py
         PartDesignTests/TestFileInputRetryGui.py
         PartDesignTests/TestRevolveFieldsGui.py

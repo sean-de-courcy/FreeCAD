@@ -671,6 +671,11 @@ isCounterSiblingName(std::string_view name, std::string_view other, bool copySib
  */
 AppExport bool isTwinName(std::string_view name, std::string_view other);
 
+/** True if the last section of \a name says which side of a face an edge goes to (`in` or `out`,
+ * Data::isRoleValue()): the name of the vertex where an edge goes through a face.
+ */
+AppExport bool isCrossingName(std::string_view name);
+
 /** A name as the map holds it (interned) with its own sections in full and the names they embed
  * left as references: its leading reference, the whole name or the prefix of a split piece, is
  * replaced by its content, and a list's reference to the empty name is emptied, as
@@ -688,6 +693,17 @@ AppExport std::string ownSectionsOf(std::string_view name);
  * An element with such a name and no twin (isTwinName()) is saved as a lone twin (twinCount 1).
  */
 AppExport bool isOrderKeyedName(std::string_view name);
+
+/** True if no part of \a name (plain), at any depth, holds an order, a number of its own (a copy's,
+ * an Index) or a place in a shape without names (ops#1497's test of a crossing's sources): an edit
+ * that trades twins leaves such a name on its element. False for a name that can't be read.
+ */
+AppExport bool isNameWithoutOrder(std::string_view name);
+
+/** True if \a name has a section told apart from its twins by its place on a closed edge, counted
+ * from the edge's seam (the CLS flag).
+ */
+AppExport bool isClosedTwinName(std::string_view name);
 
 /** What an element with \a names lacks to come from \a oldName's origin, or nullptr: `source`
  * when none of them shares an innermost source with \a oldName (NameAncestry::sourceTags()),
@@ -1052,11 +1068,22 @@ struct AppExport SolveInput
     /// The faces of the target that the edge or vertex \a index lies on (index names). Unset:
     /// none, so no edge continues and the merged-neighbour test is off.
     std::function<std::vector<std::string>(const std::string& index)> facesOf;
+    /// The edges of the target that end at the vertex \a index (index names). Unset: none, so no
+    /// moved lone crossing is known to be the only one (SolveOutcome::onlyCrossing).
+    std::function<std::vector<std::string>(const std::string& index)> edgesOf;
     /// The end faces of the target's edge \a index now, as a record keeps them
     /// (ElementFingerprint's ends, ops#1472), with an empty end where no other face meets it; empty
     /// when it can't be measured (none, closed, or too many faces). Unset: no edge has any, so no
     /// source twin binds at its place.
     std::function<std::vector<std::vector<std::uint64_t>>(const std::string& index)> endFacesOf;
+    /// The target's edge \a index now as a record of a closed edge's piece keeps it
+    /// (ElementFingerprint's soleEdge, ops#1560); none when it shares its two faces with another
+    /// edge, or a name of theirs holds an order. Unset: no edge has one, so every moved piece of a
+    /// closed edge breaks.
+    std::function<std::optional<std::vector<std::uint64_t>>(const std::string& index)> soleEdgeOf;
+    /// The corner of the target's vertex \a index now, as a record keeps it (ElementFingerprint's
+    /// corner, ops#1455); empty when it has none. Unset: no vertex has one.
+    std::function<std::optional<ElementFingerprint::Corner>(const std::string& index)> cornerOf;
     /// Whether a face of the target has a name with the digest (ElementFingerprint::nameDigest(),
     /// ops#1472): the record's end faces that survive. Unset: none does.
     std::function<bool(std::uint64_t digest)> holdsFaceDigest;
@@ -1225,6 +1252,10 @@ struct AppExport SolveOutcome
     /// Resolved (tier 4): a moved lone crossing kept by its name, its sides kept (ops#1497). The
     /// batch writes a record of kind `moved`, or none when the element is the original again.
     bool keptByName = false;
+    /// With keptByName: geometry allows this crossing alone, a straight edge through a plane, moved
+    /// by less than the edges at it are long (ops#1497). The batch holds a reference without a
+    /// record plainly then, as Onshape does.
+    bool onlyCrossing = false;
 };
 
 /** Tiers 0-4 and forced matching for one owner's references to one target (Task 2 PRs 3-7).

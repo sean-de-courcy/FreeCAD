@@ -9,6 +9,7 @@ as its current row, and the view is fitted to the conflict's geometry when it is
 list marks the conflicting rows and the ones the solver left out. The FreeCAD keymap keeps
 FreeCAD's marks. Designed sketches only; the expected marks follow from the geometry."""
 
+import math
 import os
 import tempfile
 
@@ -260,6 +261,61 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
         self.sketch.addConstraint(Sketcher.Constraint("Horizontal", 1))
         self.assertEqual(self.said(self.doc.recompute, text), [1])
 
+    def testTheConflictsMessageListsItOnOneLine(self):
+        self.sketch.delConstraint(self.rectangle())
+        for line, length in ((0, 40.0), (2, 44.0)):
+            self.sketch.addConstraint(Sketcher.Constraint("Distance", line, length))
+        self.doc.recompute()
+        numbers = sorted(self.sketch.ConflictingConstraints)
+        self.assertGreater(len(numbers), 1)
+        self.assertIn("constraints: " + ", ".join(map(str, numbers)) + "\n",
+                      self.sketch.getStatusString() + "\n")
+
+    def testOneDegreeOfFreedomIsSingular(self):
+        line = self.sketch.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Coincident", line, 1, -1, 1))
+        self.sketch.addConstraint(Sketcher.Constraint("Horizontal", line))
+        self.enter()
+        self.assertEqual(self.sketch.DoF, 1)
+        self.assertEqual(self.status_link(), "1 degree of freedom")
+
+    def testADimensionThatRepeatsASlantedSketchIsNoConflictWhilePlaced(self):
+        """A fully defined rectangle turned by 17.3 degrees, the Dimension tool on two opposite
+        corners: the distance repeats the rest. Rounded to eight digits it missed the solution by
+        more than a repeat may, and the panel said "could not be solved" until it was placed"""
+        turn = math.radians(17.3)
+        for width, height in ((20.0, 10.0), (2000.0, 90.0)):
+            with self.subTest(width=width):
+                self.sketch.deleteAllGeometry()
+                corners = [
+                    V(x * math.cos(turn) - y * math.sin(turn), x * math.sin(turn) + y * math.cos(turn), 0)
+                    for x, y in ((0, 0), (width, 0), (width, height), (0, height))
+                ]
+                for i in range(4):
+                    self.sketch.addGeometry(Part.LineSegment(corners[i], corners[(i + 1) % 4]), False)
+                C = Sketcher.Constraint
+                self.sketch.addConstraint([C("Coincident", i, 2, (i + 1) % 4, 1) for i in range(4)])
+                self.sketch.addConstraint([C("Perpendicular", i, i + 1) for i in range(3)])
+                self.sketch.addConstraint([C("Coincident", 0, 1, -1, 1), C("Angle", 0, turn)])
+                self.sketch.addConstraint([C("Distance", 0, width), C("Distance", 1, height)])
+                self.enter()
+                count = self.sketch.ConstraintCount
+                self.assertEqual((self.sketch.solve(), self.sketch.DoF), (0, 0))
+                try:
+                    for vertex in ("Vertex1", "Vertex5"):  # the first line's start, the third's
+                        FreeCADGui.Selection.addSelection(self.doc.Name, self.sketch.Name, vertex)
+                    FreeCADGui.runCommand("Sketcher_Dimension")
+                    self.flush_gui(150)
+                    self.assertEqual(self.sketch.ConstraintCount, count + 1, "no preview")
+                    self.assertEqual(list(self.sketch.ConflictingConstraints), [])
+                    self.assertIn("Fully defined",
+                                  self.widget(QtWidgets.QLabel, "labelStatus").text()
+                                  + self.status_link())
+                finally:
+                    FreeCADGui.Selection.clearSelection()
+                    FreeCADGui.ActiveDocument.resetEdit()
+                    self.flush_gui(100)
+
     def testAnAgreeingRepeatIsNotReported(self):
         self.repeated_line()
         self.assertEqual(self.said(self.doc.recompute, "redundant"), [0])
@@ -444,6 +500,42 @@ class TestSketchDiagnosisGui(SketcherGuiTestCase):
         self.flush_gui(150)
         self.assertEqual(rows.count(), 4)
         self.assertNotIn("(conflict", rows.item(3).text())
+
+    def partly_repeated(self):
+        """T2 of TestSketchFalseConflict: line A tangent to B at their shared end, C from the same
+        point, A's start at a signed distance from C, added in the open sketch: a solve that starts
+        from the solved place calls the whole Coincident a repeat. One row of the Coincident repeats what the
+        rest says; every constraint holds"""
+        at, along = V(40, 25, 0), V(-math.sqrt(0.5), -math.sqrt(0.5), 0)
+        across = V(1, 0, 0)
+        for start, end in ((at - along * 6, at), (at, at + along * 25), (at, at + across * 4)):
+            self.sketch.addGeometry(Part.LineSegment(start, end), False)
+        self.sketch.addConstraint(
+            [
+                Sketcher.Constraint("Coincident", 2, 1, 1, 1),
+                Sketcher.Constraint("Tangent", 0, 1),
+                Sketcher.Constraint("Coincident", 0, 2, 1, 1),
+                Sketcher.Constraint("Distance", 0, 1, 2, 6 * math.sqrt(0.5) * 1.05),
+            ]
+        )
+        self.assertEqual(self.sketch.solve(), 0)
+        self.flush_gui(150)
+
+    def testAPartialRepeatThatHoldsIsQuiet(self):
+        """ops#1455: under Onshape's keymap the panel says the DoF state"""
+        self.enter()
+        self.partly_repeated()
+        self.assertEqual(list(self.sketch.PartiallyRedundantConstraints), [3])
+        status = self.widget(QtWidgets.QLabel, "labelStatusLink")
+        self.assertIn("degrees of freedom", status.text())
+
+    def testAPartialRepeatUnderTheFreeCADKeymap(self):
+        self.set_param(KEYMAP_PARAMS, "String", "Keymap", "FreeCAD")
+        self.enter()
+        self.partly_repeated()
+        self.assertEqual(list(self.sketch.PartiallyRedundantConstraints), [3])
+        status = self.widget(QtWidgets.QLabel, "labelStatus")
+        self.assertIn("Partially redundant", status.text())
 
     def testFreeCADKeymapKeepsItsMarks(self):
         """The FreeCAD keymap: C1's repeat shows FreeCAD's redundant state, no quiet link"""
