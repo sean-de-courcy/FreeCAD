@@ -1,5 +1,5 @@
 {
- "approved": "pending: FreeCAD Coordinator",
+ "approved": "FreeCAD Coordinator (c909), 2026-12-29",
  "changes": {},
  "corpusEntries": 0,
  "designedCases": [
@@ -17,9 +17,9 @@
   "objectTypes": [
    "PartDesign::Revolution"
   ],
-  "release": "to be set by the train",
-  "text": "a revolution that adds material and failed with \"the result's volume is wrong\", or because the geometry kernel's fuse failed, is built where the same fuse without a tolerance is right: a thread's rounded end on a large ring, for instance (ops#1565)"
+  "release": 25,
+  "text": "a revolution that adds material and failed because its fuse with the body lost volume or was given up by the geometry kernel is built, where the same fuse without a tolerance gives one sound solid: the rounded end of a thread on a large ring, for instance. A revolution that was built before does not change (ops#1565)"
  },
  "releaseNote": "A thread's rounded end on a large ring no longer fails after a size edit where the geometry itself is sound.",
- "why": "ops#1565. A revolution is fused at an automatic tolerance that grows with the part. On a large ring it reached the size of the thread's own tolerances and the fuse lost the solid. Only where today's result is refused, the fuse is tried once more without a tolerance, and taken only if it is one valid solid that agrees with the tool on every face and in volume. A revolution that builds today does not change. Not built yet; the refusals were run on train 15's copy."
+ "why": "ops#1565. A revolution is fused at an automatic tolerance that grows with the part. On a large ring it reached the size of the thread's own tolerances and the fuse lost the solid. Only where today's result is refused, the fuse is tried once more without a tolerance, and taken only if it is one valid solid that agrees with the tool on every face and in volume. A revolution that builds today does not change. The gtest passes on train 17's build (145d77e0fa, 2026-12-28); the refusals were run on train 15's copy."
 }

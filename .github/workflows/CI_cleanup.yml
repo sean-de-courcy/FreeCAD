@@ -55,7 +55,9 @@ concurrency:
 
 jobs:
 
+  # Not after a run whose jobs were all skipped (a label other than ci-macos, ops#1535): it saved nothing.
   CachesCleanup:
+    if: github.event.workflow_run.conclusion != 'skipped'
     runs-on: ubuntu-24.04
     permissions:
       actions: write
