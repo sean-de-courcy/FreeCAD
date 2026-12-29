@@ -3053,6 +3053,8 @@ int System::solve_DL(SubSystem* subsys, bool isRedundantsolving)
     double alpha = 0.;
     double nu = 2.;
     int iter = 0, stop = 0, reduce = 0;
+    constexpr int stallBlock = 100;
+    double errBlock = err;
     while (!stop) {
         // check if finished
         if (fx_inf <= tolf) {
@@ -3076,6 +3078,13 @@ int System::solve_DL(SubSystem* subsys, bool isRedundantsolving)
             // check for diverging and NaN
             stop = 6;
             break;
+        }
+        if (stopsWhenStalled && iter > 0 && iter % stallBlock == 0) {
+            if (err > 0.98 * errBlock) {
+                stop = 7;
+                break;
+            }
+            errBlock = err;
         }
 
         // get the steepest descent direction

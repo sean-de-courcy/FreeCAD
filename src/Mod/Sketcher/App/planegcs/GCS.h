@@ -273,6 +273,8 @@ public:
     bool autoChooseAlgorithm;
     int autoQRThreshold;
     DogLegGaussStep dogLegGaussStep;
+    /// FreeCAD-CH (ops#1603): DogLeg gives up where 100 iterations take less than 2 % off the error
+    bool stopsWhenStalled = false;
     double qrpivotThreshold;
     DebugMode debugMode;
     double LM_eps;
