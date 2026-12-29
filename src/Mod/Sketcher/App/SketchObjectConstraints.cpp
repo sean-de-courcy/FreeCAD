@@ -559,6 +559,26 @@ void SketchObject::noteSavedDatums()
     savedDatums = datumsOf(Constraints.getValues());
 }
 
+void SketchObject::noteWalkStart()
+{
+    auto now = datumsOf(Constraints.getValues());
+    walkStart.asked = now;
+    if (lastSolverStatus != 0) {
+        return;  // it stays as drawn, and meets what it met
+    }
+    if (lastSolvedAroundConflict) {
+        for (int index : lastNotApplied) {
+            const auto i = static_cast<std::size_t>(index);
+            if (i < now.size()) {
+                const bool known = i < walkStart.met.size() && walkStart.met[i].first == now[i].first;
+                now[i].second = known ? walkStart.met[i].second
+                                      : std::numeric_limits<double>::quiet_NaN();
+            }
+        }
+    }
+    walkStart.met = std::move(now);
+}
+
 // FreeCAD-CH (ops#656 D4 row 4): a Perpendicular or a Parallel between two lines that the solver met
 // by shrinking them rather than by their angle. planegcs writes both as a product of the lines'
 // directions scaled by their drawn lengths (Constraints.cpp, rescale), so a cycle of angle
@@ -4327,6 +4347,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         lastSolveHeld = true;
         // no dimension was changed: nothing to ramp, and no line to keep or to turn (ops#658, ops#1523)
         lastSolvedDatums.clear();
+        walkStart = {};
         noteSavedDatums();
         if (solvedSketch.hasTangentAtHeldPoint()) {
             solvedSketch.setTangentsAtHeldPoints(Sketch::HeldTangents::Never);
@@ -4378,13 +4399,13 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     }
 
     // the driving dimensions whose value is not the one the drawn geometry was solved with, and that one
-    const auto changedValues = [&]() {
+    const auto changedFrom = [&](const auto& datums) {
         std::map<const Constraint*, double> from;
         const std::vector<Constraint*>& constraints = Constraints.getValues();
-        const std::size_t count = std::min(constraints.size(), lastSolvedDatums.size());
+        const std::size_t count = std::min(constraints.size(), datums.size());
         for (std::size_t i = 0; i < count; ++i) {
             const Constraint* c = constraints[i];
-            const auto& [identity, solvedWith] = lastSolvedDatums[i];
+            const auto& [identity, solvedWith] = datums[i];
             if (c->isDriving && c->isActive && c->isDimensional() && identity == datumIdentity(*c)
                 && std::isfinite(solvedWith) && solvedWith != c->getValue()) {
                 from.emplace(c, solvedWith);
@@ -4392,6 +4413,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         return from;
     };
+    const auto changedValues = [&]() { return changedFrom(lastSolvedDatums); };
     if (lastDoF < 0) {// over-constrained sketch
         err = -4;
     }
@@ -5141,6 +5163,69 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         return false;
     };
+    // FreeCAD-CH (ops#1602): the solve before left a constraint out, which clears the values a continuation
+    // starts from. The dimension edited now may need one: from the figure the sketch stayed at, if that
+    // meets every constraint with the values kept for it. Only where this dimension itself is left out
+    // again (or nothing can be): an edit of another one, met with the warning standing, costs no steps
+    // towards the refused value, and neither does a recompute. Nothing that solves comes here
+    auto continuesOrLeavesOut = [&](const std::vector<int>& tags) {
+        const bool leftOut = solveAroundConflict(tags);
+        if (held || !lastSolvedDatums.empty() || heldTangents != Sketch::HeldTangents::UnlessMet) {
+            // not from a figure solved around a conflict: the steps were tried before. Nor in a second
+            // form of a tangency at a point, whose solution could lie on the other side
+            return leftOut;
+        }
+        const std::map<const Constraint*, double> edited = changedFrom(walkStart.asked);
+        const std::map<const Constraint*, double> from = changedFrom(walkStart.met);
+        const std::vector<Constraint*>& constraints = Constraints.getValues();
+        const auto isEdited = [&](int index) { return edited.count(constraints[index]) > 0; };
+        // where freedom is left, a line held by an Angle may have to turn round: without a refusal before
+        // it, solveTurningLines() finds that first, by lastSolvedDatums. Left out as before then, not
+        // solved another way without a word
+        const auto isLine = [&](int geoId) {
+            return geoId != GeoEnum::GeoUndef
+                && dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
+        };
+        const auto isLineAngle = [&](const Constraint* c) {
+            return c->Type == Angle && c->isDriving && c->isActive && c->Third == GeoEnum::GeoUndef
+                && isLine(c->First);
+        };
+        if (edited.empty() || from.empty() || (leftOut && std::ranges::none_of(lastNotApplied, isEdited))) {
+            return leftOut;
+        }
+        const auto setUp = [&](const std::set<int>& skipped) {
+            solvedSketch.setSkippedConstraints(skipped);
+            return solvedSketch.setUpSketch(
+                getCompleteGeometry(), constraints, getExternalGeometryCount());
+        };
+        const auto holds = [&] { return everyConstraintHolds(constraints, solvedSketch); };
+        const int dof = setUp({});
+        if (dof >= 0 && !(dof > 0 && std::ranges::any_of(constraints, isLineAngle))
+            && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts()
+            && solvedSketch.solveByContinuation(from, holds) == GCS::Success && holds()
+            && !collapsesACurve(*this, solvedSketch)
+            && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No
+            && !(dof > 0 && turnsALine(*this, solvedSketch))) {
+            lastSolvedAroundConflict = false;
+            lastNotApplied.clear();
+            lastDoF = dof;
+            retrieveSolverDiagnostics();
+            lastSolverStatus = 0;
+            way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
+            return true;
+        }
+        if (!leftOut) {
+            setUp({});
+            return false;
+        }
+        // the solution with it left out again, which the steps wrote over
+        for (const auto& [constraint, value] : references) {
+            constraint->setValue(value);
+        }
+        setUp(lastNotApplied);
+        lastSolverStatus = solvedSketch.solve();
+        return lastSolverStatus == 0 || solveAroundConflict(tags);
+    };
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
@@ -5151,7 +5236,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         else if ((err == -2 || err == -1) && lastHasRedundancies) {
             if (solveTogether() || solvesAtThePoint() || solvesBeside() || slidesPoints()
-                || solveAroundConflict(lastRedundant)) {
+                || continuesOrLeavesOut(lastRedundant)) {
                 err = 0;
             }
         }
@@ -5160,7 +5245,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             // does not see (Horizontal + Angle 30 on a line drawn at 10 degrees); pass 2 finds it
             if (solvesAtThePoint() || turnsWithNothingFree() || (!held && turnsASidedLine())
                 || solvesBeside() || slidesPoints()
-                || solveAroundConflict({})) {
+                || continuesOrLeavesOut({})) {
                 err = 0;
             }
         }
@@ -5433,6 +5518,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 lastSolvedDatums = datumsOf(Constraints.getValues());
                 savedDatums.clear();  // ops#1523: the file's values say nothing about this figure
             }
+            noteWalkStart();  // ops#1602
 
             // FreeCAD-CH (ops#656): a solve that takes an arc's sweep through 0 (an Angle on the
             // arc is solved modulo 2 pi: 270 -> 72 degrees can land on -288) leaves a Midpoint's
