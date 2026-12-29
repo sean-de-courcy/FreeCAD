@@ -1,0 +1,31 @@
+{
+ "approved": "FreeCAD Coordinator (c909), 2026-12-29; Onshape row not read yet",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestFaceFoundBySource.testConfirmedGuessHasNoWarning",
+   "here": "on the face, no warning",
+   "integration": "on the face, warned (tier 2)"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1545",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1545",
+  "objectTypes": [
+   "PartDesign::CoordinateSystem",
+   "PartDesign::Draft",
+   "PartDesign::Line",
+   "PartDesign::Plane",
+   "PartDesign::Point",
+   "PartDesign::Thickness",
+   "Sketcher::SketchObject"
+  ],
+  "release": 25,
+  "text": "a reference to a flat face that was found by its geometry after an edit has no warning any more where the face is also the only one with the name of the face the reference was made on, or of its source, on the same plane and at the same place (ops#1545)"
+ },
+ "releaseNote": "Fewer warnings: a face found again by its place no longer asks to be checked when its name confirms it.",
+ "why": "ops#1545. The warning's text only: the saved reference, its record and what every later edit does with it are as before, and the feature's reference field still shows the guess. It is judged from the record and the shape at each recompute, so the warning is back when the names no longer agree. By name alone 190 of the sweep's guesses are confirmed, 189 of them right; the last is another rest of the face, away from the saved place, and keeps its warning (offline count, b2be0acd67). The test passes on train 17's build (145d77e0fa, 2026-12-28)."
+}

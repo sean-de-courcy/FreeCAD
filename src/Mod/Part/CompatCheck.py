@@ -53,6 +53,7 @@ import zipfile
 import FreeCAD as App
 import Part
 
+import CompatLater
 import CompatRecord
 
 # What snapshot() answers Application::openDocuments
@@ -81,6 +82,7 @@ RELEASE_TAGS = {
     22: "fork-2.4.5",
     23: "fork-2.4.5",
     24: "fork-2.4.6",
+    25: "fork-2.4.7",
 }
 
 # Every type that refines its result: a change of refine itself can show in each of them, not only in
@@ -847,14 +849,21 @@ RESULT_CHANGES = [
     {
         "release": 24,
         "issue": "ops#1560",
-        "types": ("PartDesign::Point", "PartDesign::SubShapeBinder", "Sketcher::SketchObject"),
+        "types": (
+            "PartDesign::Fillet",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "Sketcher::SketchObject",
+        ),
         "records": ("SoleRimPiece",),
         "text": "a reference to a piece of a cut circle's edge is kept when an edit changes "
         "the circle's size or place, if the piece is the only edge between its two "
         "faces, or the only edge of its shape, and still covers about the same stretch "
-        "of the circle. Before, the reference broke with an error, or in a sketch with "
-        "a warning. In an older file this holds once it has been opened in this "
-        "release and nothing in it is left to recompute (ops#1560)",
+        "of the circle. It can still break, with a message, where another step splits "
+        "one of those faces, or where the edit changes which faces it was merged from. "
+        "Before, the reference broke with an error, or in a sketch with a warning. In "
+        "an older file this holds once it has been opened in this release and nothing "
+        "in it is left to recompute (ops#1560)",
     },
     {
         "release": 24,
@@ -867,6 +876,146 @@ RESULT_CHANGES = [
         "Before, a free part could stay moved, or the figure end on the other side of a point "
         "or a line. Opening or recomputing a file changes nothing, and a sketch saved on the "
         "wrong side stays as it is (ops#1551)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1545",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("FaceBySource",),
+        "text": "a cut can leave a trimmed face without saying which face it came from; its name is "
+        "then made from its edges, and a reference to it broke as soon as an edit trimmed "
+        "the face or no longer did. A reference to a flat face that would break is now also "
+        "looked for by the name of the face it came from, and stays when exactly one face "
+        "on the same plane and sharing a part with the old face has it (ops#1545)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1545",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("ConfirmedGuess",),
+        "text": "a reference to a flat face that was found by its geometry after an edit has no "
+        "warning any more where the face is also the only one with the name of the face the "
+        "reference was made on, or of its source, on the same plane and at the same place "
+        "(ops#1545)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1568",
+        "types": (
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Draft",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::Thickness",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("SplitFacePiece",),
+        "text": "when a cut had split a face and an edit leaves only one of the pieces, a reference "
+        "to that piece stays on it, and one to a piece that is gone breaks: before, both "
+        "broke, or on an imported solid the second went to the other piece without a "
+        "message. Where flat pieces join, a reference stays on the joined face and returns "
+        "to its piece when they part again; a warning shows only where the face left can be "
+        "another piece. On a curved face, such as the wall of a bore that a Part boolean had "
+        "cut in two, a reference to a piece breaks with a message where the pieces join, also "
+        "where an earlier version kept one of them on the whole wall, and comes back when they "
+        "part again (ops#1568)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1565",
+        "types": ("PartDesign::Revolution",),
+        "records": ("ThreadEndFuse",),
+        "text": "a revolution that adds material and failed because its fuse with the body lost "
+        "volume or was given up by the geometry kernel is built, where the same fuse "
+        "without a tolerance gives one sound solid: the rounded end of a thread on a large "
+        "ring, for instance. A revolution that was built before does not change (ops#1565)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1563",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "Part::Sweep",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("FlushPocketCorner",),
+        "text": "when a pocket that ended exactly at the part's far side is made deeper, a "
+        "reference to a corner or edge of its far end stays on it; before, it broke "
+        "(ops#1563)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1576",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "Part::Sweep",
+            "PartDesign::AdditivePipe",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Line",
+            "PartDesign::Plane",
+            "PartDesign::Point",
+            "PartDesign::SubShapeBinder",
+            "PartDesign::SubtractivePipe",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("JoinedHalvesInSketch",),
+        "text": "a reference to one piece of a cut edge comes back to its piece when an edit joins "
+        "the pieces and a later one parts them, also at another size, where it broke. "
+        "Where the new piece can't be told by its name, the reference is a guess with a "
+        "warning, or it breaks with a message. A sketch that uses several of the pieces "
+        "keeps the lines and constraints of each; before, they were lost for good. Opening "
+        "or recomputing a file changes nothing, and lines saved as lost stay lost (ops#1576)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("TurnBesideTouchingEnd",),
+        "text": "an edited dimension that takes the ends of a line past each other turns that line "
+        "round also in a sketch where another line or arc ends on the point where two curves "
+        "only touch; the dimension was left out with a warning and the figure stayed as it "
+        "was. Opening a file changes nothing, and neither does a recompute, unless it gives a"
+        " dimension a new value, as an expression can (ops#1455)",
+    },
+    {
+        "release": 25,
+        "issue": "ops#1574",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("ExternalSideAfterResize",),
+        "text": "a sketch figure dimensioned to a projected edge goes along when the edge's "
+        "part is turned over after, or together with, a change of its size, where it "
+        "could end up on the other side of the edge; where the side can't be told, "
+        "its constraint gets a mark and the sketch a warning (ops#1574)",
     },
 ]
 
@@ -933,6 +1082,26 @@ _state = {}  # document name -> what the hooks found, for one openDocuments call
 # the check came to its end, but left objects out (ops#1527)
 _pending = {}
 _opened = []
+
+# For the open under way (ops#1556): {document name: whether it is left as saved, its check being too
+# long to wait for}, and the keys of the files read for that, by path
+_notWaitedFor = {}
+_keys = {}
+
+# When the recompute at the open under way began (time.monotonic())
+_started = None
+
+# False in the second process that only reports (CompatChild.py, ops#1556): no copy is made
+keepCopies = True
+
+# Of the documents that show an older release's results (ops#1556): {name: the file it was opened
+# from}, {name: (the older file, the folder it was last seen kept beside)}, and the observer
+_places = {}
+_keptBeside = {}
+_watch = None
+
+# The older files a comparison was started for in this session
+_tried = set()
 
 # The check's report of each document since this session started, by document name: "verdict"
 # ("same", "same in part", "differ", "differ, warned before", "legacy", "not checked"), "lines"
@@ -1421,6 +1590,237 @@ def _noteCopies(copies):
 # ---------------------------------------------------------------------------------------------
 
 
+def _keyOf(path):
+    if path not in _keys:
+        _keys[path] = fileKey(path)
+    return _keys[path]
+
+
+def _mayCheck(doc):
+    """Whether the check looks at `doc` at all: a file of the user's own, not a newer build's"""
+    if not _enabled() or getattr(doc, "Temporary", False) or App.getNewerFormat(doc):
+        return False
+    return not _underHome(doc.FileName)
+
+
+def _checkable(doc):
+    """Whether the open checks `doc`: an older fork release's file of the user's own."""
+    return _mayCheck(doc) and BETA_RELEASE <= App.getForkRelease(doc) < App.getForkRelease()
+
+
+def _olderResults(doc):
+    """(release, file) of the older release whose results `doc` holds (App.getOlderResults), or None"""
+    get = getattr(App, "getOlderResults", None)  # not in a build before ops#1556
+    return get(doc) if get else None
+
+
+def _heldResults(doc):
+    """[(release, file)]: the older results `doc` holds, and those it was opened with where a recompute
+    of everything has replaced them since (Watch.ended): the user still wants to know what changed"""
+    ended = _watch.ended.get(doc.Name) if _watch is not None else None
+    held = [_olderResults(doc), ended if ended and ended[1] else None]
+    return [marked for marked in held if marked]
+
+
+def heldFile(doc):
+    """The older file ("<SHA-256>:<size>") `doc` was opened from with older results, or None"""
+    return next((file for _release, file in _heldResults(doc) if file), None)
+
+
+def _limitSeconds():
+    """How long the check at an open may take (ops#1556). Without a GUI nobody waits for the
+    window, and the rebuilds count on the check: always, unless the parameter says otherwise"""
+    params = App.ParamGet("User parameter:BaseApp/Preferences/Mod/Part/General")
+    return params.GetInt("CheckAtOpenSeconds", CompatLater.LIMIT_SECONDS if App.GuiUp else -1)
+
+
+def _staleNames(doc):
+    """Whether the open recomputes `doc` for its names anyway (Application.cpp, touchStale())"""
+    for obj in doc.Objects:
+        version = getattr(obj, "_ElementMapVersion", "")
+        if version and version != obj.getCorrectElementMapVersion():
+            return True
+    return False
+
+
+def _leftAsSaved(doc):
+    """Whether `doc` is shown as saved, its check not made (ops#1556). Decided once for all the
+    documents of the open, read by now but not yet restored to the end: checking a small part alone
+    would recompute the large assembly that reads it. A document whose names need the update at
+    the open is recomputed there whatever is decided, and then the check costs little more."""
+    if not hasattr(App, "setOlderResults"):
+        return False
+    if doc.Name not in _notWaitedFor:
+        files = []
+        names = [doc.Name]
+        stale = False
+        for other in App.listDocuments().values():
+            if other.Name != doc.Name and not other.Restoring:
+                continue
+            names.append(other.Name)
+            path = other.FileName
+            if not path or getattr(other, "Partial", False) or isLegacyCopy(path):
+                continue
+            if not _checkable(other):
+                continue
+            try:
+                if _cacheEntry(_keyOf(path)) is not None:
+                    continue  # its verdict is known: no check, or of a few objects
+            except OSError:
+                continue
+            files.append(_canonical(path))
+            stale = stale or _staleNames(other)
+        later = not stale and CompatLater.takesTooLong(files, _limitSeconds(), _speed(_loadCache()))
+        _notWaitedFor.update((name, later) for name in names)
+    return _notWaitedFor[doc.Name]
+
+
+def _speed(data):
+    """The checks made on this computer (CompatLater.noteCheck), from the cache's `data`"""
+    speed = (data or {}).get("speed")
+    return speed if isinstance(speed, dict) else {}
+
+
+def _noteSpeed(checked):
+    """How long this open's check took, once every document of it was checked whole"""
+    states = [_state.get(name) for name in checked]
+    if _started is None or not states:
+        return
+    if any(not s or s.get("halted") or s.get("partial") is not None for s in states):
+        return
+    seconds = time.monotonic() - _started
+    try:
+        sizes = {_canonical(s["path"]): CompatLater.shapesMB(s["path"]) for s in states}
+        if sum(sizes.values()) < 1:
+            return  # too small to tell anything
+        data = _loadCache() or {"format": 1, "entries": {}}
+        speed = _speed(data)
+        CompatLater.noteCheck(speed, seconds, sizes)
+        data["speed"] = speed
+        _writeCache(data)
+    except (OSError, zipfile.BadZipFile):
+        pass
+
+
+def _comparedBefore(file):
+    """The cache's entry on an older file ("<SHA-256>:<size>") that was compared with this release
+    beside the program (adopt()), or None"""
+    data = _loadCache() if file else None
+    entries = (data or {}).get("compared")
+    entry = entries.get(file.split(":")[0]) if isinstance(entries, dict) else None
+    if not isinstance(entry, dict) or entry.get("release") != App.getForkRelease():
+        return None
+    return entry
+
+
+def _endMark(doc, entry, recomputed=False):
+    """`doc`'s older results were compared: are they this build's too? Then the document stops
+    telling of them. Its first save still keeps the file as it was where today's check would.
+    `recomputed`: the mark had ended before, and an undo doesn't bring it back any more"""
+    quiet = entry.get("quiet") is True
+    if entry.get("verdict") != "same" and not quiet:
+        return False
+    _flag(doc, "OlderResults", "")
+    if recomputed:
+        _watch.ended.pop(doc.Name, None)
+    elif _watch is not None and doc.Name in _watch.left:
+        _watch.endAsCompared(doc)
+    else:
+        App.setOlderResults(doc, 0)
+    if quiet or _leftSome(entry):
+        _leftOut(doc.FileName, quiet=quiet)
+    else:
+        _carriedThrough(doc.FileName)
+    return True
+
+
+def _keepBeside(doc, path):
+    """After a save of a document with older results: a file saved to another folder gets the older
+    file beside it, which is found there on every computer the folder is synced to"""
+    _release, file = _olderResults(doc)
+    folder = os.path.dirname(os.path.abspath(path))
+    if not file or not doc.FileName or _canonical(doc.FileName) != _canonical(path):
+        return  # none to keep, or a copy written elsewhere (saveCopy)
+    if _keptBeside.get(doc.Name) == (file, folder):
+        return
+    try:
+        sha256, size = file.split(":")
+        if CompatLater.findOldFile(path, sha256, int(size)) is None:
+            old = _oldFile(doc)
+            if old is None:
+                return
+            _copySet(os.path.join(folder, f"legacy-before-{_folderTag()}"), [(old, _release)])
+        _keptBeside[doc.Name] = (file, folder)
+    except (OSError, ValueError) as e:
+        _warn(f"the file with the older results could not be kept beside '{path}' ({e})")
+
+
+def _oldFile(doc, file=None):
+    """The file with the older results `doc` holds, wherever it is, or None. `file`: what tells it,
+    where the document itself doesn't any more"""
+    file = file or _olderResults(doc)[1]
+    if not file:
+        return None
+    sha256, size = file.split(":")
+    kept = os.path.join(App.getUserAppDataDir(), "CompatCheck", "legacy")
+    return CompatLater.findOldFile(
+        doc.FileName, sha256, int(size), kept, _places.get(doc.Name)
+    )
+
+
+def _watchOver(doc):
+    """From now on `doc` is watched for the end of its older results"""
+    global _watch
+    if _watch is None:
+        _watch = CompatLater.Watch(_olderResults, App.setOlderResults, _keepBeside, _isFrozen)
+        App.addDocumentObserver(_watch)
+    _watch.begin(doc)
+    _places[doc.Name] = doc.FileName
+    _keptBeside.pop(doc.Name, None)
+
+
+PARTLY = "could compare only a part of its objects"
+
+
+def _noteNotCompared(doc, state, known=None):
+    """Shows `doc` as saved and says so, once: the document and every file saved from it tell whose
+    results it holds (App.setOlderResults), and the first save keeps the file as it was. `known`:
+    the cache's entry, when they were compared since and differ, or were in part only."""
+    release = state["release"]
+    if "key" in state:
+        file = f"{state['key']['sha256']}:{state['key']['size']}"
+        App.setOlderResults(doc, release, file)
+        _flag(doc, "OlderResults", file)  # a Revert of this file brings the mark back
+    pending = _pending.get(_canonical(state["path"]))
+    if pending is not None:
+        pending.update(left=True, quiet=True, later=True)
+    _watchOver(doc)
+    if known and known.get("verdict") == "differ":
+        _report(doc.Name, verdict="differ, warned before")
+        _warn(
+            f"'{doc.Label}' shows {releaseName(release)}'s results: "
+            f"{len(known.get('objects') or ())} objects compute differently in {buildName()} "
+            f"(warned before; recompute the whole document to get {buildName()}'s)",
+            doc.Name,
+        )
+        return
+    if known:
+        _report(doc.Name, verdict="not compared")
+        _warn(
+            f"'{doc.Label}' is shown as {releaseName(release)} saved it. {buildName()} computed it "
+            f"beside FreeCAD, but {PARTLY}",
+            doc.Name,
+        )
+        return
+    _report(doc.Name, verdict="not compared")
+    _warn(
+        f"'{doc.Label}' is shown as {releaseName(release)} saved it: checking a document this large "
+        f"takes too long to wait for. It has not been compared with {buildName()}'s results, which "
+        f"the features you edit get",
+        doc.Name,
+    )
+
+
 def snapshot(doc):
     """Before `doc`'s afterRestore(): whether it is checked (CHECK), a legacy copy (LEGACY, which
     the naming migration at the open leaves as saved too) or neither (SKIP). A checked document's
@@ -1453,21 +1853,36 @@ def snapshot(doc):
             # describes the version read
             _flag(doc, "LegacyCopy", message, bound=not asSaved)
             return LEGACY
-        if not _enabled() or getattr(doc, "Temporary", False) or App.getNewerFormat(doc):
+        marked = _olderResults(doc) if _mayCheck(doc) else None
+        if marked and not _checkable(doc):
+            # Saved by this release, with the results of one before it (ops#1556)
+            reports[doc.Name] = {"lines": [], "path": _canonical(path)}
+            known = _comparedBefore(marked[1])
+            if not (known and _endMark(doc, known)):
+                _noteNotCompared(doc, {"path": path, "release": marked[0]}, known)
+            return SKIP
+        if not _checkable(doc):
             return SKIP
         release = App.getForkRelease(doc)
-        if release < BETA_RELEASE or release >= App.getForkRelease() or _underHome(path):
-            return SKIP
         pending = {"path": path, "release": release, "key": None, "files": _opened}
         _pending[_canonical(path)] = pending
-        key = fileKey(path)
+        key = _keyOf(path)
         pending["key"] = key
         _opened.append({"path": path, "release": release, "key": key})
         state = {"path": path, "release": release, "key": key, "label": doc.Label}
         _state[doc.Name] = state
         reports[doc.Name] = {"lines": [], "verdict": "not checked", "path": _canonical(path)}
+        if marked:
+            # Saved by a release that hadn't compared them either, with its own results where it was
+            # edited there: from now on this file is the one to compare, like any older file
+            App.setOlderResults(doc, 0)
         cached = _cacheEntry(key)
         only = None
+        if cached is None and _leftAsSaved(doc):
+            known = _comparedBefore(f"{key['sha256']}:{key['size']}")  # this file, elsewhere
+            if not (known and _endMark(doc, known)):
+                _noteNotCompared(doc, state, known)
+            return SKIP
         if cached is not None:
             state["cached"] = cached.get("verdict")
             state["copy"] = cached.get("copy")
@@ -1517,6 +1932,8 @@ def restored(checked, migrated):
     checked document are not compared, and why. `checked` and `migrated` are the names of the
     documents the open recomputes (C and M). Returns the names still checked: a document whose
     hook failed is not."""
+    global _started
+    _started = None
     recomputed = set(checked) | set(migrated)
     build = App.getForkRelease()
     still = []
@@ -1629,6 +2046,7 @@ def restored(checked, migrated):
                 continue
             if beforeRecompute is not None:
                 beforeRecompute(doc)
+            _started = _started or time.monotonic()
             state["touchedBefore"] = {o.Name for o in doc.Objects if "Touched" in o.State}
             still.append(name)
         except Exception as e:
@@ -1717,8 +2135,11 @@ def finish(checked, migrated, stoppedDocs=()):
                     _writeRecord(doc, state, copy, _labels(doc, state["warnedOf"]))
             except Exception as e:
                 _warn(f"'{state.get('label', name)}': no record ({type(e).__name__}: {e})")
+        _noteSpeed(checked)
     finally:
         _state.clear()
+        _notWaitedFor.clear()
+        _keys.clear()
         _opened = []  # the pending files of this open keep its list
 
 
@@ -2400,7 +2821,7 @@ def _finishOne(doc, state):
         _warn("  not explained by a listed change: report it", doc.Name)
     if copy:
         _warn(f"  the file as it was is kept as {copy}", doc.Name)
-    else:
+    elif keepCopies:
         _warn(f"  no copy of the file as it was could be made ({where})", doc.Name)
         _flag(doc, "NoLegacyCopy", f"no copy of the file as it was could be made ({where})")
     _writeRecord(doc, state, copy, labels)
@@ -2612,6 +3033,11 @@ def keepBeforeSave(path):
     for doc in App.listDocuments().values():
         if doc.FileName and _canonical(doc.FileName) == place:
             _flag(doc, "NoLegacyCopy", why)
+    if pending.get("later"):
+        return (
+            f"it holds {releaseName(pending['release'])}'s results, not compared with "
+            f"{buildName()}'s, and {why}. Save again to replace it"
+        )
     if quiet:
         return (
             f"{buildName()} divides or stores its shapes differently than "
@@ -2637,6 +3063,8 @@ def _legacyCopy(doc, state, others=None):
     (their relative links resolve among the copies; `others`, or those of the open under way).
     Beside the file first, in the user's FreeCAD folder if that fails. Returns (copy path or None,
     why not)."""
+    if not keepCopies:
+        return None, "only compared"
     path = state["path"]
     if not _unchanged(path, state["key"]):
         return None, "the file changed on disk since it was read"
@@ -2669,6 +3097,270 @@ def _legacyCopy(doc, state, others=None):
     except OSError as e:
         reasons.append(f"in the FreeCAD folder: {e}")
     return None, "; ".join(reasons)
+
+
+# ---------------------------------------------------------------------------------------------
+# The check beside the program (ops#1556): a second process compares the older file, not the
+# document, which holds new results as soon as it is edited
+# ---------------------------------------------------------------------------------------------
+
+
+# What the second process computes with: these groups as they are, and of the documents' settings
+# those that decide a result
+SETTINGS = tuple(f"User parameter:BaseApp/Preferences/Mod/{m}" for m in ("Part", "PartDesign", "Sketcher", "Assembly"))
+
+
+def _settings():
+    """{group: [(type, name, value)]} for CompatChild.py"""
+    found = {}
+
+    def read(path):
+        group = App.ParamGet(path)
+        found[path] = [list(entry) for entry in group.GetContents() or ()]
+        for name in group.GetGroups():
+            read(f"{path}/{name}")
+
+    for path in SETTINGS:
+        read(path)
+    path = "User parameter:BaseApp/Preferences/Document"
+    group = App.ParamGet(path)
+    found[path] = [
+        ["Boolean", "MigrateNamingOnOpen", group.GetBool("MigrateNamingOnOpen", True)],
+        # its default is another one without a window (Document::fileInputRetryPolicy)
+        ["Integer", "RetryOnFileInputs", group.GetInt("RetryOnFileInputs", 1 if App.GuiUp else 2)],
+        [
+            "Boolean",
+            "RetryOnFileInputsEveryFeature",
+            group.GetBool("RetryOnFileInputsEveryFeature", False),
+        ],
+        ["Boolean", "NoPartialLoading", True],  # what is loaded in part is not compared
+    ]
+    return found
+
+
+def _filesToCompare(doc):
+    """{canonical place: {"place", "source", "sha256"}} for `doc` and the documents it reads from, as
+    they were before this release. Raises OSError with the reason when one isn't known."""
+    files = {}
+    asOpened = True
+    plain = []
+    for other in CompatLater.readBy(doc):
+        if not other.FileName:
+            raise OSError(f"'{other.Label}', which it reads, is in no file")
+        held = _heldResults(other)
+        if not held:
+            plain.append(other)
+            continue
+        marked = next((m for m in held if m[1]), held[0])
+        source = _oldFile(other, marked[1])
+        if source is None:
+            raise OSError(
+                f"the file with the older results of '{other.Label}' was not found"
+                if marked[1]
+                else f"objects of an older release were pasted into '{other.Label}'"
+            )
+        asOpened = asOpened and _canonical(source) == _canonical(other.FileName)
+        files[_canonical(other.FileName)] = {
+            "place": other.FileName,
+            "source": source,
+            "sha256": marked[1].split(":")[0],
+        }
+    for other in plain:
+        # Its file on disk is the one the older results were computed from only as long as nothing
+        # was saved since the open
+        if not asOpened:
+            raise OSError(f"'{other.Label}', which it reads, may have changed since")
+        files[_canonical(other.FileName)] = {
+            "place": other.FileName,
+            "source": other.FileName,
+            "sha256": None,
+        }
+    return files
+
+
+def _tryKey(doc):
+    """What _tried holds for it: pasted objects bring no file, and are refused once per document"""
+    return heldFile(doc) or doc.Name
+
+
+def _toCompare(doc):
+    """The document's older results (_heldResults()) if they are still to be compared by themselves:
+    not tried in this session, not compared before"""
+    if getattr(doc, "Temporary", False):
+        return None
+    held = _heldResults(doc)
+    # with objects pasted since, the older file is still the one to compare, and once
+    marked = next((m for m in held if m[1]), held[0] if held else None)
+    if marked and _tryKey(doc) not in _tried and not _comparedBefore(marked[1]):
+        return marked
+    return None
+
+
+def waitingToCompare():
+    """The open documents that the next compareLater() takes, for the note while another one runs"""
+    found = {name: _toCompare(doc) for name, doc in App.listDocuments().items()}
+    return [name for name, marked in found.items() if marked and marked[1]]
+
+
+def compareLater(asked=False):
+    """Starts the comparison of the open documents that show an older release's results and were not
+    compared yet: by itself once a session for each, with enough memory free. `asked`: the active
+    document's and those it reads from, in any case. Returns (the CompatLater.Comparison or None,
+    {document name: None, or why it is not compared}); its poll() ends in adopt()."""
+    answers = {}
+    files = {}
+    main = []
+    active = App.ActiveDocument if asked else None
+    for doc in CompatLater.readBy(active) if active else App.listDocuments().values():
+        if asked:
+            marked = None if getattr(doc, "Temporary", False) else _olderResults(doc)
+        else:
+            marked = _toCompare(doc)
+        if not marked:
+            continue
+        _tried.add(_tryKey(doc))
+        try:
+            files.update(_filesToCompare(doc))
+            main.append(doc.FileName)
+            answers[doc.Name] = None
+        except (OSError, ValueError) as e:
+            answers[doc.Name] = str(e)
+    if not main:
+        return None, answers
+    why = None
+    program = CompatLater.consoleProgram(App.getHomePath())
+    if program is None:
+        why = "FreeCADCmd was not found"
+    else:
+        size = 0.0
+        for entry in files.values():
+            try:
+                size += CompatLater.shapesMB(entry["source"])
+            except (OSError, zipfile.BadZipFile):
+                pass
+        needed = CompatLater.neededMemoryGB(size)
+        free = CompatLater.freeMemoryGB()
+        if free is None or free < needed:
+            why = f"it needs about {needed:.0f} GB of free memory"
+            if asked:
+                _warn(f"the comparison goes on, but {why}: the computer can get very slow")
+                why = None
+    if why is None:
+        comparison = CompatLater.Comparison(program, list(files.values()), main, _settings())
+        try:
+            comparison.start()
+            return comparison, answers
+        except OSError as e:
+            why = str(e)
+    return None, {name: before or why for name, before in answers.items()}
+
+
+def adopt(documents):
+    """The second process's reports (CompatLater.Comparison.poll()): remembers them, and ends the
+    mark of a document whose older results are this build's too. One with others gets its report
+    in `reports`, as after a check at the open, with "later", also where it was recomputed since.
+    A difference nobody was told, its document closed meanwhile, is not remembered: the next open
+    compares it again. Returns the names of these, and {name: why} of the documents that were not
+    compared, or not in full."""
+    data = _loadCache() or {"format": 1, "entries": {}}
+    compared = data.setdefault("compared", {})
+    speed = _speed(data)
+    entries = {}
+    for found in documents:
+        entry = found.get("entry")
+        if isinstance(found.get("check"), list):
+            place = _canonical(found["place"])
+            speed.pop(place, None)
+            speed[place] = found["check"]
+        if not isinstance(entry, dict) or entry.get("release") != App.getForkRelease():
+            continue
+        entry = {k: v for k, v in entry.items() if k not in ("path", "size", "mtime", "copy")}
+        compared.pop(found["sha256"], None)
+        entries[found["sha256"]] = entry
+    untold = {s for s, e in entries.items() if e.get("verdict") == "differ" and e.get("quiet") is not True}
+    _remember(data, {s: e for s, e in entries.items() if s not in untold}, speed)
+    differ = []
+    missed = {}
+    seen = set()
+    told = {}
+    reported = {found["sha256"]: found.get("report") or {} for found in documents}
+    for doc in App.listDocuments().values():
+        held = [(m, m[1].split(":")[0]) for m in _heldResults(doc)]
+        marked, sha256 = next(((m, s) for m, s in held if s in reported), (None, None))
+        if marked is None:
+            continue
+        seen.add(sha256)
+        entry = entries.get(sha256)
+        if entry is None:
+            missed[doc.Name] = "the second process could not check it"
+            continue
+        try:
+            _adoptOne(doc, marked, entry, reported[sha256])
+        except Exception as e:
+            missed[doc.Name] = f"{type(e).__name__}: {e}"
+            continue
+        if entry.get("verdict") not in ("same", "differ"):
+            missed[doc.Name] = f"{buildName()} {PARTLY}"
+        if reports.get(doc.Name, {}).get("later"):
+            differ.append(doc.Name)
+            told[sha256] = entry
+    if told:
+        _remember(_loadCache() or {"format": 1, "entries": {}}, told, speed)
+    closed = untold - seen
+    _tried.difference_update([file for file in _tried if file.split(":")[0] in closed])
+    return differ, missed
+
+
+def _remember(data, entries, speed):
+    """Writes `entries` {SHA-256 of an older file: what it was compared with} into the cache's `data`"""
+    compared = data.setdefault("compared", {})
+    compared.update(entries)
+    for sha256 in list(compared)[: max(0, len(compared) - CACHE_LIMIT)]:
+        del compared[sha256]
+    data["speed"] = speed
+    _writeCache(data)
+
+
+def _adoptOne(doc, marked, entry, report):
+    release, file = marked
+    recomputed = marked != _olderResults(doc)
+    path = doc.FileName
+    old = _oldFile(doc, file)
+    onDisk = bool(old and path) and _canonical(old) == _canonical(path)
+    key = fileKey(path) if onDisk else None
+    if _endMark(doc, entry, recomputed):
+        copy = None
+        App.Console.PrintLog(f"{_PREFIX}'{doc.Label}': compared, {buildName()}'s results are the same\n")
+    elif entry.get("verdict") == "differ":
+        copy = old
+        if onDisk:
+            pending = _pending.get(_canonical(path))
+            copy, _where = _legacyCopy(
+                None,
+                {"path": path, "release": release, "key": key},
+                pending["files"] if pending else [],
+            )
+        reports[doc.Name] = {
+            **report,
+            "path": _canonical(path),
+            "copy": copy,
+            "later": True,
+            "recomputed": recomputed,
+            "lines": [],
+            "edits": documentState(doc),
+        }
+        for line in report.get("lines") or ():
+            _warn(line, doc.Name)
+        if copy:
+            _warn(f"  the file as it was is kept as {copy}", doc.Name)
+    else:
+        return  # in part only
+    if key is not None:
+        # The file as it was is still the one on disk: its next open knows the verdict
+        data = _loadCache()
+        if data:
+            data["entries"][key["path"]] = {**entry, **key, **({"copy": copy} if copy else {})}
+            _writeCache(data)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -2909,8 +3601,9 @@ def _purgeHeld(doc, state, uncompared=()):
 def _showsSaved(doc):
     """Whether `doc`, open now, shows the results an older build saved and this open doesn't
     recompute: a legacy copy or a file reopened as saved (its LegacyCopy flag, which holds while
-    the document has that file), or a file warned before in this open (touched at finish())."""
-    if _state.get(doc.Name, {}).get("warned"):
+    the document has that file), a file warned before in this open (touched at finish()), or one
+    whose results nobody has compared yet (ops#1556)."""
+    if _state.get(doc.Name, {}).get("warned") or _olderResults(doc):
         return True
     try:
         return bool(App.getCompatFlag(doc, "LegacyCopy"))

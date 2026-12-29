@@ -599,6 +599,61 @@ AppExport bool atSamePlace(
     double distance
 );
 
+/** What the edges of the one face left of a split face say of \a piece, a piece of that face's name
+ * \a whole (ops#1568). A piece's name lists, in the sections its splits added, the edges that bound
+ * it and no other piece: its marks. An edge that stays keeps its name, so the face left says by its
+ * edges whether it is that piece.
+ */
+struct AppExport LastPieceMarks
+{
+    /// The piece's marks (edges only), and how many of them bound the face now: by name, or as the
+    /// edge a dress-up's face was made from (a chamfered rim)
+    int marks = 0;
+    int held = 0;
+    /// Whether a piece of a marked edge bounds the face (a later cut's, `<mark>|...;MOD`)
+    bool pieceHeld = false;
+    /// Those made by the split face's own maker, which no cutting profile can bring along
+    int base = 0;
+    int baseHeld = 0;
+    /// Of the others of those, how many have a piece that bounds the face
+    int basePieces = 0;
+    /// How many makers the marks have: two bound the piece on two sides
+    int makers = 0;
+    /// Whether an edge of the split face's own maker bounds the face now
+    bool baseEdge = false;
+    /// Whether another edge by a cutting profile that made marks bounds the face now
+    bool toolEdge = false;
+
+    /// The face carries all the marks, and they are no single cutting profile's
+    bool isPiece() const
+    {
+        return marks > 0 && held == marks && (base > 0 || makers > 1);
+    }
+    /// The piece has marks, and the face carries none, whole or in part: it is another piece
+    bool isOther() const
+    {
+        return marks > 0 && held == 0 && !pieceHeld;
+    }
+    /// All marks are one cutting profile's: a face without them may be the pieces joined
+    bool onlyTool() const
+    {
+        return marks > 0 && base == 0 && makers < 2;
+    }
+};
+
+/** \a edges: the bounding edges of the face named \a whole now, each with its plain names. Empty
+ * if \a piece is no such piece of \a whole: another element type, no split, or a far cap's piece
+ * (PRJ), whose marks are the up-to shape's.
+ *
+ * Of a split edge's piece (ops#1576) only `marks`, `base` and `makers` are told, without \a edges:
+ * its marks are the split edge's own corner (`base`) and a face at each end.
+ */
+AppExport std::optional<LastPieceMarks> lastPieceMarks(
+    std::string_view piece,
+    std::string_view whole,
+    const std::vector<std::vector<std::string>>& edges
+);
+
 /** True if a section of \a name carries the ORD flag (ops#360, PR 340): a far cap told apart
  * from its twins only by its place among them, which an edit that moves them all can trade. An
  * exact reference to it that moved goes to solveOwner()'s moved check even with nothing at its
@@ -699,6 +754,23 @@ AppExport bool isOrderKeyedName(std::string_view name);
  * that trades twins leaves such a name on its element. False for a name that can't be read.
  */
 AppExport bool isNameWithoutOrder(std::string_view name);
+
+/** The digest (ElementFingerprint::namesDigest()) of the \a names (plain) of a face that hold no
+ * order (isNameWithoutOrder()), or none when they don't tell the face apart. A face merged from
+ * several has a name after each of them, and the ones that say which edges bound it can hold an
+ * order: those are left out, whichever twin they name (ops#1560). None when every name holds an
+ * order. Where a name was left out, \a others gives the names of the shape's faces, those of this
+ * face's own index \a own left aside, and it is none too when one of those names is a name kept,
+ * goes on from it by anything but a copy, or is its sibling, a piece of the same source told apart
+ * by marks where the name kept has none: the face was split, and the name alone doesn't say into
+ * which piece. None too when any of these names can't be read (a reference to the name table).
+ * \a others isn't asked where no name holds an order.
+ */
+AppExport std::optional<std::uint64_t> faceDigestWithoutOrder(
+    const std::vector<std::string>& names,
+    const std::function<const std::vector<std::vector<std::string>>&()>& others,
+    std::size_t own
+);
 
 /** True if \a name has a section told apart from its twins by its place on a closed edge, counted
  * from the edge's seam (the CLS flag).
@@ -998,6 +1070,8 @@ struct AppExport SolveInput
         std::string scope;
         /// The reference's position in its property; a collapsing group keeps its lowest.
         int position = 0;
+        /// The plain name the reference's record says it was first set on; empty without a record
+        std::string firstName;
         /// Elements the user rejected for this reference (ops#127, App::markReferenceBroken()):
         /// never its candidates, at any tier.
         std::vector<std::string> excluded;
@@ -1078,8 +1152,8 @@ struct AppExport SolveInput
     std::function<std::vector<std::vector<std::uint64_t>>(const std::string& index)> endFacesOf;
     /// The target's edge \a index now as a record of a closed edge's piece keeps it
     /// (ElementFingerprint's soleEdge, ops#1560); none when it shares its two faces with another
-    /// edge, or a name of theirs holds an order. Unset: no edge has one, so every moved piece of a
-    /// closed edge breaks.
+    /// edge, or the names of one of them don't tell it apart without an order. Unset: no edge has
+    /// one, so every moved piece of a closed edge breaks.
     std::function<std::optional<std::vector<std::uint64_t>>(const std::string& index)> soleEdgeOf;
     /// The corner of the target's vertex \a index now, as a record keeps it (ElementFingerprint's
     /// corner, ops#1455); empty when it has none. Unset: no vertex has one.
@@ -1094,6 +1168,9 @@ struct AppExport SolveInput
     /// The faces of the target that share an edge with the face \a index (index names). Unset:
     /// none, so no face is split by a coplanar one.
     std::function<std::vector<std::string>(const std::string& index)> neighboursOf;
+    /// The edges that bound the face \a index, each with its plain names (ops#1568). Unset: the one
+    /// face left of a split face is judged as any other candidate.
+    std::function<std::vector<std::vector<std::string>>(const std::string& index)> boundingEdgesOf;
     /// The continuation's distance ε, as a share of max(1, diagonal) (hitWithinOldEdge()).
     double continuationDistance = 1e-7;
     /// The guess rules (ops#127, design note N2 section 5): G1 (a wider tier 3 among structural
@@ -1230,6 +1307,13 @@ struct AppExport SolveOutcome
     /// Resolved to the representative of pieces of the old element that give the consumer one
     /// result (the Equivalent policy): the batch keeps the way back to the whole element.
     bool equivalentPieces = false;
+    /// Resolved to the one face left of a split face, which is the old piece or holds it whole
+    /// (ops#1568): the batch keeps the way back to the piece, without a warning. Guessed: that
+    /// face may be another piece. Two pieces of one list, joined, both stay in it.
+    bool lastPiece = false;
+    /// Broken by the last-piece rule (ops#1568): the one face left, which is another piece or can't be
+    /// told. No later lookup may take it (ops#1545)
+    std::string refused;
     /// Broken: the candidates the user may choose from, pieces first, each part in index order,
     /// with their mapped names (parallel). Resolved by tier 2 or 3 (ops#127): the other
     /// candidates tier 1 found, which the user may prefer to the one geometry chose.
@@ -1256,6 +1340,11 @@ struct AppExport SolveOutcome
     /// by less than the edges at it are long (ops#1497). The batch holds a reference without a
     /// record plainly then, as Onshape does.
     bool onlyCrossing = false;
+    /// Resolved (tier 3): a tool's far end that the cut makes now, at its old place, from its old
+    /// source, and no other element comes from that source (ops#1563). Place and source agree, so
+    /// the batch holds a reference without a record there without a word, the original in a silent
+    /// record.
+    bool farEndAlone = false;
 };
 
 /** Tiers 0-4 and forced matching for one owner's references to one target (Task 2 PRs 3-7).

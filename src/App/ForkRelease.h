@@ -39,11 +39,11 @@ class DocumentObject;
  * fork-2.1.0 and fork-2.2.0 are 16 (no bump followed fork-2.1.0; ops#1400), fork-2.3.0 is 17
  * (ops#1419), fork-2.4.0 is 18 (ops#1303), fork-2.4.1 is 19 (ops#1491),
  * fork-2.4.2 is 20 (ops#1303), fork-2.4.5 is 21 to 23 (21 and 22, meant for fork-2.4.3 and
- * fork-2.4.4, were never tagged; ops#1303). The release
+ * fork-2.4.4, were never tagged; ops#1303), fork-2.4.6 is 24 (ops#1303). The release
  * routine bumps it in the first commit after each release tag on the branch it was cut from, so a
  * release build carries its own number and every later build a higher one.
  */
-constexpr int ForkRelease = 24;
+constexpr int ForkRelease = 25;
 
 /// The `ForkRelease` \a doc was opened from, 0 for a file without one; this build's for a new
 /// document and after a save to the document's own file.
@@ -70,6 +70,8 @@ AppExport bool takeNewerFormatNotice(const Document* doc);
  * it in place. `NoLegacyCopy`: the file computes differently in this build and no copy of it as
  * it was could be made; the GUI asks before a save in place. `ResultsCurrent` (ops#1491): the
  * check's cache vouches for every result the file holds (Document::fileResultsCurrent()).
+ * `OlderResults` (ops#1556): the file was opened as saved; its message is OlderResults::file, which a
+ * Revert sets again.
  * Each holds its message and the file
  * it was set for, and holds only while the document has that file; a save to it clears both.
  * An empty \a message clears the flag.
@@ -84,6 +86,21 @@ AppExport void setCompatFlag(const Document* doc,
 AppExport std::string compatFlag(const Document* doc, const std::string& name);
 /// Clears every flag of \a doc.
 AppExport void forgetCompatFlags(const Document* doc);
+
+/** Whose results a document holds, when nobody has compared them with this build's (ops#1556): a
+ * large document of an older release opens as saved, and its check comes later or never. Saved as
+ * `ResultsRelease` and `ResultsFile` on the `Document` element, beside `ForkRelease`, which stays
+ * the saving build's: a file saved in between still holds the older results. Kept by every save,
+ * copy and recovery snapshot; objects pasted or merged from such a document bring its release.
+ */
+struct OlderResults
+{
+    int release = 0;   ///< the release that computed them, 0: none, the document's are its own
+    std::string file;  ///< that release's file, "<SHA-256>:<size>"; "" after a paste: none to compare
+};
+AppExport OlderResults olderResultsOf(const Document* doc);
+/// Sets them; \a results with release 0 clears them.
+AppExport void setOlderResults(const Document* doc, const OlderResults& results);
 
 /// Whether an element map version (`_Ver` of a saved shape) holds a fork token above this
 /// build's: `.F<n>` above forkNamingRevision(), or `.N<n>` above the names form this build writes.

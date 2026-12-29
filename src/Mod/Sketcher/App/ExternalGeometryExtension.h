@@ -76,6 +76,13 @@ public:
     virtual const std::string& getEndNames() const = 0;
 
     virtual void setEndNames(const std::string& names) = 0;
+
+    // FreeCAD-CH (ops#1574): which way the faces at a projected line's source edge look, in the sketch's
+    // coordinates, from the last rebuild: "x,y,z;x,y,z" in thousandths, sorted; "sketch" for a line of a
+    // sketch, which has no face. Empty where neither
+    virtual const std::string& getSourceFaces() const = 0;
+
+    virtual void setSourceFaces(const std::string& faces) = 0;
 };
 
 class SketcherExport ExternalGeometryExtension: public Part::GeometryMigrationPersistenceExtension,
@@ -205,6 +212,16 @@ public:
         EndNames = names;
     }
 
+    const std::string& getSourceFaces() const override
+    {
+        return SourceFaces;
+    }
+
+    void setSourceFaces(const std::string& faces) override
+    {
+        SourceFaces = faces;
+    }
+
     static bool getFlagsFromName(std::string str, ExternalGeometryExtension::Flag& flag);
 
 protected:
@@ -230,6 +247,7 @@ private:
     // <realthunder.dev@gmail.com>
     std::string Source;
     std::string EndNames;  // FreeCAD-CH (ops#1531)
+    std::string SourceFaces;  // FreeCAD-CH (ops#1574)
 };
 
 }  // namespace Sketcher

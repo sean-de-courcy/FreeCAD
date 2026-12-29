@@ -31,8 +31,8 @@
 "R2gSlideByWidth|datum_right_line|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2g", "issue": "ops#468", "tier": "F"},
 "R2gSlideByWidth|fillet_line|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2g", "issue": "ops#468", "tier": "F"},
 "R2gSlotLeftGoes|top_left|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "BROKEN", "expected": "broken", "found_by": "review pr390-r2g", "issue": "ops#468", "tier": "F"},
-"R2gSlotLeftGoes|top_right|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2g", "issue": "ops#468", "tier": "F"},
-"R2gSlotRightGoes|top_left|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "broken", "found_by": "review pr390-r2g", "issue": "ops#468", "tier": "F"},
+"R2gSlotLeftGoes|top_right|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2g", "issue": "ops#468", "tier": "F"},
+"R2gSlotRightGoes|top_left|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2g", "issue": "ops#468", "tier": "F"},
 "R2gSlotRightGoes|top_right|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "BROKEN", "expected": "broken", "found_by": "review pr390-r2g", "issue": "ops#468", "tier": "F"},
 "R2gSlotSlideByWidth|top_left|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2g", "issue": "ops#468", "tier": "F"},
 "R2gSlotSlideByWidth|top_right|V2s": {"axes": ["M1", "E1"], "classes": ["A"], "expect": "CORRECT", "expected": "correct", "found_by": "review pr390-r2g", "issue": "ops#468", "tier": "F"}

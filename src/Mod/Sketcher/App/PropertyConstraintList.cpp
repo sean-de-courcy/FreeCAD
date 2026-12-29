@@ -164,7 +164,7 @@ namespace
 {
 bool isSameMark(const TurnedMark& a, const TurnedMark& b)
 {
-    return a.isSet == b.isSet && a.from.has_value() == b.from.has_value()
+    return a.isSet == b.isSet && a.left == b.left && a.from.has_value() == b.from.has_value()
         && (!a.from
             || (a.from->first == b.from->first && a.from->second == b.from->second
                 && a.from->side.toUnderlyingType() == b.from->side.toUnderlyingType()));

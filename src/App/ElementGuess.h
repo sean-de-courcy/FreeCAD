@@ -12,6 +12,10 @@
 namespace App
 {
 
+/// The kind of a record that is no guess (ops#1545): the reference broke, and holds the one element
+/// with its source's name. The record keeps the original; every solve starts from that. No warning.
+inline constexpr const char* sourceGuessKind = "source";
+
 /** The saved record of a reference the solver resolved provisionally (ops#127, ops#107; design
  * note N2 section 3): a guess, a resolution by geometry (tiers 2-3), a continuation or split
  * expanded, or a naming migration's index carry. Its owner computes with a warning while it is
@@ -87,6 +91,14 @@ struct GuessRecord
     bool empty() const
     {
         return kind.empty();
+    }
+
+    /// Whether the original is a piece the reference is held for on a rejoined element, and returns to
+    /// (ops#1576): `rejoin`, or `equivalent` once that guess is accepted. Two references holding one
+    /// element with other originals are then not the same reference.
+    bool standsForPiece() const
+    {
+        return !origName.empty() && (kind == "rejoin" || kind == "equivalent");
     }
 
     /// The role of the alternative that marks the original's own name as rejected (ops#1503): the

@@ -164,7 +164,7 @@ namespace Data
  * sole edge its two faces share (soleEdge), its ends as in version 10 or `_`; `so` for the only edge
  * of its shape:
  *
- *     13|<version 9's fields, each of them `_` where empty>|<ends or _>|_|_|s<hex>,<hex>
+ *     13|<version 9's fields, each of them `_` where empty>|<ends or _>|<version 11's s<name> or _>|_|s<hex>,<hex>
  *
  * Numbers have 12 significant digits, in the classic locale, so the text is the same on every
  * platform and in every locale. A reader takes a version it doesn't know as no fingerprint.
@@ -202,8 +202,12 @@ struct AppExport ElementFingerprint
     /// the count `_` where there is none, then the ends. Only an edge whose record has two ends is
     /// written so; an older build reads it as no fingerprint.
     static constexpr int VersionWithEnds = 10;
+    /// The text form of a record of a face or an edge with a second name (ops#1545): version 10's
+    /// fields, the ends `_` where there are none, then `s<name>`. Only such a record is written so; an
+    /// older build reads it as no fingerprint.
+    static constexpr int VersionWithSource = 11;
     /// The text form of a crossing's record with its corner (ops#1455): version 10's fields, the ends
-    /// `_`, one more `_` (version 11's second name, ops#1506, taken out again), then
+    /// `_`, one more `_` (version 11's second name), then
     /// `k<digest>,<digest>,<digest>,<sign>`. Only a vertex with a corner is written so; an older
     /// build reads it as no fingerprint.
     static constexpr int VersionWithCorner = 12;
@@ -295,10 +299,17 @@ struct AppExport ElementFingerprint
     /// For a piece of a closed edge, told apart from its twins by its order from the edge's seam
     /// alone: what shows it without that order (version 13, ops#1560,
     /// `notes/closed-rim-ends-1560.md`). Two digests, sorted: it is the one edge that its two faces
-    /// share, and no name of theirs holds an order; each digest is of all names of one face
-    /// (namesDigest()). Empty: it is the only edge of its shape. None where neither is so, and in
-    /// an older record.
+    /// share; each digest is of the names of one face that hold no order
+    /// (faceDigestWithoutOrder()). Empty: it is the only edge of its shape. None where
+    /// neither is so, and in an older record.
     std::optional<std::vector<std::uint64_t>> soleEdge;
+    /// The element's second name (ElementMap::addAlias(), ops#1506) when the record was taken, plain:
+    /// the name of the source element it is the one image of, which its own names don't hold. Empty
+    /// for an element without one, for one of several pieces, for a name longer than MaxSource, for a
+    /// name that is only an index (ops#1545) and
+    /// in an older record. In the text, `%` and the field delimiter are `%25` and `%7C`.
+    std::string source;
+    static constexpr std::size_t MaxSource = 16384;
     /// The digest of an element name for `ends`: 64-bit FNV-1a over its bytes.
     static std::uint64_t nameDigest(std::string_view name);
     /// The digest of all \a names of one element, whatever their order
@@ -477,6 +488,22 @@ struct AppExport ElementFingerprint
      */
     static std::vector<Base::Vector3d> thinOutline(const std::vector<Base::Vector3d>& points);
 
+    /** The largest area the outline of this flat face may hold that the face does not: its holes and
+     * notches, with what the points of a round side cut off. So a face within the outline that is
+     * larger shares a part with this one. Infinite without a size or an outline.
+     */
+    double hiddenArea() const;
+    /** A point such that the flat face \a other, on the same plane, shares a part with this one if the
+     * point is inside it: the inside point, or the centre of a face that nearly fills its outline.
+     * That one can have a small hole at its centre, so it counts only for an \a other too large for
+     * one. The test must be a strict one (ElementHoldsPointAlongFunction): a ring's centre is no
+     * point of it.
+     */
+    std::optional<Base::Vector3d> pointSharedWith(const ElementFingerprint& other) const;
+    /// Whether the flat face \a other, on the same plane, lies within this one's outline, with
+    /// \a slack, and is too large for what the outline may hide: both share a part
+    bool coversPartOf(const ElementFingerprint& other, double slack) const;
+
     bool isValid() const
     {
         return type != 0;
@@ -512,7 +539,8 @@ struct AppExport ElementFingerprint
             && a.outline == b.outline && a.inside == b.inside && a.upToFaces == b.upToFaces
             && a.sides == b.sides && a.marks == b.marks && a.marksPartial == b.marksPartial
             && a.frame == b.frame && a.sources == b.sources && a.codeSiblings == b.codeSiblings
-            && a.ends == b.ends && a.corner == b.corner && a.soleEdge == b.soleEdge;
+            && a.ends == b.ends && a.corner == b.corner && a.soleEdge == b.soleEdge
+            && a.source == b.source;
     }
     friend bool operator!=(const ElementFingerprint& a, const ElementFingerprint& b)
     {

@@ -54,6 +54,7 @@ from parttests.ColorTransparencyTest import ColorTransparencyTest
 from parttests.TaskFaceAppearancesTest import TaskFaceAppearancesGuiTest
 from parttests.ForkReleaseGuiTest import ForkReleaseGuiTest
 from parttests.CompatCheckGuiTest import CompatCheckGuiTest
+from parttests.CompatLaterGuiTest import CompatLaterGuiTest
 
 
 # class PartGuiTestCases(unittest.TestCase):

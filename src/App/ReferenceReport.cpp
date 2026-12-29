@@ -467,6 +467,11 @@ std::string guessedText(const ReferenceReport::Slot& slot,
         // ops#1497: a lone crossing that moved, held by its name, its sides kept
         ss << capitalized(typeName) << " reference kept by its name after a move: " << elements;
     }
+    else if (guess.kind == sourceGuessKind) {
+        // ops#1545: no guess, the one face with the source face's name
+        ss << capitalized(typeName) << " reference found by its source's name: " << elements
+           << forOriginal;
+    }
     else if (guess.kind == "continued") {
         ss << capitalized(typeName) << " reference continued: " << elements << forOriginal;
     }
@@ -513,7 +518,9 @@ std::string guessedText(const ReferenceReport::Slot& slot,
         evidence = "the piece at the saved centre";
     }
     else if (guess.kind == "rejoin") {
-        evidence = "joined with others on one curve";
+        // A face: the one left of a split face (ops#1568)
+        evidence = type == "face" ? "the one face left of a split face"
+                                  : "joined with others on one curve";
     }
     else if (guess.kind == "merged") {
         evidence = "this build merged the old " + type + " into it; check what depends on it";
@@ -767,11 +774,22 @@ bool ReferenceReport::describe(const DocumentObject* obj, Outcome& outcome)
         }
         // An attachment kept on a piece of a split face (kind `equivalent`, SW20) is a result, as
         // Onshape's sketch on the split top is: its record only keeps the way back
-        if (slot.guess.empty() || slot.guess.kind == "equivalent") {
+        // Likewise one found by its source's name (ops#1545)
+        if (slot.guess.empty() || slot.guess.kind == "equivalent"
+            || slot.guess.kind == sourceGuessKind) {
             continue;
         }
-        if (foundInPlace(obj, slot)) {
+        // Judged first, so that the judgement is kept for a later move
+        const bool placed = foundInPlace(obj, slot);
+        if (placed) {
             inPlace.insert({slot.prop, slot.localIndex});
+        }
+        // A guess its source's name confirms is no guess to check (ops#1545). The reference field
+        // still shows it
+        if (confirmedBySource(slot.obj, slot.sub, slot.guess)) {
+            continue;
+        }
+        if (placed) {
             auto [it, first] = samePlace.try_emplace(slot.property);
             auto& same = it->second;
             const std::string type = typeOf(elementOfSub(slot.sub));

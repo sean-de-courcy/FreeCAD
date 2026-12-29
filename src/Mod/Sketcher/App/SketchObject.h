@@ -33,6 +33,7 @@
 #include <App/PropertyFile.h>
 #include <Base/Axis.h>
 #include <Base/Bitmask.h>
+#include <Base/Tools.h>
 #include <TopoDS_Shape.hxx>
 #include <Mod/Part/App/Part2DObject.h>
 #include <Mod/Part/App/PropertyGeometryList.h>
@@ -433,7 +434,8 @@ public:
      * `kinds` (parallel to `ids`, as externalGeometryKind gave them; ops#264). Returns how many
      * were replaced. With `typeGuessed` (externalTypeUndecided when it was parked), or parked
      * geometry that waits (TypeGuessed, TypeUndecided), the link still waits for its type
-     * (ops#287).
+     * (ops#287). `records` are the link's own; with another link on the same element they tell its
+     * geometry from the other's (ops#1576).
      */
     int unparkExternalGeometry(App::DocumentObject* obj,
                                const std::string& sub,
@@ -441,7 +443,8 @@ public:
                                int type,
                                const std::vector<long>& ids,
                                const std::vector<int>& kinds = {},
-                               bool typeGuessed = false);
+                               bool typeGuessed = false,
+                               const App::ElementRecords& records = {});
     /// Whether entry `entry`'s type is still a guess that waits to be decided (ops#287): its key
     /// waits, or any of its geometry was built from a guess (TypeGuessed) or is saved geometry an
     /// open couldn't tell the type from (TypeUndecided)
@@ -658,7 +661,8 @@ public:
         const std::vector<GeoElementId>& geoEltIds,
         const Base::Vector3d& toPoint,
         bool relative = false,
-        bool updateGeoBeforeMoving = false
+        bool updateGeoBeforeMoving = false,
+        MoveKind kind = MoveKind::Placed
     );
     int moveGeometry(
         int GeoId,
@@ -1393,6 +1397,16 @@ protected:
 
     void onUndoRedoFinished() override;
 
+public:
+    /// FreeCAD-CH (ops#1455): held while a step that did nothing but move curves, and moved none of them,
+    /// is given up: the sketch then keeps what it knows of its past, as if the step had not been
+    [[nodiscard]] Base::StateLocker givingUpAnIdleMove()
+    {
+        return Base::StateLocker(stepMovedNothing, true);
+    }
+
+protected:
+
     // migration functions
     void migrateSketch();
     /// Derive the signed-constraint orientations of a legacy sketch from its stored geometry.
@@ -1460,20 +1474,19 @@ protected:
     /// constraints in force, and where the outside geometry they name lies
     struct SolveInputs
     {
-        struct Rule
-        {
-            std::vector<long> what;  // type, orientation, alignment, then each element, its position
-                                     // and the Id of outside geometry
-            double value;            // of a dimension, a Tangent or a Perpendicular, else 0
-            std::string text;        // of a Text: what it says and how
-        };
-        std::vector<Rule> rules;
+        /// One list for all constraints, not one each: every solve reads this. Of each: type, orientation,
+        /// alignment and its index, how many elements, then each element, its position and the Id of
+        /// outside geometry
+        std::vector<long> what;
+        std::vector<double> values;      ///< of a dimension, a Tangent or a Perpendicular, else 0
+        std::vector<std::string> texts;  ///< of each Text: what it says and how
         /// by Id: the kind, and the points and sizes that say where it lies
         std::map<long, std::pair<std::string, std::vector<Base::Vector3d>>> outside;
 
         bool isSame(const SolveInputs& other) const;
     };
-    SolveInputs solveInputs() const;
+    /// withSides: with the constraints' orientations, else 0 for each
+    SolveInputs solveInputs(bool withSides = true) const;
     /// FreeCAD-CH (ops#1551, notes/sketcher-value-typed-back-1551.md): a figure this sketch had, by what it
     /// was solved with. When those values and that used geometry return, so does the figure
     struct FigureState
@@ -1508,6 +1521,9 @@ protected:
         RememberedFigure& operator=(RememberedFigure&&) = default;
     };
     FigureState figureStateNow() const;
+    /// The two halves of figureStateNow(), each read only where it is asked for: every solve does
+    void readDrawing(FigureState& state) const;  ///< structure, sides, turned, figure, heldAsSaved
+    void readInputs(FigureState& state) const;   ///< inputs, frame, seenFrom, placedAt
     /// Whether each curve lies where \a figure has it, within 1e-7
     bool liesAsIn(const RememberedFigure& figure) const;
     /// Writes the places and sizes of \a figure into the curves as they are now (their Ids, construction
@@ -1517,14 +1533,18 @@ protected:
     /// Forgets the figures when something else than a solve moved a curve, turned a side, or added or
     /// removed a curve or a constraint since the last one. Before the used geometry is rebuilt. A turned
     /// mark that is gone since then was seen to by the user: it is taken from every figure
-    void forgetFiguresIfEdited();
+    /// \a now: readDrawing() of the sketch as it is
+    void forgetFiguresIfEdited(const FigureState& now);
     /// Keeps the figure the last solve left if the inputs have changed since, then puts back the one
     /// that belongs to them now. True: it is the sketch's solution, solved and written
-    bool returnToFigure();
+    /// \a now: readDrawing() of the sketch as it is
+    bool returnToFigure(FigureState now);
     bool solveFromFigure(const RememberedFigure& figure);
     std::vector<double> constraintValues() const;
     /// Writes \a values into the reference dimensions, as a solve does
     void writeReferences(const std::vector<double>& values);
+    /// Whether the sketch, as an undo or an abort left it, is the figure last noted, its marks too
+    bool isStandingFigure() const;
     /// Notes the state a solve, an open or an undo left. \a clean: as FigureState::clean
     void noteFigure(bool clean);
     void noteSolvedFigure();
@@ -1648,7 +1668,8 @@ private:
                                        const std::map<std::string, bool>& decided,
                                        const std::set<int>& decidedReversed,
                                        bool turnedOver,
-                                       const std::map<int, Base::Vector3d>& unsureLines);
+                                       const std::map<int, Base::Vector3d>& unsureLines,
+                                       const std::set<int>& leftBehind);
     /// Inverts the side of every signed constraint touching an external (execute()'s turn-over)
     static bool invertSignedSide(Constraint* constr);
 
@@ -1733,6 +1754,8 @@ private:
         std::vector<std::pair<std::string, int>> sides;
         std::optional<SourceDigests> digests;  ///< for a trusted link
         bool fromFile = false;
+        bool undone = false;  ///< an undo, a redo or an abort came since: no witness of a turn-over (ops#1574)
+        Base::Placement sketch;  ///< this sketch's own, to tell its turn-over from the source's (ops#1574)
     };
     std::map<std::string, ExternalFrameSeen> externalFramesSeen;
     /// FreeCAD-CH (ops#1455): the frame each link was seen in before the one in externalFramesSeen, where
@@ -1823,6 +1846,7 @@ private:
     static constexpr std::size_t maxFigures = 8;
     bool figuresPaused {false};   // a solve is running, or one that takes no figure
     bool figureReturned {false};  // the last solve put one back
+    bool stepMovedNothing {false};  // see givingUpAnIdleMove()
     bool executing {false};
 
     std::vector<int> lastConflicting;
@@ -1869,9 +1893,18 @@ private:
     bool externalLinksWithTypes = false;
 
     // Sets the links and their types (ExternalTypes is parallel to the links by index, ops#140).
+    // `oldEntries` says which old link each one is (-1: new, with its `records`): two links on one
+    // element look the same (ops#1576). Without it they are paired by their elements.
     void setExternalLinksAndTypes(std::vector<App::DocumentObject*> objs,
                                   std::vector<std::string> subs,
-                                  std::vector<long> types);
+                                  std::vector<long> types,
+                                  const std::vector<int>& oldEntries = {},
+                                  std::vector<App::ElementRecords> records = {});
+    // The reference of a link's geometry by the element it holds: `<object>.<mapped name>`
+    std::string elementKeyOf(int entry) const;
+    // The one by the piece its record names, for a link held on a whole element since the pieces
+    // joined; empty if it has no such record (ops#1576)
+    std::string pieceKeyOf(int entry, const App::GuessRecord& guess) const;
     // The entries after the links' types: a list saved before ops#140 whose repair on open
     // couldn't tell every link's type keeps them, so that a later open still repairs it. Empty
     // otherwise (a new sketch's list holds one entry and no links).
@@ -1918,7 +1951,7 @@ inline int SketchObject::initTemporaryMove(std::vector<GeoElementId> moved, bool
         solve();
     }
 
-    return solvedSketch.initMove(moved, fine);
+    return solvedSketch.initMove(moved, fine, MoveKind::Dragged);
 }
 
 inline int SketchObject::initTemporaryMove(int geoId, PointPos pos, bool fine /*=true*/)
@@ -1947,7 +1980,7 @@ inline int SketchObject::initTemporaryBSplinePieceMove(
 inline int SketchObject::
     moveGeometriesTemporary(std::vector<GeoElementId> geoEltIds, Base::Vector3d toPoint, bool relative /*=false*/)
 {
-    return solvedSketch.moveGeometries(geoEltIds, toPoint, relative);
+    return solvedSketch.moveGeometries(geoEltIds, toPoint, relative, MoveKind::Dragged);
 }
 inline int SketchObject::moveGeometryTemporary(int geoId, PointPos pos, Base::Vector3d toPoint, bool relative /*=false*/)
 {

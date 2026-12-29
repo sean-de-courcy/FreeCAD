@@ -102,9 +102,12 @@ enum DebugMode
 //          effect when dragging the edge of an unconstrained circle, that the center won't move
 //          if the edge can be dragged, and only when/if the edge cannot be dragged, e.g. radius
 //          constraint, the center is moved).
+//      -   -2 (FreeCAD-CH, ops#1455): temporary too, and no part of the diagnosis, but enforced
+//      exactly, as the sketch's own constraints: what stays put while something is dragged
 enum SpecialTag
 {
-    DefaultTemporaryConstraint = -1
+    DefaultTemporaryConstraint = -1,
+    DragConstraint = -2
 };
 
 class SketcherExport System
@@ -679,6 +682,14 @@ public:
     void declareUnknowns(VEC_pD& params);
     void declareDrivenParams(VEC_pD& params);
     void initSolution(Algorithm alg = DogLeg);
+    /// FreeCAD-CH (ops#1455): how params can still move, to first order, as initSolution() set the
+    /// system up: one row per parameter, over directions that are orthonormal and that the exact
+    /// constraints leave free. A parameter that is no unknown has a row of zeros. Nothing when the
+    /// exact constraints depend on each other as solve() sees it: it would fail as well.
+    std::optional<Eigen::MatrixXd> freeMotion(const VEC_pD& params);
+    /// FreeCAD-CH (ops#1455): whether solve() can take the constraints tagged DragConstraint: with
+    /// them the exact ones are still independent of each other
+    bool canHoldDragConstraints();
     /// FreeCAD-CH (ops#658): the next solve starts from the current parameters (a continuation's
     /// steps), not from those of initSolution()
     void startFromCurrent()

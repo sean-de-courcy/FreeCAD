@@ -45,6 +45,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchHeldTangent.py
     SketcherTests/TestSketchFalseConflict.py
     SketcherTests/TestSketchWidestPoint.py
+    SketcherTests/TestSketchDrag.py
     SketcherTests/TestSketchMovedReference.py
     SketcherTests/TestSketchRepeats.py
     SketcherTests/TestSketchTwinCorner.py
@@ -54,6 +55,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchEndsPass.py
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchFramesAfterUndo.py
+    SketcherTests/TestSketchResizedSource.py
     SketcherTests/TestSketchTrimSplitAttacks.py
     SketcherTests/TestSketchTrimDimensions.py
     SketcherTests/TestSketchCircleCollapse.py
@@ -86,6 +88,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchBrokenExternalTreeGui.py
           SketcherTests/TestSketchEditCameraGui.py
           SketcherTests/TestDimensionInPlaceGui.py
+          SketcherTests/TestSketchDragGui.py
           SketcherTests/TestSketchCameraOnEditGui.py
           SketcherTests/TestSketchConstraintChipsGui.py
           SketcherTests/TestSketchDiagnosisGui.py

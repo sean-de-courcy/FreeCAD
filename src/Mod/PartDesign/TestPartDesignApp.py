@@ -329,9 +329,13 @@ from PartDesignTests.Compat.TestCompatRecord import TestCompatBoxExplained  # op
 from PartDesignTests.Compat.TestCompatRecord import TestCompatOrderMark  # ops#1367
 from PartDesignTests.Compat.TestCompatRecord import TestCompatMovedBody  # FreeCAD-CH, ops#683
 from PartDesignTests.TestBooleanSpeed import TestBooleanSpeed  # ops#1463
+from PartDesignTests.TestFlushPocketCorner import TestFlushPocketCorner  # ops#1563
 from PartDesignTests.TestLoneCrossingMoved import TestLoneCrossingMoved  # ops#1497
 from PartDesignTests.TestCutEdgeRejoined import TestCutEdgeRejoined  # ops#1455
 from PartDesignTests.TestRegionGrownPick import TestRegionGrownPick  # ops#1455
 from PartDesignTests.TestPieceBorderMoved import TestPieceBorderMoved  # ops#1455
 from PartDesignTests.TestTwoEditsKeepTheFace import TestTwoEditsKeepTheFace  # ops#1506
+from PartDesignTests.TestPieceOfASplitFace import TestPieceOfASplitFace  # ops#1568
+from PartDesignTests.TestJoinedHalvesInSketch import TestJoinedHalvesInSketch  # ops#1576
 from PartDesignTests.TestRepairedToolNames import TestRepairedToolNames  # ops#1552
+from PartDesignTests.TestFaceFoundBySource import TestFaceFoundBySource  # ops#1545

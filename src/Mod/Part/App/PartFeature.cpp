@@ -4489,7 +4489,8 @@ bool followBase(FilletBase& fillet)
             // (a Box for a Box), and a record without a fingerprint would snap back to that edge
             // by name alone. Both go, so the original never snaps back across a base change;
             // Mark broken copied the fingerprint into the rejection too (ops#268).
-            if (i < oldRecords.size() && !oldRecords[i].guess.empty()) {
+            if (i < oldRecords.size() && !oldRecords[i].guess.empty()
+                && oldRecords[i].guess.kind != App::sourceGuessKind) {
                 auto guess = oldRecords[i].guess;
                 const auto origAt = guess.origIndex.empty() ? std::vector<int>()
                                                             : placesOfOriginal(guess.origFingerprint);

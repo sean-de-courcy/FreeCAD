@@ -3448,10 +3448,14 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         return solveAsDrawn(updateGeoAfterSolving);
     }
     Base::StateLocker pausing(figuresPaused, true);
-    if (!executing) {
-        forgetFiguresIfEdited();  // execute() asked before it rebuilt the used geometry
+    FigureState now;
+    if (standing) {
+        readDrawing(now);
     }
-    if (returnToFigure()) {
+    if (!executing) {
+        forgetFiguresIfEdited(now);  // execute() asked before it rebuilt the used geometry
+    }
+    if (returnToFigure(std::move(now))) {
         figureReturned = true;
         noteSolvedFigure();
         return 0;
@@ -3919,16 +3923,19 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         way = Found::OtherWay;  // a plain solve does not repeat it
         return true;
     };
+    auto mayTurnBySide = [&]() {
+        return updateGeoAfterSolving && newcomer < 0
+            && std::ranges::any_of(Constraints.getValues(), [](const Constraint* c) {
+                   return c->isDriving && c->isActive && (c->Type == Distance || c->Type == Tangent);
+               });
+    };
     // FreeCAD-CH (ops#1455, notes/sketcher-ends-pass-1455.md): the same for a line that has no Angle
     // but a distance measured from it, whose side turns with it, and with freedom left too. Asked only
     // where the sketch did not converge, just before constraints are left out: nothing that solves
     // comes here. Never worse than without it: a trial that throws is one that is refused.
     auto turnsASidedLine = [&]() {
         const std::vector<Constraint*>& constraints = Constraints.getValues();
-        if (!updateGeoAfterSolving || newcomer >= 0
-            || std::ranges::none_of(constraints, [](const Constraint* c) {
-                   return c->isDriving && c->isActive && (c->Type == Distance || c->Type == Tangent);
-               })) {
+        if (!mayTurnBySide()) {
             return false;
         }
         try {
@@ -3959,7 +3966,9 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     // FreeCAD-CH (ops#1557 case 1): from an end that lies on its touching point the solver can see a
     // conflict that is not there, since the equations repeat to first order. So before anything is
     // left out, once more from the drawing with these ends a little beside it, to one side and to the
-    // other: all together, or with a line turned round (ops#1523)
+    // other: all together, or with a line turned round (ops#1523). Last, and only where the sketch
+    // did not solve, with a line turned by its side: such a conflict hides that turnsASidedLine()
+    // is to be asked
     auto solvesBeside = [&]() {
         if (held) {
             return false;
@@ -3970,18 +3979,16 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         if (groups.empty()) {
             return false;
         }
-        const auto solvesFrom = [&](const std::vector<Part::Geometry*>& from) {
-            if (trySolveTogether(from)) {
-                return true;
-            }
+        const auto turnsFrom = [&](const std::vector<Part::Geometry*>& from, bool sided) {
             if (!updateGeoAfterSolving || newcomer >= 0) {
                 return false;
             }
             solvedSketch.setSkippedConstraints({});
             const int dof = solvedSketch.setUpSketch(
                 from, Constraints.getValues(), getExternalGeometryCount());
-            if (dof != 0 || solvedSketch.hasMalformedConstraints() || solvedSketch.hasConflicts()
-                || !solveTurningLines(from)) {  // nothing free, as turnsWithNothingFree() asks
+            // by an Angle only with nothing free, as turnsWithNothingFree() asks
+            if (dof < 0 || (dof > 0 && !sided) || solvedSketch.hasMalformedConstraints()
+                || solvedSketch.hasConflicts() || !solveTurningLines(from, sided)) {
                 return false;
             }
             lastSolverStatus = 0;
@@ -3990,17 +3997,45 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         };
         try {
             // a tenth of how far from its place an end misses the curves by the solver's bar
-            for (const double shift : {0.05, -0.05}) {
-                if (solvesFrom(pointersTo(besideTheirPlace(drawn, groups, shift)))) {
-                    way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
-                    return true;
+            constexpr double usual = 0.05;
+            // A turn is refused where anything but the edited dimension is missed by 1e-5. Beside a
+            // large radius the usual step is longer than that, and a length that ends there misses by
+            // all of it. So for a turn a shorter one too: two ends moved apart stay under the bar
+            double widest = 0.0;
+            for (const TouchingEnds& group : groups) {
+                widest = std::max(widest, group.reach);
+            }
+            const double shorter = 4.5e-6 / widest;
+            for (const double step : {usual, shorter}) {
+                if (step > usual || (step < usual && err == 0)) {
+                    break;
+                }
+                for (const bool sided : {false, true}) {
+                    if (sided && (err == 0 || !mayTurnBySide())) {
+                        break;
+                    }
+                    for (const double shift : {step, -step}) {
+                        const auto beside = besideTheirPlace(drawn, groups, shift);
+                        const std::vector<Part::Geometry*> from = pointersTo(beside);
+                        if ((!sided && step == usual && trySolveTogether(from))
+                            || turnsFrom(from, sided)) {
+                            way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
+                            return true;
+                        }
+                    }
                 }
             }
         }
         catch (const Base::Exception&) {  // refused, as if it had not been tried
+            solvedSketch.setTurnedLines({});
             solverNeedsUpdate = true;
         }
         catch (const Standard_Failure&) {
+            solvedSketch.setTurnedLines({});
+            solverNeedsUpdate = true;
+        }
+        catch (const std::exception&) {
+            solvedSketch.setTurnedLines({});
             solverNeedsUpdate = true;
         }
         return false;
@@ -5990,11 +6025,12 @@ bool SketchObject::isSideBack(const Constraint& constr) const
 std::string SketchObject::turnedSideNotes() const
 {
     std::set<int> lines;
+    std::set<int> left;
     for (const Constraint* constr : Constraints.getValues()) {
         const int geoId = externalSideLineOf(*this, *constr);
         if (constr->turned.isSet && constr->isActive && geoId != GeoEnum::GeoUndef
             && !isSideBack(*constr)) {
-            lines.insert(-geoId - 2);
+            (constr->turned.left ? left : lines).insert(-geoId - 2);
         }
     }
     std::string notes;
@@ -6003,6 +6039,11 @@ std::string SketchObject::turnedSideNotes() const
             + " turned past 90 degrees or was re-made reversed inside its source; the sides of the "
               "constraints on it were read again from the sketch's place: check them\n";
     }
+    for (int line : left) {
+        notes += "ExternalEdge" + std::to_string(line)
+            + " may have turned over with its source, which also changed; the constraints on it stay on "
+              "the side they were: check them\n";
+    }
     return notes;
 }
 
@@ -6010,7 +6051,8 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
                                                  const std::map<std::string, bool>& decided,
                                                  const std::set<int>& decidedReversed,
                                                  bool turnedOver,
-                                                 const std::map<int, Base::Vector3d>& unsureLines)
+                                                 const std::map<int, Base::Vector3d>& unsureLines,
+                                                 const std::set<int>& leftBehind)
 {
     const auto& externals = ExternalGeo.getValues();
     auto refOf = [&externals](int geoId) -> const std::string* {
@@ -6089,9 +6131,27 @@ void SketchObject::orientConstraintsAfterRebuild(const std::set<int>& reversedGe
                 constr->turned.isSet = true;
                 constr->turned.from = TurnedMark::Before {unsure->second, Base::Vector3d(), drawnSide};
             }
+            else if (unsure != unsureLines.end()) {
+                constr->turned.left = false;  // (ops#1574: read again, so it is no longer the side it was)
+            }
         }
         if (wrote) {
             distrustLinksOf(*constr);
+        }
+        // FreeCAD-CH (ops#1574): its line's source turned over, and nothing above moved the side along.
+        // The source turned over again has it right
+        const int line = externalSideLineOf(*this, *constr);
+        if (leftBehind.contains(line) && signOf(constr->Orientation) != 0
+            && constr->Orientation.toUnderlyingType() == sideBefore) {
+            if (constr->turned.left) {
+                constr->turned = TurnedMark();
+                changed = true;
+            }
+            else if (!constr->turned.isSet) {
+                constr->turned.isSet = true;
+                constr->turned.left = true;
+                changed = true;
+            }
         }
     }
     if (changed) {

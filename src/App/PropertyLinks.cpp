@@ -325,7 +325,7 @@ static void carryPaired(std::vector<T>& values, const Rewrite& rewrite)
 // plain index carry names none (its end is E5's, ops#387).
 static bool namesItsOriginal(const GuessRecord& guess)
 {
-    return !guess.empty() && !guess.origName.empty();
+    return !guess.empty() && !guess.origName.empty() && guess.kind != sourceGuessKind;
 }
 
 // The original an old entry is a piece of: its `from`, or the original its guess record names.
@@ -358,9 +358,15 @@ static Rewrite keepRewritten(const std::vector<App::DocumentObject*>& oldObjs,
                              const std::vector<PropertyLinkBase::ShadowSub>& shadows,
                              std::vector<ElementRecords>& records,
                              std::vector<std::string>& fingerprints,
-                             const std::vector<std::string>* oldFroms = nullptr)
+                             const std::vector<std::string>* oldFroms = nullptr,
+                             const std::vector<int>* oldEntries = nullptr)
 {
     auto rewrite = pairRewrite(oldObjs, oldSubs, oldShadows, objs, subs, shadows, records);
+    if (oldEntries && oldEntries->size() == subs.size()) {
+        // The caller knows which old entry each one is (ops#1576)
+        rewrite.pairs = *oldEntries;
+        rewrite.rejected.assign(subs.size(), false);
+    }
     std::vector<std::string> originals(oldSubs.size());
     for (std::size_t j = 0; j < oldSubs.size(); ++j) {
         originals[j] = pieceOf(oldFroms, records, j);
@@ -1439,6 +1445,9 @@ static std::string elementFingerprint(App::DocumentObject* feature,
     // The corner of a vertex where an edge goes through a face (ops#1455): the solver's test for the
     // same crossing moved along a round wall
     fingerprint.corner = elementCorner(geo, elementName.oldName.c_str());
+    // The name of the source element it comes from, where its own names don't hold it (ops#1506):
+    // what the solver looks for when those names are gone
+    fingerprint.source = elementSourceName(geo, elementName.oldName.c_str());
     // A far piece of a Pad up to a face or a shape: the up-to faces under its point, for the
     // solver to tell whether the cap or edge made whole again lies on the same ones (ops#522)
     std::vector<Data::ElementFingerprint::UpToFace> upToFaces;
@@ -1576,7 +1585,7 @@ static bool recordPending(const std::vector<App::DocumentObject*>& closure)
 static bool snapsBack(const GuessRecord& guess)
 {
     return !guess.empty() && !guess.origName.empty() && guess.kind != "expanded"
-        && guess.kind != "continued" && guess.kind != "index";
+        && guess.kind != "continued" && guess.kind != "index" && guess.kind != sourceGuessKind;
 }
 
 bool PropertyLinkBase::_updateElementFingerprints(App::DocumentObject* feature,
@@ -1699,6 +1708,8 @@ bool PropertyLinkBase::_updateElementFingerprints(App::DocumentObject* feature,
             // The corner (ops#1455), held as it was: a binder still to be made again from a
             // support already made has none, and the record would lose the one it was saved with
             now.corner = old.corner;
+            // Likewise the second name (ops#1506)
+            now.source = old.source;
             compareTimer.reset();
             if (now == old && recordPending(closure)) {
                 _HeldFingerprints.insert(this);
@@ -3666,6 +3677,63 @@ static bool retryIndexOnly()
     return group->GetBool("Guess", true) && group->GetBool("GuessNoStructure", true);
 }
 
+// The entry of a reference found by its source's name (ops#1545): the original its record keeps, by
+// name and fingerprint, exact where its name gives an element again and missing otherwise, as the
+// broken reference it stands for would be. What it holds now goes along, for solveElementReferences()
+// to write a result over. False without an element in the sub.
+static bool addOriginalOfSourceHit(App::PropertyLinkBase* prop,
+                                   App::DocumentObject* feature,
+                                   App::DocumentObject* obj,
+                                   App::DocumentObject* owner,
+                                   const App::GuessRecord& guess,
+                                   const std::string& sub,
+                                   const PropertyLinkBase::ShadowSub& shadow,
+                                   App::SolverBatch& batch)
+{
+    const std::string& held = !shadow.oldName.empty() ? shadow.oldName : sub;
+    const char* heldElement = Data::findElementName(held.c_str());
+    if (!heldElement || !heldElement[0] || guess.origIndex.empty()) {
+        return false;
+    }
+    App::SolverEntry entry;
+    entry.prop = prop;
+    entry.obj = obj;
+    entry.owner = owner;
+    entry.sub = sub;
+    entry.prefix = held.substr(0, heldElement - held.c_str());
+    entry.policy = prop->getElementPolicy();
+    entry.oldFingerprint = guess.origFingerprint;
+    entry.heldBySource = App::SolverEntry::HeldBySource {guess, sub, shadow};
+
+    App::PropertyLinkBase::ShadowSub found;
+    App::GeoFeature* geo = nullptr;
+    const char* element = nullptr;
+    const char* index = nullptr;
+    if (App::GeoFeature::resolveElement(obj,
+                                        (entry.prefix + guess.origText()).c_str(),
+                                        found,
+                                        true,
+                                        App::GeoFeature::ElementNameType::Export,
+                                        feature,
+                                        &element,
+                                        &geo)
+        && geo && element && element[0]) {
+        index = Data::findElementName(found.oldName.c_str());
+    }
+    if (index && index[0] && !Data::hasMissingElement(index)) {
+        entry.kind = App::SolverEntry::Kind::Exact;
+        entry.exactName = guess.origName;
+        entry.oldIndex = index;
+    }
+    else {
+        entry.kind = App::SolverEntry::Kind::Missing;
+        entry.oldName = guess.origName;
+        entry.oldIndex = guess.origIndex;
+    }
+    batch.entries.push_back(std::move(entry));
+    return true;
+}
+
 // The reference solver's pass 1 (ops#7) for one property's references: the exact lookup (in a
 // solver document, _updateElementReference() does nothing more), then an entry for each
 // reference that is missing (just now, or already) or resolved exactly. The references of
@@ -3713,6 +3781,18 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
             : nullptr;
         if (guess) {
             entry.guess = *guess;
+        }
+        if (guess && guess->kind == sourceGuessKind && !guess->origName.empty() && !batch.reverse) {
+            // Found by its source's name (ops#1545): solved as the original, as if it had stayed
+            // broken, never by the name of the face held, which a neighbour can get
+            if (addOriginalOfSourceHit(prop, feature, obj, owner, *guess, subs[i], shadow, batch)) {
+                auto& original = batch.entries.back();
+                original.index = static_cast<int>(i);
+                if (froms && i < froms->size()) {
+                    original.from = (*froms)[i];
+                }
+                continue;
+            }
         }
         if (guess && snapsBack(*guess)) {
             const std::string& held = !shadow.oldName.empty() ? shadow.oldName : subs[i];
@@ -3837,6 +3917,10 @@ static void collectLinkReferences(App::PropertyLinkBase* prop,
             && !Data::hasMissingElement(storedIndex.c_str())) {
             entry.storedIndex = std::move(storedIndex);
         }
+        else if (entry.kind == App::SolverEntry::Kind::Missing) {
+            entry.lostNow = !indexOnly && !storedIndex.empty()
+                && !Data::hasMissingElement(storedIndex.c_str());
+        }
         entry.policy = prop->getElementPolicy();
         if (froms && i < froms->size()) {
             entry.from = (*froms)[i];
@@ -3886,6 +3970,9 @@ static bool writeLinkResolutions(const std::vector<App::SolverResolution>& resol
         }
         if (resolution.status == Status::Broken && resolution.clearFingerprint) {
             fingerprints[resolution.index].clear();
+        }
+        else if (resolution.fingerprint) {
+            fingerprints[resolution.index] = *resolution.fingerprint;
         }
     }
     return changed;
@@ -3946,10 +4033,12 @@ void PropertyLinkSub::updateElementReference(DocumentObject* feature, bool rever
 static void remapFingerprintIds(std::string& text, const std::function<long(long)>& idOf)
 {
     auto record = Data::ElementFingerprint::fromString(text);
-    if (!record.isValid() || (record.marks.empty() && record.sources.empty())) {
+    // The source's name holds the saved IDs too: without it the reference is as one without a source
+    bool changed = !record.source.empty();
+    record.source.clear();
+    if (!record.isValid() || (!changed && record.marks.empty() && record.sources.empty())) {
         return;
     }
-    bool changed = false;
     for (auto& mark : record.marks) {
         const long id = idOf(std::abs(mark.tag));
         if (mark.tag != 0 && id != std::abs(mark.tag)) {
@@ -4001,6 +4090,19 @@ static void remapMissingName(const PropertyLinkBase::MissingNameRemap& remap,
                              std::string* fingerprint,
                              App::GuessRecord* guess)
 {
+    // One found by its source's name holds an element, but its original is as a missing one: every
+    // solve looks for it (ops#1545)
+    if (remap && obj && guess && guess->kind == App::sourceGuessKind && !guess->origName.empty()) {
+        const auto original = remap(obj, guess->origName);
+        if (original && !original->empty() && *original != guess->origName) {
+            guess->origName = *original;
+            if (ids) {
+                remapFingerprintIds(guess->origFingerprint, [&](long id) {
+                    return ids(obj, id);
+                });
+            }
+        }
+    }
     if (!remap || !obj || !Data::hasMissingElement(shadow.oldName.c_str())) {
         return;
     }
@@ -5256,6 +5358,15 @@ void PropertyLinkSubList::setValues(std::vector<DocumentObject*>&& lValue,
                                     std::vector<std::string>&& lSubNames,
                                     std::vector<ShadowSub>&& ShadowSubList)
 {
+    setValues(std::move(lValue), std::move(lSubNames), std::move(ShadowSubList), {});
+}
+
+void PropertyLinkSubList::setValues(std::vector<DocumentObject*>&& lValue,
+                                    std::vector<std::string>&& lSubNames,
+                                    std::vector<ShadowSub>&& ShadowSubList,
+                                    const std::vector<int>& oldEntries,
+                                    std::vector<ElementRecords>&& records)
+{
     auto parent = freecad_cast<App::DocumentObject*>(getContainer());
     for (auto obj : lValue) {
         verifyObject(obj, parent);
@@ -5298,7 +5409,17 @@ void PropertyLinkSubList::setValues(std::vector<DocumentObject*>&& lValue,
                                  lSubNames,
                                  ShadowSubList,
                                  _Records,
-                                 _Fingerprints);
+                                 _Fingerprints,
+                                 nullptr,
+                                 oldEntries.empty() ? nullptr : &oldEntries);
+    if (!records.empty() && oldEntries.size() == lSubNames.size()) {
+        _Records.resize(lSubNames.size());
+        for (std::size_t i = 0; i < oldEntries.size() && i < records.size(); ++i) {
+            if (oldEntries[i] < 0) {
+                _Records[i] = std::move(records[i]);
+            }
+        }
+    }
     _lValueList = std::move(lValue);
     _lSubList = std::move(lSubNames);
     if (ShadowSubList.size() == _lSubList.size()) {
@@ -8620,9 +8741,23 @@ void PropertyXLink::Paste(const Property& from)
             FC_WARN("Object '" << other.docName << '#' << other.objectName << "' not found");
             return;
         }
-        setValue(obj,
-                 std::vector<std::string>(other._SubList),
-                 std::vector<ShadowSub>(other._ShadowSubList));
+        // setValue() does nothing where the subs read the same, but the elements they name can have
+        // had other names: an edit that keeps `Face5` and gives it another name (ops#1568). Undo and
+        // redo bring those back too, or the next solve looks for the name of the other state.
+        if (obj == _pcLink && _SubList == other._SubList
+            && other._ShadowSubList.size() == _SubList.size()
+            && _ShadowSubList != other._ShadowSubList) {
+            aboutToSetValue();
+            unregisterElementReference();
+            setSubValues(std::vector<std::string>(other._SubList),
+                         std::vector<ShadowSub>(other._ShadowSubList));
+            hasSetValue();
+        }
+        else {
+            setValue(obj,
+                     std::vector<std::string>(other._SubList),
+                     std::vector<ShadowSub>(other._ShadowSubList));
+        }
     }
     else {
         setValue(std::string(other.filePath),
