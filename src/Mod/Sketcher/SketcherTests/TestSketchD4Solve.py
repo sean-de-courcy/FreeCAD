@@ -167,7 +167,7 @@ class TestSketchDatumAfterARefusal(unittest.TestCase):
     def assertFigure(self, sk, r, degrees, warned=False):
         self.assertTrue(sk.isValid(), sk.getStatusString())
         self.assertEqual("Warning" in sk.State, warned, sk.getStatusString())
-        arc, bar = sk.Geometry
+        arc, bar = sk.Geometry[:2]
         end, foot = self.points(r, degrees)
         self.assertAlmostEqual(sweep(arc), degrees, delta=1e-6)
         self.assertAlmostEqual(arc.Radius, r, delta=1e-7 * r)
@@ -201,6 +201,32 @@ class TestSketchDatumAfterARefusal(unittest.TestCase):
             self.assertFigure(sk, 4000, 250, warned=True)
         self.edit(sk, angle, 200)
         self.assertFigure(sk, 4000, 200)
+
+    def testAnotherDimensionBetween(self):
+        """With the refused Angle standing, a dimension that has nothing to do with it is met and the
+        warning stays; the next Angle is reached all the same."""
+        sk, angle = self.figure(4000)
+        line = sk.addGeometry(Part.LineSegment(V(0, 5000, 0), V(50, 5000, 0)), False)
+        sk.addConstraint(Sketcher.Constraint("Horizontal", line))
+        sk.addConstraint(Sketcher.Constraint("DistanceX", -1, 1, line, 1, 10))
+        sk.addConstraint(Sketcher.Constraint("DistanceY", -1, 1, line, 1, 5000))
+        length = sk.addConstraint(Sketcher.Constraint("Distance", line, 50))
+        self.doc.recompute()
+
+        def assertBoth(degrees, long, warned):
+            drawn = sk.Geometry[line]
+            self.assertLess(drawn.StartPoint.distanceToPoint(V(10, 5000, 0)), 1e-6)
+            self.assertLess(drawn.EndPoint.distanceToPoint(V(10 + long, 5000, 0)), 1e-6)
+            self.assertFigure(sk, 4000, degrees, warned)
+
+        assertBoth(250, 50, False)
+        self.edit(sk, angle, 270)
+        assertBoth(250, 50, True)
+        sk.setDatum(length, App.Units.Quantity("80 mm"))
+        self.doc.recompute()
+        assertBoth(250, 80, True)
+        self.edit(sk, angle, 200)
+        assertBoth(200, 80, False)
 
     def testControls(self):
         """The change alone solves; one past the bar's reach (72 lies behind 90) stays refused."""

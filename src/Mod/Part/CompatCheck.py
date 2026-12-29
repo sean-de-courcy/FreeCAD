@@ -1100,6 +1100,14 @@ RESULT_CHANGES = [
         "held nothing. Parts that were left out of place can move to where their joints hold them "
         "(ops#1579)",
     },
+    {
+        "release": 27,
+        "issue": "ops#1602",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("EditAfterRefusal",),
+        "text": "a dimension edited right after a refused edit is reached where it is reached without "
+        "that refusal; it could be left out with a warning, too (ops#1602)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

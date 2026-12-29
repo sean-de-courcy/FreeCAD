@@ -4442,26 +4442,6 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                     byContinuation = lastSolverStatus == 0;
                 }
             }
-            else if (lastSolverStatus != 0 && !changedFrom(walkStart.asked).empty()) {
-                // FreeCAD-CH (ops#1602): the solve before left a constraint out: from the figure it
-                // stayed at, if that meets every constraint with its values. Not where no value changed
-                // since, a recompute with the warning standing: it would walk to the refused value again
-                const std::map<const Constraint*, double> from = changedFrom(walkStart.met);
-                if (!from.empty()) {
-                    lastSolverStatus = solvedSketch.solveByContinuation(from, [&] {
-                        return everyConstraintHolds(Constraints.getValues(), solvedSketch);
-                    });
-                    if (lastSolverStatus == 0 && lastDoF > 0 && turnsALine(*this, solvedSketch)) {
-                        // the step that turns lines on purpose (ops#1523) goes by lastSolvedDatums
-                        // and did not run: refused as before, not turned without a word.
-                        // It only acts in a sketch with freedom left
-                        solvedSketch.setUpSketch(
-                            getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
-                        lastSolverStatus = GCS::Failed;
-                    }
-                    byContinuation = lastSolverStatus == 0;
-                }
-            }
             if (lastSolverStatus != 0 && !held) {
                 trimDoF = solveTrimPointsLast(*this, solvedSketch);
                 if (trimDoF) {
@@ -5183,6 +5163,54 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         return false;
     };
+    // FreeCAD-CH (ops#1602): the solve before left a constraint out, which clears the values a continuation
+    // starts from. The dimension edited now may need one: from the figure the sketch stayed at, if that
+    // meets every constraint with the values kept for it. Only where this dimension itself is left out
+    // again (or nothing can be): an edit of another one, met with the warning standing, costs no steps
+    // towards the refused value, and neither does a recompute. Nothing that solves comes here
+    auto continuesOrLeavesOut = [&](const std::vector<int>& tags) {
+        const bool leftOut = solveAroundConflict(tags);
+        if (held || !lastSolvedDatums.empty()) {
+            return leftOut;  // not from a figure solved around a conflict: the steps were tried before
+        }
+        const std::map<const Constraint*, double> edited = changedFrom(walkStart.asked);
+        const std::map<const Constraint*, double> from = changedFrom(walkStart.met);
+        const std::vector<Constraint*>& constraints = Constraints.getValues();
+        const auto isEdited = [&](int index) { return edited.count(constraints[index]) > 0; };
+        if (edited.empty() || from.empty() || (leftOut && std::ranges::none_of(lastNotApplied, isEdited))) {
+            return leftOut;
+        }
+        const auto setUp = [&](const std::set<int>& skipped) {
+            solvedSketch.setSkippedConstraints(skipped);
+            return solvedSketch.setUpSketch(
+                getCompleteGeometry(), constraints, getExternalGeometryCount());
+        };
+        const auto holds = [&] { return everyConstraintHolds(constraints, solvedSketch); };
+        const int dof = setUp({});
+        // where freedom is left a line can turn round on the way. The step that turns lines on purpose
+        // (ops#1523) goes by lastSolvedDatums and did not run: left out as before, not turned silently
+        if (dof >= 0 && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts()
+            && solvedSketch.solveByContinuation(from, holds) == GCS::Success && holds()
+            && !collapsesACurve(*this, solvedSketch)
+            && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No
+            && !(dof > 0 && turnsALine(*this, solvedSketch))) {
+            lastSolvedAroundConflict = false;
+            lastNotApplied.clear();
+            lastDoF = dof;
+            retrieveSolverDiagnostics();
+            lastSolverStatus = 0;
+            way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
+            return true;
+        }
+        if (!leftOut) {
+            setUp({});
+            return false;
+        }
+        // the solution with it left out again, which the steps wrote over
+        setUp(lastNotApplied);
+        lastSolverStatus = solvedSketch.solve();
+        return lastSolverStatus == 0 || solveAroundConflict(tags);
+    };
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
@@ -5193,7 +5221,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         else if ((err == -2 || err == -1) && lastHasRedundancies) {
             if (solveTogether() || solvesAtThePoint() || solvesBeside() || slidesPoints()
-                || solveAroundConflict(lastRedundant)) {
+                || continuesOrLeavesOut(lastRedundant)) {
                 err = 0;
             }
         }
@@ -5202,7 +5230,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             // does not see (Horizontal + Angle 30 on a line drawn at 10 degrees); pass 2 finds it
             if (solvesAtThePoint() || turnsWithNothingFree() || (!held && turnsASidedLine())
                 || solvesBeside() || slidesPoints()
-                || solveAroundConflict({})) {
+                || continuesOrLeavesOut({})) {
                 err = 0;
             }
         }

@@ -1,0 +1,40 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchDatumAfterARefusal.testChangeAfterARefusedOne",
+   "here": "right: the new Angle, no warning (expected, not run yet)",
+   "integration": "left out with a warning at all six pairs of radius and Angle, though each solves without the refusal before it (measured on train 18, e2f6d115a3)"
+  },
+  {
+   "case": "TestSketchDatumAfterARefusal.testChangeAfterTwoRefusedOnes",
+   "here": "right: the new Angle, no warning (expected, not run yet)",
+   "integration": "left out with a warning"
+  },
+  {
+   "case": "TestSketchDatumAfterARefusal.testAnotherDimensionBetween",
+   "here": "right: the other dimension is met with the warning standing, then the new Angle without one (expected, not run yet)",
+   "integration": "the other dimension is met; the new Angle is left out with a warning"
+  },
+  {
+   "case": "TestSketchDatumAfterARefusal.testControls",
+   "here": "unchanged",
+   "integration": "right: the change alone solves; one without a steady way there stays refused"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1602",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1602",
+  "objectTypes": [
+   "Sketcher::SketchObject (a dimension changed by much while a constraint is left out with a warning)"
+  ],
+  "release": "27",
+  "text": "The dimension is reached in steps from the values the drawing still meets, as it is when no edit was refused before it. Before, it was left out with a warning as well. Only where the dimension just changed would be left out, and only if the drawing meets every constraint with its values from before; where a line would turn round on the way in a sketch with freedom left, it stays left out. Nothing changes when a file is opened or recomputed without an edit."
+ },
+ "releaseNote": "After a dimension was refused, the next large change of a dimension is no longer refused as well when the sketch can reach it.",
+ "why": "ops#1602 in the ops repo. A solve that leaves a constraint out clears the values a large change is walked to from. A refusal with a warning becomes a solution (MANDATE R3); no figure that solved before changes. No test has run on a build with this change yet: \"integration\" is measured on train 18, \"here\" is what the tests ask for. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases. The release number is a stand-in for the train that takes it."
+}
