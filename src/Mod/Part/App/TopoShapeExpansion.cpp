@@ -8895,6 +8895,18 @@ struct OpenDressUp
     OpenDressUp& operator=(OpenDressUp&&) = delete;
 };
 
+/// Takes fullRoundNote out of a refusal's reason, and whether it was there (ops#1595)
+bool takeFullRoundNote(std::string& reason)
+{
+    const std::string note = FilletFallback::fullRoundNote;
+    bool found = false;
+    for (size_t at = reason.find(note); at != std::string::npos; at = reason.find(note, at)) {
+        reason.erase(at, note.size());
+        found = true;
+    }
+    return found;
+}
+
 /** The warning where OCCT's result, invalid as built and made valid only by the touches' cut, stands
  * although a check refuses it and every construction refused (ops#1485 way 2): before the cut such a
  * result was not checked, and the feature repaired it into a solid
@@ -8976,6 +8988,8 @@ struct DressUpOutcome
     /// same selection (FilletFallback::RefusedResultScope, ops#990): the construction, else OCCT's
     bool refused {false};
     FilletFallback::Construction construction;
+    /// The construction's refusal named a full round (FilletFallback::fullRoundNote, ops#1595)
+    bool fullRound {false};
     std::string reason;
 };
 
@@ -10445,6 +10459,11 @@ std::shared_ptr<DressUpOutcome> buildDressUp(
                     out.widerAfterInvalid = true;
                 }
             }
+            // ops#1595: whether this construction's own refusal named a full round, not the vertex
+            // mitres', which run on OCCT's whole contours. The note is for fullRoundBuilds() alone:
+            // no message or warning shows it
+            out.fullRound = takeFullRoundNote(out.reason);
+            takeFullRoundNote(out.vertexMitreReason);
             // ops#1136: the vertex mitres' refusal goes with today's, where that refused too
             if (!out.constructed && !out.vertexMitreReason.empty()) {
                 const std::string mitres = "the vertex mitres refused: " + out.vertexMitreReason;
@@ -10645,6 +10664,66 @@ bool lastTriesBuild(
         return false;
     }
     FC_LOG("fillet: built by the last tries, after: " << asked.reason);
+    return finishConstruction(result, *outcome, input, op);
+}
+
+/** FreeCAD-CH ops#1595 (notes/fillet-full-round-cut-1595.md): the exact construction once more
+ * where OCCT failed, every other route refused and a refusal named a full round (fullRoundNote): a
+ * wall twice the radius wide to within an ulp, where the one cut by all the tools left one tool's
+ * material or face behind. That cut is redone with a fuzzy value (Request::fullRound). After
+ * lastTriesBuild(), so nothing that builds without it moves; not for a stage's own fillet. Its
+ * result is named into result; false leaves everything as it was. The contour is OCCT's: a chain
+ * that runs on onto an edge not picked still refuses
+ */
+bool fullRoundBuilds(
+    TopoShape& result,
+    const TopoShape& input,
+    const std::vector<TopoShape>& inputEdges,
+    const std::vector<TopoDS_Shape>& contour,
+    const FilletFallback::Request& request,
+    const DressUpOutcome& asked,
+    const char* op
+)
+{
+    if (openDressUps > 1 || !asked.failed || asked.constructed || !asked.limitAsked
+        || asked.reflexFirst || asked.ring || asked.turns || !asked.wrongWay.empty()
+        || !asked.fullRound) {
+        return false;
+    }
+    FilletFallback::Request last(request);
+    last.contactFuzzy = true;
+    last.fullRound = true;
+    last.contour = contour;
+    last.overhangFuzzy = false;
+    // As buildDressUp() asks it where OCCT failed
+    last.limitOnly = true;
+    last.widerScope = true;
+    last.pastBothFaces = true;
+    std::vector<TopoDS_Shape> edges;
+    edges.reserve(inputEdges.size());
+    for (const auto& edge : inputEdges) {
+        edges.push_back(edge.getShape());
+    }
+    auto outcome = std::make_shared<DressUpOutcome>();
+    KernelBudget::run(
+        "The fillet",
+        [base = input.getShape(), edges, last, outcome](const Message_ProgressRange& range) {
+            // ops#1496: the constructions read the run's cancel
+            FilletFallback::CancelScope cancel(range);
+            outcome->constructed = FilletFallback::construct(
+                base,
+                edges,
+                last,
+                outcome->construction,
+                &outcome->reason
+            );
+        }
+    );
+    if (!outcome->constructed) {
+        FC_LOG("fillet: the full round's try refused too: " << outcome->reason);
+        return false;
+    }
+    FC_LOG("fillet: a full round built by its cut with a fuzzy value, after: " << asked.reason);
     return finishConstruction(result, *outcome, input, op);
 }
 
@@ -11025,6 +11104,7 @@ bool constructOverKink(
             }
         }
     );
+    takeFullRoundNote(alone->reason);  // (no full round's try follows: not for the message)
     if (alone->built) {
         try {
             FilletFallback::finish(result, alone->construction, input, op);
@@ -12934,6 +13014,7 @@ TopoShape& TopoShape::makeElementFillet(
                 );
             }
         );
+        takeFullRoundNote(alone->reason);
         if (alone->built) {
             try {
                 FilletFallback::finish(*this, alone->construction, input, op);
@@ -13304,6 +13385,10 @@ TopoShape& TopoShape::makeElementFillet(
                 radius1 == radius2 ? radius1 : 0.0,
                 op
             )) {
+            return *this;
+        }
+        // The very last try (ops#1595)
+        if (fullRoundBuilds(*this, input, inputEdges, contourEdges, request, *outcome, op)) {
             return *this;
         }
         if (outcome->failed) {

@@ -183,6 +183,12 @@ struct Request
     /// makeElementFillet()'s very last try, where a refusal named one of them (cornerTouchNote,
     /// surplusNote)
     bool lastTries = false;
+    /// Full rounds (ops#1595): a grouped cut whose tools' far sides meet along one line on a face
+    /// (a wall exactly twice the radius wide) and that leaves a tool's material behind is redone
+    /// once with the fuzzy value of contactFuzzy, still held to the tools' closed forms. Set, with
+    /// contactFuzzy, only by makeElementFillet()'s try after lastTries, where a refusal named
+    /// fullRoundNote
+    bool fullRound = false;
     /// A chamfer by equal distances whose every edge is a closed contour of its own, one of them
     /// of varying angle (variesAlongLoneEdge()): the construction takes a closed ellipse between
     /// a plane and a cylinder (ops#942). Set by makeElementChamfer only for the construction it
@@ -459,6 +465,9 @@ constexpr const char* contactLeftRefusal
 constexpr const char* cornerTouchNote = " (it only touches that wall at a corner)";
 /// ... or the cut of what a round under an overhang removes held a part of the body it keeps
 constexpr const char* surplusNote = " (after its cut held a part of the body the round keeps)";
+
+/// What a refusal says where Request::fullRound may build it (ops#1595)
+constexpr const char* fullRoundNote = " (two rounds meet along one line on a face)";
 
 /// The refusal where a varying-angle chamfer's two offsets (both legs w at the reference station)
 /// cannot be solved: the chamfer fails at every WidthAt, never OCCT's width all round (ops#1216)

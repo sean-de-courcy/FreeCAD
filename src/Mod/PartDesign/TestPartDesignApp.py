@@ -156,6 +156,7 @@ from PartDesignTests.TestFillet import TestFilletSplitEdge  # FreeCAD-CH, ops#14
 from PartDesignTests.TestFillet import TestFilletToldApartPieces  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFillet import TestFilletOverAnEarlierRound  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFilletPropagation import TestFilletPropagation  # FreeCAD-CH, ops#655
+from PartDesignTests.TestFilletFullRound import TestFilletFullRound  # FreeCAD-CH, ops#1595
 from PartDesignTests.TestFilletLensEnd import TestFilletLensEnd  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFilletContractRoutes import (  # FreeCAD-CH, ops#1303
     TestFilletContractRoutes,
