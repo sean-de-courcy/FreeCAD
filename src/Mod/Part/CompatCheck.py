@@ -1134,6 +1134,17 @@ RESULT_CHANGES = [
         "with such an edit left out stays as it is, also when the same value is typed again "
         "(ops#1612; ops#1601)",
     },
+    {
+        "release": 28,
+        "issue": "ops#1554",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("FirstEditAfterOpening",),
+        "text": "the first dimension edited after opening a file gives what the same edit gives in the "
+        "session that saved it; it could be left out with a warning, or put a line's end on the "
+        "other side of its circle. That holds for the edits of ops#1601 too, whose first one after opening was "
+        "still left out in release 27. Not where geometry the sketch uses moves in the same recompute: that "
+        "goes as before (ops#1554)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

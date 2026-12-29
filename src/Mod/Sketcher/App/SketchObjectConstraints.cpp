@@ -4377,17 +4377,49 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         err = -2;
     }
 
-    // the driving dimensions whose value is not the one the drawn geometry was solved with, and that one
+    // FreeCAD-CH (ops#1554): whether the drawing meets every constraint at the values \a from. A file saved
+    // with a value left out has values that its figure doesn't meet. Asked of a sketch of its own, with
+    // copies of the constraints: solvedSketch may hold a solution that is still to be written
+    const auto isDrawnWith = [&](const std::map<const Constraint*, double>& from) {
+        std::vector<std::unique_ptr<Constraint>> copies;
+        std::vector<Constraint*> constraints;
+        for (const Constraint* c : Constraints.getValues()) {
+            copies.emplace_back(c->clone());
+            constraints.push_back(copies.back().get());
+            if (const auto found = from.find(c); found != from.end()) {
+                copies.back()->setValue(found->second);
+            }
+        }
+        Sketch probe;
+        return probe.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount()) >= 0
+            && everyConstraintHolds(constraints, probe);
+    };
+    // the driving dimensions whose value is not the one the drawn geometry was solved with, and that one.
+    // FreeCAD-CH (ops#1554): before the first solve after opening, the file's values, if the drawing meets
+    // them: the first edit is solved as the same one in the session that saved the file
+    std::optional<bool> drawnAsSaved;  // asked once in a solve
     const auto changedValues = [&]() {
         std::map<const Constraint*, double> from;
         const std::vector<Constraint*>& constraints = Constraints.getValues();
-        const std::size_t count = std::min(constraints.size(), lastSolvedDatums.size());
+        const bool fromFile = lastSolvedDatums.empty();
+        const auto& known = fromFile ? savedDatums : lastSolvedDatums;
+        const std::size_t count = std::min(constraints.size(), known.size());
         for (std::size_t i = 0; i < count; ++i) {
             const Constraint* c = constraints[i];
-            const auto& [identity, solvedWith] = lastSolvedDatums[i];
+            const auto& [identity, solvedWith] = known[i];
             if (c->isDriving && c->isActive && c->isDimensional() && identity == datumIdentity(*c)
-                && std::isfinite(solvedWith) && solvedWith != c->getValue()) {
+                && std::isfinite(solvedWith)
+                && (fromFile ? isAnotherValue(solvedWith, c->getValue())
+                             : solvedWith != c->getValue())) {
                 from.emplace(c, solvedWith);
+            }
+        }
+        if (fromFile && !from.empty()) {
+            if (!drawnAsSaved) {
+                drawnAsSaved = isDrawnWith(from);
+            }
+            if (!*drawnAsSaved) {
+                from.clear();
             }
         }
         return from;
@@ -4410,7 +4442,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             trimDoF.reset();
             // FreeCAD-CH (ops#656 D4 row 1): a changed dimension moves its own entity first
             lastSolverStatus = solveLadderOrPlain(Constraints.getValues(), newcomer);
-            if (lastSolverStatus != 0 && !lastSolvedDatums.empty()) {
+            if (lastSolverStatus != 0) {
                 // FreeCAD-CH (ops#658): a changed datum the solver can't reach at once (an arc Angle
                 // 270 -> 72 degrees at r 4 m) is ramped from the value the drawn geometry was solved
                 // with. Only after the solve failed: every sketch that solves today solves the same.
