@@ -6463,4 +6463,87 @@ TEST_F(FilletFallbackTest, contractVerdictRules)
     );
     EXPECT_EQ(FF::contractVerdict("valid\tvalid\tagree\t1\terror: OCCT", 2), V {"unmeasured"});
 }
+
+// ops#1595: a tab as wide as twice the radius to within an ulp, all its edges rounded: two rounds
+// meet along one line on each face, and the one cut by all the tools left one tool's material in
+// the result. The width, and the height, an ulp apart give the same solid. Volumes by hand: a round
+// takes (1 - pi/4) r^2 per length, a square corner's ball (1 - pi/6) r^3
+TEST_F(FilletFallbackTest, fullRoundOfATabWithinAnUlp)
+{
+    constexpr double r = 1.3;
+    constexpr double length = 4 * r;
+    constexpr double y0 = -2.936;
+    constexpr double z0 = 37.13;
+    constexpr double xl = 108.04 - r;
+    const double inf = std::numeric_limits<double>::infinity();
+    auto ulps = [&](double value, int n) {
+        for (int i = 0; i < std::abs(n); ++i) {
+            value = std::nextafter(value, n > 0 ? inf : -inf);
+        }
+        return value;
+    };
+    // A plate with the tab under it, and the edges of the tab: all eight, or the uprights and the
+    // three of the rim at the far height
+    auto check = [&](double xr, double y1, bool allEdges, int faces) {
+        BRepBuilderAPI_MakePolygon outline;
+        for (const auto& [x, z] : std::vector<std::pair<double, double>> {
+                 {xl - 20, z0},
+                 {xl, z0},
+                 {xl, z0 - length},
+                 {xr, z0 - length},
+                 {xr, z0},
+                 {xr + 20, z0},
+                 {xr + 20, z0 + 15},
+                 {xl - 20, z0 + 15}
+             }) {
+            outline.Add(gp_Pnt(x, y0, z));
+        }
+        outline.Close();
+        const TopoDS_Face face = BRepBuilderAPI_MakeFace(outline.Wire()).Face();
+        TopoShape base(BRepPrimAPI_MakePrism(face, gp_Vec(0, y1 - y0, 0)).Shape(), 1L);
+        std::vector<TopoShape> edges;
+        for (const auto& edge : base.getSubTopoShapes(TopAbs_EDGE)) {
+            BRepAdaptor_Curve curve(TopoDS::Edge(edge.getShape()));
+            const gp_Pnt mid = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+            if (mid.Z() < z0 - 1e-6 && (allEdges || mid.Y() > y0 + 1)) {
+                edges.push_back(edge);
+            }
+        }
+        ASSERT_EQ(edges.size(), allEdges ? 8U : 5U);
+        TopoShape result(2L);
+        try {
+            result.makeElementFillet(base, edges, r, r);
+        }
+        catch (const Base::Exception& e) {
+            FAIL() << e.what();
+        }
+        EXPECT_TRUE(BRepCheck_Analyzer(result.getShape()).IsValid());
+        EXPECT_EQ(result.countSubShapes(TopAbs_SOLID), 1);
+        EXPECT_EQ(result.countSubShapes(TopAbs_FACE), faces);
+        const double pi = std::acos(-1.0);
+        const double round = (1 - pi / 4) * r * r;
+        const double ball = (1 - pi / 6) * r * r * r;
+        const double height = y1 - y0;
+        const double wide = std::max(0.0, xr - xl - 2 * r);  // the end edge between its corners
+        const double removed = allEdges
+            ? round * (4 * (length - r) + 2 * (height - 2 * r) + 2 * wide) + 4 * ball
+            : round * (2 * (length - r) + 2 * (height - r) + wide) + 2 * ball;
+        EXPECT_NEAR(
+            MassProperties::volume(base.getShape()) - MassProperties::volume(result.getShape()),
+            removed,
+            1e-4
+        );
+    };
+    constexpr double y1 = 6.972999999999998;
+    for (int width : {0, 1, -1}) {
+        for (int height : {0, 1, -1, 2, -2}) {
+            if (width != 0 && height != 0) {
+                continue;
+            }
+            SCOPED_TRACE("width " + std::to_string(width) + " height " + std::to_string(height));
+            check(ulps(xl + 2 * r, width), ulps(y1, height), true, 16);
+            check(ulps(xl + 2 * r, width), ulps(y1, height), false, 13);
+        }
+    }
+}
 // NOLINTEND(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers)

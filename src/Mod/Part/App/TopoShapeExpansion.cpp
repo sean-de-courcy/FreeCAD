@@ -10648,6 +10648,63 @@ bool lastTriesBuild(
     return finishConstruction(result, *outcome, input, op);
 }
 
+/** FreeCAD-CH ops#1595 (notes/fillet-full-round-cut-1595.md): the exact construction once more
+ * where OCCT failed, every other route refused and a refusal named a full round (fullRoundNote): a
+ * wall twice the radius wide to within an ulp, where the one cut by all the tools left one tool's
+ * material or face behind. That cut is redone with a fuzzy value (Request::fullRound). After
+ * lastTriesBuild(), so nothing that builds without it moves; not for a stage's own fillet. Its
+ * result is named into result; false leaves everything as it was
+ */
+bool fullRoundBuilds(
+    TopoShape& result,
+    const TopoShape& input,
+    const std::vector<TopoShape>& inputEdges,
+    const FilletFallback::Request& request,
+    const DressUpOutcome& asked,
+    const char* op
+)
+{
+    if (openDressUps > 1 || !asked.failed || asked.constructed || !asked.limitAsked
+        || asked.reflexFirst || asked.ring || asked.turns || !asked.wrongWay.empty()
+        || asked.reason.find(FilletFallback::fullRoundNote) == std::string::npos) {
+        return false;
+    }
+    FilletFallback::Request last(request);
+    last.contactFuzzy = true;
+    last.fullRound = true;
+    last.overhangFuzzy = false;
+    // As buildDressUp() asks it where OCCT failed
+    last.limitOnly = true;
+    last.widerScope = true;
+    last.pastBothFaces = true;
+    std::vector<TopoDS_Shape> edges;
+    edges.reserve(inputEdges.size());
+    for (const auto& edge : inputEdges) {
+        edges.push_back(edge.getShape());
+    }
+    auto outcome = std::make_shared<DressUpOutcome>();
+    KernelBudget::run(
+        "The fillet",
+        [base = input.getShape(), edges, last, outcome](const Message_ProgressRange& range) {
+            // ops#1496: the constructions read the run's cancel
+            FilletFallback::CancelScope cancel(range);
+            outcome->constructed = FilletFallback::construct(
+                base,
+                edges,
+                last,
+                outcome->construction,
+                &outcome->reason
+            );
+        }
+    );
+    if (!outcome->constructed) {
+        FC_LOG("fillet: the full round's try refused too: " << outcome->reason);
+        return false;
+    }
+    FC_LOG("fillet: a full round built by its cut with a fuzzy value, after: " << asked.reason);
+    return finishConstruction(result, *outcome, input, op);
+}
+
 /// OCCT's contours, each in its order, as the maker reports them after Add()
 std::vector<std::vector<TopoDS_Shape>> makerContours(BRepFilletAPI_LocalOperation& maker)
 {
@@ -13304,6 +13361,10 @@ TopoShape& TopoShape::makeElementFillet(
                 radius1 == radius2 ? radius1 : 0.0,
                 op
             )) {
+            return *this;
+        }
+        // The very last try (ops#1595)
+        if (fullRoundBuilds(*this, input, inputEdges, request, *outcome, op)) {
             return *this;
         }
         if (outcome->failed) {
