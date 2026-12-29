@@ -4170,7 +4170,8 @@ static std::optional<int> solveWithoutFollowers(
         || meetsAnAngleByShrinking(sketch, solver).level != Shrunk::No
         || !blockedCurvesStay(sketch, solver, [&](int geoId) { return sketch.getGeometry(geoId); })
         || turnsALine(sketch, solver)
-        || leavesTheDrawnSide(sketch, solver, 1e-3)
+        // a point on a line that gets shorter may end past the line's end: the edit asks for it
+        || leavesTheDrawnSide(sketch, solver, 1e-5, /*sweeps*/ true, /*namedOnly*/ true)
         || !arcsOverThemselves(sketch, solver, arcsInPieces(sketch)).empty()
         || leavesItsCrossing(sketch, solver) || turnsATiedPoint(sketch, solver, before)
         || shrinksACircle(sketch, solver) || opensACorner(solver, untiedTwinCorners(sketch))) {
