@@ -1831,7 +1831,8 @@ private:
     /// FreeCAD-CH (ops#1602): the same after a solve that left constraints out, which clears those: the
     /// values the written geometry meets, one left out with the value it had before, and all values as
     /// that solve was asked for them. Only for a continuation, which checks the geometry against them:
-    /// the other readers of lastSolvedDatums take its values as met
+    /// the other readers of lastSolvedDatums take its values as met. After opening a file, met
+    /// begins with the file's values (ops#1554), which the geometry may not meet
     struct WalkStart
     {
         std::vector<std::pair<std::array<int, 7>, double>> met;
