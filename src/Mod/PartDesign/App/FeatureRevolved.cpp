@@ -1894,6 +1894,94 @@ TopoShape sweepUpToFace(
     return named;
 }
 
+// Whether a cone's tip of one of the two shapes lies on or near a conical face of the other
+// (ops#1607). OCCT intersects two cones along the first one's lines; the line through the other's
+// tip meets it in a double point, which rounding noise turns into none, one or two. The section's
+// curves in the cone's parameters then end at a wrong angle or an edge is lost, and the valid
+// result has a wrong volume: at 31 of 120 angles with the tip on the wall, at most angles with the
+// tip 1e-6 to 1e-3 beside it, rarely at 0.3; at 0.5 to 2 none of 186 designed models was off by more
+// than 1e-3 of the tool, on tools up to 25 high. "Near" is 0.5, or a tenth of a small tool's
+// diagonal. Cones about one axis are left out: OCCT has their intersection exactly. `splined`: the
+// tool's cones are revolution surfaces (Revolved::executeRevolved()'s retry).
+// A cone cut off just before its tip has no degenerated edge and is not seen.
+bool coneTipByConicalFace(const TopoDS_Shape& base, const TopoDS_Shape& tool, bool splined)
+{
+    auto conical = [](const TopoDS_Shape& shape, bool revolved) {
+        std::vector<TopoDS_Face> found;
+        for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+            const TopoDS_Face& face = TopoDS::Face(faces.Current());
+            const GeomAbs_SurfaceType type = BRepAdaptor_Surface(face, false).GetType();
+            if (type == GeomAbs_Cone || (revolved && type == GeomAbs_SurfaceOfRevolution)) {
+                found.push_back(face);
+            }
+        }
+        return found;
+    };
+    const std::vector<TopoDS_Face> toolFaces = conical(tool, splined);
+    if (toolFaces.empty()) {
+        return false;
+    }
+    const std::vector<TopoDS_Face> baseFaces = conical(base, false);
+    if (baseFaces.empty()) {
+        return false;
+    }
+    Bnd_Box toolBox;
+    BRepBndLib::Add(tool, toolBox);
+    if (toolBox.IsVoid()) {
+        return false;
+    }
+    const double reach = std::min(0.5, 0.1 * std::sqrt(toolBox.SquareExtent()));
+    // the axis of a cone or of a revolution surface
+    auto axisOf = [](const TopoDS_Face& face) {
+        const BRepAdaptor_Surface surface(face, false);
+        return surface.GetType() == GeomAbs_Cone ? surface.Cone().Axis()
+                                                 : surface.AxeOfRevolution();
+    };
+    auto tipNear = [&](const std::vector<TopoDS_Face>& cones, const std::vector<TopoDS_Face>& walls) {
+        for (const TopoDS_Face& cone : cones) {
+            for (TopExp_Explorer edges(cone, TopAbs_EDGE); edges.More(); edges.Next()) {
+                const TopoDS_Edge& edge = TopoDS::Edge(edges.Current());
+                const TopoDS_Vertex tip = BRep_Tool::Degenerated(edge) ? TopExp::FirstVertex(edge)
+                                                                       : TopoDS_Vertex();
+                if (tip.IsNull()) {
+                    continue;
+                }
+                Bnd_Box tipBox;
+                BRepBndLib::Add(tip, tipBox);
+                tipBox.Enlarge(reach);
+                for (const TopoDS_Face& wall : walls) {
+                    const gp_Ax1 axis = axisOf(wall);
+                    if (axis.IsCoaxial(axisOf(cone), Precision::Angular(), Precision::Confusion())
+                        || axis.IsCoaxial(
+                            axisOf(cone).Reversed(),
+                            Precision::Angular(),
+                            Precision::Confusion()
+                        )) {
+                        continue;
+                    }
+                    Bnd_Box wallBox;
+                    BRepBndLib::Add(wall, wallBox);
+                    if (wallBox.IsOut(tipBox)) {
+                        continue;
+                    }
+                    // not measured counts as near: the second opinion only costs time
+                    try {
+                        const BRepExtrema_DistShapeShape distance(tip, wall);
+                        if (!distance.IsDone() || distance.Value() <= reach) {
+                            return true;
+                        }
+                    }
+                    catch (const Standard_Failure&) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    };
+    return tipNear(toolFaces, baseFaces) || tipNear(baseFaces, toolFaces);
+}
+
 // Where points are in a shape's solids: in one of them, on one's boundary, or outside them all.
 // Each solid is loaded once: a classifier built per point made the check slow with many holes
 // (PR 279 review: 2.8 s for 40).
@@ -1935,6 +2023,29 @@ double largestTolerance(const TopoDS_Shape& shape)
         largest = std::max(largest, BRep_Tool::Tolerance(TopoDS::Edge(edges.Current())));
     }
     return largest;
+}
+
+// Whether a volume is possible for a fuse (`additive`), a cut or an Intersect of the two: a correct
+// fuse holds at least the larger of them and at most both, a correct cut at least the base less the
+// tool and at most the base
+bool volumeIsPossible(
+    const SolidVolume& baseVolume,
+    const SolidVolume& toolVolume,
+    const SolidVolume& volume,
+    bool additive,
+    bool intersects
+)
+{
+    const double slack = 1e-6 * (baseVolume.value + toolVolume.value) + baseVolume.error
+        + toolVolume.error + volume.error + Precision::Confusion();
+    const bool fuse = volume.value >= std::max(baseVolume.value, toolVolume.value) - slack
+        && volume.value <= baseVolume.value + toolVolume.value + slack;
+    const bool cut = volume.value >= baseVolume.value - toolVolume.value - slack
+        && volume.value <= baseVolume.value + slack;
+    // an Intersect holds at most the smaller of the two (ops#640 rank 20)
+    const bool common = volume.value >= -slack
+        && volume.value <= std::min(baseVolume.value, toolVolume.value) + slack;
+    return additive ? fuse : intersects ? common : cut;
 }
 
 // Whether a fuse, cut or common of a revolution's tool with the base agrees with the tool where
@@ -3292,6 +3403,8 @@ App::DocumentObjectExecReturn* Revolved::executeRevolved(Part::RevolMode revolMo
     pointCheckRefused = false;
     skipPointCheck = false;
     refusedVolume = -1.0;
+    refusedValid = false;
+    refusedSolids = 0;
     retriedVolume = -1.0;
     profileConeLines = false;
     App::DocumentObjectExecReturn* first = executeRevolvedOnce(revolMode);
@@ -3952,6 +4065,234 @@ TopoShape Revolved::fuseWithoutTolerance(
     return {};
 }
 
+TopoShape Revolved::confirmedAtConeTip(
+    const TopoShape& base,
+    const TopoShape& tool,
+    const TopoShape& first,
+    bool withoutTolerance,
+    bool splineBase
+)
+{
+    splineBase = splineBase || splineConeLines;
+    Part::KernelBudget::stopIfPastDeadline("The second opinion on the revolution's boolean");
+    auto volume = [](const TopoShape& shape) {
+        return Part::MassProperties::volume(shape.getShape(), true);
+    };
+    auto sound = [](const TopoShape& shape) {
+        return !shape.isNull() && Part::KernelBudget::checkValid(shape.getShape());
+    };
+    // the same shape with B-spline surfaces: its intersections go through OCCT's walking
+    // intersector, whose misses are others than the cones'
+    auto splined = [this](const TopoShape& shape) {
+        TopoShape converted = makeTopoShape(false);
+        converted.setShape(BRepBuilderAPI_NurbsConvert(shape.getShape()).Shape());
+        return converted;
+    };
+    // null where OCCT throws: such a try says nothing
+    auto attempt = [](auto&& build) {
+        try {
+            return TopoShape(build());
+        }
+        catch (const Standard_Failure&) {
+            if (Part::KernelBudget::pastDeadline() || Part::KernelBudget::stopped()) {
+                throw;
+            }
+        }
+        catch (const Base::Exception&) {
+            if (Base::Sequencer().wasCanceled() || Part::KernelBudget::pastDeadline()
+                || Part::KernelBudget::stopped()) {
+                throw;
+            }
+        }
+        return TopoShape();
+    };
+
+    // Compared inside a box round the tool, since outside it the boolean changes nothing: a whole
+    // part's volume is known to about 1e-6 of it, which on a base of radius 100 is more than the
+    // differences looked for. Compared whole, right results were refused there, and wrong ones
+    // confirmed at radius 500
+    Bnd_Box around;
+    BRepBndLib::Add(tool.getShape(), around);
+    if (around.IsVoid()) {
+        return {};
+    }
+    around.Enlarge(1.0);
+    TopoShape box = makeTopoShape(false);
+    box.setShape(BRepPrimAPI_MakeBox(around.CornerMin(), around.CornerMax()).Shape());
+    auto inBox = [&](const TopoShape& shape) {
+        return attempt([&]() {
+            return makeTopoShape(false).makeElementBoolean(
+                Part::OpCodes::Common,
+                {shape, box},
+                nullptr,
+                0.0,
+                Part::ElementMapPolicy::Drop
+            );
+        });
+    };
+    const TopoShape baseInside = inBox(base);
+    if (!sound(baseInside)) {
+        return {};
+    }
+
+    // The tool is what differs from the first try's; in the retry it is no cone already, so the
+    // base is. Two results that share the tool's cone must not confirm each other: they agreed on
+    // a wrong volume at 5 of 135 designed models
+    const bool inputsValid = booleanInputsValid;
+    auto witnessOn = [&](const TopoShape& part) {
+        return attempt([&]() {
+            return splineBase ? makeShape(splined(part), tool, withoutTolerance)
+                             : makeShape(part, splined(tool), withoutTolerance);
+        });
+    };
+    TopoShape witness = witnessOn(baseInside);
+    if (!sound(witness)) {
+        // OCCT can lose the cavity of a cone wholly inside the part in the box, not in the whole one
+        witness = inBox(witnessOn(base));
+    }
+    // makeShape() reports on its inputs: the witness's are not the feature's
+    booleanInputsValid = inputsValid;
+    if (!sound(witness)) {
+        return {};
+    }
+    const double witnessVolume = volume(witness);
+    const double toolVolume = std::abs(volume(tool));
+    const bool intersects = getBooleanOperation() == BooleanOperation::Common;
+    const double baseInsideVolume = volume(baseInside);
+    // of the change too, not of the tool alone: a large tool that takes off little, and missed it
+    const double change = intersects ? witnessVolume : witnessVolume - baseInsideVolume;
+    const double baseVolume = volume(base);
+    const double close =
+        std::min(5e-5 * toolVolume, 1e-2 * std::abs(change) + 1e-9 * std::abs(baseVolume))
+        + Precision::Confusion();
+    // and the rest of the part as close as whole volumes are known: cutting a faulty result with the
+    // box can heal it (1 of 82 wrong results, off by 3e-4 of the tool, looked right inside)
+    // (an Intersect leaves nothing of it)
+    const double restVolume = baseVolume - baseInsideVolume;
+    const double baseOutside = intersects ? 0.0 : restVolume;
+    const double coarse = 1e-6 * (std::abs(baseVolume) + toolVolume) + close;
+    const unsigned long baseSolids = base.countSubShapes(TopAbs_SOLID);
+    const unsigned long witnessSolids = witness.countSubShapes(TopAbs_SOLID);
+    auto agrees = [&](const TopoShape& shape) {
+        if (!sound(shape)) {
+            return false;
+        }
+        // Whole volumes as close as those in the box need no box. The cut with it can fail as well: a
+        // cone that only touches the wall leaves the base as it was, and its cut lost 3 % of the box.
+        // Not on a part so large that its volume's error could hide a fault, and only if the base's
+        // part in the box and the rest of it make up the base
+        const unsigned long solids = shape.countSubShapes(TopAbs_SOLID);
+        if ((solids == baseSolids || solids == witnessSolids)
+            && 2e-7 * std::abs(baseVolume) <= 5e-5 * toolVolume + Precision::Confusion()
+            && std::abs(volume(shape) - witnessVolume - baseOutside) <= close) {
+            const TopoShape rest = attempt([&]() {
+                return makeTopoShape(false).makeElementBoolean(
+                    Part::OpCodes::Cut,
+                    {base, box},
+                    nullptr,
+                    0.0,
+                    Part::ElementMapPolicy::Drop
+                );
+            });
+            // nothing left: the base lies inside the box
+            if (std::abs((rest.isNull() ? 0.0 : volume(rest)) - restVolume) <= close) {
+                return true;
+            }
+        }
+        const TopoShape inside = inBox(shape);
+        if (!sound(inside)
+            || inside.countSubShapes(TopAbs_SOLID) != witnessSolids) {
+            return false;
+        }
+        const double insideVolume = volume(inside);
+        return std::abs(insideVolume - witnessVolume) <= close
+            && std::abs(volume(shape) - insideVolume - baseOutside) <= coarse;
+    };
+    if (agrees(first)) {
+        return first;
+    }
+    // A fuse with the tool first: OCCT then intersects along the tool's own lines, which all pass
+    // through its tip. Right far more often, but not always
+    if (splineBase || getAddSubType() != FeatureAddSub::Type::Additive
+        || getBooleanOperation() == BooleanOperation::Common) {
+        return {};
+    }
+    Part::KernelBudget::stopIfPastDeadline("The revolution's boolean with the tool first");
+    const TopoShape turned = attempt([&]() {
+        return makeTopoShape(false).makeElementFuse(
+            {tool, base},
+            nullptr,
+            withoutTolerance ? 0.0 : -1.0
+        );
+    });
+    if (!agrees(turned)) {
+        return {};
+    }
+    Base::Console().log(
+        "%s: OCCT's fuse was wrong where a cone's tip meets a conical face; built with the "
+        "revolution first (ops#1607)\n",
+        getFullLabel().c_str()
+    );
+    return turned;
+}
+
+TopoShape Revolved::confirmedForStep(
+    const TopoShape& base,
+    const TopoShape& tool,
+    const TopoShape& result,
+    bool withoutTolerance
+)
+{
+    const bool fuse = getAddSubType() == FeatureAddSub::Type::Additive
+        && getBooleanOperation() != BooleanOperation::Common;
+    const bool conesMeet = coneTipByConicalFace(base.getShape(), tool.getShape(), false);
+    auto agreesAtPoles = [&](const TopoShape& shape) {
+        return toolAgreesAtPoles(base.getShape(), tool.getShape(), shape.getShape(), fuse);
+    };
+    const bool agrees = agreesAtPoles(result);
+    if (agrees && !conesMeet) {
+        return result;
+    }
+    // As setResult(): the second opinion, which must agree at the poles, too. Where the point check
+    // refused the step's own result, that can still be right, near a tangent contact (ops#1048, review
+    // r1). A Body's revolution then compares with its tool rebuilt from the profile, which a step can't
+    // do: here two second opinions must confirm it, with the tool and with the base as B-splines
+    TopoShape confirmed = confirmedAtConeTip(base, tool, result, withoutTolerance);
+    if (!confirmed.isNull() && !agreesAtPoles(confirmed)) {
+        const bool twice = !agrees && confirmed.getShape().IsSame(result.getShape())
+            && !confirmedAtConeTip(base, tool, result, withoutTolerance, /*splineBase*/ true).isNull();
+        if (!twice) {
+            confirmed = TopoShape();
+        }
+    }
+    auto volume = [](const TopoShape& shape) {
+        return SolidVolume {Part::MassProperties::volume(shape.getShape(), true), 0.0};
+    };
+    if (confirmed.isNull()
+        || !volumeIsPossible(
+            volume(base),
+            volume(tool),
+            volume(confirmed),
+            getAddSubType() == FeatureAddSub::Type::Additive,
+            getBooleanOperation() == BooleanOperation::Common
+        )) {
+        throw Base::RuntimeError(
+            conesMeet ? QT_TRANSLATE_NOOP(
+                            "Exception",
+                            "Could not combine the revolution with the base: where a cone's tip meets a "
+                            "conical face, the result could not be confirmed. Move the tip away from "
+                            "the face, or well into it"
+                        )
+                      : QT_TRANSLATE_NOOP(
+                            "Exception",
+                            "Could not combine the revolution with the base: the result does not follow "
+                            "the revolution where its apex meets the base"
+                        )
+        );
+    }
+    return confirmed;
+}
+
 void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool checkVolume)
 {
     if (revolved.isNull()) {
@@ -3993,6 +4334,7 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool 
                 what
             );
         };
+        bool withoutTolerance = false;  // the result is such a second try
         // Called where the first fuse threw: the second try's result, or the same exception again
         auto secondOrThrow = [&]() {
             // Esc and the memory ceiling stop the feature, though their flags may be cleared by now
@@ -4005,6 +4347,7 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool 
                 throw;
             }
             logSecond("failed");
+            withoutTolerance = true;
             return second;
         };
         try {
@@ -4039,19 +4382,13 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool 
         {
             const bool intersects = getBooleanOperation() == BooleanOperation::Common;
             auto withinBounds = [&](SolidVolume baseVolume, SolidVolume toolVolume, SolidVolume volume) {
-                const double slack = 1e-6 * (baseVolume.value + toolVolume.value) + baseVolume.error
-                    + toolVolume.error + volume.error + Precision::Confusion();
-                const bool fuse = volume.value
-                        >= std::max(baseVolume.value, toolVolume.value) - slack
-                    && volume.value <= baseVolume.value + toolVolume.value + slack;
-                const bool cut = volume.value >= baseVolume.value - toolVolume.value - slack
-                    && volume.value <= baseVolume.value + slack;
-                // an Intersect holds at most the smaller of the two (ops#640 rank 20)
-                const bool common = volume.value >= -slack
-                    && volume.value <= std::min(baseVolume.value, toolVolume.value) + slack;
-                return getAddSubType() == FeatureAddSub::Type::Additive ? fuse
-                    : intersects                                        ? common
-                                                                        : cut;
+                return volumeIsPossible(
+                    baseVolume,
+                    toolVolume,
+                    volume,
+                    getAddSubType() == FeatureAddSub::Type::Additive,
+                    intersects
+                );
             };
             // Refused only by the adaptive integration's volumes: the default's whole-part volume
             // can be off by more than the slack where the part has helical faces of few spans (a
@@ -4083,6 +4420,7 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool 
                     ));
                 }
                 logSecond("has a wrong volume");
+                withoutTolerance = true;
                 result = second;
             }
             // OCCT missed where the tool's cone meets the base, inside the volume bounds
@@ -4167,13 +4505,55 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool 
                     agrees = true;
                 }
             }
+            // Two cones, a tip of one by the wall of the other: OCCT's result can be valid, inside
+            // the bounds and right at every sample, and its volume wrong (ops#1607). Kept only if a
+            // result that goes through another intersector has its volume
+            const bool needsWitness = !skipPointCheck
+                && coneTipByConicalFace(base.getShape(), tool.getShape(), splineConeLines);
+            bool unconfirmed = false;
+            if (agrees && needsWitness) {
+                const TopoShape confirmed = confirmedAtConeTip(base, tool, result, withoutTolerance);
+                unconfirmed = confirmed.isNull()
+                    || !withinBounds(precise(base), precise(tool), precise(confirmed))
+                    || !toolAgreesAtPoles(
+                        base.getShape(),
+                        tool.getShape(),
+                        confirmed.getShape(),
+                        fuse
+                    );
+                if (unconfirmed) {
+                    agrees = false;
+                }
+                else {
+                    result = confirmed;
+                }
+            }
             if (!agrees) {
-                pointCheckRefused = !splineConeLines;
-                if (pointCheckRefused) {
+                const bool rebuilds = !splineConeLines
+                    // the base's tip by the tool's wall: no edge to rebuild (executeRevolved())
+                    && !(unconfirmed && !profileConeLines);
+                if (rebuilds) {
                     refusedVolume = precise(result).value;
                     refusedBaseVolume = precise(base).value;
-                    refusedValid = BRepCheck_Analyzer(result.getShape()).IsValid();
+                    // near a cone's tip the retry's 1e-3 is too wide to keep the first result by:
+                    // there the second opinion must have its volume, too (a tool that only touches)
+                    refusedValid = (!needsWitness
+                                    || (!unconfirmed
+                                        && confirmedAtConeTip(base, tool, result, withoutTolerance)
+                                               .getShape()
+                                               .IsSame(result.getShape())))
+                        && BRepCheck_Analyzer(result.getShape()).IsValid();
                     refusedSolids = result.countSubShapes(TopAbs_SOLID);
+                }
+                // last: an abort above must not start the rebuild
+                pointCheckRefused = rebuilds;
+                if (unconfirmed) {
+                    throw Base::RuntimeError(QT_TRANSLATE_NOOP(
+                        "Exception",
+                        "Could not combine the revolution with the base: where a cone's tip meets a "
+                        "conical face, the result could not be confirmed. Move the tip away from "
+                        "the face, or well into it"
+                    ));
                 }
                 throw Base::RuntimeError(QT_TRANSLATE_NOOP(
                     "Exception",
