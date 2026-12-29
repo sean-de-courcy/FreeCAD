@@ -1900,11 +1900,15 @@ TopoDS_Compound dressedSolids(const TopoDS_Shape& base, const TopTools_IndexedMa
 }
 
 // A non-destructive Boolean, built: one with the default would raise the shapes' tolerances in
-// place. Null where it failed. It runs on a worker under the feature's limit, with the progress
-// range that carries a stop (ops#1564: it ran on the feature's own thread, where nothing stopped it
-// once begun, serially unless a shape check had set OCCT's default to parallel); already on a
-// worker, it runs there inline, its Build taking no cancel (no caller does so today). It reads the shapes in place; the worker
-// shares the maker, so a worker abandoned after a stop never reads a maker that is gone
+// place. Null where it failed. It runs on a worker, with the progress range that carries a stop
+// (ops#1564: it ran on the feature's own thread, where nothing stopped it once begun, serially
+// unless a shape check had set OCCT's default to parallel); already on a worker, it runs there
+// inline, its Build taking no cancel (no caller does so today). It reads the shapes in place; the
+// worker shares the maker, so a worker abandoned after a stop never reads a maker that is gone.
+// The feature's limit never makes it fail (ops#1564 N6, MANDATE R3: a feature that builds today
+// may not start to fail): stopped by the limit, or not started for it, it is built as before,
+// serially on this thread and to its end, and the feature goes on as it did. Esc, the memory
+// ceiling and a fault still go through
 template<class Boolean>
 std::shared_ptr<Boolean> runBoolean(
     const TopoDS_Shape& object,
@@ -1912,26 +1916,35 @@ std::shared_ptr<Boolean> runBoolean(
     double fuzzy = 0.0
 )
 {
-    auto boolean = std::make_shared<Boolean>();
-    TopTools_ListOfShape objects;
-    TopTools_ListOfShape tools;
-    objects.Append(object);
-    tools.Append(tool);
-    boolean->SetArguments(objects);
-    boolean->SetTools(tools);
-    if (fuzzy > 0.0) {
-        boolean->SetFuzzyValue(fuzzy);
-    }
-    boolean->SetNonDestructive(Standard_True);
-    boolean->SetRunParallel(KernelBudget::parallelBooleans() ? Standard_True : Standard_False);
-    KernelBudget::run(
+    auto make = [&object, &tool, fuzzy](bool parallel) {
+        auto boolean = std::make_shared<Boolean>();
+        TopTools_ListOfShape objects;
+        TopTools_ListOfShape tools;
+        objects.Append(object);
+        tools.Append(tool);
+        boolean->SetArguments(objects);
+        boolean->SetTools(tools);
+        if (fuzzy > 0.0) {
+            boolean->SetFuzzyValue(fuzzy);
+        }
+        boolean->SetNonDestructive(Standard_True);
+        boolean->SetRunParallel(parallel ? Standard_True : Standard_False);
+        return boolean;
+    };
+    auto boolean = make(KernelBudget::parallelBooleans());
+    const bool built = KernelBudget::runOptional(
         "The check of what the dress-up adds",
         [boolean](const Message_ProgressRange& range) {
             const KernelBudget::PoolStep step;
             boolean->Build(range);
         },
+        0.0,
         KernelBudget::Inputs::Shared
     );
+    if (!built) {
+        boolean = make(false);
+        boolean->Build();
+    }
     if (!boolean->IsDone() || boolean->HasErrors()) {
         return {};
     }

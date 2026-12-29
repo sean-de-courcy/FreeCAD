@@ -287,11 +287,24 @@ Standard_Boolean runParallel()
 
 /// A construction Boolean's Build on OCCT's pool, its cancel taken (ops#1564): under a PoolStep, so
 /// that a fault in one of its pool jobs fails the feature and leaves the pool usable
+/// Once a fault was taken there, the feature fails (runGuarded()), so the work stops at once
+/// (ops#1564 N1): no retry or next rung runs on state nothing has checked
 template<class Maker>
 void buildOnPool(Maker& maker)
 {
-    const KernelBudget::PoolStep step;
-    maker.Build(cancelStep());
+    try {
+        const KernelBudget::PoolStep step;
+        maker.Build(cancelStep());
+    }
+    catch (...) {
+        if (KernelBudget::stepFaulted()) {
+            throw Stopped {};
+        }
+        throw;
+    }
+    if (KernelBudget::stepFaulted()) {
+        throw Stopped {};
+    }
 }
 
 /// The kind of an edge's curve, for a refusal's text
@@ -30845,6 +30858,19 @@ CancelScope::~CancelScope()
     if (scope) {
         cancelScope = nullptr;
     }
+}
+
+void buildOnPoolForTest(const std::function<void(const Message_ProgressRange&)>& build)
+{
+    struct Maker
+    {
+        const std::function<void(const Message_ProgressRange&)>& build;
+        void Build(const Message_ProgressRange& range)
+        {
+            build(range);
+        }
+    } maker {build};
+    buildOnPool(maker);
 }
 
 bool NoVertexMitreScope::active()

@@ -129,11 +129,13 @@ PartExport void faultNextGuardedBuildForTest(int kind);
  * With \a seconds over 0, the work has its own limit, in CPU seconds of its worker (the clock's
  * backstop wallBackstop times it): past it, false, and the feature goes on. Where the feature's
  * limit leaves less than that (in CPU time or on the clock's backstop), the work does not start:
- * false (ops#941: an optional improvement of a result must never make the feature fail on time). */
+ * false (ops#941: an optional improvement of a result must never make the feature fail on time).
+ * \a inputs as for run() (Shared: work that reads the document's shapes in place). */
 PartExport bool runOptional(
     const char* what,
     const std::function<void(const Message_ProgressRange&)>& work,
-    double seconds = 0.0
+    double seconds = 0.0,
+    Inputs inputs = Inputs::Owned
 );
 
 /** The limit of an optional improvement of a result (runOptional()'s seconds), in CPU seconds:
@@ -143,15 +145,23 @@ PartExport bool runOptional(
 PartExport double optionalLimit();
 
 /** Whether the fillet construction's Booleans and the dress-up check's (TopoShapeRepair.cpp,
- * runBoolean()) run on OCCT's thread pool (ops#1564): yes, unless the environment variable
- * FREECAD_CH_SERIAL_BOOLEANS is exactly 1, which runs them serially, to compare and time the two in
- * one build only. The feature's CPU limit doesn't count the pool's threads. The worker launching a
+ * runBoolean()) run on OCCT's thread pool (ops#1564): yes on macOS and Linux, no on Windows until
+ * ops#1571 proves the fault path there (PoolStep does nothing on Windows). The environment variable
+ * FREECAD_CH_SERIAL_BOOLEANS overrides it: exactly 1 runs them serially, exactly 0 in parallel (on
+ * Windows too, to test ops#1571), to compare and time the two in one build. Never on a worker whose
+ * work has an optional limit of its own (runOptional() with seconds): whether such work ends within
+ * that limit, and so the rung a fillet takes, must not depend on the cores (ops#1564 N2). The feature's CPU limit doesn't count the pool's threads. The worker launching a
  * Boolean takes jobs of its own but waits for the pool's at the end of each loop, so a feature is
  * stopped somewhere between its limit and the clock's backstop (wallBackstop times it), having
  * done up to the pool's size times the work; how much depends on the cores. A fault on a pool
  * thread, or on the worker in a pool job, fails the feature as one on the worker does, while the
  * Boolean's Build holds a PoolStep (macOS and Linux; not yet on Windows) */
 PartExport bool parallelBooleans();
+
+/** Whether this thread's guarded work has taken a fault inside or for a PoolStep (ops#1564 N1): its
+ * feature fails, so the work goes no further (FilletFallback's buildOnPool() stops it). Always false
+ * on Windows and off a guarded worker */
+PartExport bool stepFaulted();
 
 /** Held around each parallel Boolean's Build (ops#1564, skeptic r2): while one is held, a fault on
  * an OCCT pool thread is taken as this step's, and a fault on the holding thread inside a pool job

@@ -1116,6 +1116,10 @@ private:
     std::unique_ptr<Message_ProgressScope> scope;
 };
 
+/** Test only: \a build run as a construction Boolean's Build is (ops#1564 N1: under a PoolStep, given
+ * the work's cancel step; once a fault was taken there, the work stops). */
+PartExport void buildOnPoolForTest(const std::function<void(const Message_ProgressRange&)>& build);
+
 /** A fillet built inside another's Shape write (the fillet witness, ops#1385 S4): saves this
  * thread's fillet state (the innermost recorder and feature order, the notes, the invalid result's
  * reason, the refused-result scope, the sheet tries, the contact fuzzy, Corner2Part's bound, the

@@ -21,6 +21,7 @@
 #include "src/App/InitApplication.h"
 #include <App/Application.h>
 #include <Base/Parameter.h>
+#include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/MassProperties.h>
 #include <Mod/Part/App/TopoShape.h>
 #include <Mod/Part/App/TopoShapeOpCode.h>
@@ -286,6 +287,45 @@ TEST_F(CheckDressUpTest, aBlindPocketFilledWholeFillsARecess)
 
     const std::string why = Part::filledPocket(result, base, {edge}, 2.0);
     EXPECT_EQ(why.rfind("fills a recess of the base next to Edge", 0), 0U) << why;
+}
+
+TEST_F(CheckDressUpTest, theFeaturesLimitNeverFailsTheCheck)
+{
+    // ops#1564 N6: the check's Booleans, stopped by the feature's limit or not started for it, are
+    // built as before, to their end: the same verdict, nothing noted as a stop, and no error (a
+    // feature that builds today may not start to fail)
+    const auto [base, edge] = narrowPocket();
+    ASSERT_FALSE(edge.isNull());
+    const TopoDS_Shape fill = BRepPrimAPI_MakeBox(gp_Pnt(5, 5, 5), 10, 1.5, 15).Shape();
+    Part::TopoShape result(BRepAlgoAPI_Fuse(base.getShape(), fill).Shape(), 1L);
+    ASSERT_TRUE(result.isValid());
+    const std::string unlimited = Part::filledPocket(result, base, {edge}, 2.0);
+    ASSERT_FALSE(unlimited.empty());
+
+    struct Limit
+    {
+        ParameterGrp::handle group = App::GetApplication().GetParameterGroupByPath(
+            "User parameter:BaseApp/Preferences/Mod/Part/General"
+        );
+        double was = group->GetFloat("GeometryTimeLimit", 300.0);
+        Limit()
+        {
+            group->SetFloat("GeometryTimeLimit", 1e-6);
+        }
+        ~Limit()
+        {
+            group->SetFloat("GeometryTimeLimit", was);
+        }
+    } limit;
+    std::string limited;
+    std::string fired;
+    {
+        Part::KernelBudget::Scope scope(true);
+        EXPECT_NO_THROW(limited = Part::filledPocket(result, base, {edge}, 2.0));
+        fired = scope.fired();
+    }
+    EXPECT_EQ(limited, unlimited);
+    EXPECT_TRUE(fired.empty()) << fired;
 }
 // ---------------------------------------------------------------------------------------------
 // healSliverCorners(): the corners a Boolean leaves open beside a sliver (ops#640, FSLC rb50/51).

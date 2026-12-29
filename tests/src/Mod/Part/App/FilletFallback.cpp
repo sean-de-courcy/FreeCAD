@@ -60,6 +60,7 @@
 #include <thread>
 
 #include <OSD_Parallel.hxx>
+#include <Standard_Failure.hxx>
 #include <Message_ProgressRange.hxx>
 #include <GC_MakeArcOfCircle.hxx>
 #include <GC_MakeArcOfEllipse.hxx>
@@ -5166,6 +5167,54 @@ TEST_F(FilletFallbackTest, launcherFaultInAPoolJobLeavesThePoolUsable)
                      << " cores)";
     }
     EXPECT_TRUE(failed);
+    EXPECT_NE(scope.fired().find("Illegal storage access"), std::string::npos) << scope.fired();
+    expectPoolStillParallel();
+}
+
+TEST_F(FilletFallbackTest, poolFaultStopsTheWorkAtItsBoolean)
+{
+    // ops#1564 N1: a fault on a pool thread in a construction Boolean, which OCCT's Boolean takes
+    // as its own error (BOPAlgo catches it and reports it failed), stops the work there: no retry
+    // or next rung runs after it on state nothing has checked
+    std::atomic<bool> onPool {false};
+    std::atomic<bool> faulted {false};
+    std::atomic<bool> after {false};
+    auto work = [&](const Message_ProgressRange& /*range*/) {
+        Part::FilletFallback::buildOnPoolForTest([&](const Message_ProgressRange& /*step*/) {
+            const std::thread::id launcher = std::this_thread::get_id();
+            try {
+                OSD_Parallel::For(0, 256, [&](int /*index*/) {
+                    if (std::this_thread::get_id() == launcher) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                        return;
+                    }
+                    onPool = true;
+                    if (!faulted.exchange(true)) {
+                        int* volatile target = nullptr;
+                        *target = 1;
+                    }
+                });
+            }
+            catch (const Standard_Failure&) {
+                // as a Boolean's Build takes it: an error of the Boolean
+            }
+        });
+        after = true;  // a retry would run here
+    };
+    Part::KernelBudget::Scope scope(true);
+    bool failed = false;
+    try {
+        Part::KernelBudget::run("A fault in a construction Boolean", work);
+    }
+    catch (const Base::AccessViolation&) {
+        failed = true;
+    }
+    if (!onPool) {
+        GTEST_SKIP() << "no pool thread took a job (" << std::thread::hardware_concurrency()
+                     << " cores)";
+    }
+    EXPECT_TRUE(failed);
+    EXPECT_FALSE(after.load());
     EXPECT_NE(scope.fired().find("Illegal storage access"), std::string::npos) << scope.fired();
     expectPoolStillParallel();
 }

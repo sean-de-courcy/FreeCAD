@@ -438,6 +438,9 @@ struct Call
     double cpuAtEnd {0.0};
     // The work ended in a hardware fault (ops#958): its error is the fault's
     bool faulted {false};
+    // Work under an optional limit of its own (runOptional(), ops#1564 N2): its Booleans run
+    // serially, so that whether it ends within that limit doesn't depend on the cores
+    bool ownLimit {false};
 
     double cpuSeconds() const
     {
@@ -511,6 +514,8 @@ thread_local Clock::time_point scopeDeadline;
 thread_local double scopeMemoryStart = 0.0;
 thread_local double scopeMemoryLimit = 0.0;
 thread_local bool onWorker = false;
+// On a worker: its work runs under an optional limit of its own (Call::ownLimit)
+thread_local bool workerOwnLimit = false;
 // Why the outermost Scope's limit or Esc stopped a call, where one did (the first)
 thread_local std::string scopeFired;
 // runOptional(): a stop by the limit is the caller's to report, and was it one
@@ -812,6 +817,11 @@ unsigned long runGuarded(const std::shared_ptr<Call>* call)
     faultJump = &jump;
     runWork(call);
     faultJump = nullptr;
+    // Each PoolStep ended with its scope; none is left counted for the next work on the thread
+    if (poolStepDepth != 0) {
+        poolSteps.fetch_sub(poolStepDepth);
+        poolStepDepth = 0;
+    }
     return static_cast<unsigned long>(stepFaultSignal);
 }
 
@@ -871,6 +881,7 @@ private:
 void runWorker(const std::shared_ptr<Call>& call)
 {
     onWorker = true;
+    workerOwnLimit = call->ownLimit;
     call->clock.open();
     call->sample.open();
     call->sampleReady.store(call->sample.valid(), std::memory_order_release);
@@ -1856,11 +1867,32 @@ double optionalLimit()
 
 bool parallelBooleans()
 {
-    static const bool serial = [] {
+    static const bool parallel = [] {
         const char* value = std::getenv("FREECAD_CH_SERIAL_BOOLEANS");
-        return value && std::string(value) == "1";
+        if (value && std::string(value) == "1") {
+            return false;
+        }
+        if (value && std::string(value) == "0") {
+            return true;
+        }
+#ifdef _WIN32
+        // Not yet on Windows, where PoolStep does nothing (ops#1571)
+        return false;
+#else
+        return true;
+#endif
     }();
-    return !serial;
+    // Work under an optional limit of its own: serial (ops#1564 N2)
+    return parallel && !(onWorker && workerOwnLimit);
+}
+
+bool stepFaulted()
+{
+#ifndef _WIN32
+    return stepFaultSignal != 0;
+#else
+    return false;
+#endif
 }
 
 PoolStep::PoolStep()
@@ -2218,6 +2250,7 @@ void run(const char* what, const std::function<void(const Message_ProgressRange&
 
     auto call = std::make_shared<Call>();
     call->work = work;
+    call->ownLimit = ownLimit > 0.0;
 #ifndef _WIN32
     armFaultHandlers();
 #endif
@@ -2453,7 +2486,8 @@ void faultNextGuardedBuildForTest(int kind)
 bool runOptional(
     const char* what,
     const std::function<void(const Message_ProgressRange&)>& work,
-    double seconds
+    double seconds,
+    Inputs inputs
 )
 {
     struct Restore
@@ -2470,7 +2504,7 @@ bool runOptional(
     optionalSeconds = seconds > 0.0 ? seconds : 0.0;
     limitStopped = false;
     try {
-        run(what, work, Inputs::Owned);
+        run(what, work, inputs);
     }
     catch (const Base::CADKernelError&) {
         if (limitStopped) {
