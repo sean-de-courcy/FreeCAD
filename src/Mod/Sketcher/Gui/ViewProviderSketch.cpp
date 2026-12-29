@@ -6464,7 +6464,10 @@ bool ViewProviderSketch::fitViewToConstraints(const std::set<int>& indices)
     const float aspect = viewer->getSoRenderManager()->getViewportRegion().getViewportAspectRatio();
     // in float, normalised to the view (the viewer's pixel projection is a short and wraps far
     // off screen); a point behind a perspective camera counts as outside
-    const SbViewVolume volume = camera->getViewVolume(aspect);
+    SbViewVolume volume = camera->getViewVolume(aspect);
+    if (aspect < 1.0F) {  // as drawn: see View3DInventorViewer::getPointOnViewport (ops#1580)
+        volume.scale(1.0F / aspect);
+    }
     SbVec3f direction;
     camera->orientation.getValue().multVec(SbVec3f(0, 0, -1), direction);
     const SbVec3f eye = camera->position.getValue();

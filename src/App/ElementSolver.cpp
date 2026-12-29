@@ -5499,8 +5499,8 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input, cons
     // Moved (ops#105): an exact element that no longer sits where its saved fingerprint was,
     // while another element of its type sits there now. The name says one, the geometry the
     // other: never a pick. Moved alone (nothing at the old place), the name stands.
+    std::map<std::string, std::set<std::string>> reserved;  // by type: the places taken
     {
-        std::map<std::string, std::set<std::string>> reserved;  // by type: the places taken
         for (std::size_t i = 0; i < input.entries.size(); ++i) {
             const auto& entry = input.entries[i];
             const ElementFingerprint& saved = entry.fingerprint;
@@ -6241,18 +6241,61 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input, cons
         const auto& element = pool.elements[found->second];
         // A missing member merged back only if it is a structural piece of the `from` element,
         // or its saved geometry lies on that element as it is now (a continuation that the
-        // element covers again). A member gone elsewhere (its line redrawn with a new ID) is
-        // solved on its own.
+        // element covers again). Or the `from` element is back as it was saved (below). A member
+        // gone elsewhere (its line redrawn with a new ID) is solved on its own.
         const double eps = input.continuationDistance * std::max(1.0, input.diagonal);
         const ElementFingerprint& now = fingerprintOfIndex(element.index);
         auto extent = OldExtent::of(now, eps, input.tolerances);
+        // The line or arc the member came from is back by its name, in its place and whole
+        // (ops#1584): a member that another maker made longer is no piece of it and not within it.
+        // Not where a second edge could be meant: the element is an old place of a moved entry,
+        // another edge lies within the member's place (what the member had beyond the element), or
+        // covers as much of it as the element does (the member had moved on along the line).
+        auto cameBack = [&](const SolveInput::Entry& entry) {
+            const ElementFingerprint& first = entry.fromFingerprint;
+            if (!input.guess || input.targetFailed || !first.isValid() || first.type != 'E'
+                || std::find(entry.excluded.begin(), entry.excluded.end(), element.index)
+                    != entry.excluded.end()
+                || reserved[type].contains(element.index)
+                || !holdsCentre(first, now, input.diagonal, input.continuationDistance)
+                || !coversExtent(first, now, input.diagonal, input.continuationDistance)) {
+                return false;
+            }
+            const auto place = OldExtent::of(entry.fingerprint, eps, input.tolerances, &now);
+            const auto range = place ? place->interval(now) : std::nullopt;
+            // The length an edge shares with the member's place; an arc can reach into it from
+            // both of its ends
+            auto share = [&](const std::pair<double, double>& along) {
+                if (!place->circle || place->cyclic) {
+                    return place->overlap(along);
+                }
+                const double full = 2.0 * Pi * place->radius;
+                double sum = 0.0;
+                for (double shift : {-full, 0.0, full}) {
+                    const std::pair<double, double> turned {along.first + shift,
+                                                            along.second + shift};
+                    sum += std::max(0.0, place->overlap(turned));
+                }
+                return sum;
+            };
+            const double shared = range ? share(*range) : 0.0;
+            return shared > eps
+                && std::none_of(pool.elements.begin(), pool.elements.end(), [&](const auto& other) {
+                       if (other.index == element.index) {
+                           return false;
+                       }
+                       const auto beside = place->interval(fingerprintOf(other));
+                       return beside
+                           && (place->within(*beside) || share(*beside) > shared - eps);
+                   });
+        };
         auto mergedBack = [&](const SolveInput::Entry& entry) {
             if (NameAncestry::isPieceOf(entry.oldName, key.second)
                 || NameAncestry::isIndexPieceOf(entry.oldName, key.second)) {
                 return true;
             }
             auto range = extent ? extent->interval(entry.fingerprint) : std::nullopt;
-            return range && extent->within(*range);
+            return (range && extent->within(*range)) || cameBack(entry);
         };
         bool merged = std::all_of(members.begin(), members.end(), [&](int i) {
             const auto& entry = input.entries[i];
@@ -7259,6 +7302,125 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input, cons
         result.lost = static_cast<std::size_t>(std::count(found.begin(), found.end(), false));
         return result;
     };
+    // FreeCAD-CH (ops#1540, notes\orphan-edge-1540.md): the one edge of \a dropped between the old
+    // edge's two faces, where the edit renamed one of them, or -1. A boolean can leave a face without
+    // history: its name is then made from its edges that have one (LOW), so a cut that trims one more
+    // of them, or one less, renames the face. The other face keeps its very name; the renamed one is
+    // the one face of the target that the same operation named so, from some of the same edges and no
+    // others, or from all of them and more. The edge lies on both, and on the saved line holding all
+    // of the saved edge, with its faces on the same sides: its faces and its place agree. Anything
+    // less is no answer, nor is a record without both faces' sides: a face that is no plane, cylinder
+    // or cone has none. The faces must be two planes at an angle, or two kinds of surface tangent along the
+    // edge: these share no second straight edge. Others can (half a cylinder and its flat, two pieces of one
+    // plane or cylinder), and a turn or a move of the part or a redrawn sketch brings it to the old one's
+    // place and sides. Two cylinders that touch can't, but nothing here tells them from two pieces of one.
+    // An ordered twin isn't asked for: its counter says nothing about which of the group this is.
+    auto betweenRenamedFaces = [&](const Pool& pool,
+                                   const std::set<int>& dropped,
+                                   const std::vector<int>& members,
+                                   std::string_view oldName,
+                                   const std::vector<std::string>& linked,
+                                   const FaceHolders& faces) {
+        const ElementFingerprint* saved = savedFingerprint(members);
+        const DecodedMappedSection made = decodeSection(NameAncestry::splitSections(oldName).front());
+        if (!saved || saved->type != 'E' || saved->kind != "Line" || saved->twinCount > 1
+            || saved->sides.size() != 2 || linked.size() != 2 || !faces.merged.empty() || faces.lost != 1
+            || faces.holders.size() != 1 || made.hasMapperFlag(MAPPER_FLAG_ORDERED)
+            || made.duplicateCount.find("of") != std::string::npos  // `0of2`: its key is its order
+            || !patternInstances(oldName).empty()
+            || std::any_of(members.begin(), members.end(), [&](int member) {
+                   // the record is in another frame than the element
+                   return input.entries[member].frame || input.entries[member].turned;
+               })) {
+            return -1;
+        }
+        // The edges \a name was made from, sorted and distinct, if the old edge's operation named a
+        // face so and nothing named it since; otherwise none
+        auto edgesOfLower = [&made](const std::string& name) {
+            const auto sections = NameAncestry::splitSections(name);
+            std::vector<std::string> edges;
+            if (sections.size() != 1) {
+                return edges;
+            }
+            const DecodedMappedSection& section = decodeSection(sections.front());
+            if (section.elementType == 'F' && section.hasMapperFlag(MAPPER_FLAG_LOWER)
+                && !section.hasMapperFlag(MAPPER_FLAG_ORDERED) && section.opCode == made.opCode
+                && section.iterationTag == made.iterationTag) {
+                edges = section.linkedNames;
+                std::sort(edges.begin(), edges.end());
+                edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+            }
+            return edges;
+        };
+        const std::string& kept = faces.holders.begin()->first;
+        std::string lost;
+        std::string renamed;
+        for (const auto& face : input.faces) {
+            if (face.index == kept) {
+                for (std::size_t i = 0; i < 2; ++i) {
+                    if (std::find(face.names.begin(), face.names.end(), linked[i])
+                        != face.names.end()) {
+                        lost = linked[1 - i];
+                    }
+                }
+            }
+        }
+        const std::vector<std::string> old = lost.empty() ? std::vector<std::string>() : edgesOfLower(lost);
+        if (old.empty()) {
+            return -1;
+        }
+        for (const auto& face : input.faces) {
+            if (face.index == kept || std::none_of(face.names.begin(), face.names.end(), [&](const auto& n) {
+                    const auto now = edgesOfLower(n);
+                    return !now.empty() && now != old
+                        && (std::includes(now.begin(), now.end(), old.begin(), old.end())
+                            || std::includes(old.begin(), old.end(), now.begin(), now.end()));
+                })) {
+                continue;
+            }
+            if (!renamed.empty() && renamed != face.index) {
+                return -1;
+            }
+            renamed = face.index;
+        }
+        if (renamed.empty()) {
+            return -1;
+        }
+        const bool tangent = (saved->sides[0].direction % saved->sides[1].direction).Length()
+            <= input.tolerances.angle;
+        const std::string& keptKind = fingerprintOfIndex(kept).kind;
+        const std::string& renamedKind = fingerprintOfIndex(renamed).kind;
+        if (tangent ? keptKind == renamedKind : keptKind != "Plane" || renamedKind != "Plane") {
+            return -1;
+        }
+        int found = -1;
+        for (int k : dropped) {
+            const auto on = input.facesOf(pool.elements[k].index);
+            const auto& names = pool.elements[k].names;
+            // Tier 1 takes no edge whose last section differs (a later cut's piece): geometry may
+            if (std::none_of(names.begin(), names.end(), [&](const auto& n) {
+                    return NameAncestry::topAgrees(oldName, n);
+                })
+                || std::find(on.begin(), on.end(), kept) == on.end()
+                || std::find(on.begin(), on.end(), renamed) == on.end()) {
+                continue;
+            }
+            const ElementFingerprint& now = fingerprintOf(pool.elements[k]);
+            if (!holdsOldEdge(*saved,
+                              now,
+                              input.diagonal,
+                              input.tolerances,
+                              input.continuationDistance)
+                || !sidesAgree(saved->sides, now.sides, input.tolerances.angle)) {
+                continue;
+            }
+            if (found >= 0) {
+                return -1;
+            }
+            found = k;
+        }
+        return found;
+    };
 
     MatchGraph graph;
     std::map<int, int> nodeOfId;              // element ID -> graph candidate
@@ -8025,10 +8187,17 @@ static std::vector<SolveOutcome> solveOwnerInFrame(const SolveInput& input, cons
             };
             if ((!faces.merged.empty() || faces.lost > 0)
                 && std::none_of(all.begin(), all.end(), fits)) {
-                state.otherFaces.assign(all.begin(), all.end());
-                all.clear();
-                state.mergedFaces = faces.merged;
-                state.lostFaces = faces.lost;
+                // FreeCAD-CH (ops#1540): a face with a new name isn't gone
+                const int between = betweenRenamedFaces(pool, all, members, oldName, linked, faces);
+                if (between >= 0) {
+                    all = {between};
+                }
+                else {
+                    state.otherFaces.assign(all.begin(), all.end());
+                    all.clear();
+                    state.mergedFaces = faces.merged;
+                    state.lostFaces = faces.lost;
+                }
             }
         }
         // A missing generator (MG, ops#454): an edge or vertex generated (GEN on its making

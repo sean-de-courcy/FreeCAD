@@ -368,6 +368,7 @@ int Sketch::setUpSketch(
         // FreeCAD-CH (ops#1453): where a tangency's curves already share a held point
         buildTangentContactPoints(ConstraintList, unenforceableConstraints);
         addConstraints(ConstraintList, unenforceableConstraints);
+        addHeldShares();
     }
     clearTemporaryConstraints();
     GCSsys.declareUnknowns(Parameters);
@@ -451,6 +452,54 @@ int Sketch::setUpSketch(
     }
 
     return GCSsys.dofsNumber();
+}
+
+// FreeCAD-CH (ops#1455): linear equations, so that a chain of line pieces shrinks and grows as a whole
+void Sketch::addHeldShares()
+{
+    const auto angleAt = [this](const std::pair<int, PointPos>& end) -> double* {
+        const GCS::Arc& arc = Arcs[Geoms[end.first].index];
+        return end.second == PointPos::start ? arc.startAngle : arc.endAngle;
+    };
+    for (const HeldShare& held : heldShares) {
+        if (held.onArcs) {  // FreeCAD-CH (ops#1586): the angles, which may be whole turns apart
+            if (Geoms[held.point.first].type != Arc || Geoms[held.from.first].type != Arc
+                || Geoms[held.to.first].type != Arc) {
+                continue;
+            }
+            double* point = angleAt(held.point);
+            double* from = angleAt(held.from);
+            double* to = angleAt(held.to);
+            auto* turns = new double(*point - (1.0 - held.share) * *from - held.share * *to);
+            FixParameters.push_back(turns);
+            auto* equation = new GCS::ConstraintCenterOfGravity(
+                {point, from, to, turns},
+                {1.0 - held.share, held.share, 1.0}
+            );
+            equation->setTag(++ConstraintsCounter);
+            equation->setDriving(true);
+            GCSsys.addConstraint(equation);
+            continue;
+        }
+        const int point = getPointId(held.point.first, held.point.second);
+        const int from = getPointId(held.from.first, held.from.second);
+        const int to = getPointId(held.to.first, held.to.second);
+        if (point < 0 || from < 0 || to < 0) {
+            continue;
+        }
+        const bool alongX = std::abs(*Points[to].x - *Points[from].x)
+            >= std::abs(*Points[to].y - *Points[from].y);
+        const auto coordinate = [&](int id) {
+            return alongX ? Points[id].x : Points[id].y;
+        };
+        auto* equation = new GCS::ConstraintCenterOfGravity(
+            {coordinate(point), coordinate(from), coordinate(to)},
+            {1.0 - held.share, held.share}
+        );
+        equation->setTag(++ConstraintsCounter);
+        equation->setDriving(true);
+        GCSsys.addConstraint(equation);
+    }
 }
 
 void Sketch::buildInternalAlignmentGeometryMap(const std::vector<Constraint*>& constraintList)
@@ -2416,7 +2465,12 @@ int Sketch::addConstraint(const Constraint* constraint)
                     DrivenParameters.push_back(c.value);
                 }
 
-                rtn = addDistanceConstraint(constraint->First, c.value, c.driving);
+                if (c.driving && directedLengths.contains(constraint->First)) {  // FreeCAD-CH (ops#1590)
+                    rtn = addDirectedLengthConstraint(constraint->First, c.value);
+                }
+                else {
+                    rtn = addDistanceConstraint(constraint->First, c.value, c.driving);
+                }
             }
             break;
         case Angle:
@@ -4147,6 +4201,27 @@ int Sketch::addAngleAtPointConstraint(
     return ConstraintsCounter;
 }
 
+// FreeCAD-CH (ops#1590): the length of a level or upright line, from its left or lower end as it is now
+int Sketch::addDirectedLengthConstraint(int geoId, double* value)
+{
+    geoId = checkGeoId(geoId);
+    if (Geoms[geoId].type != Line) {
+        return -1;
+    }
+    const GCS::Line& l = Lines[Geoms[geoId].index];
+    const double dx = *l.p2.x - *l.p1.x;
+    const double dy = *l.p2.y - *l.p1.y;
+    const bool level = std::abs(dx) > std::abs(dy);
+    double* from = level ? l.p1.x : l.p1.y;
+    double* to = level ? l.p2.x : l.p2.y;
+    if ((level ? dx : dy) < 0.0) {
+        std::swap(from, to);
+    }
+    int tag = ++ConstraintsCounter;
+    GCSsys.addConstraintDifference(from, to, value, tag, true);
+    return ConstraintsCounter;
+}
+
 // line length and arc length constraint
 int Sketch::addDistanceConstraint(int geoId, double* value, bool driving)
 {
@@ -5273,6 +5348,8 @@ Base::Vector3d Sketch::calculateNormalAtPoint(int geoIdCurve, double px, double 
 
 bool Sketch::updateGeometry()
 {
+    // FreeCAD-CH (ops#1583): a refusal goes to the log. It is one attempt of a solve, which has others
+    // or fails with its status: the sketch then says what is wrong, once. In a drag the step is left out
     int i = 0;
     for (const GeoDef& it : Geoms) {
         try {
@@ -5280,12 +5357,12 @@ bool Sketch::updateGeometry()
             ++i;
         }
         catch (Base::Exception& e) {
-            Base::Console().error("Updating geometry: Error build geometry(%d): %s\n", i, e.what());
+            Base::Console().log("Updating geometry: Error build geometry(%d): %s\n", i, e.what());
             return false;
         }
         catch (const Standard_Failure& e) {
             Base::Console()
-                .error("Updating geometry: Error build geometry(%d): %s\n", i, e.GetMessageString());
+                .log("Updating geometry: Error build geometry(%d): %s\n", i, e.GetMessageString());
             return false;
         }
     }
@@ -6091,7 +6168,7 @@ int Sketch::internalSolve(std::string& solvername, int level)
         if (!valid_solution) {
             GCSsys.undoSolution();
             updateGeometry();
-            Base::Console().warning("Invalid solution from %s solver.\n", solvername.c_str());
+            Base::Console().log("Invalid solution from %s solver.\n", solvername.c_str());
             if (dragHolds.rule != DragHolds::Rule::None) {
                 ret = GCS::SuccessfulSolutionInvalid;  // FreeCAD-CH (ops#1455): goes on without them
             }
@@ -6153,7 +6230,7 @@ int Sketch::internalSolve(std::string& solvername, int level)
                 if (!valid_solution) {
                     GCSsys.undoSolution();
                     updateGeometry();
-                    Base::Console().warning("Invalid solution from %s solver.\n", solvername.c_str());
+                    Base::Console().log("Invalid solution from %s solver.\n", solvername.c_str());
                     ret = GCS::SuccessfulSolutionInvalid;
                 }
                 else {

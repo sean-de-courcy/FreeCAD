@@ -1,0 +1,39 @@
+{
+ "approved": "FreeCAD Coordinator, 2026-12-29",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestNamingSolver.testPickOnAnotherMakersEdgeComesBack",
+   "integration": "broken (\"Missing edge reference\"), the fillet invalid",
+   "here": "the first pick, no warning"
+  },
+  {
+   "case": "TestNamingSolver.testPickOnAnotherMakersEdgeComesBackAfterReopening",
+   "integration": "broken (\"Missing edge reference\"), the fillet invalid",
+   "here": "the first pick"
+  },
+  {
+   "case": "TestNamingSolver.testPickOnAnotherMakersEdgeStaysLostOnAShorterOne",
+   "integration": "broken (\"Missing edge reference\"), the fillet invalid",
+   "here": "unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1584",
+ "label": "compat-change",
+ "registry": {
+  "release": 26,
+  "issue": "ops#1584",
+  "types": [
+   "PartDesign::Chamfer",
+   "PartDesign::Fillet"
+  ],
+  "records": [
+   "PickComesBack"
+  ],
+  "text": "a fillet or chamfer has a straight or arc edge again that another feature made a little longer at an edit, when the value is set back; the edge was lost (Missing edge reference). It stays lost where another edge now lies wholly in the longer edge's place. In a file saved with such an edge lost, the feature has it again once it is recomputed (ops#1584)"
+ },
+ "releaseNote": "A fillet or chamfer on a straight or arc edge gets the edge back when a value is changed a little and set back and another feature had made the edge longer in between.",
+ "why": "ops#1584 (notes/split-pick-merged-back-1584.md in the ops repo): at the edit the picked edge became another feature's longer edge and the pick followed it. Back at the first value that edge is gone, and the merge rule of Data::solveOwner knew it neither by its name nor as a part of the first edge. It now also asks the first edge's saved fingerprint: a line or an arc that is back by its name, in its place and whole gets the pick again, unless a second edge could be meant."
+}

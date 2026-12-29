@@ -1,0 +1,110 @@
+{
+ "approved": "FreeCAD Coordinator, 2026-12-29; on the designed geometry; Onshape row ls1-3 not read yet",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchSplitOutline.testAnArcsEndPassesItsSplitPoint",
+   "here": "right: solved, the outline is the one of the sketch that is not split",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testInSmallSteps",
+   "here": "right: solved, the outline is the one of the sketch that is not split",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testThereAndBack",
+   "here": "right: solved, the outline is the one of the sketch that is not split",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testThreePieces",
+   "here": "right: solved, the outline is the one of the sketch that is not split",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testRadius",
+   "here": "right: solved, the outline is the one of the sketch that is not split",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testAFilletCutNearItsEnd",
+   "here": "right: solved, the outline is the one of the sketch that is not split",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testASplitPointBeyondAngleZero",
+   "here": "right: solved, the outline is the one of the sketch that is not split",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testPiecesTiedOtherwise",
+   "here": "right: solved, the outline is the one of the sketch that is not split",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testTheLastOfThreePiecesWithItsOwnSweep",
+   "here": "right: solved, the outline is the one of the sketch that is not split",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testUndoAndReopen",
+   "here": "right: solved, the outline is the one of the sketch that is not split",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testThePiecesKeepTheirShares",
+   "here": "right: the pieces keep their shares of the arc",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testAReferenceDimensionTellsTheFigure",
+   "here": "right: solved, and the reference dimension reads the figure",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testSomethingTiedToTheSplitPointFollows",
+   "here": "right: solved, what hangs on the split point moves along",
+   "integration": "wrong: the pieces of the arc lie over each other, a full turn too long, with no message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testAHeldSplitPointIsRefused",
+   "here": "right: left out, with a warning, also after a recompute and a reopen; a value that fits solves again",
+   "integration": "wrong: solved without a message, though no such arc goes through the held point"
+  },
+  {
+   "case": "TestSketchSplitOutline.testAPieceWithItsOwnSweep",
+   "here": "right: solved where the piece fits, left out with a warning where it doesn't",
+   "integration": "wrong where the piece doesn't fit: solved without a message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testUndoBackToARefusal",
+   "here": "right: left out, with a warning, also after the undo",
+   "integration": "wrong: solved without a message"
+  },
+  {
+   "case": "TestSketchSplitOutline.testAnEditShortOfTheSplitPointLeavesItAlone",
+   "here": "unchanged",
+   "integration": "right: solved, the split point stays"
+  },
+  {
+   "case": "TestSketchSplitOutline.testARingOfTwoArcs",
+   "here": "unchanged",
+   "integration": "right: the two arcs go round once"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1586",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1586",
+  "objectTypes": [
+   "Sketcher::SketchObject (an arc in pieces, when a changed dimension moves an end of the arc past the point where it was cut)"
+  ],
+  "release": 26,
+  "text": "The point where the arc was cut moves along it, and the outline is that of the arc in one piece. Before, the pieces lay over each other, a full turn too long, without a message. Where the point is held, or a piece's own sweep no longer fits, the changed dimension is now left out with a warning. Nothing changes when a file is opened or recomputed without an edit, and a sketch saved with the wrong outline is not repaired by that. A file that is only opened and recomputed meets this only if the recompute gives a dimension another value than the saved one: from an expression, a spreadsheet or a linked file."
+ },
+ "releaseNote": "Changing a dimension so far that an arc's end passes a point where the arc was split now gives the right outline. Before, the pieces lay over each other without a message.",
+ "why": "notes/split-outline-1586.md in the ops repo. Whether Onshape gives the same figure is not read yet (rows ls1-1 to ls1-3), so the texts do not name Onshape. All 25 tests of TestSketchSplitOutline pass on train 18's build (e2f6d115a3, 2026-12-29); \"integration\" is measured on train 16. No corpus model is known to change, so this record sits outside the generation folders and lists the designed cases."
+}

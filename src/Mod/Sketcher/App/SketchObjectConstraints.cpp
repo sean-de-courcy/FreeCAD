@@ -198,6 +198,99 @@ static bool blockedCurvesStay(
     });
 }
 
+// FreeCAD-CH (ops#1586, notes/split-outline-1586.md): the arcs drawn in pieces, as Split leaves them: one
+// starts where another ends, about one centre. By where they lie, not by the constraint that ties them,
+// which can be a Coincident, a Tangent, or both ends on a third curve's. The pieces in order; not a full turn,
+// nor an arc with an end where two others end
+static std::vector<std::vector<int>> arcsInPieces(const SketchObject& sketch)
+{
+    struct Piece
+    {
+        int geoId;
+        Base::Vector3d centre;
+        Base::Vector3d start;
+        Base::Vector3d end;
+    };
+    std::vector<Piece> arcs;
+    for (int geoId = 0; geoId <= sketch.getHighestCurveIndex(); ++geoId) {
+        if (const auto* arc = dynamic_cast<const Part::GeomArcOfCircle*>(sketch.getGeometry(geoId))) {
+            arcs.push_back({geoId, arc->getCenter(), arc->getStartPoint(true), arc->getEndPoint(true)});
+        }
+    }
+    std::map<int, int> next;
+    std::map<int, int> previous;
+    std::set<int> branching;
+    for (const Piece& one : arcs) {
+        for (const Piece& other : arcs) {
+            const int a = one.geoId;
+            const int b = other.geoId;
+            if (a == b || (one.centre - other.centre).Length() > 1e-6
+                || (one.end - other.start).Length() > 1e-6) {
+                continue;
+            }
+            const auto [after, isFirst] = next.emplace(a, b);
+            const auto [before, isOnly] = previous.emplace(b, a);
+            if (!isFirst || !isOnly) {
+                branching.insert({a, b, after->second, before->second});
+            }
+        }
+    }
+    std::vector<std::vector<int>> chains;
+    for (const auto& [arc, following] : next) {
+        if (previous.contains(arc)) {
+            continue;
+        }
+        std::vector<int> chain {arc};
+        for (auto it = next.find(arc); it != next.end() && chain.size() <= next.size();
+             it = next.find(chain.back())) {
+            chain.push_back(it->second);
+        }
+        if (std::ranges::none_of(chain, [&](int geoId) { return branching.contains(geoId); })) {
+            chains.push_back(std::move(chain));
+        }
+    }
+    return chains;
+}
+
+// FreeCAD-CH (ops#1586): which of the arcs in pieces lie over themselves as solved and not as drawn: an
+// outer end went past a split point, and the piece there, its end now before its start, goes the long
+// way round. The sweeps then add up to more than a full turn; the constraints do not tell. \a chains:
+// arcsInPieces(), which stay while the drawing does
+static std::vector<std::vector<int>>
+arcsOverThemselves(const SketchObject& sketch, const Sketch& solved, std::vector<std::vector<int>> chains)
+{
+    if (chains.empty()) {
+        return chains;
+    }
+    const auto now = geometryOf(solved);
+    const auto isOver = [](const std::vector<int>& chain, const auto& at) {
+        double sum = 0.0;
+        const Part::GeomArcOfCircle* last = nullptr;
+        for (int geoId : chain) {
+            const auto* arc = dynamic_cast<const Part::GeomArcOfCircle*>(at(geoId));
+            if (!arc
+                || (last
+                    && ((arc->getCenter() - last->getCenter()).Length() > 1e-5
+                        || (arc->getStartPoint(true) - last->getEndPoint(true)).Length() > 1e-5))) {
+                return false;  // no longer one circle, or nothing tied them
+            }
+            last = arc;
+            double start = 0.0;
+            double end = 0.0;
+            arc->getRange(start, end, /*emulateCCW*/ true);
+            sum += end - start;
+        }
+        return sum > 2.0 * std::numbers::pi + 1e-6;
+    };
+    std::erase_if(chains, [&](const std::vector<int>& chain) {
+        return isOver(chain, [&](int geoId) { return sketch.getGeometry(geoId); })
+            || !isOver(chain, [&](int geoId) -> const Part::Geometry* {
+                   return geoId < static_cast<int>(now.size()) ? now[geoId].get() : nullptr;
+               });
+    });
+    return chains;
+}
+
 // FreeCAD-CH (ops#1455): whether two points that a constraint holds apart lie the other way round than
 // drawn, a right angle or more off: a Distance between points, a point on a round curve (from its
 // centre), two round curves that touch or keep a distance (their centres). The constraint holds on
@@ -256,9 +349,15 @@ static bool turnsATiedPoint(const SketchObject& sketch,
 // its ends, or an arc went from the short way round to the long way (or back) with no Angle of its
 // own. Unsigned distances hold on both sides, so the constraints do not tell. Cautious: it also
 // says so of an edit that rightly takes a point across. Internal lines, arcs, circles and points.
-// `onIt`: drawn or solved this near the divide is on no side (mm). `sweeps`: whether arcs are asked
-static bool leavesTheDrawnSide(
-    const SketchObject& sketch, const Sketch& solved, double onIt = 1e-5, bool sweeps = true)
+// `onIt`: drawn or solved this near the divide is on no side (mm). `sweeps`: whether arcs are asked.
+// `namedOnly`: for an edit that takes a corner along its line past other points: only across a line, and
+// only the points the constraint names (a round curve's centre for the curve), but of two curves that
+// meet end to end every point
+static bool leavesTheDrawnSide(const SketchObject& sketch,
+                               const Sketch& solved,
+                               double onIt = 1e-5,
+                               bool sweeps = true,
+                               bool namedOnly = false)
 {
     const int count = std::min(sketch.getHighestCurveIndex() + 1, solved.getGeometrySize());
     const auto pointsOf = [&](int geoId) -> std::vector<PointPos> {
@@ -293,7 +392,10 @@ static bool leavesTheDrawnSide(
     };
     try {
         std::set<int> sweepAsked;
-        std::set<std::pair<int, int>> tied;  // a line, another curve
+        std::set<std::tuple<int, int, PointPos>> tied;  // a line, another curve and its point
+        const auto isEnd = [](PointPos pos) {
+            return pos == PointPos::start || pos == PointPos::end;
+        };
         for (const Constraint* c : sketch.Constraints.getValues()) {
             if (!c->isActive || !c->isDriving) {
                 continue;
@@ -301,27 +403,36 @@ static bool leavesTheDrawnSide(
             if (c->Type == Angle && c->Second == GeoEnum::GeoUndef) {
                 sweepAsked.insert(c->First);
             }
-            for (int line : {c->First, c->Second, c->Third}) {
-                for (int other : {c->First, c->Second, c->Third}) {
-                    if (line != other && line >= 0 && line < count && other >= 0 && other < count
-                        && dynamic_cast<const Part::GeomLineSegment*>(sketch.getGeometry(line))) {
-                        tied.emplace(line, other);
+            const bool endToEnd =
+                (c->Type == Coincident || c->Type == Tangent || c->Type == Perpendicular)
+                && isEnd(c->FirstPos) && isEnd(c->SecondPos);
+            const std::array<std::pair<int, PointPos>, 3> named {
+                {{c->First, c->FirstPos}, {c->Second, c->SecondPos}, {c->Third, c->ThirdPos}}};
+            for (const auto& [line, linePos] : named) {
+                for (const auto& [other, otherPos] : named) {
+                    if (line == other || line < 0 || line >= count || other < 0 || other >= count
+                        || !dynamic_cast<const Part::GeomLineSegment*>(sketch.getGeometry(line))) {
+                        continue;
+                    }
+                    for (PointPos pos : pointsOf(other)) {
+                        if (!namedOnly || endToEnd || pos == otherPos
+                            || (otherPos == PointPos::none && pos == PointPos::mid)) {
+                            tied.emplace(line, other, pos);
+                        }
                     }
                 }
             }
         }
-        for (const auto& [line, other] : tied) {
-            for (PointPos pos : pointsOf(other)) {
-                const auto drawn = sides(sketch.getPoint(line, PointPos::start),
-                                         sketch.getPoint(line, PointPos::end),
-                                         sketch.getPoint(other, pos));
-                const auto now = sides(solved.getPoint(line, PointPos::start),
-                                       solved.getPoint(line, PointPos::end),
-                                       solved.getPoint(other, pos));
-                for (std::size_t i = 0; i < drawn.size(); ++i) {
-                    if (changesSign(drawn[i], now[i])) {
-                        return true;
-                    }
+        for (const auto& [line, other, pos] : tied) {
+            const auto drawn = sides(sketch.getPoint(line, PointPos::start),
+                                     sketch.getPoint(line, PointPos::end),
+                                     sketch.getPoint(other, pos));
+            const auto now = sides(solved.getPoint(line, PointPos::start),
+                                   solved.getPoint(line, PointPos::end),
+                                   solved.getPoint(other, pos));
+            for (std::size_t i = 0; i < (namedOnly ? 1 : drawn.size()); ++i) {
+                if (changesSign(drawn[i], now[i])) {
+                    return true;
                 }
             }
         }
@@ -346,6 +457,77 @@ static bool leavesTheDrawnSide(
         return true;  // nothing to compare: not taken
     }
     return false;
+}
+
+// FreeCAD-CH (ops#1455): whether a line of the sketch turns by a right angle or more
+static bool turnsALine(const SketchObject& sketch, const Sketch& solved)
+{
+    for (int geoId = 0; geoId <= sketch.getHighestCurveIndex(); ++geoId) {
+        if (!dynamic_cast<const Part::GeomLineSegment*>(sketch.getGeometry(geoId))) {
+            continue;
+        }
+        const Base::Vector3d drawn =
+            sketch.getPoint(geoId, PointPos::end) - sketch.getPoint(geoId, PointPos::start);
+        const Base::Vector3d there =
+            solved.getPoint(geoId, PointPos::end) - solved.getPoint(geoId, PointPos::start);
+        if (drawn * there <= 1e-6 * drawn.Length() * there.Length()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// FreeCAD-CH (ops#1590): the lines with a driving plain length that a Horizontal or Vertical of their own
+// holds, and that are level or upright as drawn
+static std::set<int> levelSidesWithALength(const SketchObject& sketch)
+{
+    std::set<int> withLength;
+    std::set<int> held;
+    for (const Constraint* c : sketch.Constraints.getValues()) {
+        if (!c->isDriving || !c->isActive || c->First < 0 || c->Second != GeoEnum::GeoUndef
+            || c->FirstPos != PointPos::none) {
+            continue;
+        }
+        if (c->Type == Sketcher::Distance) {
+            withLength.insert(c->First);
+        }
+        else if (c->Type == Horizontal || c->Type == Vertical) {
+            held.insert(c->First);
+        }
+    }
+    std::set<int> sides;
+    for (int geoId : withLength) {
+        if (!held.contains(geoId)
+            || !dynamic_cast<const Part::GeomLineSegment*>(sketch.getGeometry(geoId))) {
+            continue;
+        }
+        const Base::Vector3d along =
+            sketch.getPoint(geoId, PointPos::end) - sketch.getPoint(geoId, PointPos::start);
+        if (along.Length() > 1e-7
+            && std::min(std::abs(along.x), std::abs(along.y)) <= 1e-6 * along.Length()) {
+            sides.insert(geoId);
+        }
+    }
+    return sides;
+}
+
+// FreeCAD-CH (ops#1590): the sketch's lines that run the other way than drawn
+static std::set<int> reversedLines(const SketchObject& sketch, const Sketch& solved)
+{
+    std::set<int> reversed;
+    for (int geoId = 0; geoId <= sketch.getHighestCurveIndex(); ++geoId) {
+        if (!dynamic_cast<const Part::GeomLineSegment*>(sketch.getGeometry(geoId))) {
+            continue;
+        }
+        const Base::Vector3d drawn =
+            sketch.getPoint(geoId, PointPos::end) - sketch.getPoint(geoId, PointPos::start);
+        const Base::Vector3d there =
+            solved.getPoint(geoId, PointPos::end) - solved.getPoint(geoId, PointPos::start);
+        if (drawn * there < 0.0) {
+            reversed.insert(geoId);
+        }
+    }
+    return reversed;
 }
 
 // FreeCAD-CH (ops#658): what a datum constrains, to tell it from another constraint at its index
@@ -725,9 +907,10 @@ static bool holdsAsAnAngle(const SketchObject& sketch, const Sketch& solved, int
 //    for a solve that does not converge with no diagnosis;
 // 3. otherwise the newest constraint still in conflict is left out, one per diagnosis (at most 10
 //    such steps, then all that is still in conflict).
+// \a keepsArcsApart (ops#1586): nor is a solution taken whose arcs in pieces lie over themselves.
 // A redundant constraint that does not hold is left out the same way. Returns false, with nothing
 // left out, when the rest still fails (malformed, no convergence).
-bool SketchObject::solveAroundConflict(const std::vector<int>& tags)
+bool SketchObject::solveAroundConflict(const std::vector<int>& tags, bool keepsArcsApart)
 {
     const std::vector<Constraint*>& constraints = Constraints.getValues();
     const int count = static_cast<int>(constraints.size());
@@ -742,6 +925,7 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags)
         return indices;
     };
     std::vector<int> pending;  // tags still in conflict (or failing repeats) after an attempt
+    const auto arcs = keepsArcsApart ? arcsInPieces(*this) : std::vector<std::vector<int>>();
     auto attemptFrom = [&](const std::vector<Part::Geometry*>& start, const std::set<int>& skipped) {
         solvedSketch.setSkippedConstraints(skipped);
         solvedSketch.setUpSketch(start, constraints, getExternalGeometryCount());
@@ -755,6 +939,7 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags)
         }
         const int status = solvedSketch.solve();
         if (status == 0 && !collapsesACurve(*this, solvedSketch)
+            && arcsOverThemselves(*this, solvedSketch, arcs).empty()
             && meetsAnAngleByShrinking(*this, solvedSketch).level != Shrunk::OverTheBar) {
             const std::vector<int>& redundant = solvedSketch.getRedundant();
             const bool allHold = std::all_of(redundant.begin(), redundant.end(), [&](int tag) {
@@ -894,6 +1079,10 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags)
                 }
             }
             lastSolvedAroundConflict = false;
+            if (keepsArcsApart && leftOut.empty() && attempt(out)) {
+                lastSolvedAroundConflict = false;  // with every constraint after all
+                return true;
+            }
             if (!leftOut.empty() && attempt(out)) {
                 // the marks and messages name what was left out, with the diagnosis
                 std::set<int> named(lastConflicting.begin(), lastConflicting.end());
@@ -3306,27 +3495,9 @@ static bool isAnotherValue(double remembered, double now)
         > 1e-9 * std::max({1e-3, std::abs(remembered), std::abs(now)});
 }
 
-// FreeCAD-CH (ops#1523, notes/sketcher-turned-edge-1523.md): a line whose ends a changed dimension moves
-// past each other. Onshape turns it round and keeps the rest (the height of a rectangle whose corner
-// it cuts); an Angle measured from start to end does not allow that, and the solver would stop
-// wherever its steps end on the way to zero length. So the line is taken as turned: its Angles get
-// the HalfTurn flag, and the sides read against it are exchanged. Only where a changed dimension is
-// all that is missed as drawn: after an added constraint or a moved model the drawing says nothing
-// about the way there.
-bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, bool sided)
+bool SketchObject::missesOnlyChangedDimensions() const
 {
     const std::vector<Constraint*>& constraints = Constraints.getValues();
-    const auto isLine = [this](int geoId) {
-        return geoId != GeoEnum::GeoUndef
-            && dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
-    };
-    const auto isLineAngle = [&](const Constraint* c) {
-        return c->Type == Angle && c->isDriving && c->isActive && c->Third == GeoEnum::GeoUndef
-            && isLine(c->First) && (c->Second == GeoEnum::GeoUndef || isLine(c->Second));
-    };
-    if (!sided && std::none_of(constraints.begin(), constraints.end(), isLineAngle)) {
-        return false;
-    }
     bool changed = false;
     const auto& known = lastSolvedDatums.empty() ? savedDatums : lastSolvedDatums;
     const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
@@ -3348,7 +3519,501 @@ bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, b
         }
         changed = true;
     }
-    if (!changed) {
+    return changed;
+}
+
+// FreeCAD-CH (ops#1455): the lines that Split cut into pieces: a driving Tangent ties the ends of two
+// pieces that run on in one direction. Each piece with its end that comes first, in order along the line.
+// Not a line with an end tied to two others: which piece runs on is not told
+using LinePieces = std::vector<std::pair<int, PointPos>>;
+static PointPos otherEnd(PointPos pos)
+{
+    return pos == PointPos::start ? PointPos::end : PointPos::start;
+}
+static std::vector<LinePieces> linesInPieces(const SketchObject& sketch)
+{
+    using End = std::pair<int, PointPos>;
+    const auto isEndOfALine = [&](const End& end) {
+        return end.first >= 0 && (end.second == PointPos::start || end.second == PointPos::end)
+            && dynamic_cast<const Part::GeomLineSegment*>(sketch.getGeometry(end.first));
+    };
+    std::map<End, End> tiedTo;
+    std::set<int> branching;  // the pieces at such an end
+    for (const Constraint* c : sketch.Constraints.getValues()) {
+        const End a(c->First, c->FirstPos);
+        const End b(c->Second, c->SecondPos);
+        if (c->Type != Tangent || !c->isDriving || !c->isActive || c->Third != GeoEnum::GeoUndef
+            || a.first == b.first || !isEndOfALine(a) || !isEndOfALine(b)) {
+            continue;
+        }
+        const Base::Vector3d in =
+            sketch.getPoint(a.first, a.second) - sketch.getPoint(a.first, otherEnd(a.second));
+        const Base::Vector3d out =
+            sketch.getPoint(b.first, otherEnd(b.second)) - sketch.getPoint(b.first, b.second);
+        if (in * out <= 0.0) {
+            continue;  // folded back
+        }
+        for (const End& end : {a, b}) {
+            if (const auto found = tiedTo.find(end); found != tiedTo.end()) {
+                branching.insert({a.first, b.first, found->second.first});
+            }
+        }
+        tiedTo.emplace(a, b);
+        tiedTo.emplace(b, a);
+    }
+    std::vector<LinePieces> lines;
+    std::set<int> seen;
+    for (const auto& [end, other] : tiedTo) {
+        End first(end.first, otherEnd(end.second));
+        if (tiedTo.contains(first) || !seen.insert(first.first).second) {
+            continue;  // not the first or last piece, or the line from its other side
+        }
+        LinePieces line {first};
+        for (auto next = tiedTo.find(end); next != tiedTo.end();
+             next = tiedTo.find({line.back().first, otherEnd(line.back().second)})) {
+            if (!seen.insert(next->second.first).second) {
+                break;
+            }
+            line.push_back(next->second);
+        }
+        if (std::ranges::none_of(line, [&](const End& piece) { return branching.contains(piece.first); })) {
+            lines.push_back(std::move(line));
+        }
+    }
+    return lines;
+}
+
+// FreeCAD-CH (ops#1455): whether the end of a line goes past the centre of the round curve it lies on, or
+// past the point it has a distance from, along the line: from one crossing of line and circle to the
+// other. The constraint holds at both, and no line turns nor does the centre change its side.
+// \a found (ops#1586), for a solve that succeeded: asked only of the points held on a round curve, and
+// filled with every such line's end and the centre it went past
+static bool leavesItsCrossing(
+    const SketchObject& sketch,
+    const Sketch& solved,
+    std::vector<std::pair<std::pair<int, PointPos>, std::pair<int, PointPos>>>* found = nullptr)
+{
+    using End = std::pair<int, PointPos>;
+    const auto isRound = [&](int geoId) {
+        const Part::Geometry* geo =
+            geoId == GeoEnum::GeoUndef ? nullptr : sketch.getGeometry(geoId);
+        return dynamic_cast<const Part::GeomCircle*>(geo)
+            || dynamic_cast<const Part::GeomArcOfCircle*>(geo);
+    };
+    const auto same = [](const auto& figure, const End& a, const End& b) {
+        return (figure.getPoint(a.first, a.second) - figure.getPoint(b.first, b.second)).Length()
+            < 1e-6;
+    };
+    // asked of every line that ends at the point: at a corner the constraint can name either line's end
+    const auto passes = [&](const End& point, const End& other) {
+        if (point.first == GeoEnum::GeoUndef || point.second == PointPos::none
+            || other.first == GeoEnum::GeoUndef || other.first == point.first) {
+            return false;
+        }
+        const bool onCurve = isRound(other.first) && other.second != PointPos::mid;
+        if (!onCurve && other.second == PointPos::none) {
+            return false;
+        }
+        const End centre(other.first, onCurve ? PointPos::mid : other.second);
+        for (int geoId = 0; geoId <= sketch.getHighestCurveIndex(); ++geoId) {
+            if (!dynamic_cast<const Part::GeomLineSegment*>(sketch.getGeometry(geoId))) {
+                continue;
+            }
+            for (const PointPos pos : {PointPos::start, PointPos::end}) {
+                const End end(geoId, pos);
+                if (end != point && !(same(sketch, end, point) && same(solved, end, point))) {
+                    continue;
+                }
+                // how much further than the centre the end lies, the way the line runs
+                const auto past = [&](const auto& figure) {
+                    Base::Vector3d way =
+                        figure.getPoint(geoId, PointPos::end) - figure.getPoint(geoId, PointPos::start);
+                    way.Normalize();
+                    return (figure.getPoint(geoId, pos) - figure.getPoint(centre.first, centre.second))
+                        * way;
+                };
+                const double drawn = past(sketch);
+                const double there = past(solved);
+                if (std::abs(drawn) > 1e-5 && std::abs(there) > 1e-5 && (drawn < 0) != (there < 0)) {
+                    if (!found) {
+                        return true;
+                    }
+                    found->emplace_back(end, centre);
+                }
+            }
+        }
+        return false;
+    };
+    const bool any = std::ranges::any_of(sketch.Constraints.getValues(), [&](const Constraint* c) {
+        if (!c->isActive || !c->isDriving
+            || !(c->Type == PointOnObject
+                 || (!found
+                     && (c->Type == Coincident || c->Type == Sketcher::Distance || c->Type == Tangent
+                         || c->Type == Perpendicular)))) {
+            return false;
+        }
+        const End first(c->First, c->FirstPos);
+        const End second(c->Second, c->SecondPos);
+        return passes(first, second) || passes(second, first);
+    });
+    return any || (found && !found->empty());
+}
+
+// FreeCAD-CH (ops#1455): what a trial with held shares leaves behind is put back unless it is accepted: every
+// solve writes the reference dimensions
+struct PutBack
+{
+    Sketch& solver;
+    std::vector<std::pair<Constraint*, double>> references;
+    PutBack(Sketch& solver, const std::vector<Constraint*>& constraints)
+        : solver(solver)
+    {
+        for (Constraint* c : constraints) {
+            if (!c->isDriving) {
+                references.emplace_back(c, c->getValue());
+            }
+        }
+    }
+    PutBack(const PutBack&) = delete;
+    PutBack& operator=(const PutBack&) = delete;
+    ~PutBack()
+    {
+        solver.setHeldShares({});
+        for (const auto& [constraint, value] : references) {
+            constraint->setValue(value);
+        }
+    }
+};
+
+// FreeCAD-CH (ops#1586): from a solution with arcs that lie over themselves (\a chains), their split points put
+// at their drawn shares of the arc between the solved outer ends, and solved from there. Where the solver
+// takes them back, something hangs on them: then held there first, so that it follows. The outline is the one
+// the solver found. @return the degrees of freedom, with the solver at the solution; none when refused
+static std::optional<int> solveSlidingJoints(const SketchObject& sketch,
+                                             Sketch& solver,
+                                             const std::vector<std::vector<int>>& chains,
+                                             const std::vector<std::unique_ptr<Part::Geometry>>& before)
+{
+    const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
+    PutBack restore(solver, constraints);
+    const auto pieces = arcsInPieces(sketch);
+    // the first solution may rightly have crossed a side: only what the slide adds is refused
+    const auto flips = [&]() {
+        return std::array<bool, 4> {
+            turnsALine(sketch, solver),
+            leavesTheDrawnSide(sketch, solver, 1e-5, /*sweeps*/ false, /*namedOnly*/ true),
+            leavesItsCrossing(sketch, solver),
+            turnsATiedPoint(sketch, solver, before)};
+    };
+    const auto first = flips();
+    const auto startFrom = [&](const std::vector<std::unique_ptr<Part::Geometry>>& placed) {
+        std::vector<Part::Geometry*> start = sketch.getCompleteGeometry();
+        for (std::size_t i = 0; i < placed.size() && i < start.size(); ++i) {
+            start[i] = placed[i].get();
+        }
+        return start;
+    };
+    const auto range = [](const Part::Geometry* geo) {
+        std::pair<double, double> ends;
+        static_cast<const Part::GeomArcOfCircle*>(geo)->getRange(ends.first, ends.second, true);
+        return ends;
+    };
+    auto placed = geometryOf(solver);
+    std::vector<Sketch::HeldShare> shares;
+    for (const std::vector<int>& chain : chains) {
+        std::vector<double> until;
+        double drawn = 0.0;
+        for (int geoId : chain) {
+            const auto [start, end] = range(sketch.getGeometry(geoId));
+            drawn += end - start;
+            until.push_back(drawn);
+        }
+        const double start = range(placed[chain.front()].get()).first;
+        double sweep = std::fmod(range(placed[chain.back()].get()).second - start,
+                                 2.0 * std::numbers::pi);
+        if (sweep < 0.0) {
+            sweep += 2.0 * std::numbers::pi;
+        }
+        double at = start;
+        for (std::size_t i = 0; i < chain.size(); ++i) {
+            const double end = start + sweep * until[i] / drawn;
+            static_cast<Part::GeomArcOfCircle*>(placed[chain[i]].get())->setRange(at, end, true);
+            at = end;
+            if (i + 1 < chain.size()) {
+                shares.push_back({.point = {chain[i], PointPos::end},
+                                  .from = {chain.front(), PointPos::start},
+                                  .to = {chain.back(), PointPos::end},
+                                  .share = until[i] / drawn,
+                                  .onArcs = true});
+            }
+        }
+    }
+    int dof = -1;
+    const auto solves = [&](const std::vector<Part::Geometry*>& from,
+                            std::vector<Sketch::HeldShare> held) {
+        solver.setHeldShares(std::move(held));
+        dof = solver.setUpSketch(from, constraints, sketch.getExternalGeometryCount());
+        return dof >= 0 && !solver.hasMalformedConstraints() && !solver.hasConflicts()
+            && solver.solve() == GCS::Success && !collapsesACurve(sketch, solver)
+            && arcsOverThemselves(sketch, solver, pieces).empty();
+    };
+    const auto accepts = [&](const std::vector<std::unique_ptr<Part::Geometry>>& from) {
+        if (!solves(startFrom(from), {}) || !everyConstraintHolds(constraints, solver)
+            || meetsAnAngleByShrinking(sketch, solver).level != Shrunk::No
+            || !blockedCurvesStay(sketch, solver, [&](int geoId) { return sketch.getGeometry(geoId); })) {
+            return false;
+        }
+        const auto now = flips();
+        for (std::size_t i = 0; i < now.size(); ++i) {
+            if (now[i] && !first[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!accepts(placed)
+        && !(solves(startFrom(placed), std::move(shares)) && accepts(geometryOf(solver)))) {
+        return std::nullopt;
+    }
+    restore.references.clear();
+    return dof;
+}
+
+// FreeCAD-CH (ops#1586): from a solution (\a first) with lines' ends at the other crossing of the round curve
+// they lie on (\a crossed: the end and the centre it went past), each put at the crossing across the centre,
+// the points where Split cut the line at their drawn shares, and solved from there. Taken only as the drawn
+// figure, with every end on its side. @return as solveSlidingPoints()
+static std::optional<int> solveAtTheirCrossings(
+    const SketchObject& sketch,
+    Sketch& solver,
+    std::vector<std::unique_ptr<Part::Geometry>> first,
+    const std::vector<std::pair<std::pair<int, PointPos>, std::pair<int, PointPos>>>& crossed,
+    const std::vector<std::unique_ptr<Part::Geometry>>& before)
+{
+    using End = std::pair<int, PointPos>;
+    const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
+    PutBack restore(solver, constraints);
+    const auto lineAt = [&](int geoId) {
+        return geoId < 0 || geoId >= static_cast<int>(first.size())
+            ? nullptr
+            : dynamic_cast<Part::GeomLineSegment*>(first[geoId].get());
+    };
+    const auto pointAt = [&](const End& end) {
+        const auto* line = lineAt(end.first);
+        return end.second == PointPos::start ? line->getStartPoint() : line->getEndPoint();
+    };
+    const auto put = [&](const End& end, const Base::Vector3d& point) {
+        auto* line = lineAt(end.first);
+        end.second == PointPos::start ? line->setPoints(point, line->getEndPoint())
+                                      : line->setPoints(line->getStartPoint(), point);
+    };
+    std::map<End, Base::Vector3d> moved;
+    for (const auto& [end, centre] : crossed) {
+        const auto* line = lineAt(end.first);
+        const Part::Geometry* round = centre.first >= 0 && centre.first < static_cast<int>(first.size())
+            ? first[centre.first].get()
+            : sketch.getGeometry(centre.first);
+        const auto* circle = dynamic_cast<const Part::GeomCircle*>(round);
+        const auto* arc = dynamic_cast<const Part::GeomArcOfCircle*>(round);
+        if (!line || (!circle && !arc)) {
+            return std::nullopt;
+        }
+        const Base::Vector3d middle = circle ? circle->getCenter() : arc->getCenter();
+        Base::Vector3d way = line->getEndPoint() - line->getStartPoint();
+        if (way.Length() < Precision::Confusion()) {
+            return std::nullopt;
+        }
+        way.Normalize();
+        const Base::Vector3d there = pointAt(end);
+        const Base::Vector3d across = there - way * (2.0 * ((there - middle) * way));
+        // with the other lines that end there
+        for (int geoId = 0; geoId <= sketch.getHighestCurveIndex(); ++geoId) {
+            if (!lineAt(geoId)) {
+                continue;
+            }
+            for (const PointPos pos : {PointPos::start, PointPos::end}) {
+                const End other(geoId, pos);
+                if (other != end
+                    && ((pointAt(other) - there).Length() > 1e-6
+                        || (sketch.getPoint(geoId, pos) - sketch.getPoint(end.first, end.second)).Length()
+                            > 1e-6)) {
+                    continue;
+                }
+                const auto [at, isNew] = moved.emplace(other, across);
+                if (!isNew && (at->second - across).Length() > 1e-6) {
+                    return std::nullopt;  // a corner with two lines that say different places
+                }
+            }
+        }
+    }
+    for (const auto& [end, point] : moved) {
+        put(end, point);
+    }
+    for (const LinePieces& line : linesInPieces(sketch)) {
+        const End from = line.front();
+        const End to(line.back().first, otherEnd(line.back().second));
+        if (!moved.contains(from) && !moved.contains(to)) {
+            continue;
+        }
+        double drawn = 0.0;
+        std::vector<double> until;
+        for (const auto& [geoId, pos] : line) {
+            drawn += (sketch.getPoint(geoId, otherEnd(pos)) - sketch.getPoint(geoId, pos)).Length();
+            until.push_back(drawn);
+        }
+        const Base::Vector3d start = pointAt(from);
+        const Base::Vector3d run = pointAt(to) - start;
+        for (std::size_t i = 0; i + 1 < line.size(); ++i) {
+            const Base::Vector3d joint = start + run * (until[i] / drawn);
+            put({line[i].first, otherEnd(line[i].second)}, joint);
+            put(line[i + 1], joint);
+        }
+    }
+    std::vector<Part::Geometry*> start = sketch.getCompleteGeometry();
+    for (std::size_t i = 0; i < first.size() && i < start.size(); ++i) {
+        start[i] = first[i].get();
+    }
+    const int dof = solver.setUpSketch(start, constraints, sketch.getExternalGeometryCount());
+    if (dof < 0 || solver.hasMalformedConstraints() || solver.hasConflicts()
+        || solver.solve() != GCS::Success || collapsesACurve(sketch, solver)
+        || !everyConstraintHolds(constraints, solver)
+        || meetsAnAngleByShrinking(sketch, solver).level != Shrunk::No
+        || !blockedCurvesStay(sketch, solver, [&](int geoId) { return sketch.getGeometry(geoId); })
+        || turnsALine(sketch, solver)
+        || leavesTheDrawnSide(sketch, solver, 1e-5, /*sweeps*/ true, /*namedOnly*/ true)
+        || !arcsOverThemselves(sketch, solver, arcsInPieces(sketch)).empty()
+        || leavesItsCrossing(sketch, solver)
+        || turnsATiedPoint(sketch, solver, before)) {
+        return std::nullopt;
+    }
+    restore.references.clear();
+    return dof;
+}
+
+// FreeCAD-CH (ops#1455, notes/loose-point-slides-1455.md): an edit that takes a corner along its line past
+// a point where Split cut that line. Nothing holds that point, but no equation moves it either, and the
+// pieces' angle jumps by pi where one has no length: the solver stops there, or shrinks the piece to a
+// point, though a figure is there once the point slides. So the points slide with their line: solved from
+// the drawing with each held at its drawn share of the line, then from there without that. A line
+// with a dimension on one of its pieces may have no room for that share: then the other pieces take less
+// of it, down to a sixteenth. Every constraint must hold and the figure be the drawn one: no line turned,
+// no point across a line it is tied to, no end at the other crossing of its circle, no curve collapsed. @return the degrees of freedom, with the solver
+// at the solution; none when refused, with the reference dimensions as they were.  before as for
+// turnsATiedPoint()
+static std::optional<int> solveSlidingPoints(const SketchObject& sketch,
+                                             Sketch& solver,
+                                             const std::vector<LinePieces>& lines,
+                                             const std::vector<std::unique_ptr<Part::Geometry>>& before)
+{
+    const std::vector<Constraint*>& constraints = sketch.Constraints.getValues();
+    // put back unless accepted: every solve writes the reference dimensions
+    struct Restore
+    {
+        Sketch& solver;
+        std::vector<std::pair<Constraint*, double>> references;
+        ~Restore()
+        {
+            solver.setHeldShares({});
+            for (const auto& [constraint, value] : references) {
+                constraint->setValue(value);
+            }
+        }
+    } restore {solver, {}};
+    std::set<int> dimensioned;  // the pieces with a length of their own
+    for (Constraint* c : constraints) {
+        if (!c->isDriving) {
+            restore.references.emplace_back(c, c->getValue());
+        }
+        else if (c->isActive
+                 && ((c->Type == Sketcher::Distance && c->Second == GeoEnum::GeoUndef)
+                     || ((c->Type == Sketcher::Distance || c->Type == DistanceX || c->Type == DistanceY)
+                         && c->Second == c->First))) {
+            dimensioned.insert(c->First);
+        }
+    }
+    const auto isDimensioned = [&](const std::pair<int, PointPos>& piece) {
+        return dimensioned.contains(piece.first);
+    };
+    const auto isMixed = [&](const LinePieces& line) {
+        return std::ranges::any_of(line, isDimensioned) && !std::ranges::all_of(line, isDimensioned);
+    };
+    const auto sharesWith = [&](double rest) {
+        std::vector<Sketch::HeldShare> shares;
+        for (const LinePieces& line : lines) {
+            const bool mixed = isMixed(line);
+            std::vector<double> until;  // the length up to each piece's end
+            double length = 0.0;
+            for (const auto& piece : line) {
+                const double drawn = (sketch.getPoint(piece.first, PointPos::end)
+                                      - sketch.getPoint(piece.first, PointPos::start)).Length();
+                length += mixed && !isDimensioned(piece) ? rest * drawn : drawn;
+                until.push_back(length);
+            }
+            for (std::size_t i = 0; i + 1 < line.size() && length > 0.0; ++i) {
+                shares.push_back({.point = {line[i].first, otherEnd(line[i].second)},
+                                  .from = line.front(),
+                                  .to = {line.back().first, otherEnd(line.back().second)},
+                                  .share = until[i] / length});
+            }
+        }
+        return shares;
+    };
+    int dof = -1;
+    const auto solves = [&](const std::vector<Part::Geometry*>& from,
+                            std::vector<Sketch::HeldShare> shares) {
+        solver.setHeldShares(std::move(shares));
+        dof = solver.setUpSketch(from, constraints, sketch.getExternalGeometryCount());
+        return dof >= 0 && !solver.hasMalformedConstraints() && !solver.hasConflicts()
+            && solver.solve() == GCS::Success && !collapsesACurve(sketch, solver);
+    };
+    const bool anyMixed = std::ranges::any_of(lines, isMixed);
+    for (const double rest : {1.0, 1.0 / 4, 1.0 / 16}) {
+        if (rest < 1.0 && !anyMixed) {
+            break;
+        }
+        if (!solves(sketch.getCompleteGeometry(), sharesWith(rest))) {
+            continue;
+        }
+        const auto placed = geometryOf(solver);
+        std::vector<Part::Geometry*> start = sketch.getCompleteGeometry();
+        for (std::size_t i = 0; i < placed.size() && i < start.size(); ++i) {
+            start[i] = placed[i].get();
+        }
+        if (solves(start, {}) && everyConstraintHolds(constraints, solver)
+            && meetsAnAngleByShrinking(sketch, solver).level == Shrunk::No
+            && blockedCurvesStay(sketch, solver, [&](int geoId) { return sketch.getGeometry(geoId); })
+            && !turnsALine(sketch, solver)
+            && !leavesTheDrawnSide(sketch, solver, 1e-5, /*sweeps*/ true, /*namedOnly*/ true)
+            && !leavesItsCrossing(sketch, solver) && !turnsATiedPoint(sketch, solver, before)) {
+            restore.references.clear();
+            return dof;
+        }
+    }
+    return std::nullopt;
+}
+
+// FreeCAD-CH (ops#1523, notes/sketcher-turned-edge-1523.md): a line whose ends a changed dimension moves
+// past each other. Onshape turns it round and keeps the rest (the height of a rectangle whose corner
+// it cuts); an Angle measured from start to end does not allow that, and the solver would stop
+// wherever its steps end on the way to zero length. So the line is taken as turned: its Angles get
+// the HalfTurn flag, and the sides read against it are exchanged. Only where a changed dimension is
+// all that is missed as drawn: after an added constraint or a moved model the drawing says nothing
+// about the way there.
+bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, bool sided)
+{
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
+    const auto isLine = [this](int geoId) {
+        return geoId != GeoEnum::GeoUndef
+            && dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
+    };
+    const auto isLineAngle = [&](const Constraint* c) {
+        return c->Type == Angle && c->isDriving && c->isActive && c->Third == GeoEnum::GeoUndef
+            && isLine(c->First) && (c->Second == GeoEnum::GeoUndef || isLine(c->Second));
+    };
+    if (!sided && std::none_of(constraints.begin(), constraints.end(), isLineAngle)) {
+        return false;
+    }
+    if (!missesOnlyChangedDimensions()) {
         return false;
     }
 
@@ -3486,6 +4151,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     lastSolveAccepted = false;
     solvedSketch.setSkippedConstraints({});
     solvedSketch.setTurnedLines({});              // ops#1523: a trial never outlives its solve
+    solvedSketch.setDirectedLengths({});          // ops#1590: nor does this
     solvedSketch.setRedundancyByEquation(false);  // FreeCAD-CH (ops#1455, B2)
     // ops#1471: how a Tangent at a third held point is given (below, pointFails)
     const Sketch::HeldTangents heldTangents =
@@ -3577,6 +4243,21 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         err = -2;
     }
 
+    // the driving dimensions whose value is not the one the drawn geometry was solved with, and that one
+    const auto changedValues = [&]() {
+        std::map<const Constraint*, double> from;
+        const std::vector<Constraint*>& constraints = Constraints.getValues();
+        const std::size_t count = std::min(constraints.size(), lastSolvedDatums.size());
+        for (std::size_t i = 0; i < count; ++i) {
+            const Constraint* c = constraints[i];
+            const auto& [identity, solvedWith] = lastSolvedDatums[i];
+            if (c->isDriving && c->isActive && c->isDimensional() && identity == datumIdentity(*c)
+                && std::isfinite(solvedWith) && solvedWith != c->getValue()) {
+                from.emplace(c, solvedWith);
+            }
+        }
+        return from;
+    };
     if (lastDoF < 0) {// over-constrained sketch
         err = -4;
     }
@@ -3599,17 +4280,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 // FreeCAD-CH (ops#658): a changed datum the solver can't reach at once (an arc Angle
                 // 270 -> 72 degrees at r 4 m) is ramped from the value the drawn geometry was solved
                 // with. Only after the solve failed: every sketch that solves today solves the same.
-                std::map<const Constraint*, double> from;
-                const std::vector<Constraint*>& constraints = Constraints.getValues();
-                const std::size_t count = std::min(constraints.size(), lastSolvedDatums.size());
-                for (std::size_t i = 0; i < count; ++i) {
-                    const Constraint* c = constraints[i];
-                    const auto& [identity, solvedWith] = lastSolvedDatums[i];
-                    if (c->isDriving && c->isActive && c->isDimensional() && identity == datumIdentity(*c)
-                        && std::isfinite(solvedWith) && solvedWith != c->getValue()) {
-                        from.emplace(c, solvedWith);
-                    }
-                }
+                const std::map<const Constraint*, double> from = changedValues();
                 if (!from.empty()) {
                     lastSolverStatus = solvedSketch.solveByContinuation(from);
                     byContinuation = lastSolverStatus == 0;
@@ -3837,19 +4508,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             // Nor may a line turn by a right angle or more: the sides above are asked of the
             // sketch's own curves only. A reference that moved past a line's other end turns it
             // round, and a line tied to an edge that turned 90 degrees could go either way (T27)
-            for (int geoId = 0; geoId <= getHighestCurveIndex(); ++geoId) {
-                if (!dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId))) {
-                    continue;
-                }
-                const Base::Vector3d drawn =
-                    getPoint(geoId, PointPos::end) - getPoint(geoId, PointPos::start);
-                const Base::Vector3d there = solvedSketch.getPoint(geoId, PointPos::end)
-                    - solvedSketch.getPoint(geoId, PointPos::start);
-                if (drawn * there <= 1e-6 * drawn.Length() * there.Length()) {
-                    return false;
-                }
-            }
-            return true;
+            return !turnsALine(*this, solvedSketch);
         };
         if (!holdsAsDrawn()) {
             return false;
@@ -3886,6 +4545,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     // sketch: its constraints are left out and the rest is solved (Onshape SK7b, SK8b). The same
     // for a repeated constraint that contradicts the others (a redundant one that does not hold).
     // The diagnosis above is kept: it names the constraints the marks show.
+    const bool plainFirst = err == 0 && !byContinuation && !byEquation;
     if (held) {
         // ops#1557: nor the ways that go on from a plain solution, which ask this below
         byContinuation = true;
@@ -4040,6 +4700,287 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         return false;
     };
+    // FreeCAD-CH (ops#1455): last before constraints are left out, the points where Split cut a line slide
+    // along it. Nothing that solves comes here. \a shrunk: a curve shrank to a point where the changed
+    // dimension's own entity was moved first; then the whole sketch can still solve at once from the
+    // drawing, and solveAroundConflict() finds that and leaves nothing out
+    auto slidesPoints = [&](bool shrunk = false) {
+        if (held || !updateGeoAfterSolving || newcomer >= 0) {
+            return false;
+        }
+        try {
+            const auto lines = linesInPieces(*this);
+            if (lines.empty()) {
+                return false;
+            }
+            solvedSketch.setSkippedConstraints({});
+            const int drawnDoF = solvedSketch.setUpSketch(
+                getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
+            if (drawnDoF < 0 || solvedSketch.hasMalformedConstraints() || solvedSketch.hasConflicts()
+                || !missesOnlyChangedDimensions()) {
+                return false;
+            }
+            if (shrunk && solvedSketch.solve() == 0 && !collapsesACurve(*this, solvedSketch)
+                && meetsAnAngleByShrinking(*this, solvedSketch).level != Shrunk::OverTheBar
+                && std::ranges::all_of(solvedSketch.getRedundant(), [this](int tag) {
+                       return std::abs(solvedSketch.calculateConstraintError(tag)) < 1e-7;
+                   })) {
+                return false;
+            }
+            const auto dof = solveSlidingPoints(*this, solvedSketch, lines, externalsBefore);
+            if (!dof) {
+                return false;
+            }
+            lastDoF = *dof;
+        }
+        catch (const Base::Exception&) {  // refused, as if it had not been tried
+            solverNeedsUpdate = true;
+            return false;
+        }
+        catch (const Standard_Failure&) {
+            solverNeedsUpdate = true;
+            return false;
+        }
+        catch (const std::exception&) {
+            solverNeedsUpdate = true;
+            return false;
+        }
+        retrieveSolverDiagnostics();
+        lastSolverStatus = 0;
+        way = Found::OtherWay;  // a plain solve does not repeat it
+        return true;
+    };
+    // FreeCAD-CH (ops#1590, notes/side-turns-round-1590.md): a side held level or upright with a fixed length
+    // can't turn round by moving steadily, since its length would pass zero: where an edited dimension
+    // turned one, the solver jumped, or no figure as drawn exists. Solved again with such lengths taken in
+    // the direction they are drawn, then with the sketch's own constraints from there. Taken only if no
+    // line turned that the first solution left as drawn; otherwise that one stands
+    auto keepsDrawnSides = [&]() {
+        // of a plain solve only, which can be put back; a line turned on purpose (ops#1523) isn't one
+        if (!plainFirst || way != Found::AsIs || held || lastSolvedAroundConflict
+            || !solvedSketch.getSkippedConstraints().empty()) {
+            return false;
+        }
+        const std::vector<Constraint*>& constraints = Constraints.getValues();
+        std::set<int> sides;
+        std::set<int> firstReversed;
+        try {
+            sides = levelSidesWithALength(*this);
+            if (sides.empty()) {
+                return false;
+            }
+            firstReversed = reversedLines(*this, solvedSketch);
+        }
+        catch (const Base::Exception&) {
+            return false;
+        }
+        const auto turnsASide = [&](const std::set<int>& reversed) {
+            return std::ranges::any_of(sides, [&](int geoId) { return reversed.contains(geoId); });
+        };
+        if (!turnsASide(firstReversed)) {
+            return false;
+        }
+        // an edited dimension: a recompute that only follows other geometry stays as it was
+        const auto& known = lastSolvedDatums.empty() ? savedDatums : lastSolvedDatums;
+        bool edited = false;
+        for (std::size_t i = 0; i < std::min(constraints.size(), known.size()) && !edited; ++i) {
+            const Constraint* c = constraints[i];
+            edited = c->isDriving && c->isActive && c->isDimensional()
+                && known[i].first == datumIdentity(*c) && std::isfinite(known[i].second)
+                && isAnotherValue(known[i].second, c->getValue());
+        }
+        if (!edited) {
+            return false;
+        }
+        // nor one that the steps skipped below, or the first solution, would have kept right
+        const bool firstCrossed = leavesItsCrossing(*this, solvedSketch);
+        const bool firstTurned = turnsATiedPoint(*this, solvedSketch, externalsBefore);
+        const auto corners = untiedTwinCorners(*this);
+        const auto opensACorner = [&]() {
+            return std::ranges::any_of(corners, [&](const auto& corner) {
+                const auto& [a, b] = corner;
+                return !((solvedSketch.getPoint(a.first, a.second)
+                          - solvedSketch.getPoint(b.first, b.second)).Length() <= cornerBar);
+            });
+        };
+        const auto shrinksACircle = [&]() {
+            const auto now = geometryOf(solvedSketch);
+            for (std::size_t i = 0; i < now.size(); ++i) {
+                const auto* there = dynamic_cast<const Part::GeomCircle*>(now[i].get());
+                const auto* drawn =
+                    dynamic_cast<const Part::GeomCircle*>(getGeometry(static_cast<int>(i)));
+                if (there && drawn && there->getRadius() < 0.1 * drawn->getRadius()) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        int dof = 0;
+        const auto solvesFrom = [&](const std::vector<Part::Geometry*>& start, bool ladder) {
+            dof = solvedSketch.setUpSketch(start, constraints, getExternalGeometryCount());
+            return dof >= 0 && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts()
+                && (ladder ? solveLadderOrPlain(constraints, newcomer) : solvedSketch.solve()) == 0;
+        };
+        const auto keeps = [&]() {
+            solvedSketch.setDirectedLengths(sides);
+            const bool solved = solvesFrom(getCompleteGeometry(), /*ladder*/ true);
+            solvedSketch.setDirectedLengths({});
+            if (!solved) {
+                return false;
+            }
+            std::vector<std::unique_ptr<Part::Geometry>> there;
+            std::vector<Part::Geometry*> start;
+            for (Part::Geometry* geo : solvedSketch.extractGeometry(true, true)) {
+                there.emplace_back(geo);
+                start.push_back(geo);
+            }
+            if (!solvesFrom(start, /*ladder*/ false)
+                || !everyConstraintHolds(constraints, solvedSketch)
+                || collapsesACurve(*this, solvedSketch)
+                || meetsAnAngleByShrinking(*this, solvedSketch).level != Shrunk::No
+                || leavesTheDrawnSide(*this, solvedSketch, 1e-3, true, /*namedOnly*/ true)
+                || (!firstCrossed && leavesItsCrossing(*this, solvedSketch))
+                || (!firstTurned && turnsATiedPoint(*this, solvedSketch, externalsBefore))
+                || opensACorner() || shrinksACircle()
+                || !arcsOverThemselves(*this, solvedSketch, arcsInPieces(*this)).empty()
+                || !blockedCurvesStay(*this, solvedSketch, [this](int geoId) {
+                       return getGeometry(geoId);
+                   })) {
+                return false;
+            }
+            const std::set<int> reversed = reversedLines(*this, solvedSketch);
+            return !turnsASide(reversed) && std::ranges::includes(firstReversed, reversed);
+        };
+        bool kept = false;
+        try {
+            kept = keeps();
+        }
+        catch (const Base::Exception&) {  // as if it had not been tried
+        }
+        catch (const Standard_Failure&) {
+        }
+        catch (const std::exception&) {
+        }
+        solvedSketch.setDirectedLengths({});
+        if (kept) {
+            lastDoF = dof;
+            retrieveSolverDiagnostics();
+            lastSolverStatus = 0;
+            way = Found::OtherWay;  // a plain solve from the drawing does not repeat it
+            together = true;        // but one from there does
+            return true;
+        }
+        // the first solution again
+        lastDoF = solvedSketch.setUpSketch(
+            getCompleteGeometry(), constraints, getExternalGeometryCount());
+        retrieveSolverDiagnostics();
+        lastSolverStatus = solveLadderOrPlain(constraints, newcomer);
+        if (lastSolverStatus != 0) {
+            err = -1;
+        }
+        return false;
+    };
+    // FreeCAD-CH (ops#1586, notes/split-outline-1586.md): a solve that meets every constraint and gives another
+    // outline than the drawn one: an arc in pieces that lies over itself, or a line's end at the other
+    // crossing of its circle. Solved again with the split points moving along; the arc is refused where a
+    // changed dimension leaves no such figure. Otherwise the first solution stands
+    auto keepsTheOutline = [&]() {
+        // of a plain solve only: another way has a set-up and a diagnosis of its own, which could not be
+        // put back. Held as saved: the figure was refused before the file was closed, or an undo brought
+        // it back. It stays with its warning
+        if (!plainFirst || (way != Found::AsIs && !held) || lastSolvedAroundConflict
+            || !solvedSketch.getSkippedConstraints().empty()) {
+            return false;
+        }
+        std::vector<std::vector<int>> over;
+        std::vector<std::pair<std::pair<int, PointPos>, std::pair<int, PointPos>>> crossed;
+        try {
+            over = arcsOverThemselves(*this, solvedSketch, arcsInPieces(*this));
+            // a line that turned round has its end elsewhere for that
+            if (over.empty()
+                && (held || changedValues().empty() || !leavesItsCrossing(*this, solvedSketch, &crossed)
+                    || turnsALine(*this, solvedSketch))) {
+                return false;
+            }
+        }
+        catch (const Base::Exception&) {
+            return false;
+        }
+        catch (const Standard_Failure&) {
+            return false;
+        }
+        const auto setUp = [&](const std::vector<Part::Geometry*>& start) {
+            solvedSketch.setSkippedConstraints({});
+            lastDoF = solvedSketch.setUpSketch(start, Constraints.getValues(), getExternalGeometryCount());
+            retrieveSolverDiagnostics();
+            return lastDoF >= 0 && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts();
+        };
+        // once refused, the figure stays the last one and no value is remembered for it: the next
+        // recompute refuses again where a dimension of its own is all that the drawing misses
+        const auto missesOnlyDimensions = [&]() {
+            if (!lastSolvedDatums.empty()) {
+                return missesOnlyChangedDimensions();
+            }
+            const auto isOwn = [](int geoId) {
+                return geoId == GeoEnum::GeoUndef || geoId > GeoEnum::RefExt;
+            };
+            const std::vector<Constraint*>& constraints = Constraints.getValues();
+            bool any = false;
+            for (const auto& [tag, error] : solvedSketch.calculateConstraintErrors()) {
+                if (tag < 1 || tag > static_cast<int>(constraints.size()) || std::abs(error) <= 1e-5) {
+                    continue;
+                }
+                const Constraint* c = constraints[tag - 1];
+                if (!c->isDriving || !c->isActive) {
+                    continue;
+                }
+                if (!c->isDimensional() || !isOwn(c->First) || !isOwn(c->Second) || !isOwn(c->Third)) {
+                    return false;
+                }
+                any = true;
+            }
+            return any;
+        };
+        try {
+            auto first = geometryOf(solvedSketch);
+            auto dof = over.empty() || held
+                ? std::nullopt
+                : solveSlidingJoints(*this, solvedSketch, over, externalsBefore);
+            const bool onlyChanged =
+                !dof && setUp(getCompleteGeometry()) && missesOnlyDimensions();
+            if (onlyChanged && over.empty()) {
+                dof = solveAtTheirCrossings(
+                    *this, solvedSketch, std::move(first), crossed, externalsBefore);
+            }
+            if (dof) {
+                lastDoF = *dof;
+                retrieveSolverDiagnostics();
+                lastSolverStatus = 0;
+                way = Found::OtherWay;  // a plain solve does not repeat it, but this was one
+                together = true;
+                return true;
+            }
+            if (onlyChanged && !over.empty() && solveAroundConflict({}, /*keepsArcsApart*/ true)) {
+                way = Found::OtherWay;
+                return true;
+            }
+        }
+        catch (const Base::Exception&) {  // as if it had not been tried
+        }
+        catch (const Standard_Failure&) {
+        }
+        catch (const std::exception&) {
+        }
+        // the first solution again
+        lastSolvedAroundConflict = false;
+        lastNotApplied.clear();
+        setUp(getCompleteGeometry());
+        lastSolverStatus = solveLadderOrPlain(Constraints.getValues(), newcomer);
+        if (lastSolverStatus != 0) {
+            err = -1;
+        }
+        return false;
+    };
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
             // FreeCAD-CH (ops#1455): a pair drawn at the other right angle is turned first
@@ -4049,7 +4990,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             }
         }
         else if ((err == -2 || err == -1) && lastHasRedundancies) {
-            if (solveTogether() || solvesAtThePoint() || solvesBeside()
+            if (solveTogether() || solvesAtThePoint() || solvesBeside() || slidesPoints()
                 || solveAroundConflict(lastRedundant)) {
                 err = 0;
             }
@@ -4058,7 +4999,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             // no convergence and no diagnosis: a conflict the rank test at the drawn parameters
             // does not see (Horizontal + Angle 30 on a line drawn at 10 degrees); pass 2 finds it
             if (solvesAtThePoint() || turnsWithNothingFree() || (!held && turnsASidedLine())
-                || solvesBeside()
+                || solvesBeside() || slidesPoints()
                 || solveAroundConflict({})) {
                 err = 0;
             }
@@ -4164,12 +5105,27 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 lastSolverStatus = 0;
                 way = Found::OtherWay;  // a plain solve does not repeat it
             }
-            else if (!turnsWithNothingFree() && !solvesBeside() && !solveAroundConflict({})) {
+            else if (!turnsWithNothingFree() && !solvesBeside()
+                     && !slidesPoints(/*shrunk*/ true) && !solveAroundConflict({})) {
                 solvedSketch.setSkippedConstraints({});
                 solvedSketch.setUpSketch(
                     getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
                 lastSolverStatus = solvedSketch.solve();
+                if (lastSolverStatus != 0) {
+                    // FreeCAD-CH (ops#1583): err stays 0 here, so nothing else tells of it
+                    Base::Console().warning(
+                        this->getFullLabel(),
+                        QT_TRANSLATE_NOOP("Notifications", "The sketch could not be solved: it stays "
+                                          "as drawn. Change a dimension or remove a constraint.")
+                            "\n");
+                }
             }
+        }
+        else if (err == 0 && updateGeoAfterSolving && newcomer < 0 && keepsDrawnSides()) {
+            // solved again, the sides as drawn (ops#1590)
+        }
+        else if (err == 0 && updateGeoAfterSolving && newcomer < 0 && keepsTheOutline()) {
+            // solved again, or the edited dimension left out
         }
         else if (int dofs = lastDoF; err == 0 && updateGeoAfterSolving && !byContinuation && !byEquation
                  && keepsShrunkCircles(*this, solvedSketch, externalsBefore, dofs)) {
@@ -4267,6 +5223,12 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                });
         if (holds || (lastSolveHeld && lastSolvedAroundConflict)) {
             Base::Console().log(this->getFullLabel(), "%s\n", msg.toUtf8().constData());
+        }
+        else if (err != 0 || lastSolvedAroundConflict) {
+            // not solved, which is told by itself: this line only in the report view (ops#1593)
+            Base::Console().developerWarning(this->getFullLabel(),
+                                             "%s\n",
+                                             msg.toUtf8().constData());
         }
         else {
             Base::Console().warning(this->getFullLabel(), "%s\n", msg.toUtf8().constData());
@@ -4974,6 +5936,7 @@ int SketchObject::setUpSketch()
     // last solve left some out); the next solve leaves a conflict out again
     solvedSketch.setSkippedConstraints({});
     solvedSketch.setTurnedLines({});              // ops#1523
+    solvedSketch.setDirectedLengths({});          // ops#1590
     solvedSketch.setRedundancyByEquation(false);  // FreeCAD-CH (ops#1455, B2)
     lastDoF = solvedSketch.setUpSketch(
         getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());

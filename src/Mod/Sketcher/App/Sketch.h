@@ -147,6 +147,13 @@ public:
     {
         return turnedLines;
     }
+    /// FreeCAD-CH (ops#1590): lines whose length the next setUpSketch takes along X or Y in the direction
+    /// they have in its geometry (a trial), as DistanceX and DistanceY do; until set again. Only for
+    /// lines that are level or upright there and that other constraints hold so
+    void setDirectedLengths(std::set<int> geoIds)
+    {
+        directedLengths = std::move(geoIds);
+    }
     /// The orientation a constraint has once the lines of setTurnedLines() run the other way: the
     /// HalfTurn of a driving Angle, and the side of the line that a Distance or a Tangent names. The
     /// line's kind is read from the last setUpSketch
@@ -223,6 +230,23 @@ public:
     const std::set<int>& getSkippedConstraints() const
     {
         return skippedConstraints;
+    }
+    /// FreeCAD-CH (ops#1455, notes/loose-point-slides-1455.md): a point that the next setUpSketch holds
+    /// at a share of the way from one point to another, along the axis their drawn line is nearer to
+    struct HeldShare
+    {
+        std::pair<int, PointPos> point;
+        std::pair<int, PointPos> from;
+        std::pair<int, PointPos> to;
+        double share = 0.0;
+        /// ops#1586: ends of arcs about one centre, held by their angles: where the point is now, which
+        /// must be its share up to whole turns
+        bool onArcs = false;
+    };
+    /// Until set again. The tags of these equations follow those of the sketch's constraints
+    void setHeldShares(std::vector<HeldShare> shares)
+    {
+        heldShares = std::move(shares);
     }
     /// FreeCAD-CH (ops#1455): see GCS::System::setDependentTogether; lasts until set again
     void setDependentTogether(bool together)
@@ -487,6 +511,8 @@ public:
      *   Parameters array, as the case may be.
      */
     int addDistanceConstraint(int geoId1, double* value, bool driving = true);
+    /// FreeCAD-CH (ops#1590): add the length of a level or upright line in the direction it has now
+    int addDirectedLengthConstraint(int geoId, double* value);
     /**
      *   add a length or distance constraint
      *
@@ -782,6 +808,9 @@ private:
     std::vector<int> Conflicting;
     std::set<int> skippedConstraints;
     std::set<int> turnedLines;  // ops#1523, never reset by clear()
+    std::set<int> directedLengths;  // ops#1590, never reset by clear()
+    std::vector<HeldShare> heldShares;  // ops#1455, never reset by clear()
+    void addHeldShares();
     bool redundancyByEquation = false;
     bool dependentTogether = false;
     /// FreeCAD-CH (ops#1453): the edge-to-edge Tangents whose curves already share a held point,

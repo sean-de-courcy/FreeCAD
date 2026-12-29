@@ -48,11 +48,16 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchDrag.py
     SketcherTests/TestSketchMovedReference.py
     SketcherTests/TestSketchRepeats.py
+    SketcherTests/TestSketchQuietSolvers.py
     SketcherTests/TestSketchTwinCorner.py
     SketcherTests/TestSketchTouchingCorner.py
     SketcherTests/TestSketchTouchingEnd.py
     SketcherTests/TestSketchEditSweep.py
     SketcherTests/TestSketchEndsPass.py
+    SketcherTests/TestSketchLoosePoint.py
+    SketcherTests/TestSketchPointReadBack.py
+    SketcherTests/TestSketchSplitOutline.py
+    SketcherTests/TestSketchSideTurns.py
     SketcherTests/TestSketchExternalFrames.py
     SketcherTests/TestSketchFramesAfterUndo.py
     SketcherTests/TestSketchResizedSource.py
@@ -116,6 +121,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchReleaseGui.py
           SketcherTests/TestSketchNewcomerGui.py
           SketcherTests/TestSketchHeldAsSavedGui.py
+          SketcherTests/TestSketchTallViewGui.py
           SketcherTests/TestSketchDxfGui.py
     )
 endif(BUILD_GUI)

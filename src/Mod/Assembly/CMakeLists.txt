@@ -72,6 +72,7 @@ SET(AssemblyTests_SRCS
     AssemblyTests/TestConnectorPointsGui.py
     AssemblyTests/TestSnapModeGui.py
     AssemblyTests/TestFastenedPickOrderGui.py
+    AssemblyTests/TestJointWithoutViewGui.py
     AssemblyTests/TestJointDialogWrappersGui.py
     AssemblyTests/TestCardFormAssemblyGui.py
     AssemblyTests/TestSimulationExport.py

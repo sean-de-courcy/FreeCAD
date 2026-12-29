@@ -27,10 +27,24 @@
 #include <memory>
 #include <set>
 
+#include <BRep_Tool.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <BndLib_Add3dCurve.hxx>
+#include <BndLib_AddSurface.hxx>
+#include <Geom_Curve.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
+#include <BRepExtrema_DistanceSS.hxx>
 #include <Precision.hxx>
+#include <TopExp.hxx>
 #include <TopExp_Explorer.hxx>
+#include <TopTools_IndexedMapOfShape.hxx>
+#include <TopoDS.hxx>
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <functional>
 #include <utility>
 #include <vector>
 #include <Standard_Failure.hxx>
@@ -811,72 +825,308 @@ bool FeatureAddSub::shapesTouch(const TopoDS_Shape& tool, const TopoDS_Shape& pa
     if (tool.IsNull() || part.IsNull()) {
         return false;
     }
-    Bnd_Box toolBox;
-    Bnd_Box partBox;
-    BRepBndLib::Add(tool, toolBox, /*useTriangulation=*/false);
-    BRepBndLib::Add(part, partBox, /*useTriangulation=*/false);
-    toolBox.Enlarge(Precision::Confusion());
-    if (toolBox.IsOut(partBox)) {
-        return false;
-    }
     Part::KernelBudget::StepTimer step("touch.shapesTouch");
     return distanceWithinConfusion(tool, part);
 }
 
 namespace
 {
-// The (edge, face) pairs edgeMeetsFace() computes at most, both directions together: a miss (shapes
-// apart, boxes overlapping) computes them and then the whole distance, so this bounds its extra cost
-// (ops#870 review: tilted pocketed plates 1 mm apart took 17 s instead of 1.6 s without a budget)
-constexpr int contactPairBudget = 256;
-
-// Sub-shapes of @p shape of @p type with their boxes, the largest box first: a contact of two
-// overlapping parts usually crosses their large faces and long edges, so it is met early
-std::vector<std::pair<TopoDS_Shape, Bnd_Box>> boxedLargestFirst(const TopoDS_Shape& shape,
-                                                                TopAbs_ShapeEnum type)
+// A vertex, edge or face with its box. An edge and a spline face have the boxes of their pieces too:
+// a long one, a turn of a thread above all, fills little of its own box
+struct Boxed
 {
-    std::vector<std::pair<TopoDS_Shape, Bnd_Box>> boxed;
-    for (TopExp_Explorer it(shape, type); it.More(); it.Next()) {
-        Bnd_Box box;
-        BRepBndLib::Add(it.Current(), box, /*useTriangulation=*/false);
-        box.Enlarge(Precision::Confusion());
-        boxed.emplace_back(it.Current(), box);
-    }
-    std::stable_sort(boxed.begin(), boxed.end(), [](const auto& a, const auto& b) {
-        const bool aVoid = a.second.IsVoid();
-        const bool bVoid = b.second.IsVoid();
-        if (aVoid || bVoid) {
-            return !aVoid && bVoid;
+    TopoDS_Shape shape;
+    Bnd_Box box;
+    std::vector<Bnd_Box> pieces;
+    bool freeForm;  // a spline or the like: its distances cost far more than a plane's or a line's
+    bool boxed;     // whether the box surely holds all of it
+
+    bool mayMeet(const Boxed& other) const
+    {
+        if (!boxed || !other.boxed) {
+            return true;
         }
-        return a.second.SquareExtent() > b.second.SquareExtent();
+        if (box.IsOut(other.box)) {
+            return false;
+        }
+        const auto anyMeets = [](const std::vector<Bnd_Box>& boxes, const Bnd_Box& with) {
+            return std::ranges::any_of(boxes, [&](const Bnd_Box& one) { return !one.IsOut(with); });
+        };
+        if (pieces.empty()) {
+            return other.pieces.empty() || anyMeets(other.pieces, box);
+        }
+        if (other.pieces.empty()) {
+            return anyMeets(pieces, other.box);
+        }
+        return std::ranges::any_of(pieces, [&](const Bnd_Box& piece) {
+            return !piece.IsOut(other.box) && anyMeets(other.pieces, piece);
+        });
+    }
+};
+
+bool isFreeForm(const TopoDS_Shape& shape)
+{
+    if (shape.ShapeType() == TopAbs_FACE) {
+        const auto type = BRepAdaptor_Surface(TopoDS::Face(shape), /*R=*/false).GetType();
+        return type != GeomAbs_Plane && type != GeomAbs_Cylinder && type != GeomAbs_Cone
+            && type != GeomAbs_Sphere && type != GeomAbs_Torus;
+    }
+    if (shape.ShapeType() == TopAbs_EDGE && BRep_Tool::IsGeometric(TopoDS::Edge(shape))) {
+        const auto type = BRepAdaptor_Curve(TopoDS::Edge(shape)).GetType();
+        return type != GeomAbs_Line && type != GeomAbs_Circle && type != GeomAbs_Ellipse;
+    }
+    return false;
+}
+
+// The boxes of an edge's pieces, wider by Precision::Confusion(), a free form's by a twentieth of
+// their size too (OCCT samples those); none where its curve has no range. A free form has more of
+// them: each pair they rule out saves milliseconds
+std::vector<Bnd_Box> boxesOfPieces(const TopoDS_Edge& edge)
+{
+    if (BRep_Tool::Degenerated(edge) || !BRep_Tool::IsGeometric(edge)) {
+        return {};
+    }
+    const BRepAdaptor_Curve curve(edge);
+    const double first = curve.FirstParameter();
+    const double last = curve.LastParameter();
+    if (Precision::IsInfinite(first) || Precision::IsInfinite(last) || last <= first) {
+        return {};
+    }
+    const double tolerance = BRep_Tool::Tolerance(edge) + Precision::Confusion();
+    const bool sampled = isFreeForm(edge);
+    const int count = sampled ? 64 : 16;
+    std::vector<Bnd_Box> boxes(count);
+    for (int i = 0; i < count; ++i) {
+        const double from = first + (last - first) * i / count;
+        const double to = i + 1 == count ? last : first + (last - first) * (i + 1) / count;
+        BndLib_Add3dCurve::Add(curve, from, to, tolerance, boxes[i]);
+        if (boxes[i].IsVoid()) {
+            return {};
+        }
+        if (sampled) {
+            boxes[i].Enlarge(0.05 * std::sqrt(boxes[i].SquareExtent()));
+        }
+    }
+    return boxes;
+}
+
+// Whether the box OCCT gives an edge or a face surely holds it. Not of a spline used beyond its own
+// range, as a periodic one's part across the seam, nor of a part of a Bezier surface, nor of a
+// surface OCCT has no name for: those boxes are of sampled points only
+bool isBoxedSafely(const TopoDS_Edge& edge)
+{
+    if (!BRep_Tool::IsGeometric(edge)) {
+        return true;
+    }
+    double from {};
+    double to {};
+    const Handle(Geom_Curve) curve = BRep_Tool::Curve(edge, from, to);
+    if (curve.IsNull() || !curve->IsPeriodic() || !isFreeForm(edge)) {
+        return true;
+    }
+    const double slack = 1e-6 * curve->Period();
+    return from >= curve->FirstParameter() - slack && to <= curve->LastParameter() + slack;
+}
+
+bool isBoxedSafely(const TopoDS_Face& face)
+{
+    const BRepAdaptor_Surface whole(face, /*R=*/false);
+    const auto type = whole.GetType();
+    if (type != GeomAbs_BSplineSurface && type != GeomAbs_BezierSurface
+        && type != GeomAbs_OffsetSurface && type != GeomAbs_OtherSurface) {
+        return true;
+    }
+    if (type == GeomAbs_OtherSurface) {
+        return false;
+    }
+    const BRepAdaptor_Surface used(face, /*R=*/true);
+    if (type == GeomAbs_BezierSurface) {
+        const auto all = [](double from, double to) {
+            return std::abs(from) <= Precision::PConfusion()
+                && std::abs(to - 1) <= Precision::PConfusion();
+        };
+        return all(used.FirstUParameter(), used.LastUParameter())
+            && all(used.FirstVParameter(), used.LastVParameter());
+    }
+    const auto within = [](double from, double to, double first, double last) {
+        const double slack = 1e-6 * (last - first);
+        return from >= first - slack && to <= last + slack;
+    };
+    return within(
+               used.FirstUParameter(),
+               used.LastUParameter(),
+               whole.FirstUParameter(),
+               whole.LastUParameter()
+           )
+        && within(
+               used.FirstVParameter(),
+               used.LastVParameter(),
+               whole.FirstVParameter(),
+               whole.LastVParameter()
+        );
+}
+
+bool isBoxedSafely(const TopoDS_Shape& shape)
+{
+    switch (shape.ShapeType()) {
+        case TopAbs_EDGE:
+            return isBoxedSafely(TopoDS::Edge(shape));
+        case TopAbs_FACE:
+            return isBoxedSafely(TopoDS::Face(shape));
+        default:
+            return true;
+    }
+}
+
+// The boxes of a spline face's pieces, a grid of its range; none of another face, whose distances are
+// cheap, or of one whose box is not safe
+std::vector<Bnd_Box> boxesOfPieces(const TopoDS_Face& face)
+{
+    constexpr int count = 8;
+    const BRepAdaptor_Surface surface(face, /*R=*/true);
+    if ((surface.GetType() != GeomAbs_BSplineSurface && surface.GetType() != GeomAbs_BezierSurface)
+        || !isBoxedSafely(face)) {
+        return {};
+    }
+    const auto at = [](double first, double last, int i) {
+        return i == count ? last : first + (last - first) * i / count;
+    };
+    const double tolerance = BRep_Tool::Tolerance(face) + Precision::Confusion();
+    std::vector<Bnd_Box> boxes;
+    for (int i = 0; i < count; ++i) {
+        for (int j = 0; j < count; ++j) {
+            Bnd_Box box;
+            BndLib_AddSurface::Add(
+                surface,
+                at(surface.FirstUParameter(), surface.LastUParameter(), i),
+                at(surface.FirstUParameter(), surface.LastUParameter(), i + 1),
+                at(surface.FirstVParameter(), surface.LastVParameter(), j),
+                at(surface.FirstVParameter(), surface.LastVParameter(), j + 1),
+                tolerance,
+                box
+            );
+            if (box.IsVoid()) {
+                return {};
+            }
+            box.Enlarge(0.05 * std::sqrt(box.SquareExtent()));
+            boxes.push_back(box);
+        }
+    }
+    return boxes;
+}
+
+// The sub-shapes of @p shape of @p type whose box, wider by Precision::Confusion(), meets @p region,
+// the largest first: a contact usually crosses the large faces and long edges, so it is met early
+std::vector<Boxed> boxedInside(const TopoDS_Shape& shape, TopAbs_ShapeEnum type, const Bnd_Box& region)
+{
+    TopTools_IndexedMapOfShape subShapes;
+    TopExp::MapShapes(shape, type, subShapes);
+    std::vector<Boxed> boxed;
+    for (int i = 1; i <= subShapes.Extent(); ++i) {
+        Bnd_Box box;
+        BRepBndLib::Add(subShapes(i), box, /*useTriangulation=*/false);
+        box.Enlarge(Precision::Confusion());
+        const bool safe = isBoxedSafely(subShapes(i));
+        if (box.IsVoid() || (safe && box.IsOut(region))) {
+            continue;
+        }
+        std::vector<Bnd_Box> pieces;
+        if (type == TopAbs_EDGE) {
+            pieces = boxesOfPieces(TopoDS::Edge(subShapes(i)));
+        }
+        else if (type == TopAbs_FACE) {
+            pieces = boxesOfPieces(TopoDS::Face(subShapes(i)));
+        }
+        boxed.push_back({subShapes(i), box, std::move(pieces), isFreeForm(subShapes(i)), safe});
+    }
+    std::ranges::stable_sort(boxed, std::greater {}, [](const Boxed& one) {
+        return one.box.SquareExtent();
     });
     return boxed;
 }
 
-// Whether an edge of @p edges comes within Precision::Confusion() of a face of @p faces, pair by
-// pair (boxes first), stopping at the first such pair or when @p budget pairs were computed. A
-// pair's distance is one of the terms whose minimum BRepExtrema_DistShapeShape of the whole shapes
-// returns, so a hit means the whole distance is within Confusion() too; no hit decides nothing
-// (ops#870: the whole distance of a part with thousands of faces took minutes, its first contact
-// pair a few milliseconds)
-bool edgeMeetsFace(const TopoDS_Shape& edges, const TopoDS_Shape& faces, int& budget)
+// Whether a vertex of @p other lies inside @p shape, asked as BRepExtrema_DistShapeShape asks it:
+// of a solid only, not of a compound, with its tolerance
+bool holdsAVertexOf(const TopoDS_Shape& shape, const std::vector<Boxed>& vertices)
 {
-    const auto faceBoxes = boxedLargestFirst(faces, TopAbs_FACE);
-    for (const auto& [edge, edgeBox] : boxedLargestFirst(edges, TopAbs_EDGE)) {
-        for (const auto& [face, faceBox] : faceBoxes) {
-            if (faceBox.IsOut(edgeBox)) {
-                continue;
-            }
-            if (budget-- <= 0) {
-                return false;
-            }
-            BRepExtrema_DistShapeShape distance(edge, face);
-            if (distance.IsDone() && distance.Value() <= Precision::Confusion()) {
-                return true;
+    constexpr double tolerance = 0.001;
+    if ((shape.ShapeType() != TopAbs_SOLID && shape.ShapeType() != TopAbs_COMPSOLID)
+        || vertices.empty()) {
+        return false;
+    }
+    BRepClass3d_SolidClassifier classifier(shape);
+    return std::ranges::any_of(vertices, [&](const auto& vertex) {
+        classifier.Perform(BRep_Tool::Pnt(TopoDS::Vertex(vertex.shape)), tolerance);
+        return classifier.State() == TopAbs_IN;
+    });
+}
+
+// FreeCAD-CH (ops#1594): whether the two shapes come within Precision::Confusion() of each other: what
+// BRepExtrema_DistShapeShape's distance says of it, without the distance. That one computes every pair
+// of vertices, edges and faces whose boxes are nearer than the smallest distance found so far: for
+// shapes that come close and don't touch, nearly all pairs of the near region (40 s for one part of a
+// real document). Only pairs whose boxes meet can be within Confusion(), so only those are computed
+// here, with the same tool, up to the first that is. A subset of its pairs: the answer is the same.
+// Shapes that do touch are known by their first near pair (ops#870: the whole distance took minutes)
+bool comeWithinConfusion(const TopoDS_Shape& one, const TopoDS_Shape& other)
+{
+    constexpr std::array types {TopAbs_VERTEX, TopAbs_EDGE, TopAbs_FACE};
+    const auto boxOf = [](const TopoDS_Shape& shape) {
+        Bnd_Box box;
+        BRepBndLib::Add(shape, box, /*useTriangulation=*/false);
+        box.Enlarge(Precision::Confusion());
+        for (const auto type : {TopAbs_EDGE, TopAbs_FACE}) {
+            for (TopExp_Explorer part(shape, type); part.More(); part.Next()) {
+                if (!isBoxedSafely(part.Current())) {
+                    box.SetWhole();
+                    return box;
+                }
             }
         }
+        return box;
+    };
+    const Bnd_Box oneBox = boxOf(one);
+    const Bnd_Box otherBox = boxOf(other);
+    if (oneBox.IsVoid() || otherBox.IsVoid() || oneBox.IsOut(otherBox)) {
+        return false;
     }
-    return false;
+    std::array<std::vector<Boxed>, 3> ofOne;
+    std::array<std::vector<Boxed>, 3> ofOther;
+    for (std::size_t i = 0; i < types.size(); ++i) {
+        ofOne[i] = boxedInside(one, types[i], otherBox);
+        ofOther[i] = boxedInside(other, types[i], oneBox);
+    }
+    // Only what is nearer than this is looked into: OCCT then skips the check whether a farther
+    // point lies on the face. Any value well above Confusion() gives the same answer
+    constexpr double nearEnough = 1e-3;
+    const auto anyPair = [](const std::vector<Boxed>& first,
+                            const std::vector<Boxed>& second,
+                            bool freeForm) {
+        for (const auto& a : first) {
+            for (const auto& b : second) {
+                if ((a.freeForm || b.freeForm) != freeForm || !a.mayMeet(b)) {
+                    continue;
+                }
+                // It passes over boxes farther apart than what it looks within; those of a face
+                // that is not boxed safely may be
+                const double within = nearEnough + a.box.Distance(b.box);
+                BRepExtrema_DistanceSS distance(a.shape, b.shape, a.box, b.box, within);
+                if (distance.IsDone() && distance.DistValue() <= Precision::Confusion()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    // The cheap pairs first, those with a free form after all others; the answer needs no order
+    constexpr std::array<std::pair<int, int>, 9> pairs {
+        {{0, 0}, {0, 1}, {1, 0}, {0, 2}, {2, 0}, {1, 1}, {1, 2}, {2, 1}, {2, 2}}};
+    const auto anyOf = [&](bool freeForm) {
+        return std::ranges::any_of(pairs, [&](const auto& pair) {
+            return anyPair(ofOne[pair.first], ofOther[pair.second], freeForm);
+        });
+    };
+    return anyOf(false) || anyOf(true) || holdsAVertexOf(one, ofOther[0]) || holdsAVertexOf(other, ofOne[0]);
 }
 }  // namespace
 
@@ -885,18 +1135,12 @@ bool FeatureAddSub::distanceWithinConfusion(const TopoDS_Shape& one, const TopoD
     if (one.IsNull() || other.IsNull()) {
         return false;
     }
-    Bnd_Box oneBox;
-    Bnd_Box otherBox;
-    BRepBndLib::Add(one, oneBox, /*useTriangulation=*/false);
-    BRepBndLib::Add(other, otherBox, /*useTriangulation=*/false);
-    oneBox.Enlarge(Precision::Confusion());
-    int budget = contactPairBudget;
-    Part::KernelBudget::StepTimer contactStep("touch.edgeMeetsFace");
-    if (!oneBox.IsOut(otherBox)
-        && (edgeMeetsFace(one, other, budget) || edgeMeetsFace(other, one, budget))) {
-        return true;
+    try {
+        Part::KernelBudget::StepTimer nearStep("touch.nearPairs");
+        return comeWithinConfusion(one, other);
     }
-    contactStep.stop();
+    catch (const Standard_Failure&) {  // the distance itself has the word
+    }
     Part::KernelBudget::StepTimer exactStep("touch.exactDistance");
     BRepExtrema_DistShapeShape distance(one, other);
     return distance.IsDone() && distance.Value() <= Precision::Confusion();

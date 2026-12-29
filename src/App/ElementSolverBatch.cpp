@@ -1708,6 +1708,24 @@ bool heldBeforeSplit(const SolverEntry& entry)
         && !entry.from.empty() && plainName(guess.held.front().name) == plainName(entry.from);
 }
 
+// The saved fingerprint of the element that \a entry, a piece of a split pick, was expanded from
+// (its `from`), as stored (ops#1584): the newest element held before the split, or the original.
+// Empty when the record is of another element or another kind, or when the target's frame moved
+// since, so that the place saved can't be compared.
+std::string fingerprintBeforeSplit(const SolverEntry& entry)
+{
+    const GuessRecord& guess = entry.guess;
+    if ((guess.kind != "expanded" && guess.kind != "continued") || entry.from.empty()
+        || entry.frame || entry.turned || entry.rigid) {
+        return {};
+    }
+    if (heldBeforeSplit(entry)) {
+        return guess.held.front().fingerprint;
+    }
+    return plainName(guess.origName) == plainName(entry.from) ? guess.origFingerprint
+                                                              : std::string();
+}
+
 // The record of a provisional resolution of \a entry (ops#127): the original is the entry's, with
 // its saved fingerprint (ops#133), or the record's when the reference holds one already.
 GuessRecord guessRecordFor(const SolverEntry& entry, const char* kind)
@@ -4400,6 +4418,12 @@ bool solveElementReferences(DocumentObject* feature,
             };
             item.from = plainOld(entry->from);
             item.firstName = plainName(entry->guess.origName);
+            if (!reverse) {  // a reverse update leaves the merge to the next one
+                if (const std::string first = fingerprintBeforeSplit(*entry); !first.empty()) {
+                    item.fromFingerprint = recordOf(
+                        *entry, Data::ElementFingerprint::fromString(first), tolerances.angle);
+                }
+            }
             item.scope = std::to_string(reinterpret_cast<std::uintptr_t>(entry->prop)) + "|"
                 + entry->prefix;
             item.position = entry->index;
@@ -4536,6 +4560,79 @@ bool solveElementReferences(DocumentObject* feature,
                                    continuationDistance);
             }
         );
+        // FreeCAD-CH (ops#1597): references on pieces of an edge that has joined hold one whole
+        // edge, so where it is cut again they were solved as one, by the whole edge's middle, though
+        // each record knows its own piece. Such a guess goes to the one piece that lies where the
+        // reference's own was; without one, the reference is lost, with its message
+        for (std::size_t i = 0; i < entries.size() && i < outcomes.size(); ++i) {
+            const auto& entry = *entries[i];
+            const auto& item = input.entries[i];
+            auto& outcome = outcomes[i];
+            if (outcome.status != Data::SolveStatus::Guessed || outcome.guessKind != "piece"
+                || outcome.candidates.size() != outcome.candidateNames.size()
+                || !entry.guess.standsForPiece() || indexType(entry.oldIndex) != "Edge"
+                || !item.firstFingerprint.isValid() || item.firstUnknown || entry.frame
+                || entry.turned) {
+                continue;
+            }
+            // The original's own name gives the pick, or the record's place is from before the edge
+            // moved: nothing better is known than the pick
+            if (isOriginalNow(entry, outcome.element)
+                || !Data::holdsCentre(item.firstFingerprint,
+                                      item.fingerprint,
+                                      diagonal,
+                                      continuationDistance)) {
+                continue;
+            }
+            const std::string& held = entry.oldName.empty() ? entry.exactName : entry.oldName;
+            if (!Data::lastPieceMarks(plainName(entry.guess.origName), plainName(held), {})) {
+                continue;  // its original is no piece of the edge held
+            }
+            std::vector<std::size_t> there;
+            for (std::size_t c = 0; c < outcome.candidates.size(); ++c) {
+                if (Data::holdsCentre(item.firstFingerprint,
+                                      fingerprintOf(outcome.candidates[c]),
+                                      diagonal,
+                                      continuationDistance)) {
+                    there.push_back(c);
+                }
+            }
+            if (there.size() == 1 && there.front() == 0) {
+                continue;
+            }
+            // (never onto a piece that another reference has just returned to by its own name)
+            const auto& settled = resolutions[entry.prop];
+            const bool taken = there.size() == 1
+                && std::any_of(settled.begin(), settled.end(), [&](const SolverResolution& other) {
+                       return other.index != entry.index
+                           && other.status != SolverResolution::Status::None
+                           && other.shadow.oldName
+                           == entry.prefix + outcome.candidates[there.front()];
+                   });
+            const std::string count = std::to_string(outcome.candidates.size());
+            if (there.size() == 1 && !taken) {
+                const std::size_t c = there.front();
+                std::swap(outcome.candidates[0], outcome.candidates[c]);
+                std::swap(outcome.candidateNames[0], outcome.candidateNames[c]);
+                if (c < outcome.candidateDistances.size()) {
+                    std::swap(outcome.candidateDistances[0], outcome.candidateDistances[c]);
+                }
+                outcome.element = outcome.candidates[0];
+                outcome.name = outcome.candidateNames[0];
+                outcome.evidence = "guess: the piece where the original was, of " + count + " pieces";
+                continue;
+            }
+            outcome.status = Data::SolveStatus::Broken;
+            outcome.element.clear();
+            outcome.name.clear();
+            outcome.guessKind.clear();
+            if (!outcome.candidateRoles.empty()) {
+                outcome.candidateRoles.front() = "piece";
+            }
+            outcome.evidence = "split into " + count + " pieces, "
+                + (there.size() > 1 ? "several" : taken ? "another reference's" : "none")
+                + " where the original was";
+        }
         ownerTimer.reset();
         for (std::size_t i = 0; i < entries.size(); ++i) {
             const auto& entry = *entries[i];

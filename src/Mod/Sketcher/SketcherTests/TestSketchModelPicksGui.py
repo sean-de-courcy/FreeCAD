@@ -259,7 +259,10 @@ class ModelPicksGuiCase(SketcherGuiTestCase):
         width, height = self.view.getSize()
         region = coin.SbViewportRegion(width, height)
         camera = self.view.getCameraNode()
-        volume = camera.getViewVolume(region.getViewportAspectRatio())
+        aspect = region.getViewportAspectRatio()
+        volume = camera.getViewVolume(aspect)
+        if aspect < 1.0:  # as Coin draws a view taller than wide (ADJUST_CAMERA)
+            volume.scale(1.0 / aspect)
         screen = volume.projectToScreen(coin.SbVec3f(point.x, point.y, point.z))
         if kind == "move":
             event = coin.SoLocation2Event()

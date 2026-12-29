@@ -309,6 +309,83 @@ class TestJoinedHalvesInSketch(unittest.TestCase):
         self.depth(THROUGH, first)
         self.checkParted(*parted)
 
+    def oneNotchOpenAgain(self):
+        """Three pieces joined one notch at a time, then the second notch opened: the first two links
+        hold one piece, each as a guess, and the third is found in its place (ops#1588)."""
+        self.plate([(8, 12)], [(25, 30)])
+        self.use((0, 8), (12, 25), (30, 40))
+        self.depth(SHALLOW, self.notches[0])
+        self.depth(SHALLOW, self.notches[1])
+        self.checkJoined(0, 1, 2)
+        self.depth(THROUGH, self.notches[1])
+        self.checkOneNotchOpen()
+        self.assertIn("Guessed edge", self.user.getStatusString())
+
+    def checkOneNotchOpen(self):
+        self.assertTrue(self.user.isValid(), self.user.getStatusString())
+        pieces = self.pieces()
+        self.assertEqual(self.links(), [pieces[p] for p in ((0, 25), (0, 25), (30, 40))])
+        self.assertEqual(len(self.user.ExternalGeo), 5)
+        self.checkLines({0: (0, 25), 1: (0, 25), 2: (30, 40)})
+
+    def partTheRest(self):
+        """The first notch opened too: each line on its own piece, no guess left."""
+        self.depth(THROUGH, self.notches[0])
+        self.checkParted((0, 8), (12, 25), (30, 40))
+
+    def testReorderedWithOneNotchOpen(self):
+        self.oneNotchOpenAgain()
+        self.user.addGeometry(Part.Circle(V(35, 30), V(0, 0, 1), 2), False)
+        hole = self.body.newObject("PartDesign::Pocket", "Hole")
+        hole.Profile, hole.Length, hole.Reversed = self.user, 3, True
+        self.recompute()
+        self.checkOneNotchOpen()
+        self.body.reorderObject([hole], None, True)
+        self.doc.recompute()
+        self.assertEqual(self.links(), [])
+        self.body.reorderObject([hole], self.notches[-1], True)
+        self.recompute()
+        self.checkOneNotchOpen()
+        self.partTheRest()
+
+    def acceptBoth(self):
+        for k in (0, 1):
+            App.acceptReference(self.user, "ExternalGeometry", k)
+        self.recompute()
+
+    def testAcceptedWithOneNotchOpen(self):
+        self.oneNotchOpenAgain()
+        self.acceptBoth()
+        self.checkOneNotchOpen()
+        self.assertNotIn("Guessed edge", self.user.getStatusString())
+        self.partTheRest()
+
+    def testAcceptedWithOneNotchOpenAndReopened(self):
+        self.oneNotchOpenAgain()
+        self.acceptBoth()
+        self.reopen()
+        self.checkOneNotchOpen()
+        self.recompute()
+        self.checkOneNotchOpen()
+        self.partTheRest()
+
+    def testAcceptedWithOneNotchOpenUndone(self):
+        self.oneNotchOpenAgain()
+        self.step("accept", self.acceptBoth)
+        self.step("part", self.partTheRest)
+        for _ in range(2):
+            self.doc.undo()
+            self.checkOneNotchOpen()
+            self.doc.undo()
+            self.checkOneNotchOpen()
+            self.doc.redo()
+            self.checkOneNotchOpen()
+            self.doc.redo()
+            self.checkParted((0, 8), (12, 25), (30, 40))
+        self.doc.undo()
+        self.doc.undo()
+        self.partTheRest()
+
     def testAPieceBetweenTwoCutsOfOneProfile(self):
         """The middle piece has the walls of one tool at both ends: turned over, the profile has them
         on its other side, so at another size it doesn't come back by its name. It is a guess, the
@@ -362,8 +439,8 @@ class TestJoinedHalvesInSketch(unittest.TestCase):
 
     def testOneOfTwoCutsTurnedOver(self):
         """The right end piece now ends at the cut's other wall, so its name comes back nowhere. It
-        may be guessed on the piece at the middle of the whole edge, a wrong one here, as before
-        ops#1576; the sketch has to say so."""
+        is guessed on the piece where it was, not on the one at the middle of the whole edge, and the
+        sketch says so (ops#1597)."""
         for title, notches, at in (
             ("one profile", [[(8, 12), (25, 30)]], {"number": 1}),
             ("two pockets", [[(8, 12)], [(25, 30)]], {"which": 1}),
@@ -375,14 +452,72 @@ class TestJoinedHalvesInSketch(unittest.TestCase):
                 self.turnOver(33, 27, **at)
                 self.recompute()
                 self.part()
-                self.checkRightOrLost((0, 8), (12, 27))
-                *span, lost = self.used()[self.ids[2]]
-                if not lost and span != [33, 40]:
-                    self.assertIn("Warning", self.user.State)
-                    rows = App.getReferenceReport(self.user)
-                    kinds = {row["index"]: row["guess_kind"] for row in rows}
-                    self.assertEqual(kinds.get(2), "piece", rows)
-                    self.assertIn("ExternalGeometry[2], the piece at the saved centre", self.user.getStatusString())
+                pieces = self.pieces()
+                self.assertEqual(self.links(), [pieces[p] for p in ((0, 8), (12, 27), (33, 40))])
+                self.checkLines({0: (0, 8), 1: (12, 27), 2: (33, 40)})
+                self.assertIn("ExternalGeometry[2], the piece", self.user.getStatusString())
+
+    def testNoPieceWhereTheOriginalWas(self):
+        """The cut, turned over, now lies where the end piece was: that piece is lost, with a message,
+        and not guessed on the middle one (ops#1597)."""
+        self.plate([(8, 12)], [(25, 30)])
+        self.use((0, 8), (12, 25), (30, 40))
+        self.join()
+        self.turnOver(37, 33, which=1)
+        self.recompute()
+        self.part()
+        self.assertEqual(sorted(self.pieces()), [(0, 8), (12, 33), (37, 40)])
+        self.assertTrue(self.used()[self.ids[2]][2])
+        self.assertIn("Missing edge", self.user.getStatusString())
+
+    def testThePlateMovedWhileJoined(self):
+        """The plate and its cuts moved along the edge while the pieces are joined: where the middle
+        piece was lies the first one now. The middle one's name is back, and its guess stays."""
+        self.plate([(8, 12), (25, 30)])
+        self.use((0, 8), (12, 25), (30, 40))
+        self.join()
+        base, notch = self.doc.getObject("Base"), self.notches[0].Profile[0]
+        for sketch, name, x in (
+            (base, "x1_0", 52),
+            (base, "x0_0", 12),
+            (notch, "x1_1", 42),
+            (notch, "x0_1", 37),
+            (notch, "x1_0", 24),
+            (notch, "x0_0", 20),
+        ):
+            sketch.setDatum(name, App.Units.Quantity(f"{x} mm"))
+        self.recompute()
+        self.assertEqual(list(self.pieces()), [(12, 52)])
+        self.part()
+        pieces = self.pieces()
+        self.assertEqual(self.links(), [pieces[p] for p in ((12, 20), (24, 37), (42, 52))])
+        self.checkLines({0: (12, 20), 1: (24, 37), 2: (42, 52)})
+
+    def testThePlatesEdgeMovedWhileJoined(self):
+        """The edge itself moved: the place each piece was at is on none of them any more."""
+        self.plate([(8, 12), (25, 30)])
+        self.use((0, 8), (12, 25), (30, 40))
+        self.join()
+        self.doc.getObject("Base").setDatum("y0_0", App.Units.Quantity("-1 mm"))
+        self.recompute()
+        self.part()
+        self.assertTrue(self.user.isValid(), self.user.getStatusString())
+        used = self.used()
+        self.assertEqual(
+            [used[self.ids[k]] for k in range(3)], [(0, 8, False), (12, 25, False), (30, 40, False)]
+        )
+
+    def testThreePiecesOneNotchOpenAtOnce(self):
+        """Both notches closed in one recompute, then one opened: the third piece is whole again, and
+        its link goes there, not to the piece at the whole edge's middle (ops#1597)."""
+        self.plate([(8, 12)], [(25, 30)])
+        self.use((0, 8), (12, 25), (30, 40))
+        self.join()
+        self.depth(THROUGH, self.notches[1])
+        self.assertTrue(self.user.isValid(), self.user.getStatusString())
+        self.checkLines({0: (0, 25), 1: (0, 25), 2: (30, 40)})
+        self.depth(THROUGH, self.notches[0])
+        self.checkParted((0, 8), (12, 25), (30, 40))
 
     def testTheCutFromTheEdgesOwnSketch(self):
         """The plate and the notch from one sketch: the walls have the edge's own maker too."""

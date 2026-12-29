@@ -1,0 +1,41 @@
+{
+ "approved": "FreeCAD Coordinator, 2026-12-29",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestJointWithoutViewGui.test_it_holds_its_part",
+   "integration": "wrong: the joint is invalid once recomputed in the window, and the cubes stay 7 apart",
+   "here": "right: the joint is valid and the solve brings the cubes together (cube A moves 7; neither is grounded)"
+  },
+  {
+   "case": "TestJointWithoutViewGui.test_it_stays_valid",
+   "integration": "wrong: the joint is invalid once recomputed in the window; no part moves",
+   "here": "right: the joint is valid; no part moves"
+  },
+  {
+   "case": "TestJointWithoutViewGui.test_moving_a_part_back_after_a_dropped_pick",
+   "integration": "an error, 'int' object has no attribute 'redrawJointPlacements'",
+   "here": "right: the part is put back, no error"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1579",
+ "label": "compat-change",
+ "registry": {
+  "release": 26,
+  "issue": "ops#1579",
+  "types": [
+   "App::FeaturePython",
+   "App::Link",
+   "App::Part",
+   "Assembly::AssemblyLink"
+  ],
+  "records": [
+   "JointHoldsInWindow"
+  ],
+  "text": "in a file saved without a window, such as a transferred assembly, the joints hold their parts again once it is opened in the window; before, they turned invalid there and held nothing. Parts that were left out of place can move to where their joints hold them (ops#1579)"
+ },
+ "releaseNote": "The joints of an assembly that was saved without a window, as transferred files are, work when it is opened in the window. Parts that were left out of place can move to where their joints hold them.",
+ "why": "ops#1579: a file saved without a window has no GuiDocument.xml, so a joint's ViewObject.Proxy is a plain int. JointObject.py redrew the joint through it after each recompute and failed, the joint turned invalid, and the solver leaves an invalid joint out. The redraw is now skipped there, so the joint takes part, as it always did in FreeCADCmd. The upgrade check covers it: it solves every assembly and compares the placements, and in the first case CompatCheck.checkDocument reports the moved cube (measured with the new JointObject.py on the train 16 build). It does not compare what depends on an object that was saved touched. A moved Body or primitive is reported without this text: types leaves them out, or the text would explain every difference in one."
+}

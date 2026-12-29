@@ -221,20 +221,20 @@ std::vector<ReferenceRow> referenceRows(const DocumentObject* obj)
 }
 
 // Whether reference \a index, a piece held on the whole element since the pieces joined (`rejoin`),
-// shares that element with another reference of its list that was another piece (ops#1576)
+// or on a part of it that another cut makes (`piece`, ops#1588), shares that element with another
+// reference of its list that was another piece (ops#1576)
 static bool sharesJoinedElement(const PropertyLinkBase* prop, const Reference& reference, int index)
 {
     const auto* list = freecad_cast<const PropertyLinkSubList*>(prop);
     const GuessRecord& guess = reference.guesses[index];
-    if (!list || guess.kind != "rejoin" || guess.origName.empty()) {
+    if (!list || !guess.namesPiece()) {
         return false;
     }
     const auto& objs = list->getValues();
     for (std::size_t i = 0; i < reference.guesses.size() && i < objs.size(); ++i) {
         const GuessRecord& other = reference.guesses[i];
         if (static_cast<int>(i) != index && objs[i] == objs[index]
-            && (other.kind == "rejoin" || other.kind == "equivalent")
-            && !other.origName.empty() && other.origName != guess.origName
+            && other.namesPiece() && other.origName != guess.origName
             && reference.shadows[i].newName == reference.shadows[index].newName) {
             return true;
         }
@@ -263,7 +263,7 @@ void acceptReference(PropertyLinkBase* prop, int localIndex)
         // over it (N1 3.2; ops#818)
         resolution.clearRetarget = true;
         if (sharesJoinedElement(prop, reference, i)) {
-            // Another reference of the list holds the same whole element, for another piece
+            // Another reference of the list holds the same element, for another piece
             // (ops#1576): the record stays, silent, since it alone tells the two apart
             resolution.status = SolverResolution::Status::Guessed;
             resolution.guess = reference.guesses[i];

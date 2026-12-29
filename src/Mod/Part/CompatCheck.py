@@ -83,6 +83,7 @@ RELEASE_TAGS = {
     23: "fork-2.4.5",
     24: "fork-2.4.6",
     25: "fork-2.4.7",
+    26: "fork-2.4.8",
 }
 
 # Every type that refines its result: a change of refine itself can show in each of them, not only in
@@ -1017,6 +1018,88 @@ RESULT_CHANGES = [
         "could end up on the other side of the edge; where the side can't be told, "
         "its constraint gets a mark and the sketch a warning (ops#1574)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1455",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LoosePoint",),
+        "text": "an edited dimension that takes a corner past a point where the line was split "
+        "now moves that point along the line; the dimension was left out with a warning and "
+        "the figure stayed as it was (ops#1455)",
+    },
+    {
+        "release": 26,
+        "issue": "ops#1584",
+        "types": ("PartDesign::Chamfer", "PartDesign::Fillet"),
+        "records": ("PickComesBack",),
+        "text": "a fillet or chamfer has a straight or arc edge again that another feature made a little "
+        "longer at an edit, when the value is set back; the edge was lost (Missing edge "
+        "reference). It stays lost where another edge now lies wholly in the longer edge's place. In a "
+        "file saved with such an edge lost, the feature has it again once it is recomputed "
+        "(ops#1584)",
+    },
+    {
+        "release": 26,
+        "issue": "ops#1540",
+        "types": (
+            "Part::Chamfer",
+            "Part::Fillet",
+            "PartDesign::Chamfer",
+            "PartDesign::CoordinateSystem",
+            "PartDesign::Fillet",
+            "PartDesign::Groove",
+            "PartDesign::Line",
+            "PartDesign::Pad",
+            "PartDesign::Plane",
+            "PartDesign::Pocket",
+            "PartDesign::Point",
+            "PartDesign::Revolution",
+            "Sketcher::SketchObject",
+        ),
+        "records": ("RenamedFaceEdge",),
+        "text": "a reference to a straight edge between two flat faces at an angle, or two of "
+        "different kinds (a flat and a round one) that run smoothly into each other, is kept when a cut is moved so that one of the two faces gets "
+        "a new name, if the edge still covers all of its old stretch. Before, the reference broke with an error. An edge that got shorter still "
+        "breaks. Opening a file changes nothing but a reference saved broken this way, which can "
+        "come back at its next recompute (ops#1540)",
+    },
+    {
+        "release": 26,
+        "issue": "ops#1586",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("SplitArc",),
+        "text": "an edited dimension that takes an arc's end past a point where the arc was split "
+        "now moves that point along the arc; the pieces lay over each other, without a message. "
+        "Where the point can't move, the dimension is left out with a warning (ops#1586)",
+    },
+    {
+        "release": 26,
+        "issue": "ops#1586",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LineCrossing",),
+        "text": "a line that ends on a circle or an arc stays on its side of it when an edited "
+        "dimension resizes or moves the curve past that end; the end could jump to the far side, "
+        "without a message. The first edit after opening a file can still do that (ops#1586)",
+    },
+    {
+        "release": 26,
+        "issue": "ops#1590",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("SideTurns",),
+        "text": "a level or upright line with a fixed length keeps its drawn direction when a "
+        "dimension is edited, where the sketch has a figure like that; it could come out turned "
+        "round, without a message (ops#1590)",
+    },
+    {
+        "release": 26,
+        "issue": "ops#1579",
+        "types": ("App::FeaturePython", "App::Link", "App::Part", "Assembly::AssemblyLink"),
+        "records": ("JointHoldsInWindow",),
+        "text": "in a file saved without a window, such as a transferred assembly, the joints hold "
+        "their parts again once it is opened in the window; before, they turned invalid there and "
+        "held nothing. Parts that were left out of place can move to where their joints hold them "
+        "(ops#1579)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
@@ -1169,8 +1252,14 @@ def _say(text, name=None):
         _report(name)["lines"].append(text)
 
 
-def _warn(text, name=None):
-    App.Console.PrintWarning(_PREFIX + text + "\n")
+def _warn(text, name=None, alone=False):
+    """A warning; with `name` also a line of that document's report. In the GUI such a line goes to
+    the report view only: CompatCheckGui tells the report in one message (ops#1599). Not a line that
+    stands `alone`, of a report without a verdict, which has no message."""
+    if name and App.GuiUp and not alone:
+        App.Console.PrintDeveloperWarning(_PREFIX + text + "\n")
+    else:
+        App.Console.PrintWarning(_PREFIX + text + "\n")
     if name:
         _report(name)["lines"].append(text)
 
@@ -2040,6 +2129,7 @@ def restored(checked, migrated):
                         f"'{doc.Label}': {len(unread)} objects not checked (could not be read); a "
                         f"save keeps the file as it was first",
                         doc.Name,
+                        alone=True,
                     )
                 if not state.get("limitedBefore") and not unread:
                     _leftOut(doc.FileName)
@@ -2141,6 +2231,10 @@ def finish(checked, migrated, stoppedDocs=()):
         _notWaitedFor.clear()
         _keys.clear()
         _opened = []  # the pending files of this open keep its list
+        if App.GuiUp and checked:
+            import CompatCheckGui
+
+            CompatCheckGui.tellSoon()
 
 
 # ---------------------------------------------------------------------------------------------

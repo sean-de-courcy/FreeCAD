@@ -1414,11 +1414,11 @@ private:
                 return u.subs.empty();
             }
             return std::any_of(u.subs.begin(), u.subs.end(), [&](const SubEntry& s) {
-                // Two halves of an edge that has joined: one element, but not one projection
-                // (ops#1576)
+                // Two pieces of an edge that has joined, wholly or in part: one element, but not
+                // one projection (ops#1576, ops#1588)
                 const auto& guess = unit.subs.front().guess;
-                if (state.kind == Kind::External && guess.standsForPiece()
-                    && s.guess.standsForPiece() && s.guess.origName != guess.origName) {
+                if (state.kind == Kind::External && guess.namesPiece()
+                    && s.guess.namesPiece() && s.guess.origName != guess.origName) {
                     return false;
                 }
                 return s.sub == unit.subs.front().sub

@@ -830,7 +830,18 @@ names it.
 | `fix/i1565-fuse-without-tolerance` | fix | ops#1565 | - | `cand/train16` `a15d319db3` | - | never (fork fix; a revolution whose fuse fails at the automatic tolerance is fused once more without one) |
 | `fix/i1455-idle-drag` | fix | ops#1455, ops#1551, ops#1574 | - | `7a4afe0dc5` | - | never (fork fix; a drag that moved nothing keeps what the sketch remembers; its one commit picked) |
 | `fix/i1455-turn-entry` | fix | ops#1455 | - | `cand/train17` `2fb167fe3c` | - | never (fork fix; a line turns by its side beside a touching end too) |
-| `cand/train17` | infra | ops#1303 | - | `cand/train16` `04df6a67a3` (fork PR 869) | (fork PR 872) | never (train 17: the parts without a PR of their own: ops#1455, ops#1522, ops#1545, ops#1551, ops#1556, ops#1560, ops#1563, ops#1565, ops#1568, ops#1574, ops#1576) |
+| `cand/train17` | infra | ops#1303 | - | `cand/train16` `04df6a67a3` (fork PR 869) | `142dbc9390` (fork PR 872), 2026-12-28 | never (train 17: the parts without a PR of their own: ops#1455, ops#1522, ops#1545, ops#1551, ops#1556, ops#1560, ops#1563, ops#1565, ops#1568, ops#1574, ops#1576) |
+| `fix/i1583-one-message` | fix | ops#1583 | - | `2fb167fe3c` | - | never (fork fix; a solver's rejected attempt goes to the log, not to the report view) |
+| `fix/i1455-loose-point` | fix | ops#1455 | - | `9248622b87` | - | never (fork fix; a point where Split cut a line slides along it when an edit takes a corner past it) |
+| `fix/i1586-split-outline` | fix | ops#1586 | - | `fix/i1455-loose-point` `3d1dca9354` | - | never (fork fix; an arc in pieces doesn't lie over itself, and a line's end keeps its crossing of a circle, after an edit) |
+| `fix/i1584-pick-merge-back` | fix | ops#1584 | - | `cand/train16` `04df6a67a3` | - | never (fork fix; a pick on an edge that another feature made longer comes back with its edge) |
+| `fix/i1590-side-turns` | fix | ops#1590 | - | `fix/i1586-split-outline` `5117bca34d` | - | never (fork fix; a level or upright side with a fixed length no longer turns round in an edit) |
+| `fix/i1540-orphan-edge` | fix | ops#1540 | - | `cand/train17` `3930821fbb` | - | never (fork fix; an edge keeps its reference when a cut renames one of its two faces; its one commit picked) |
+| `fix/i1588-pieces` | fix | ops#1588 | - | `fix/i1576-tests` `e883368086` | - | never (fork fix; two sketch lines on one piece of a cut edge stay apart when the sketch is reordered or a guess is accepted) |
+| `fix/i1597-piece-where-it-was` | fix | ops#1597 | - | `cand/train17` `e9f0ad34ad` | - | never (fork fix; a piece of an edge that joined and parted is guessed where it was) |
+| `fix/i1580-small-sketcher` | fix | ops#1580 | - | `cand/train18` `c354514b40` | - | never (fork fix; a sketch in a view taller than wide picks what is under the cursor; a sketch point read through Python keeps its id and construction flag, ops#1591) |
+| `fix/i1434-small` | fix | ops#1434 | - | `cand/train18` `42679b4d38` | - | never (fork fix; fewer and clearer messages: ops#1581, ops#1592, ops#1593, ops#1599; a joint saved without a window stays valid, ops#1579; which parts a tool touches is told without the exact distance, ops#1594) |
+| `cand/train18` | infra | ops#1303 | - | `cand/train17` `e9f0ad34ad` | (fork PR 874) | never (train 18: the parts without a PR of their own: ops#1455, ops#1540, ops#1583, ops#1584, ops#1586, ops#1588, ops#1590, ops#1597) |
 
 ## Fork-only commits in carried topics
 

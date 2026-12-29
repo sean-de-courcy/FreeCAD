@@ -1066,6 +1066,11 @@ struct AppExport SolveInput
         /// The bare mapped name the reference named before it was expanded (Task 2 PR 7), or
         /// empty. References with the same scope and `from` are one group.
         std::string from;
+        /// Of a piece of an expanded reference, the saved fingerprint of the element named `from`
+        /// (its record's); invalid when that can't be told, or its place can't be compared. A piece
+        /// another maker made can be longer than that element: missing, it is merged back when
+        /// `from` gives the element as it was saved (ops#1584).
+        ElementFingerprint fromFingerprint;
         /// An opaque key of the reference's property and sub-object prefix.
         std::string scope;
         /// The reference's position in its property; a collapsing group keeps its lowest.
@@ -1410,6 +1415,16 @@ struct AppExport SolveOutcome
  *   tier 3 at the same place runs among them first, then geometry and the guess rules decide as
  *   for no candidate, and a break lists them last (role `other faces`). When one fits, all stay:
  *   the test never narrows the candidates to a pick.
+ * - A renamed neighbour (ops#1540): where that test would drop every candidate of a straight edge
+ *   between two faces because no face holds one of them, while one face alone holds the other by its
+ *   very name. The lost name was made from the face's edges (LOW) by the operation that named the
+ *   edge, and exactly one other face has such a name of that operation with a part of those edges, or
+ *   with all of them and more. The one candidate on both faces that lies on the saved line and holds
+ *   all of the saved edge (Entry::fingerprint), its faces on the same sides, is the only one that
+ *   counts, if its last section agrees with the old name's (NameAncestry::topAgrees()). Only for two
+ *   planes at an angle, or two kinds of surface tangent along the edge, which share no second
+ *   straight edge (two pieces of one plane can). Not for an ordered twin, a pattern's instance, a
+ *   record in another frame or one without both faces' sides.
  * - A missing generator (ops#454): an edge or vertex whose making section carries GEN and links
  *   an edge or vertex L named after its faces (UPP, two linked names at least), e.g. a hole's
  *   vertex where a refined pipe's joint edge enters the hole. When L's faces are armed as for
