@@ -376,6 +376,11 @@ int Sketch::setUpSketch(
     GCSsys.declareDrivenParams(DrivenParameters);
     GCSsys.setRedundancyByEquation(redundancyByEquation);  // FreeCAD-CH (ops#1455, B2)
     GCSsys.setDependentTogether(dependentTogether);
+    drawnParameters.clear();  // FreeCAD-CH (ops#1604)
+    drawnParameters.reserve(Parameters.size());
+    for (const double* param : Parameters) {
+        drawnParameters.push_back(*param);
+    }
     GCSsys.initSolution(defaultSolverRedundant);
 
     // Post-analysis
@@ -5792,6 +5797,117 @@ int Sketch::solveByContinuation(
                             Base::TimeElapsed::diffTime(start_time, end_time).c_str());
     }
     return solved ? GCS::Success : GCS::Failed;
+}
+
+// FreeCAD-CH (ops#1604)
+int Sketch::solveNearer(const std::function<bool()>& accept)
+{
+    if (isInitMove || holdingNarrowed || resolveAfterGeometryUpdated
+        || drawnParameters.size() != Parameters.size()) {
+        return GCS::Failed;
+    }
+    const auto put = [this](const std::vector<double>& values) {
+        for (std::size_t i = 0; i < Parameters.size(); ++i) {
+            *Parameters[i] = values[i];
+        }
+    };
+    // every curve's points, its radius, and a conic's focus
+    const auto places = [this]() {
+        std::vector<Base::Vector3d> all;
+        const auto conic = [&all](const auto& curve) {
+            all.emplace_back(*curve.focus1.x, *curve.focus1.y, 0.0);
+            all.emplace_back(*curve.radmin, 0.0, 0.0);
+        };
+        for (int geoId = 0; geoId < static_cast<int>(Geoms.size()); ++geoId) {
+            for (const PointPos pos : {PointPos::start, PointPos::end, PointPos::mid}) {
+                if (getPointId(geoId, pos) != -1) {
+                    all.push_back(getPoint(geoId, pos));
+                }
+            }
+            if (Geoms[geoId].type == Circle) {
+                all.emplace_back(*Circles[Geoms[geoId].index].rad, 0.0, 0.0);
+            }
+            else if (Geoms[geoId].type == Arc) {
+                all.emplace_back(*Arcs[Geoms[geoId].index].rad, 0.0, 0.0);
+            }
+            else if (Geoms[geoId].type == Ellipse) {
+                conic(Ellipses[Geoms[geoId].index]);
+            }
+            else if (Geoms[geoId].type == ArcOfEllipse) {
+                conic(ArcsOfEllipse[Geoms[geoId].index]);
+            }
+            else if (Geoms[geoId].type == ArcOfHyperbola) {
+                conic(ArcsOfHyperbola[Geoms[geoId].index]);
+            }
+            else if (Geoms[geoId].type == ArcOfParabola) {
+                const GCS::Point& focus = ArcsOfParabola[Geoms[geoId].index].focus1;
+                all.emplace_back(*focus.x, *focus.y, 0.0);
+            }
+        }
+        return all;
+    };
+    std::vector<double> found;
+    found.reserve(Parameters.size());
+    for (const double* param : Parameters) {
+        found.push_back(*param);
+    }
+    const double firstTime = SolveTime;
+    Base::TimeElapsed startTime;
+    const std::vector<Base::Vector3d> first = places();
+    const auto putBack = [&]() {
+        clearTemporaryConstraints();
+        put(found);
+        updateGeometry();
+        GCSsys.startFromCurrent();
+        updateNonDrivingConstraints();
+        SolveTime = firstTime + Base::TimeElapsed::diffTimeF(startTime, Base::TimeElapsed());
+    };
+    try {
+        put(drawnParameters);
+        updateGeometry();
+        const std::vector<Base::Vector3d> drawn = places();
+        const auto movedLess = [&]() {
+            constexpr double same = 1e-4;  // under it the two are one figure, solved twice
+            constexpr double clearly = 1e-6;
+            const std::vector<Base::Vector3d> second = places();
+            bool differs = false;
+            for (std::size_t i = 0; i < drawn.size(); ++i) {
+                if ((second[i] - first[i]).Length() <= same) {
+                    continue;
+                }
+                differs = true;
+                // false for NaN
+                if (!((second[i] - drawn[i]).Length() < (first[i] - drawn[i]).Length() - clearly)) {
+                    return false;
+                }
+            }
+            return differs;
+        };
+        // the fallbacks of internalSolve() leave the system uninitialised, as solveByContinuation() says;
+        // the diagnosis is kept
+        clearTemporaryConstraints();
+        GCSsys.initSolution(defaultSolverRedundant);
+        isFine = true;
+        GCSsys.wholeFirstStep = true;
+        const int status = GCSsys.solve(isFine, GCS::DogLeg);
+        GCSsys.wholeFirstStep = false;
+        if (status == GCS::Success) {
+            GCSsys.applySolution();
+            if (movedLess() && updateGeometry() && accept()) {
+                GCSsys.startFromCurrent();
+                updateNonDrivingConstraints();
+                SolveTime = firstTime + Base::TimeElapsed::diffTimeF(startTime, Base::TimeElapsed());
+                return GCS::Success;
+            }
+        }
+    }
+    catch (...) {
+        GCSsys.wholeFirstStep = false;
+        putBack();
+        throw;
+    }
+    putBack();
+    return GCS::Failed;
 }
 
 int Sketch::solveHolding(

@@ -275,6 +275,8 @@ public:
     DogLegGaussStep dogLegGaussStep;
     /// FreeCAD-CH (ops#1603): DogLeg gives up where 100 iterations take less than 2 % off the error
     bool stopsWhenStalled = false;
+    /// FreeCAD-CH (ops#1604): DogLeg may take the whole Gauss-Newton step first, not one of 0.1 at most
+    bool wholeFirstStep = false;
     double qrpivotThreshold;
     DebugMode debugMode;
     double LM_eps;
