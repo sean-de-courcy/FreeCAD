@@ -109,7 +109,7 @@ public:
      * along that the changed dimension need not move; one drawn close to its mirror image can end up as
      * that. The whole step leaves such parts where they are. The second figure is taken only if every point,
      * radius and focus that differs moved less than in the first, also as seen from the other points of
-     * its curve, and @p accept agrees.
+     * its curve and from the point that a constraint holds it apart from, and @p accept agrees.
      *
      * @return GCS::Success with the second figure; otherwise GCS::Failed with the first, to the bit
      */

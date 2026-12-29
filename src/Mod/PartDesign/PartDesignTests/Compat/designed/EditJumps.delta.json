@@ -67,6 +67,21 @@
    "case": "TestSketchEditJumps.testALineKeepsItsCrossingBesideTheJoint",
    "integration": "right",
    "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchEditJumps.testAPointKeepsItsSideOfAMovingPitchCircle",
+   "integration": "right",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchEditJumps.testAPointStaysUnderAMovingPitchCircle",
+   "integration": "broken",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchEditJumps.testAFigureTravelsWithAReferenceEdge",
+   "integration": "right",
+   "here": "NOT RUN, expected right"
   }
  ],
  "format": 1,

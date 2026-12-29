@@ -5842,6 +5842,29 @@ int Sketch::solveNearer(const std::function<bool()>& accept)
                 all.emplace_back(*focus.x, *focus.y, 0.0);
             }
         }
+        // So can a point on another curve's circle, or at a distance from a point, that the edit moves: two
+        // points that a constraint holds apart as turnsATiedPoint() reads them, as seen from each other
+        const auto anchor = [this](int geoId, PointPos pos) {
+            if (pos == PointPos::none && geoId >= 0 && geoId < static_cast<int>(Geoms.size())
+                && Geoms[geoId].type != Line) {
+                pos = PointPos::mid;  // a round curve's centre
+            }
+            return pos;
+        };
+        for (const ConstrDef& def : Constrs) {
+            const Constraint* c = def.constr;
+            if (!def.driving
+                || !(c->Type == Distance || c->Type == PointOnObject
+                     || (c->Type == Tangent && c->FirstPos == PointPos::none))) {
+                continue;
+            }
+            const PointPos first = anchor(c->First, c->FirstPos);
+            const PointPos second = anchor(c->Second, c->SecondPos);
+            // none for a line, nor for other geometry (a negative id), which the solve doesn't move
+            if (getPointId(c->First, first) != -1 && getPointId(c->Second, second) != -1) {
+                all.push_back(getPoint(c->Second, second) - getPoint(c->First, first));
+            }
+        }
         return all;
     };
     std::vector<double> found;

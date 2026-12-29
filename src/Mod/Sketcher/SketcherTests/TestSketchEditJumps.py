@@ -235,6 +235,91 @@ class TestSketchEditJumps(unittest.TestCase):
                 over = math.sqrt(25 - (across - centre.x) ** 2)
                 self._assertPoint(sk.getPoint(1, 2), across, centre.y + over, "joint")
 
+    def _onAPitchCircle(self, kind, degrees, slope):
+        """a point or a hole on a pitch circle (radius 20), or at the Distance 20 from its centre, `degrees` over the
+        centre, held by its horizontal distance alone. The centre is the end of a line of the length Height at
+        `slope`. @return the sketch, the point's curve and position, the line's foot, the point's x"""
+        sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+        t, a = math.radians(degrees), math.radians(slope)
+        foot = V(60 - 30 * math.cos(a), 40 - 30 * math.sin(a), 0)
+        at = V(60 + 20 * math.cos(t), 40 + 20 * math.sin(t), 0)
+        sk.addGeometry([Part.LineSegment(foot, V(60, 40, 0)), Part.Circle(V(60, 40, 0), V(0, 0, 1), 20),
+                        Part.Circle(at, V(0, 0, 1), 2) if kind == "hole" else Part.Point(at)])
+        pos = 3 if kind == "hole" else 1
+        sk.addConstraint([
+            C("DistanceX", -1, 1, 0, 1, foot.x), C("DistanceY", -1, 1, 0, 1, foot.y), C("Angle", 0, a),
+            C("Coincident", 1, 3, 0, 2), C("Radius", 1, 20), C("DistanceX", -1, 1, 2, pos, at.x),
+            C("Distance", 1, 3, 2, pos, 20) if kind == "distance" else C("PointOnObject", 2, pos, 1),
+        ])
+        if kind == "hole":
+            sk.addConstraint(C("Radius", 2, 2))
+        sk.renameConstraint(sk.addConstraint(C("Distance", 0, 30)), "Height")
+        self.doc.recompute()
+        self.assertEqual(sk.solve(), 0)
+        self.assertEqual(sk.DoF, 0)
+        return sk, pos, foot, at.x
+
+    def _assertOnAPitchCircle(self, cases):
+        for degrees, slope, value in cases:
+            for kind in ("point", "hole", "distance"):
+                with self.subTest(kind=kind, degrees=degrees, slope=slope, value=value):
+                    sk, pos, foot, x = self._onAPitchCircle(kind, degrees, slope)
+                    self._set(sk, value)
+                    a = math.radians(slope)
+                    centre = foot + V(math.cos(a), math.sin(a), 0) * value
+                    self._assertPoint(sk.getPoint(1, 3), centre.x, centre.y, "centre")
+                    over = math.copysign(math.sqrt(400 - (x - centre.x) ** 2), degrees)
+                    self._assertPoint(sk.getPoint(2, pos), x, centre.y + over, kind)
+
+    def testAPointKeepsItsSideOfAMovingPitchCircle(self):
+        """the pitch circle moves up by more than the point's height over its centre: the point's mirror place is the
+        nearer one, and the solve with the whole first step ends there"""
+        self._assertOnAPitchCircle(((5, 50, 51),))
+
+    def testAPointStaysUnderAMovingPitchCircle(self):
+        """the same from under the centre, where the first solve ends at the mirror place"""
+        self._assertOnAPitchCircle(((-5, 50, 33), (-5, 50, 39), (-5, 70, 36)))
+
+    def testAFigureTravelsWithAReferenceEdge(self):
+        """one recompute moves the reference edge that holds the pitch circle and changes a dimension beside it:
+        the point goes along with the circle, on its own side"""
+        for degrees, move in ((5, -12), (12, 5), (12, -25), (-5, 12)):
+            with self.subTest(degrees=degrees, move=move):
+                sheet = self.doc.addObject("Spreadsheet::Sheet", "Sheet")
+                sheet.set("A1", "40 mm")
+                sheet.set("B1", "10 mm")
+                self.doc.recompute()
+                base = self.doc.addObject("Sketcher::SketchObject", "Base")
+                base.addGeometry(Part.LineSegment(V(20, 40, 0), V(60, 40, 0)))
+                base.addConstraint([C("Horizontal", 0), C("DistanceX", -1, 1, 0, 1, 20), C("Distance", 0, 40)])
+                base.renameConstraint(base.addConstraint(C("DistanceY", -1, 1, 0, 1, 40)), "Level")
+                base.setExpression("Constraints.Level", f"{sheet.Name}.A1")
+                self.doc.recompute()
+                sk = self.doc.addObject("Sketcher::SketchObject", "Sketch")
+                sk.addExternal(base.Name, "Edge1")
+                self.doc.recompute()
+                t = math.radians(degrees)
+                x, y = 60 + 20 * math.cos(t), 20 * math.sin(t)
+                end = 1 if sk.ExternalGeo[2].StartPoint.x > 40 else 2
+                sk.addGeometry([Part.Circle(V(60, 40, 0), V(0, 0, 1), 20), Part.Point(V(x, 40 + y, 0)),
+                                Part.Point(V(100, 10, 0)), Part.Point(V(110, 15, 0))])
+                sk.addConstraint([
+                    C("Coincident", 0, 3, -3, end), C("Radius", 0, 20), C("PointOnObject", 1, 1, 0),
+                    C("DistanceX", -1, 1, 1, 1, x), C("DistanceX", -1, 1, 2, 1, 100),
+                    C("DistanceX", 2, 1, 3, 1, 10), C("DistanceY", 2, 1, 3, 1, 5),
+                ])
+                sk.renameConstraint(sk.addConstraint(C("DistanceY", -1, 1, 2, 1, 10)), "Beside")
+                sk.setExpression("Constraints.Beside", f"{sheet.Name}.B1")
+                self.doc.recompute()
+                self.assertEqual(sk.solve(), 0)
+                self.assertEqual(sk.DoF, 0)
+                sheet.set("A1", f"{40 + move} mm")
+                sheet.set("B1", "13 mm")
+                self.doc.recompute()
+                self._assertPoint(sk.getPoint(0, 3), 60, 40 + move, "centre")
+                self._assertPoint(sk.getPoint(1, 1), x, 40 + move + y, "point")
+                self._assertPoint(sk.getPoint(3, 1), 110, 18, "the point beside")
+
     def testJointFollowsItsOwnDimension(self):
         """drawn in by the dimension that holds it, the joint goes on along the circle on its own side"""
         sk = self._joint(6, 25)
