@@ -1825,6 +1825,17 @@ private:
     /// three elements; another constraint at that index has no entry): where a continuation
     /// starts when a changed datum doesn't solve at once
     std::vector<std::pair<std::array<int, 7>, double>> lastSolvedDatums;
+    /// FreeCAD-CH (ops#1602): the same after a solve that left constraints out, which clears those: the
+    /// values the written geometry meets, one left out with the value it had before, and all values as
+    /// that solve was asked for them. Only for a continuation, which checks the geometry against them:
+    /// the other readers of lastSolvedDatums take its values as met
+    struct WalkStart
+    {
+        std::vector<std::pair<std::array<int, 7>, double>> met;
+        std::vector<std::pair<std::array<int, 7>, double>> asked;
+    };
+    WalkStart walkStart;
+    void noteWalkStart();
     // FreeCAD-CH (ops#1455): NewcomerScope's state. Never saved
     int newcomerScopes {0};    // how many are open, one in another
     int newcomerAdds {0};      // the constraints added since the outer one opened
