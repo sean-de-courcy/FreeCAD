@@ -42,11 +42,12 @@ class DocumentObject;
  * fork-2.4.4, were never tagged; ops#1303), fork-2.4.6 is 24 (ops#1303),
  * fork-2.4.7 is 25 (ops#1303), fork-2.4.8 is 26 (ops#1303),
  * fork-2.4.9 is 27 (ops#1303),
- * fork-2.4.10 is 28 (ops#1303). The release
+ * fork-2.4.10 is 28 (ops#1303),
+ * fork-2.4.11 is 29 (ops#1303). The release
  * routine bumps it in the first commit after each release tag on the branch it was cut from, so a
  * release build carries its own number and every later build a higher one.
  */
-constexpr int ForkRelease = 29;
+constexpr int ForkRelease = 30;
 
 /// The `ForkRelease` \a doc was opened from, 0 for a file without one; this build's for a new
 /// document and after a save to the document's own file.
