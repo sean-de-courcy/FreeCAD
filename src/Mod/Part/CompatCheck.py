@@ -1136,7 +1136,7 @@ RESULT_CHANGES = [
         "(ops#1612; ops#1601)",
     },
     {
-        "release": 26,
+        "release": 28,
         "issue": "ops#1605",
         "types": (
             "App::FeaturePython",
@@ -1164,7 +1164,7 @@ RESULT_CHANGES = [
         "(ops#1605)",
     },
     {
-        "release": 27,
+        "release": 28,
         "issue": "ops#1602",
         "types": ("Sketcher::SketchObject",),
         "records": ("EditAfterRefusal",),
