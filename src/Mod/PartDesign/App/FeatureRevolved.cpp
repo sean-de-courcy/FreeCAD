@@ -3380,6 +3380,8 @@ App::DocumentObjectExecReturn* Revolved::executeRevolved(Part::RevolMode revolMo
     pointCheckRefused = false;
     skipPointCheck = false;
     refusedVolume = -1.0;
+    refusedValid = false;
+    refusedSolids = 0;
     retriedVolume = -1.0;
     profileConeLines = false;
     App::DocumentObjectExecReturn* first = executeRevolvedOnce(revolMode);
@@ -4130,19 +4132,51 @@ TopoShape Revolved::confirmedAtConeTip(
     }
     const double witnessVolume = volume(witness);
     const double toolVolume = std::abs(volume(tool));
-    const double close = 5e-5 * toolVolume + Precision::Confusion();
+    const bool intersects = getBooleanOperation() == BooleanOperation::Common;
+    const double baseInsideVolume = volume(baseInside);
+    // of the change too, not of the tool alone: a large tool that takes off little, and missed it
+    const double change = intersects ? witnessVolume : witnessVolume - baseInsideVolume;
+    const double baseVolume = volume(base);
+    const double close =
+        std::min(5e-5 * toolVolume, 1e-2 * std::abs(change) + 1e-9 * std::abs(baseVolume))
+        + Precision::Confusion();
     // and the rest of the part as close as whole volumes are known: cutting a faulty result with the
     // box can heal it (1 of 82 wrong results, off by 3e-4 of the tool, looked right inside)
-    const double baseVolume = volume(base);
-    const double baseOutside = baseVolume - volume(baseInside);
+    // (an Intersect leaves nothing of it)
+    const double restVolume = baseVolume - baseInsideVolume;
+    const double baseOutside = intersects ? 0.0 : restVolume;
     const double coarse = 1e-6 * (std::abs(baseVolume) + toolVolume) + close;
+    const unsigned long baseSolids = base.countSubShapes(TopAbs_SOLID);
+    const unsigned long witnessSolids = witness.countSubShapes(TopAbs_SOLID);
     auto agrees = [&](const TopoShape& shape) {
         if (!sound(shape)) {
             return false;
         }
+        // Whole volumes as close as those in the box need no box. The cut with it can fail as well: a
+        // cone that only touches the wall leaves the base as it was, and its cut lost 3 % of the box.
+        // Not on a part so large that its volume's error could hide a fault, and only if the base's
+        // part in the box and the rest of it make up the base
+        const unsigned long solids = shape.countSubShapes(TopAbs_SOLID);
+        if ((solids == baseSolids || solids == witnessSolids)
+            && 2e-7 * std::abs(baseVolume) <= close
+            && std::abs(volume(shape) - witnessVolume - baseOutside) <= close) {
+            const TopoShape rest = attempt([&]() {
+                return makeTopoShape(false).makeElementBoolean(
+                    Part::OpCodes::Cut,
+                    {base, box},
+                    nullptr,
+                    0.0,
+                    Part::ElementMapPolicy::Drop
+                );
+            });
+            // nothing left: the base lies inside the box
+            if (std::abs((rest.isNull() ? 0.0 : volume(rest)) - restVolume) <= close) {
+                return true;
+            }
+        }
         const TopoShape inside = inBox(shape);
         if (!sound(inside)
-            || inside.countSubShapes(TopAbs_SOLID) != witness.countSubShapes(TopAbs_SOLID)) {
+            || inside.countSubShapes(TopAbs_SOLID) != witnessSolids) {
             return false;
         }
         const double insideVolume = volume(inside);
@@ -4419,17 +4453,24 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool 
                 }
             }
             if (!agrees) {
-                pointCheckRefused = !splineConeLines
+                const bool rebuilds = !splineConeLines
                     // the base's tip by the tool's wall: no edge to rebuild (executeRevolved())
                     && !(unconfirmed && !profileConeLines);
-                if (pointCheckRefused) {
+                if (rebuilds) {
                     refusedVolume = precise(result).value;
                     refusedBaseVolume = precise(base).value;
-                    // near a cone's tip the retry's 1e-3 is too wide to keep the first result by
-                    refusedValid = !needsWitness
+                    // near a cone's tip the retry's 1e-3 is too wide to keep the first result by:
+                    // there the second opinion must have its volume, too (a tool that only touches)
+                    refusedValid = (!needsWitness
+                                    || (!unconfirmed
+                                        && confirmedAtConeTip(base, tool, result, withoutTolerance)
+                                               .getShape()
+                                               .IsSame(result.getShape())))
                         && BRepCheck_Analyzer(result.getShape()).IsValid();
                     refusedSolids = result.countSubShapes(TopAbs_SOLID);
                 }
+                // last: an abort above must not start the rebuild
+                pointCheckRefused = rebuilds;
                 if (unconfirmed) {
                     throw Base::RuntimeError(QT_TRANSLATE_NOOP(
                         "Exception",

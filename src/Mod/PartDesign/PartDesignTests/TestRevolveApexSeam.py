@@ -662,6 +662,19 @@ class TestConeTipOnConicalWall(unittest.TestCase):
     def testConeRemoved(self):
         self.check(self.REMOVED, True, 2)
 
+    def testIntersect(self):
+        """Right on every build: an Intersect keeps the cone's part inside the frustum. Nothing of the
+        frustum is left outside it, and the check must not look for that."""
+        for model in self.CONTROLS:
+            with self.subTest(model=model):
+                turn, _change, _right, cone = self.build(model, False)
+                turn.Operation = "Common"
+                self.doc.recompute()
+                self.assertTrue(turn.isValid(), turn.getStatusString())
+                self.assertAlmostEqual(
+                    turn.Shape.Volume, frustumInside(*model[:4]), delta=3e-4 * cone
+                )
+
     def testControls(self):
         for groove in (False, True):
             self.check(self.CONTROLS, groove, len(self.CONTROLS))
