@@ -630,29 +630,38 @@ class TestPieceOfASplitFace(unittest.TestCase):
             self.wide(19)
             self.checkLists(self.doc.Common, 15)
 
-    def movedHalfTube(self):
-        """The half tube, a reader on each piece; what follows moves the part in the same edit."""
-        common = self.halfTube(False)
-        self.lists(common, 15)
+    def movedHalfTube(self, framed):
+        """The half tube, a reader on each piece; what follows moves the part in the same edit. A
+        record on the part itself is in the part's own coordinates and has no frame: they stay as
+        they are, whatever its Placement. One on a body's base feature has a frame, which moves."""
+        common = self.halfTube(framed)
+        target = self.doc.Body.Group[0] if framed else common
+        self.lists(target, 15)
         self.readers = self.readers[2:]
         common.Placement.Base.x = 100
-        return common
+        return target
 
     def warned(self, reader):
         return any(r["warning"] for r in App.getReferenceReport(reader))
 
     def testPiecesWithoutMarksJoinInAPartThatMoves(self):
-        common = self.movedHalfTube()
-        self.wide(22)
-        joined = self.flat(common, 15)
-        self.assertEqual(len(joined), 1)
-        for reader, _ in self.readers:
-            self.assertEqual(reader.Refs[0][1], (joined[0][0],))
-            self.assertTrue(self.warned(reader))
-        # The place on record is the one before the move: parted, each is on its piece or broken
-        self.wide(19)
-        self.assertEqual(len(self.flat(common, 15)), 2)
-        self.checkNoneWrong(common, 15)
+        for framed in (False, True):
+            with self.subTest(framed=framed):
+                target = self.movedHalfTube(framed)
+                self.wide(22)
+                joined = self.flat(target, 15)
+                self.assertEqual(len(joined), 1)
+                for reader, _ in self.readers:
+                    self.assertEqual(reader.Refs[0][1], (joined[0][0],))
+                    self.assertTrue(self.warned(reader))
+                self.wide(19)
+                self.assertEqual(len(self.flat(target, 15)), 2)
+                if framed:  # the place on record is the one before the move
+                    self.checkNoneWrong(target, 15)
+                else:
+                    self.checkLists(target, 15)
+            self.tearDown()
+            self.setUp()
 
     def checkNoneWrong(self, target, z):
         """Every reader of one piece is on that piece, or it says that it is not."""
@@ -691,16 +700,21 @@ class TestPieceOfASplitFace(unittest.TestCase):
             self.setUp()
 
     def testAPieceWithoutMarksStaysInAPartThatMoves(self):
-        common = self.movedHalfTube()
-        self.doc.Slab.Length = 40
-        self.doc.Slab.Placement.Base.x = 0
-        self.doc.recompute()
-        left = self.flat(common, 15)
-        self.assertEqual(len(left), 1)
-        gone, stays = (reader for reader, _ in self.readers)
-        self.assertEqual(stays.Refs[0][1], (left[0][0],))
-        self.assertTrue(self.warned(stays))  # it can't be told from the other piece grown over it
-        self.assertTrue(gone.Refs[0][1][0].startswith("?") or self.warned(gone), gone.Refs)
+        for framed in (False, True):
+            with self.subTest(framed=framed):
+                target = self.movedHalfTube(framed)
+                self.doc.Slab.Length = 40
+                self.doc.Slab.Placement.Base.x = 0
+                self.doc.recompute()
+                left = self.flat(target, 15)
+                self.assertEqual(len(left), 1)
+                gone, stays = (reader for reader, _ in self.readers)
+                self.assertEqual(stays.Refs[0][1], (left[0][0],))
+                # In a frame that moved, the old place is no proof: it may be the other piece
+                self.assertEqual(self.warned(stays), framed)
+                self.assertTrue(self.told(gone), gone.Refs)
+            self.tearDown()
+            self.setUp()
 
     def testTheMiddlePieceOfThreeGetsShorter(self):
         """One side of a tool, in three pieces by the plates it is in. The outer two go in the edit
