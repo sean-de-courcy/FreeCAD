@@ -1133,7 +1133,7 @@ RESULT_CHANGES = [
         "where it was left out as a conflict with a warning; in others it is still left out, "
         "as before. A true contradiction is refused and named as before. Opening or "
         "recomputing a file changes nothing, and a sketch saved with such an edit left out "
-        "stays as it is, also when the same value is typed again (ops#1612; ops#1601)",
+        "stays as it is (ops#1601)",
     },
     {
         "release": 28,
