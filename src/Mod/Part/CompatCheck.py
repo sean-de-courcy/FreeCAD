@@ -1086,6 +1086,16 @@ RESULT_CHANGES = [
         "dimension is edited, where the sketch has a figure like that; it could come out turned "
         "round, without a message (ops#1590)",
     },
+    {
+        "release": 26,
+        "issue": "ops#1579",
+        "types": ("App::FeaturePython", "App::Link", "App::Part", "Assembly::AssemblyLink"),
+        "records": ("JointHoldsInWindow",),
+        "text": "in a file saved without a window, such as a transferred assembly, the joints hold "
+        "their parts again once it is opened in the window; before, they turned invalid there and "
+        "held nothing. Parts that were left out of place can move to where their joints hold them "
+        "(ops#1579)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

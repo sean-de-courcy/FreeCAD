@@ -49,7 +49,7 @@ class TestJointWithoutViewGui(unittest.TestCase):
         self.open.append(doc.Name)
         return doc
 
-    def savedWithoutAWindow(self):
+    def savedWithoutAWindow(self, moved=None):
         doc = App.newDocument("Joined")
         self.open.append(doc.Name)
         assembly = doc.addObject("Assembly::AssemblyObject", "Assembly")
@@ -67,6 +67,8 @@ class TestJointWithoutViewGui(unittest.TestCase):
         joint.Proxy.setJointConnectors(joint, [[cube, ["Face6", "Face6"]] for cube in cubes])
         doc.recompute()
         self.assertTrue(joint.isValid())
+        if moved:  # and not solved again before the save
+            cubes[1].Placement.Base = moved
         doc.saveAs(self.with_window)
         self.closed(doc)
         with zipfile.ZipFile(self.with_window) as old, zipfile.ZipFile(self.path, "w") as new:
@@ -99,6 +101,20 @@ class TestJointWithoutViewGui(unittest.TestCase):
         again = self.opened()
         again.recompute(None, True)
         self.check(again, "saved in the window, opened again and recomputed")
+
+    def test_it_holds_its_part(self):
+        """A result change (RESULT_CHANGES, JointHoldsInWindow): B was saved 7 away from where the
+        joint holds it; solved in the window, the two are together again. Neither is grounded."""
+        self.savedWithoutAWindow(moved=App.Vector(40, 7, 0))
+        doc = self.opened()
+        self.assertAlmostEqual(doc.B.Placement.Base.y, 7, delta=1e-9, msg="as saved")
+        for obj in doc.Objects:
+            obj.touch()
+        doc.recompute()
+        doc.Assembly.solve()
+        self.check(doc, "solved")
+        tops = [cube.Placement.multVec(App.Vector(5, 5, 10)) for cube in (doc.A, doc.B)]
+        self.assertLess(tops[0].distanceToPoint(tops[1]), 1e-6, tops)
 
     def test_moving_a_part_back_after_a_dropped_pick(self):
         """The other place that redraws: undoPreSolve() puts the moved parts back."""
