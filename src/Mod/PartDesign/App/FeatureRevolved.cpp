@@ -4158,7 +4158,7 @@ TopoShape Revolved::confirmedAtConeTip(
         // part in the box and the rest of it make up the base
         const unsigned long solids = shape.countSubShapes(TopAbs_SOLID);
         if ((solids == baseSolids || solids == witnessSolids)
-            && 2e-7 * std::abs(baseVolume) <= close
+            && 2e-7 * std::abs(baseVolume) <= 5e-5 * toolVolume + Precision::Confusion()
             && std::abs(volume(shape) - witnessVolume - baseOutside) <= close) {
             const TopoShape rest = attempt([&]() {
                 return makeTopoShape(false).makeElementBoolean(
