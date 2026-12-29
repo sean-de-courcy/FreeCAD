@@ -307,6 +307,25 @@ void buildOnPool(Maker& maker)
     }
 }
 
+/// A Boolean of two shapes, built as its two-shape constructor builds it but always serially
+/// (ops#1564 N3): the constructor takes OCCT's process-wide default, which a shape check with
+/// parallel mode (TopoShape::check(true)) turns on for every later feature. Not cancelled, as before
+template<class Operation>
+struct Serial: Operation
+{
+    Serial(const TopoDS_Shape& object, const TopoDS_Shape& tool)
+    {
+        TopTools_ListOfShape objects;
+        objects.Append(object);
+        TopTools_ListOfShape tools;
+        tools.Append(tool);
+        this->SetArguments(objects);
+        this->SetTools(tools);
+        this->SetRunParallel(Standard_False);
+        this->Build();
+    }
+};
+
 /// The kind of an edge's curve, for a refusal's text
 std::string curveKind(GeomAbs_CurveType type)
 {
@@ -3090,7 +3109,7 @@ bool beyondWithin(const TopoDS_Face& face, const gp_Pnt& point, const gp_Dir& to
     gp_Ax2 axes(corner, toward, frame.XDirection());
     try {
         BRepPrimAPI_MakeBox makeBox(axes, 2 * reach, 2 * reach, 2 * reach);
-        BRepAlgoAPI_Common common(face, makeBox.Shape());
+        Serial<BRepAlgoAPI_Common> common(face, makeBox.Shape());
         if (!common.IsDone()) {
             return false;
         }
@@ -3137,7 +3156,7 @@ int beyondUnder(const TopoDS_Face& face, const gp_Pnt& point, const gp_Dir& towa
         const gp_Ax2 axes(point, up, gp_Dir(across));
         const gp_Pnt corner = point.Translated(gp_Vec(axes.XDirection()) * -size + gp_Vec(axes.YDirection()) * -size);
         BRepPrimAPI_MakeBox makeBox(gp_Ax2(corner, up, axes.XDirection()), 2 * size, 2 * size, height);
-        BRepAlgoAPI_Common common(face, makeBox.Shape());
+        Serial<BRepAlgoAPI_Common> common(face, makeBox.Shape());
         if (!common.IsDone()) {
             return -1;
         }
@@ -3190,11 +3209,11 @@ bool gCovers(const std::vector<TopoDS_Face>& sheets, int count, const TopoDS_Fac
             return BRepPrimAPI_MakeBox(gp_Ax2(corner, normal, axes.XDirection()), 2 * size, 2 * size, to - from)
                 .Shape();
         };
-        BRepAlgoAPI_Common region(slab(out, 0.0, depth), slab(up, -size, 0.0));
+        Serial<BRepAlgoAPI_Common> region(slab(out, 0.0, depth), slab(up, -size, 0.0));
         if (!region.IsDone()) {
             return false;
         }
-        BRepAlgoAPI_Common under(pieces, region.Shape());
+        Serial<BRepAlgoAPI_Common> under(pieces, region.Shape());
         if (!under.IsDone()) {
             return false;
         }
@@ -3203,7 +3222,7 @@ bool gCovers(const std::vector<TopoDS_Face>& sheets, int count, const TopoDS_Fac
         if (!(underProps.Mass() > linearTolerance)) {
             return false;
         }
-        BRepAlgoAPI_Cut left(under.Shape(), gFace);
+        Serial<BRepAlgoAPI_Cut> left(under.Shape(), gFace);
         if (!left.IsDone()) {
             return false;
         }
@@ -5908,7 +5927,7 @@ double dropWithin(const TopoDS_Face& face, const gp_Pnt& point, const gp_Dir& to
                                      + gp_Vec(toward) * -reach);
     try {
         BRepPrimAPI_MakeBox makeBox(gp_Ax2(corner, toward, frame.XDirection()), 2 * reach, 2 * reach, 2 * reach);
-        BRepAlgoAPI_Common common(face, makeBox.Shape());
+        Serial<BRepAlgoAPI_Common> common(face, makeBox.Shape());
         if (!common.IsDone()) {
             return 0;
         }
@@ -9600,7 +9619,7 @@ double trimBySurface(
             }
             tool.passOn.push_back({face, endFace, continuation, innerEnd.point, !extend, beyond});
         }
-        BRepAlgoAPI_Cut cut(solid, away);
+        Serial<BRepAlgoAPI_Cut> cut(solid, away);
         if (!cut.IsDone() || cut.HasErrors()) {
             refuse("trimming a tool by an end face's surface failed");
         }
@@ -9811,7 +9830,7 @@ SurfaceReach trimContinuation(
         }
     }
     tool.surfaceEnds.push_back(pass.endFace);
-    BRepAlgoAPI_Cut cut(tool.solid, away);
+    Serial<BRepAlgoAPI_Cut> cut(tool.solid, away);
     if (!cut.IsDone() || cut.HasErrors()) {
         refuse("trimming a tangent edge's tool by an end face's surface failed");
     }
@@ -10018,7 +10037,7 @@ std::optional<Tool> lineTool(const Context& ctx, const EdgeData& data, const Ver
             if (curved) {
                 removed += volumeOf(commonOf(solid, beyond));
             }
-            BRepAlgoAPI_Cut cut(solid, beyond);
+            Serial<BRepAlgoAPI_Cut> cut(solid, beyond);
             if (!cut.IsDone() || cut.HasErrors()) {
                 refuse("trimming a tool failed");
             }
@@ -10123,7 +10142,7 @@ Tool cornerTool(const Context& ctx, const Corner& corner, bool cut)
         gp_Dir w(gp_Vec(centre, p));
         gp_Dir axis = std::abs(w.X()) < 0.9 ? w.Crossed(gp::DX()) : w.Crossed(gp::DY());
         TopoDS_Shape ball = BRepPrimAPI_MakeSphere(gp_Ax2(centre, axis, w.Reversed()), size).Shape();
-        BRepAlgoAPI_Cut minus(solidOf(cell, planes), ball);
+        Serial<BRepAlgoAPI_Cut> minus(solidOf(cell, planes), ball);
         if (!minus.IsDone() || minus.HasErrors()) {
             refuse("building a corner cell failed");
         }
@@ -10173,7 +10192,7 @@ TopoDS_Shape trimBeyond(
     gp_Dir outward = outwardNormal(beyond, point);
     BRepAdaptor_Surface surface(beyond, Standard_False);
     if (surface.GetType() == GeomAbs_Plane) {
-        BRepAlgoAPI_Cut cut(tool, halfSpaceBeyond({point, outward}, size));
+        Serial<BRepAlgoAPI_Cut> cut(tool, halfSpaceBeyond({point, outward}, size));
         if (!cut.IsDone() || cut.HasErrors()) {
             refuse("trimming an overflowing tool by the face beyond failed");
         }
@@ -10241,7 +10260,7 @@ TopoDS_Shape trimBeyond(
         linearTolerance
     );
     if (side.State() == TopAbs_IN) {
-        BRepAlgoAPI_Common common(tool, trim);
+        Serial<BRepAlgoAPI_Common> common(tool, trim);
         if (!common.IsDone() || common.HasErrors()) {
             refuse("trimming an overflowing tool by the cone beyond failed");
         }
@@ -10250,7 +10269,7 @@ TopoDS_Shape trimBeyond(
     if (side.State() != TopAbs_OUT) {
         refuse("the material's side of the cone beyond an overflowing end is unclear");
     }
-    BRepAlgoAPI_Cut cut(tool, trim);
+    Serial<BRepAlgoAPI_Cut> cut(tool, trim);
     if (!cut.IsDone() || cut.HasErrors()) {
         refuse("trimming an overflowing tool by the cone beyond failed");
     }
@@ -10950,7 +10969,7 @@ void clipRunOff(const Context& ctx, const EdgeData& data, Tool& tool, double siz
     }
     const gp_Dir axis = data.cylinderAxis.Direction();
     auto cutBy = [](const TopoDS_Shape& shape, const TopoDS_Shape& other) {
-        BRepAlgoAPI_Cut cut(shape, other);
+        Serial<BRepAlgoAPI_Cut> cut(shape, other);
         cut.SetNonDestructive(Standard_True);
         cut.SetRunParallel(runParallel());
         buildOnPool(cut);
@@ -12978,7 +12997,7 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
             }
         }
         if (solid.IsNull()) {
-            BRepAlgoAPI_Cut cut(ring, round);
+            Serial<BRepAlgoAPI_Cut> cut(ring, round);
             if (!cut.IsDone() || cut.HasErrors()) {
                 refuse("building a revolved tool failed");
             }
@@ -13030,7 +13049,7 @@ Tool circleTool(const Context& ctx, const EdgeData& data, const VertexEnd ends[2
                 }
             }
             removed += volumeOf(away);
-            BRepAlgoAPI_Cut cut(solid, region);
+            Serial<BRepAlgoAPI_Cut> cut(solid, region);
             if (!cut.IsDone() || cut.HasErrors()) {
                 refuse("trimming an arc's tool by its end plane failed");
             }
@@ -14323,7 +14342,7 @@ bool checkRunOff(
     bool fallingRoundIsAir = false
 )
 {
-    BRepAlgoAPI_Cut outside(contact, face);
+    Serial<BRepAlgoAPI_Cut> outside(contact, face);
     if (!outside.IsDone() || outside.HasErrors()) {
         refuse("finding where a tangent strip runs off its face failed");
     }
@@ -14481,7 +14500,7 @@ void checkFusedRunOff(
     bool morePoints = false
 )
 {
-    BRepAlgoAPI_Cut outside(contact, face);
+    Serial<BRepAlgoAPI_Cut> outside(contact, face);
     if (!outside.IsDone() || outside.HasErrors()) {
         refuse("finding where a tangent strip runs off its face failed");
     }
@@ -14562,7 +14581,7 @@ std::vector<std::pair<TopoDS_Edge, TopoDS_Face>> fusedRunOffEdges(
     const TopTools_IndexedDataMapOfShapeListOfShape& edgeFaces
 )
 {
-    BRepAlgoAPI_Cut outside(contact, face);
+    Serial<BRepAlgoAPI_Cut> outside(contact, face);
     if (!outside.IsDone() || outside.HasErrors()) {
         refuse("finding where a tangent strip runs off its face failed");
     }
@@ -14783,7 +14802,7 @@ Tool miterTool(
                     if (volumeOf(ring) < 0) {
                         ring.Reverse();
                     }
-                    BRepAlgoAPI_Fuse fuse(solid, ring);
+                    Serial<BRepAlgoAPI_Fuse> fuse(solid, ring);
                     if (!fuse.IsDone() || fuse.HasErrors()) {
                         refuse("fusing the ring behind an arc's wall to its mitre's sweep failed");
                     }
@@ -14981,7 +15000,7 @@ bool checkStrips(
                     group.owners[k]->meetEnds.end()
                 );
                 for (const auto& plane : stops) {
-                    BRepAlgoAPI_Cut before(
+                    Serial<BRepAlgoAPI_Cut> before(
                         contact,
                         halfSpaceBeyond(plane, 2 * std::sqrt(squareSize(whole)) + 1.0)
                     );
@@ -15652,7 +15671,7 @@ bool trimFusedTool(
                 const gp_Ax2 frame(low, along, axis.XDirection());
                 TopoDS_Shape block
                     = BRepPrimAPI_MakeBox(frame, 2 * half, 2 * half, to - from).Shape();
-                BRepAlgoAPI_Cut ring(block, inside);
+                Serial<BRepAlgoAPI_Cut> ring(block, inside);
                 if (!ring.IsDone() || ring.HasErrors()) {
                     refuse("trimming a fused tool by the face beyond its strip failed");
                 }
@@ -15885,7 +15904,7 @@ bool trimFusedToolOverFace(
     if (!column.IsDone()) {
         refuse("sweeping a face to trim a fused tool over it failed");
     }
-    BRepAlgoAPI_Cut outside(slab, column.Shape());
+    Serial<BRepAlgoAPI_Cut> outside(slab, column.Shape());
     if (!outside.IsDone() || outside.HasErrors()) {
         refuse("trimming a fused tool over its face failed");
     }
@@ -15894,7 +15913,7 @@ bool trimFusedToolOverFace(
     if (!TopExp_Explorer(piece, TopAbs_SOLID).More()) {
         return false;
     }
-    BRepAlgoAPI_Cut inAir(piece, base);
+    Serial<BRepAlgoAPI_Cut> inAir(piece, base);
     if (!inAir.IsDone() || inAir.HasErrors()) {
         refuse("trimming a fused tool over its face failed");
     }
@@ -16032,7 +16051,7 @@ bool trimFusedToolOverFace(
         }
     }
     if (anyKept) {
-        BRepAlgoAPI_Cut keep(trim, keptAir);
+        Serial<BRepAlgoAPI_Cut> keep(trim, keptAir);
         if (!keep.IsDone() || keep.HasErrors()) {
             refuse("trimming a fused tool over its face failed");
         }
@@ -16484,7 +16503,7 @@ bool trimByWall(
     const double undecided = 2 * footTolerance * perimeterOf(at.foot);
     // Whether a face of the strip runs off its face over the wall's foot, along a stretch of it
     auto pastFoot = [&](const TopoDS_Shape& contact) {
-        BRepAlgoAPI_Cut outside(contact, at.face);
+        Serial<BRepAlgoAPI_Cut> outside(contact, at.face);
         if (!outside.IsDone() || outside.HasErrors()) {
             refuse("finding where a tangent strip runs off its face failed");
         }
@@ -16812,7 +16831,7 @@ void trimByTangentWalls(
     const double undecided = 2 * footTolerance * perimeter;
     // As trimByWall's pastFoot, over one wall's foot
     auto pastFoot = [&](const TopoDS_Shape& contact, const TopoDS_Edge& foot) {
-        BRepAlgoAPI_Cut outside(contact, at.face);
+        Serial<BRepAlgoAPI_Cut> outside(contact, at.face);
         if (!outside.IsDone() || outside.HasErrors()) {
             refuse("finding where a tangent strip runs off its face failed");
         }
@@ -17491,8 +17510,8 @@ TopoDS_Shape applyTools(
         // ops#1216 D) put 8.3e-3 into the body's own volume and 0.012 into the changed faces',
         // while the material the cut took was right to 1e-7. Measure that material itself, a small
         // solid, and what the stage moved the other way, which must be none
-        BRepAlgoAPI_Cut taken(cut ? shape : result, cut ? result : shape);
-        BRepAlgoAPI_Cut stray(cut ? result : shape, cut ? shape : result);
+        Serial<BRepAlgoAPI_Cut> taken(cut ? shape : result, cut ? result : shape);
+        Serial<BRepAlgoAPI_Cut> stray(cut ? result : shape, cut ? shape : result);
         if (taken.IsDone() && !taken.HasErrors() && stray.IsDone() && !stray.HasErrors()) {
             double strayVolume = std::abs(volumeOf(stray.Shape()));
             if (strayVolume <= bound) {
@@ -18005,7 +18024,7 @@ bool prepareRunOnEnd(const Context& ctx, const EdgeData& data, VertexEnd ends[2]
     // material just beyond it (as endInMaterial reads it)
     bool reaches = false;
     {
-        BRepAlgoAPI_Cut off(face, facesInPlane(at.point, at.normal));
+        Serial<BRepAlgoAPI_Cut> off(face, facesInPlane(at.point, at.normal));
         if (!off.IsDone() || off.HasErrors()) {
             return false;
         }
@@ -18655,7 +18674,7 @@ MitreRegions mitreRegions(const WallSide& a, const WallSide& b, double r, double
     {
         // The corner's domain (cornerDomain): the vertex's side of the mirror plane
         gp_Pnt on = flat(a.mirrorPoint).Translated(gp_Vec(up) * (height / 2));
-        BRepAlgoAPI_Cut domain(local, halfSpaceBeyond({on, a.mirrorNormal}, 4 * scale + 4 * reach));
+        Serial<BRepAlgoAPI_Cut> domain(local, halfSpaceBeyond({on, a.mirrorNormal}, 4 * scale + 4 * reach));
         if (!domain.IsDone() || domain.HasErrors() || countSolids(domain.Shape()) != 1) {
             refuse("building a reflex corner's domain failed");
         }
@@ -18782,8 +18801,8 @@ MitreRegions mitreRegions(const WallSide& a, const WallSide& b, double r, double
     if (!inConvex && classifier.State() != TopAbs_OUT) {
         refuse("a reflex corner's mitre passes through its probe point");
     }
-    BRepAlgoAPI_Common common(local, convex);
-    BRepAlgoAPI_Cut cut(local, convex);
+    Serial<BRepAlgoAPI_Common> common(local, convex);
+    Serial<BRepAlgoAPI_Cut> cut(local, convex);
     if (!common.IsDone() || common.HasErrors() || !cut.IsDone() || cut.HasErrors()) {
         refuse("building a reflex corner's mitre failed");
     }
@@ -18871,7 +18890,7 @@ struct ReflexCorners
             }
             const TopoDS_Shape& beyond = corner->first.IsSame(data.edge) ? corner->regions.deeperB
                                                                           : corner->regions.deeperA;
-            BRepAlgoAPI_Cut cut(tool.solid, beyond);
+            Serial<BRepAlgoAPI_Cut> cut(tool.solid, beyond);
             if (!cut.IsDone() || cut.HasErrors()) {
                 refuse("cutting a tool at a reflex corner failed");
             }
@@ -20865,7 +20884,7 @@ TopoDS_Shape constructShape(
                     builder.Add(inPlane, it.Current());
                 }
             }
-            BRepAlgoAPI_Cut off(capFace, inPlane);
+            Serial<BRepAlgoAPI_Cut> off(capFace, inPlane);
             if (!off.IsDone() || off.HasErrors()) {
                 continue;
             }
@@ -21468,7 +21487,7 @@ TopoDS_Shape constructShape(
     // outside the base, which the fuse adds once
     double fusedOverlap = 0.0;
     auto cutAway = [](const TopoDS_Shape& shape, const TopoDS_Shape& away) {
-        BRepAlgoAPI_Cut cut(shape, away);
+        Serial<BRepAlgoAPI_Cut> cut(shape, away);
         if (!cut.IsDone() || cut.HasErrors()) {
             refuse("checking the fills at a concave corner reflex in the material failed");
         }
@@ -23238,8 +23257,8 @@ TopoDS_Shape constructShape(
             // And as the material itself, as in applyTools: what left the base and what joined it,
             // each a small solid of its own (ops#1216 D: a hole's rim across a cone's seam on macOS
             // puts 1.3e-2 into the changed faces' measure of a body of 1.1e6)
-            BRepAlgoAPI_Cut removed(base.getShape(), shape);
-            BRepAlgoAPI_Cut added(shape, base.getShape());
+            Serial<BRepAlgoAPI_Cut> removed(base.getShape(), shape);
+            Serial<BRepAlgoAPI_Cut> added(shape, base.getShape());
             if (removed.IsDone() && !removed.HasErrors() && added.IsDone() && !added.HasErrors()) {
                 measured = expected + cutVolume - fusedVolume - volumeOf(removed.Shape())
                     + volumeOf(added.Shape());
@@ -38816,7 +38835,7 @@ TopoDS_Shape trimRunOutAtFace(
             if (!middleKept || runOnKept) {
                 return {};
             }
-            BRepAlgoAPI_Cut trimmed(tool, away);
+            Serial<BRepAlgoAPI_Cut> trimmed(tool, away);
             if (!trimmed.IsDone() || trimmed.HasErrors()) {
                 return {};
             }
@@ -40904,6 +40923,7 @@ TopoDS_Shape constructRimOverRound(
     BRepAlgoAPI_Cut cut;
     cut.SetArguments(arguments);
     cut.SetTools(tools);
+    cut.SetRunParallel(Standard_False);  // serial, whatever OCCT's default (ops#1564 N3)
     cut.Build();
     if (!cut.IsDone() || cut.HasErrors()) {
         refuse("rim over a round: the cut failed");
