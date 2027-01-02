@@ -50,12 +50,18 @@ class TestSketchAfterRefusal(unittest.TestCase):
         self.doc = App.openDocument(path)
 
     # ---- the figures: each returns the name of the dimension to edit
-    def _pitchCircle(self, kind):
+    def _pitchCircle(self, kind, over=-5):
         other = Jumps.TestSketchEditJumps("testToothStays")
         other.setUp()
         self._take(other)
-        other._onAPitchCircle(kind, -5, 50)
+        other._onAPitchCircle(kind, over, 50)
+        self.sk.renameConstraint(2, "Turn")
         return "Height"
+
+    def _turnedPitchCircle(self, kind):
+        """the same with the point 5 degrees over the centre; the angle of the line to the centre is edited"""
+        self._pitchCircle(kind, 5)
+        return "Turn"
 
     def _stair(self):
         """a strut from the top to the X axis lets the stair be at most as high as the strut is long"""
@@ -98,10 +104,11 @@ class TestSketchAfterRefusal(unittest.TestCase):
 
     # ---- the edits
     def _edit(self, name, value, formula):
+        unit = "deg" if name == "Turn" else "mm"
         if formula:
-            self.doc.getObject("Sheet").set("A1", f"{value!r} mm")
+            self.doc.getObject("Sheet").set("A1", f"{value!r} {unit}")
         else:
-            self.sk.setDatum(name, App.Units.Quantity(value, App.Units.Length))
+            self.sk.setDatum(name, App.Units.Quantity(f"{value!r} {unit}"))
         self.doc.recompute()
 
     def _afterRefusal(self, make, refused, value, check):
@@ -114,7 +121,8 @@ class TestSketchAfterRefusal(unittest.TestCase):
                             self.doc.recompute()
                             if formula:
                                 sheet = self.doc.addObject("Spreadsheet::Sheet", "Sheet")
-                                sheet.set("A1", f"{self.sk.getDatum(name).Value!r} mm")
+                                unit = "deg" if name == "Turn" else "mm"
+                                sheet.set("A1", f"{self.sk.getDatum(name).Value!r} {unit}")
                                 self.doc.recompute()
                                 self.sk.setExpression("Constraints." + name, "Sheet.A1")
                                 self.doc.recompute()
@@ -149,6 +157,22 @@ class TestSketchAfterRefusal(unittest.TestCase):
             for refused in (120, 300):
                 with self.subTest(kind=kind, first=refused):
                     self._afterRefusal(lambda: self._pitchCircle(kind), refused, 33.0, check)
+
+    def testAPointStaysOverItsPitchCircleWhenTheLineTurns(self):
+        """an angle that is refused: from 50.2 degrees on the point is out of the circle's reach"""
+        foot = V(60 - 30 * math.cos(math.radians(50)), 40 - 30 * math.sin(math.radians(50)), 0)
+        x = 60 + 20 * math.cos(math.radians(5))
+
+        def check(value):
+            turn = math.radians(value)
+            centre = foot + V(math.cos(turn), math.sin(turn), 0) * 30
+            self._assertPoint(self.sk.getPoint(1, 3), centre.x, centre.y)
+            self._assertPoint(self.sk.getPoint(2, 1), x, centre.y + math.sqrt(400 - (x - centre.x) ** 2))
+
+        for kind in ("point", "distance"):
+            for refused, value in ((80.0, 40.0), (170.0, 37.0), (80.0, 45.0)):
+                with self.subTest(kind=kind, first=refused):
+                    self._afterRefusal(lambda: self._turnedPitchCircle(kind), refused, value, check)
 
     def testAStepStaysUp(self):
         def check(value):
