@@ -57,6 +57,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchLoosePoint.py
     SketcherTests/TestSketchFollowingConstraint.py
     SketcherTests/TestSketchLeftOutTypedAgain.py
+    SketcherTests/TestSketchAfterRefusal.py
     SketcherTests/TestSketchEditJumps.py
     SketcherTests/TestSketchPointReadBack.py
     SketcherTests/TestSketchSplitOutline.py

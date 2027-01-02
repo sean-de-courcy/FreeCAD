@@ -1836,7 +1836,8 @@ private:
     std::vector<std::pair<std::array<int, 7>, double>> lastSolvedDatums;
     /// FreeCAD-CH (ops#1602): the same after a solve that left constraints out, which clears those: the
     /// values the written geometry meets, one left out with the value it had before, and all values as
-    /// that solve was asked for them. Only for a continuation, which checks the geometry against them:
+    /// that solve was asked for them, which tell an edit after a refused value: see lastAskedDatums().
+    /// As values to start from only for a continuation, which checks the geometry against them:
     /// the other readers of lastSolvedDatums take its values as met. After opening a file, met
     /// begins with the file's values (ops#1554), which the geometry may not meet
     struct WalkStart
@@ -1846,6 +1847,15 @@ private:
     };
     WalkStart walkStart;
     void noteWalkStart();
+    /// FreeCAD-CH (ops#1617): the values the solve before was asked for, met or refused; the restored ones
+    /// after opening, an undo or a solve that held the drawing. They tell which dimension was edited since,
+    /// and are not values the drawing meets. setDatum() may put the length drawn there for its own (ops#1612)
+    const std::vector<std::pair<std::array<int, 7>, double>>& lastAskedDatums() const
+    {
+        return !lastSolvedDatums.empty() ? lastSolvedDatums
+            : !walkStart.asked.empty()   ? walkStart.asked
+                                         : savedDatums;
+    }
     // FreeCAD-CH (ops#1455): NewcomerScope's state. Never saved
     int newcomerScopes {0};    // how many are open, one in another
     int newcomerAdds {0};      // the constraints added since the outer one opened

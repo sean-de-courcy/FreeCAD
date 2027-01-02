@@ -3540,7 +3540,7 @@ bool SketchObject::missesOnlyChangedDimensions() const
 {
     const std::vector<Constraint*>& constraints = Constraints.getValues();
     bool changed = false;
-    const auto& known = lastSolvedDatums.empty() ? savedDatums : lastSolvedDatums;
+    const auto& known = lastAskedDatums();
     const std::map<int, double> errors = solvedSketch.calculateConstraintErrors();
     for (std::size_t i = 0; i < constraints.size(); ++i) {
         const Constraint* c = constraints[i];
@@ -4492,6 +4492,14 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         return from;
     };
+    // FreeCAD-CH (ops#1617): whether a dimension was edited, for the checks that look at the figure an edit
+    // gave: see lastAskedDatums(). A recompute that only follows other geometry is no edit. A way that starts
+    // from an old value asks changedValues(), since the drawing must meet that one
+    const auto isEdited = [&]() {
+        return std::ranges::any_of(changedFrom(lastAskedDatums()), [](const auto& change) {
+            return isAnotherValue(change.second, change.first->getValue());
+        });
+    };
     if (lastDoF < 0) {// over-constrained sketch
         err = -4;
     }
@@ -5059,16 +5067,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         if (!turnsASide(firstReversed)) {
             return false;
         }
-        // an edited dimension: a recompute that only follows other geometry stays as it was
-        const auto& known = lastSolvedDatums.empty() ? savedDatums : lastSolvedDatums;
-        bool edited = false;
-        for (std::size_t i = 0; i < std::min(constraints.size(), known.size()) && !edited; ++i) {
-            const Constraint* c = constraints[i];
-            edited = c->isDriving && c->isActive && c->isDimensional()
-                && known[i].first == datumIdentity(*c) && std::isfinite(known[i].second)
-                && isAnotherValue(known[i].second, c->getValue());
-        }
-        if (!edited) {
+        if (!isEdited()) {
             return false;
         }
         // nor one that the steps skipped below, or the first solution, would have kept right
@@ -5151,13 +5150,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             return false;
         }
         const std::vector<Constraint*>& constraints = Constraints.getValues();
-        // an edited dimension, against the values the drawing was solved with, as a continuation takes them. After
-        // a refused value, also where the file was closed since, those setDatum() read from the drawing (ops#1612),
-        // else none. A recompute that only follows other geometry stays as it was
-        const bool edited = std::ranges::any_of(changedValues(), [](const auto& change) {
-            return isAnotherValue(change.second, change.first->getValue());
-        });
-        if (!edited || std::ranges::any_of(constraints, [](const Constraint* c) {
+        if (!isEdited() || std::ranges::any_of(constraints, [](const Constraint* c) {
                 return c->Type == Sketcher::Group || c->Type == Sketcher::Text;
             })) {
             return false;
@@ -5224,7 +5217,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             over = arcsOverThemselves(*this, solvedSketch, arcsInPieces(*this));
             // a line that turned round has its end elsewhere for that
             if (over.empty()
-                && (held || changedValues().empty() || !leavesItsCrossing(*this, solvedSketch, &crossed)
+                && (held || !isEdited() || !leavesItsCrossing(*this, solvedSketch, &crossed)
                     || turnsALine(*this, solvedSketch))) {
                 return false;
             }
@@ -5322,10 +5315,10 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         const std::map<const Constraint*, double> edited = changedFrom(walkStart.asked);
         const std::map<const Constraint*, double> from = changedFrom(walkStart.met);
         const std::vector<Constraint*>& constraints = Constraints.getValues();
-        const auto isEdited = [&](int index) { return edited.count(constraints[index]) > 0; };
-        // where freedom is left, a line held by an Angle may have to turn round: without a refusal before
-        // it, solveTurningLines() finds that first, by lastSolvedDatums. Left out as before then, not
-        // solved another way without a word
+        const auto wasEdited = [&](int index) { return edited.count(constraints[index]) > 0; };
+        // where freedom is left, a line held by an Angle may have to turn round: solveTurningLines() finds
+        // that before this, where nothing repeats and only changed dimensions are missed. What it didn't
+        // take stays left out, not solved another way without a word
         const auto isLine = [&](int geoId) {
             return geoId != GeoEnum::GeoUndef
                 && dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId));
@@ -5334,7 +5327,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             return c->Type == Angle && c->isDriving && c->isActive && c->Third == GeoEnum::GeoUndef
                 && isLine(c->First);
         };
-        if (edited.empty() || from.empty() || (leftOut && std::ranges::none_of(lastNotApplied, isEdited))) {
+        if (edited.empty() || from.empty() || (leftOut && std::ranges::none_of(lastNotApplied, wasEdited))) {
             return leftOut;
         }
         const auto setUp = [&](const std::set<int>& skipped) {
