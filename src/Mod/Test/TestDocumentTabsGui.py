@@ -56,6 +56,16 @@ def pump(seconds=0.3):
         time.sleep(0.01)
 
 
+def waitFor(condition, timeout=10.0):
+    """Runs the event loop until the condition holds; whether it does"""
+    end = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        pump(0.05)
+    return True
+
+
 def techDrawTemplateReadable():
     """Whether TechDraw_PageDefault finds a template: without one it shows a modal message box."""
     default = os.path.join(
@@ -1137,7 +1147,10 @@ class TestDocumentTabsGui(unittest.TestCase):
         GuiTabs.reconcile(self.doc)
         pump(0.3)
         names = [n for n, kind, _label in Tabs.tabs(self.doc) if kind == "Drawing"]
-        return [n for n in names if self.doc.getObject(n) == page][0]
+        name = [n for n in names if self.doc.getObject(n) == page][0]
+        # the bar follows the document at its own refresh, some turns of the event loop later
+        self.assertTrue(waitFor(lambda: name in self.barNames()), "no tab in the bar: " + name)
+        return name
 
     def tabMenu(self, tabName):
         """The tab menu of a tab, opened on the strip's bar and read: {action's text: enabled},
@@ -1147,18 +1160,22 @@ class TestDocumentTabsGui(unittest.TestCase):
         bar = strips()[1].bar
         index = self.barNames().index(tabName)
         found = {}
+        timer = QtCore.QTimer()  # looks until the menu is open, however long that takes
 
         def read():
             menu = QtWidgets.QApplication.activePopupWidget()
             if menu is None:
                 return
+            timer.stop()
             for action in menu.actions():
                 if not action.isSeparator():
                     found[action.text()] = action.isEnabled()
             menu.close()
 
-        QtCore.QTimer.singleShot(400, read)
+        timer.timeout.connect(read)
+        timer.start(50)
         bar.customContextMenuRequested.emit(bar.tabRect(index).center())
+        timer.stop()
         pump(0.2)
         return found
 
