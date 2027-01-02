@@ -964,6 +964,11 @@ void ViewProviderSketch::activateHandler(std::unique_ptr<DrawSketchHandler> newH
     // turns selection on with its own gate); a drawing tool must get every click
     setModelPicking(getEditViewer(), false);
     sketchHandler->activate(this);
+    // FreeCAD-CH (ops#1610): begun with the cursor on a curve's own end, the tool shows that curve at
+    // once: the next move on the same end changes no preselection and recolours nothing
+    if (getToolHighlightedCurve() != Sketcher::GeoEnum::GeoUndef) {
+        updateColor();
+    }
 
     // make sure receiver has focus so immediately pressing Escape will be handled by
     // ViewProviderSketch::keyPressed() and dismiss the active handler, and not the entire

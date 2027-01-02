@@ -1608,6 +1608,18 @@ class TestSketchExtendFromEndGui(SketchSplitTestCase):
         self.assertEqual(self.colour(6, 5), on_line, "Expected the line highlighted from its end")
         self.assertEqual(self.colour(8, 8), rest)
 
+    def test_extend_started_on_the_end_highlights_the_line(self):
+        """Started by shortcut with the cursor on the end already: no move changes the preselection"""
+        self.add(Part.LineSegment(V(0, 5, 0), V(6, 5, 0)))
+        self.modals = self.answer_modals()
+        self.start_edit()
+        on_line, on_end = self.colour(3, 5), self.colour(6, 5)
+        self.assertEqual(self.preselected(), ["Vertex2"])
+        self.assertNotEqual(on_end, on_line, "Expected only the end hovered without a tool")
+        FreeCADGui.runCommand("Sketcher_Extend")
+        self.flush_gui(200)
+        self.assertEqual(self.colour(6, 5), on_line, "Expected the line highlighted from its end")
+
     def test_extend_started_over_a_hovered_region(self):
         """The region's hover ends, and the curves are recoloured, while the tool is starting"""
         self.add(Part.Circle(V(5, 5, 0), V(0, 0, 1), 4))
