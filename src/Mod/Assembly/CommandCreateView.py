@@ -38,6 +38,7 @@ if App.GuiUp:
 
 import UtilsAssembly
 import Preferences
+from JointObject import giveView
 
 __title__ = "Assembly Command Create Exploded View"
 __author__ = "Ondsel"
@@ -91,6 +92,7 @@ class ExplodedView:
 
     def onDocumentRestored(self, expView):
         self.migrationScript(expView)
+        giveView(expView, ViewProviderExplodedView)  # FreeCAD-CH (ops#1613)
 
     def migrationScript(self, expView):
         if hasattr(expView, "Moves"):
@@ -515,6 +517,7 @@ class ExplodedViewStep:
 
     def onDocumentRestored(self, evStep):
         self.createProperties(evStep)
+        giveView(evStep, ViewProviderExplodedViewStep)  # FreeCAD-CH (ops#1613)
 
     def createProperties(self, evStep):
         self.migrationScript(evStep)

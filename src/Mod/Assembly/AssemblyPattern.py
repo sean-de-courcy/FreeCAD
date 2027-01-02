@@ -22,6 +22,7 @@ import weakref
 import FreeCAD as App
 import Part
 
+from JointObject import giveView
 from PySide.QtCore import QT_TRANSLATE_NOOP
 
 if App.GuiUp:
@@ -305,6 +306,7 @@ class InstancePattern:
     def onDocumentRestored(self, fp):
         # Patterns saved before the second direction get its properties (off)
         self.addSecondDirection(fp)
+        giveView(fp, ViewProviderInstancePattern)  # FreeCAD-CH (ops#1613)
 
     def dumps(self):
         # The ways kept along the references (keptSense)

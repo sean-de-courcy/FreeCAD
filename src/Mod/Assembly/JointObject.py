@@ -224,6 +224,40 @@ def convertedFaceLocalRef(ref, saved):
     return withEdgeName(ref, name) if name else None
 
 
+def giveView(joint, viewProvider, hide=False):
+    """FreeCAD-CH (ops#1613): a joint (or pattern, exploded view, motion...) saved without a window
+    (a transferred file) has no view provider of its own: its ViewObject.Proxy is None while it is
+    restored, or the plain int that a save in the window by an earlier build made of it. It gets a
+    @viewProvider here, so that it has its icon and its double-click. Called at the restore, where
+    nothing counts as a change of the document.
+
+    With @hide it starts hidden, as a joint does after OK in its panel: the file says visible, but
+    nothing of it was ever seen, and an assembly can hold a hundred joints. Selecting one in the
+    open assembly shows its connectors (a ground its lock), and so does its Visibility."""
+    vobj = joint.ViewObject if App.GuiUp else None
+    if vobj is None or not (vobj.Proxy is None or isinstance(vobj.Proxy, int)):
+        return
+    attached = vobj.Proxy is not None
+    if hide and joint.Visibility:
+        joint.Visibility = False
+    if vobj.Visibility != joint.Visibility:
+        # hidden while it is restored; attaching takes the joint's own visibility from it
+        vobj.Visibility = joint.Visibility
+    if not attached:
+        viewProvider(vobj)
+        vobj.update()  # the extension it adds last reads the joint: the mark of a suppressed one
+        return
+    # The int was attached already, without a display mode, so it is not attached again
+    proxy = viewProvider.__new__(viewProvider)
+    if hasattr(proxy, "attach"):
+        proxy.attach(vobj)
+    viewProvider.__init__(proxy, vobj)
+    if hasattr(proxy, "getDisplayModes"):
+        vobj.DisplayMode = proxy.getDisplayModes(vobj)
+        vobj.DisplayMode = proxy.getDefaultDisplayMode()
+    vobj.update()
+
+
 class Joint:
     def __init__(self, joint, type_index):
         joint.Proxy = self
@@ -249,6 +283,7 @@ class Joint:
         self.createProperties(joint)
         if legacy:
             self.keepFaceLocalEdges(joint)
+        giveView(joint, ViewProviderJoint, hide=True)
 
     def keepFaceLocalEdges(self, joint):
         """FreeCAD-CH (ops#1381): a joint saved before ops#1381 names a Face pick's edge by its
@@ -1730,6 +1765,9 @@ class RigidGroupJoint:
         self._write_rigid_placements(joint, [])
         self.updateStoredPositions(joint, True)
 
+    def onDocumentRestored(self, joint):
+        giveView(joint, ViewProviderRigidGroupJoint)
+
     def dumps(self):
         return None
 
@@ -1883,6 +1921,7 @@ class GroundedJoint:
         self.migrationScript(joint)
 
         self.setReadOnly(joint, True)
+        giveView(joint, ViewProviderGroundedJoint, hide=True)
 
     def migrationScript(self, joint):
         if (
