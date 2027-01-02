@@ -1604,6 +1604,14 @@ class TestSketchTrimDragGui(SketchSplitTestCase):
         self.drag((1.0, 5.35), *[(1 + 0.2 * k, 5.35) for k in range(1, 31)])
         self.assert_lines(((0, 5), (8, 5)), *[((x, 0), (x, 5)) for x in (2, 4, 6)])
 
+    def test_a_click_below_the_middle_takes_the_lower_half(self):
+        """ops#1622: 0.9 below the crossing, well inside the twentieth of 26 that snaps to it."""
+        self.draw(((0, 5), (8, 5)), ((4, -8), (4, 18)))
+        self.start_trim()
+        self.trace((4.0, 1.0), (4.0, 3.0))
+        self.click_at(4.0, 4.1)
+        self.assert_lines(((0, 5), (8, 5)), ((4, 5), (4, 18)))
+
     def test_a_hand_that_shakes_during_the_press_takes_no_neighbour(self):
         """ops#1622: the press trims G2's upper end; the small move after it crosses nothing."""
         self.start_trim()

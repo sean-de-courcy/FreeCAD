@@ -143,7 +143,8 @@ public:
             cursorPos = cursor;
             hasCursor = true;
         }
-        DrawSketchHandlerTrimmingBase::mouseMove(snapHandle);
+        // not snapped here either: a click below a crossing at the middle took the upper half
+        DrawSketchHandlerTrimmingBase::mouseMove(SnapManager::SnapHandle(nullptr, cursor));
     }
 
     bool pressButton(Base::Vector2d onSketchPos) override
