@@ -1433,7 +1433,11 @@ protected:
     // retrieves redundant, conflicting and malformed constraint information from the solver
     void retrieveSolverDiagnostics();
     /// FreeCAD-CH (ops#640): solve leaving out the constraints of a conflict (tags 1-based)
-    bool solveAroundConflict(const std::vector<int>& tags, bool keepsArcsApart = false);
+    /// \a wholeFails (ops#1603): the plain solve of the whole sketch from the drawing was just tried and has no
+    /// solution, so it is not made again
+    bool solveAroundConflict(const std::vector<int>& tags,
+                             bool keepsArcsApart = false,
+                             bool wholeFails = false);
     /// FreeCAD-CH (ops#1455, saddle start): a conflict named by a line-line Parallel drawn exactly
     /// perpendicular (or a Perpendicular drawn exactly parallel) is retried from a start with one
     /// of its lines turned a right angle; true, with the state set, when a turn solves the sketch
@@ -1856,6 +1860,9 @@ private:
             : !walkStart.asked.empty()   ? walkStart.asked
                                          : savedDatums;
     }
+    /// FreeCAD-CH (ops#1555): the dimension that the solve before left out, when nothing but constraints
+    /// taken away since is new and the drawing misses it alone: its index and the length drawn
+    std::optional<std::pair<int, double>> freedDimension() const;
     // FreeCAD-CH (ops#1455): NewcomerScope's state. Never saved
     int newcomerScopes {0};    // how many are open, one in another
     int newcomerAdds {0};      // the constraints added since the outer one opened

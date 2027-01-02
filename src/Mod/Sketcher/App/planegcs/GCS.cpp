@@ -3055,6 +3055,12 @@ int System::solve_DL(SubSystem* subsys, bool isRedundantsolving)
     int iter = 0, stop = 0, reduce = 0;
     constexpr int stallBlock = 100;
     double errBlock = err;
+    // FreeCAD-CH (ops#1603): a far target on a long arc gets nearer slowly as well, at times more slowly than
+    // the iterations left allow, but in steps of a millimetre and more. Where no solution is, the steps get small
+    constexpr int rateBlock = 30;
+    constexpr double smallSteps = 0.31;  // the first radius after one good step: 3 * 0.1, and its rounding
+    double errRateBlock = err;
+    double widestInBlock = 0.;
     while (!stop) {
         // check if finished
         if (fx_inf <= tolf) {
@@ -3085,6 +3091,15 @@ int System::solve_DL(SubSystem* subsys, bool isRedundantsolving)
                 break;
             }
             errBlock = err;
+        }
+        if (stopsWhenStalled && iter > 0 && iter % rateBlock == 0) {
+            const double blocksLeft = double(maxIterNumber - iter) / rateBlock;
+            if (widestInBlock <= smallSteps && err > (errRateBlock - err) * blocksLeft) {
+                stop = 7;
+                break;
+            }
+            errRateBlock = err;
+            widestInBlock = 0.;
         }
 
         // get the steepest descent direction
@@ -3188,6 +3203,7 @@ int System::solve_DL(SubSystem* subsys, bool isRedundantsolving)
         else {
             reduce--;
         }
+        widestInBlock = std::max(widestInBlock, delta);
 
         if (debugMode == IterationLevel) {
             std::stringstream stream;
@@ -3205,6 +3221,10 @@ int System::solve_DL(SubSystem* subsys, bool isRedundantsolving)
     }
 
     subsys->revertParams();
+
+    if (stop == 2 || stop == 7) {
+        stalled = true;
+    }
 
     if (debugMode == IterationLevel) {
         std::stringstream stream;

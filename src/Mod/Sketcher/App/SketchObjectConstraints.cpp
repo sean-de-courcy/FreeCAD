@@ -946,7 +946,9 @@ static bool holdsAsAnAngle(const SketchObject& sketch, const Sketch& solved, int
 // \a keepsArcsApart (ops#1586): nor is a solution taken whose arcs in pieces lie over themselves.
 // A redundant constraint that does not hold is left out the same way. Returns false, with nothing
 // left out, when the rest still fails (malformed, no convergence).
-bool SketchObject::solveAroundConflict(const std::vector<int>& tags, bool keepsArcsApart)
+bool SketchObject::solveAroundConflict(const std::vector<int>& tags,
+                                       bool keepsArcsApart,
+                                       bool wholeFails)
 {
     const std::vector<Constraint*>& constraints = Constraints.getValues();
     const int count = static_cast<int>(constraints.size());
@@ -972,6 +974,9 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags, bool keepsA
         if (solvedSketch.hasConflicts()) {
             pending = solvedSketch.getConflicting();
             return false;
+        }
+        if (wholeFails && skipped.empty() && !solvedSketch.hasRedundancies()) {
+            return false;  // ops#1603: the same solve again, four methods that all fail
         }
         const int status = solvedSketch.solve();
         if (status == 0 && !collapsesACurve(*this, solvedSketch)
@@ -4316,7 +4321,45 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         noteSolvedFigure();
         return 0;
     }
-    const int err = solveAsDrawn(true);
+    // FreeCAD-CH (ops#1555, notes/left-out-then-freed-1555.md): a dimension left out as conflicting, then what
+    // was in its way taken away: solved as one typed now, from the length drawn. It is no changed value, so a
+    // line whose ends it moves past each other was not turned but shrunk to almost nothing. The values given
+    // are for this solve: it writes its own or clears them, one that ends otherwise must not leave them.
+    // A deletion can't be refused as a value can: where that solve fails, the plain one decides, as before
+    struct DrawnStart
+    {
+        SketchObject& sketch;
+        bool given {false};
+        ~DrawnStart()
+        {
+            if (given) {
+                sketch.lastSolvedDatums.clear();
+            }
+        }
+    } drawnStart {*this};
+    std::vector<std::unique_ptr<Part::Geometry>> externals;  // lent to one solve: kept for the plain one
+    if (const auto freed = pendingNewcomer < 0 ? freedDimension() : std::nullopt) {
+        for (const auto& geo : externalsBeforeRebuild) {
+            externals.emplace_back(geo->clone());
+        }
+        lastSolvedDatums = datumsOf(Constraints.getValues());
+        lastSolvedDatums[freed->first].second = freed->second;
+        drawnStart.given = true;
+    }
+    int err = solveAsDrawn(true);
+    if (err != 0 && drawnStart.given) {
+        lastSolvedDatums.clear();
+        externalsBeforeRebuild = std::move(externals);
+        err = solveAsDrawn(true);
+        // tried once, not at every recompute. None asked for yet says that nothing was solved since opening
+        if (err != 0 && walkStart.asked.empty()) {
+            noteSavedDatums();
+        }
+        else if (err != 0) {
+            walkStart.asked = datumsOf(Constraints.getValues());
+        }
+    }
+    drawnStart.given = false;
     noteSolvedFigure();
     return err;
 }
@@ -4438,6 +4481,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     // FreeCAD-CH (ops#1554): whether the drawing meets every constraint at the values \a from. A file saved
     // with a value left out has values that its figure doesn't meet. Asked of a sketch of its own, with
     // copies of the constraints: solvedSketch may hold a solution that is still to be written
+    // FreeCAD-CH (ops#1616): with the external geometry it was drawn with, which may have moved in this recompute
     const auto isDrawnWith = [&](const std::map<const Constraint*, double>& from) {
         std::vector<std::unique_ptr<Constraint>> copies;
         std::vector<Constraint*> constraints;
@@ -4448,8 +4492,18 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 copies.back()->setValue(found->second);
             }
         }
+        std::vector<Part::Geometry*> geometry = getCompleteGeometry();  // the external one last, in reverse
+        const auto externals = static_cast<std::size_t>(getExternalGeometryCount());
+        for (std::size_t i = 0; i < std::min(externalsBefore.size(), externals); ++i) {
+            Part::Geometry*& now = geometry[geometry.size() - 1 - i];
+            Part::Geometry* before = externalsBefore[i].get();
+            if (before->getTypeId() == now->getTypeId()
+                && GeometryFacade::getId(before) == GeometryFacade::getId(now)) {
+                now = before;
+            }
+        }
         Sketch probe;
-        return probe.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount()) >= 0
+        return probe.setUpSketch(geometry, constraints, getExternalGeometryCount()) >= 0
             && everyConstraintHolds(constraints, probe);
     };
     // the driving dimensions whose value is not the one of theirs in datums, and that one
@@ -5306,7 +5360,11 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     // again (or nothing can be): an edit of another one, met with the warning standing, costs no steps
     // towards the refused value, and neither does a recompute. Nothing that solves comes here
     auto continuesOrLeavesOut = [&](const std::vector<int>& tags) {
-        const bool leftOut = solveAroundConflict(tags);
+        // ops#1603: without a diagnosis it is the first solve that failed, the same as the one with nothing
+        // left out. Not with a tangency at a held point, which has two forms
+        const bool wholeFails = err == -1 && !lastHasRedundancies && !held && !tangentAtHeldPoint
+            && !heldTangentMetAsDrawn;
+        const bool leftOut = solveAroundConflict(tags, false, wholeFails);
         if (held || !lastSolvedDatums.empty() || heldTangents != Sketch::HeldTangents::UnlessMet) {
             // not from a figure solved around a conflict: the steps were tried before. Nor in a second
             // form of a tangency at a point, whose solution could lie on the other side
@@ -5361,7 +5419,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         setUp(lastNotApplied);
         lastSolverStatus = solvedSketch.solve();
-        return lastSolverStatus == 0 || solveAroundConflict(tags);
+        return lastSolverStatus == 0 || solveAroundConflict(tags, false, wholeFails);
     };
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
@@ -5494,12 +5552,9 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                     getCompleteGeometry(), Constraints.getValues(), getExternalGeometryCount());
                 lastSolverStatus = solvedSketch.solve();
                 if (lastSolverStatus != 0) {
-                    // FreeCAD-CH (ops#1583): err stays 0 here, so nothing else tells of it
-                    Base::Console().warning(
-                        this->getFullLabel(),
-                        QT_TRANSLATE_NOOP("Notifications", "The sketch could not be solved: it stays "
-                                          "as drawn. Change a dimension or remove a constraint.")
-                            "\n");
+                    // FreeCAD-CH (ops#1585): an error as any other, which the recompute tells once. The
+                    // solution came from the ladder or in steps, and the plain solve does not repeat it
+                    err = -1;
                 }
             }
         }
@@ -5723,6 +5778,103 @@ std::optional<double> SketchObject::drawnLength(int constrId, double value) cons
         return std::nullopt;
     }
     return length;
+}
+
+std::optional<std::pair<int, double>> SketchObject::freedDimension() const
+{
+    const auto& asked = lastAskedDatums();
+    if (!lastSolvedDatums.empty() || asked.empty()) {
+        return std::nullopt;  // the solve before met every dimension
+    }
+    // The constraints asked for then, in their order, less the ones deleted, switched off or made a reference
+    // since. By what they constrain: a deletion moves the others up. A new or a changed one is another edit
+    const std::vector<Constraint*>& present = Constraints.getValues();
+    std::vector<std::array<int, 7>> takenAway;
+    const auto take = [&](const std::pair<std::array<int, 7>, double>& before) {
+        Constraint kind;
+        kind.Type = static_cast<ConstraintType>(before.first[0]);
+        if (std::isfinite(before.second) || !kind.isDimensional()) {  // a reference was in nobody's way
+            takenAway.push_back(before.first);
+        }
+    };
+    std::size_t at = 0;
+    for (const auto& [identity, value] : datumsOf(present)) {
+        const bool isDatum = std::isfinite(value);
+        while (at < asked.size()
+               && (asked[at].first != identity
+                   || (isDatum
+                       && (!std::isfinite(asked[at].second) || isAnotherValue(asked[at].second, value))))) {
+            take(asked[at++]);
+        }
+        if (at == asked.size()) {
+            return std::nullopt;
+        }
+        if (!isDatum && std::isfinite(asked[at].second)) {
+            take(asked[at]);
+        }
+        ++at;
+    }
+    while (at < asked.size()) {
+        take(asked[at++]);
+    }
+    if (takenAway.empty()) {
+        return std::nullopt;
+    }
+
+    // copies, since a set-up writes the references; in a sketch of its own, as in drawnLength()
+    std::vector<std::unique_ptr<Constraint>> copies;
+    std::vector<Constraint*> constraints;
+    for (const Constraint* c : present) {
+        copies.emplace_back(c->clone());
+        constraints.push_back(copies.back().get());
+    }
+    Sketch probe;
+    if (probe.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount()) < 0) {
+        return std::nullopt;
+    }
+    int missed = -1;
+    for (const auto& [tag, error] : probe.calculateConstraintErrors()) {
+        if (std::abs(error) < 1e-7 || tag < 1 || tag > static_cast<int>(present.size())
+            || !present[tag - 1]->isDriving || !present[tag - 1]->isActive) {
+            continue;
+        }
+        if (missed >= 0) {
+            return std::nullopt;
+        }
+        missed = tag - 1;
+    }
+    if (missed < 0) {
+        return std::nullopt;
+    }
+    // Taken away from the same figure: a constraint of curves that nothing ties to this one's was not in its way
+    std::set<int> figure;
+    const auto reach = [&](const Constraint& c) {
+        for (std::size_t i = 0; i < c.getElementsSize(); ++i) {
+            if (c.getGeoId(i) >= 0) {
+                figure.insert(c.getGeoId(i));
+            }
+        }
+    };
+    reach(*present[missed]);
+    for (std::size_t known = 0; known != figure.size();) {
+        known = figure.size();
+        for (const Constraint* c : present) {
+            bool touches = false;
+            for (std::size_t i = 0; c->isDriving && c->isActive && i < c->getElementsSize(); ++i) {
+                touches = touches || figure.contains(c->getGeoId(i));
+            }
+            if (touches) {
+                reach(*c);
+            }
+        }
+    }
+    if (std::ranges::none_of(takenAway, [&](const auto& identity) {
+            return figure.contains(identity[1]) || figure.contains(identity[3]) || figure.contains(identity[5]);
+        })) {
+        return std::nullopt;
+    }
+    const std::optional<double> length = drawnLength(missed, present[missed]->getValue());
+    return length ? std::optional(std::pair(missed, *length)) : std::nullopt;
 }
 
 int SketchObject::setDatum(int ConstrId, double Datum)
