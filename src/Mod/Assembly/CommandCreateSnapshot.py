@@ -29,6 +29,7 @@ if App.GuiUp:
     import FreeCADGui as Gui
 
 import UtilsAssembly
+from JointObject import giveView
 
 translate = App.Qt.translate
 
@@ -99,6 +100,7 @@ class Snapshot:
     def onDocumentRestored(self, snapshot_obj):
         """Called when a document containing a snapshot is loaded."""
         self.ensureProperties(snapshot_obj)
+        giveView(snapshot_obj, ViewProviderSnapshot)  # FreeCAD-CH (ops#1613)
 
     def ensureProperties(self, snapshot_obj):
         """Ensures that the required properties are added to the object."""

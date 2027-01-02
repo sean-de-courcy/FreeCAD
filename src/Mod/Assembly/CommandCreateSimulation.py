@@ -54,6 +54,7 @@ if App.GuiUp:
 
 import UtilsAssembly
 import Preferences
+from JointObject import giveView
 
 translate = App.Qt.translate
 
@@ -172,6 +173,9 @@ class Simulation:
         feaPy.jFramesPerSecond = 30
 
         self.motionsChangedCallback = None
+
+    def onDocumentRestored(self, feaPy):
+        giveView(feaPy, ViewProviderSimulation)  # FreeCAD-CH (ops#1613)
 
     def dumps(self):
         return None
@@ -306,6 +310,10 @@ class Motion:
 
     def onDocumentRestored(self, feaPy):
         self.createProperties(feaPy)
+        label = feaPy.Label
+        giveView(feaPy, ViewProviderMotion)  # FreeCAD-CH (ops#1613)
+        if feaPy.Label != label:  # a new motion is named after its joint; this one has its name
+            feaPy.Label = label
 
     def createProperties(self, feaPy):
         if not hasattr(feaPy, "Joint"):

@@ -9,7 +9,9 @@
 # connectors stay on the top faces (z 10 in each cube).
 #
 # FreeCAD-CH (ops#1613): such a joint had no icon and did not react to a double-click. Opening the file
-# in the window gives each joint its view provider; that changes nothing in the file or its objects.
+# in the window gives each joint its view provider; that changes nothing in the file. The connectors of
+# such a joint start hidden, as those of a joint made in the window do. Exploded views, motions,
+# snapshots and instance patterns had the same gap.
 
 import hashlib
 import os
@@ -23,7 +25,12 @@ import FreeCADGui as Gui
 from pivy import coin
 from PySide import QtCore, QtWidgets
 
+import AssemblyPattern
+import CommandCreateSimulation
+import CommandCreateSnapshot
+import CommandCreateView
 import JointObject
+import UtilsAssembly
 
 
 class TestJointWithoutViewGui(unittest.TestCase):
@@ -66,7 +73,7 @@ class TestJointWithoutViewGui(unittest.TestCase):
             doc.getObject("Joint").ViewObject.Proxy = 1
         return doc
 
-    def savedWithoutAWindow(self, moved=None, others=False, hidden=False, suppressed=False):
+    def savedWithoutAWindow(self, moved=None, others=False, hidden=False, suppressed=False, more=None):
         doc = App.newDocument("Joined")
         self.open.append(doc.Name)
         assembly = doc.addObject("Assembly::AssemblyObject", "Assembly")
@@ -99,6 +106,8 @@ class TestJointWithoutViewGui(unittest.TestCase):
                     obj.Suppressed = True
         if moved:  # and not solved again before the save
             cubes[1].Placement.Base = moved
+        if more:
+            more(doc, assembly)
         doc.saveAs(self.with_window)
         self.closed(doc)
         with zipfile.ZipFile(self.with_window) as old, zipfile.ZipFile(self.path, "w") as new:
@@ -172,8 +181,21 @@ class TestJointWithoutViewGui(unittest.TestCase):
         vobj = doc.Joint.ViewObject
         self.assertEqual(vobj.DisplayMode, "Wireframe", when)
         self.assertEqual(vobj.listDisplayModes(), ["Wireframe"], when)
-        # drawn as a joint made in the window: its display mode is the one switched on, and both
-        # connectors are shown in it
+        for name, shown in (("Joint", False), ("Ground", False), ("RigidGroup", True)):
+            obj = doc.getObject(name)
+            self.assertEqual(obj.Visibility, shown, f"{when}: {name}")
+            self.assertEqual(obj.ViewObject.Visibility, shown, f"{when}: {name}")
+        for name in ("Joint", "Ground"):  # nothing of it is drawn
+            self.assertEqual(self.drawn(doc.getObject(name)), -1, f"{when}: {name}")
+
+    @staticmethod
+    def drawn(obj):
+        return obj.ViewObject.SwitchNode.whichChild.getValue()
+
+    def checkDrawn(self, doc, when):
+        """As a joint made in the window and turned on: its display mode is the one switched on, and
+        both connectors are shown in it"""
+        vobj = doc.Joint.ViewObject
         shown = vobj.SwitchNode.whichChild.getValue()
         self.assertGreaterEqual(shown, 0, when)
         self.assertTrue(vobj.SwitchNode.getChild(shown).getNumChildren() > 0, when)
@@ -196,11 +218,117 @@ class TestJointWithoutViewGui(unittest.TestCase):
             self.assertTrue(obj.ViewObject.Proxy.getIcon().startswith(":/icons/Assembly_"), name)
             self.assertFalse(obj.ViewObject.Icon.isNull(), name)
             self.assertEqual([s for s in obj.State if s != "Up-to-date"], [], name)
-            self.assertTrue(obj.Visibility, name)
         self.assertFalse(Gui.getDocument(doc.Name).Modified)
         self.assertEqual(doc.UndoCount, 0)
         self.assertEqual(self.fileHash(), before)
         self.assertTrue(doc.Joint.ViewObject.hasExtension("Gui::ViewProviderSuppressibleExtensionPython"))
+
+    def test_it_is_drawn_once_turned_on(self):
+        """Space (Visibility) draws the joint and the ground's lock. So saved, they stay drawn."""
+        self.savedWithoutAWindow(others=True)
+        doc = self.opened()
+        for name in ("Joint", "Ground"):
+            doc.getObject(name).Visibility = True
+        self.checkDrawn(doc, "turned on")
+        self.assertGreaterEqual(self.drawn(doc.Ground), 0)
+        doc.save()
+        self.closed(doc)
+        doc = self.opened()
+        self.assertTrue(doc.Joint.Visibility and doc.Ground.Visibility)
+        self.checkDrawn(doc, "opened again")
+        self.assertGreaterEqual(self.drawn(doc.Ground), 0)
+
+    def test_it_is_drawn_while_selected(self):
+        self.savedWithoutAWindow(others=True)
+        doc = self.opened()
+        Gui.ActiveDocument = Gui.getDocument(doc.Name)
+        self.assertTrue(Gui.ActiveDocument.setEdit(doc.Assembly))  # as its double-click does
+        for name in ("Joint", "Ground"):
+            obj = doc.getObject(name)
+            Gui.Selection.addSelection(obj)
+            self.assertGreaterEqual(self.drawn(obj), 0, name)
+            Gui.Selection.clearSelection()
+            self.assertEqual(self.drawn(obj), -1, name)
+
+    OTHERS = (
+        ("View", "ViewProviderExplodedView", "Assembly_ExplodedView"),
+        ("Move", "ViewProviderExplodedViewStep", "button_add_all"),
+        ("Simulation", "ViewProviderSimulation", "Assembly_CreateSimulation"),
+        ("Motion", "ViewProviderMotion", "button_rotate"),
+        ("Snapshot", "ViewProviderSnapshot", "Std_ViewScreenShot"),
+        ("LinearPattern", "ViewProviderInstancePattern", "Assembly_CreatePatternLinear"),
+    )
+
+    def savedWithTheOthers(self):
+        def more(doc, assembly):
+            view = UtilsAssembly.getViewGroup(assembly).newObject("App::FeaturePython", "View")
+            CommandCreateView.ExplodedView(view)
+            CommandCreateView.ViewProviderExplodedView(view.ViewObject)
+            move = assembly.newObject("App::FeaturePython", "Move")
+            CommandCreateView.ExplodedViewStep(move, 0)
+            CommandCreateView.ViewProviderExplodedViewStep(move.ViewObject)
+            move.References = [assembly, ["B."]]
+            move.MovementTransform = App.Placement(App.Vector(0, 0, 30), App.Rotation())
+            view.Group = [move]
+            simulation = UtilsAssembly.getSimulationGroup(assembly).newObject(
+                "App::FeaturePython", "Simulation"
+            )
+            CommandCreateSimulation.Simulation(simulation)
+            CommandCreateSimulation.ViewProviderSimulation(simulation.ViewObject)
+            motion = assembly.newObject("App::FeaturePython", "Motion")
+            CommandCreateSimulation.Motion(motion, "Angular", [doc.Joint, [""]], "1*time")
+            CommandCreateSimulation.ViewProviderMotion(motion.ViewObject)
+            motion.Label = "My motion"
+            simulation.Group = [motion]
+            snapshot = UtilsAssembly.getSnapshotGroup(assembly).newObject(
+                "App::FeaturePython", "Snapshot"
+            )
+            CommandCreateSnapshot.Snapshot(snapshot)
+            CommandCreateSnapshot.ViewProviderSnapshot(snapshot.ViewObject)
+            seed = assembly.newObject("App::Link", "Seed")
+            seed.LinkedObject = doc.A
+            seed.Placement.Base = App.Vector(0, 50, 0)
+            AssemblyPattern.makePattern(assembly, "Linear", [seed], (doc.A, ["Edge4"]))
+            doc.recompute()
+            self.assertEqual([o.Name for o in doc.Objects if not o.isValid()], [])
+            self.labels = {o.Name: o.Label for o in doc.Objects}
+
+        self.savedWithoutAWindow(more=more)
+
+    def checkOthers(self, doc, when):
+        for name, view, icon in self.OTHERS:
+            vobj = doc.getObject(name).ViewObject
+            self.assertEqual(type(vobj.Proxy).__name__, view, f"{when}: {name}")
+            self.assertEqual(vobj.Proxy.getIcon(), f":/icons/{icon}.svg", f"{when}: {name}")
+        self.assertEqual({o.Name: o.Label for o in doc.Objects}, self.labels, when)
+        self.assertFalse(Gui.getDocument(doc.Name).Modified, when)
+        self.assertEqual(doc.UndoCount, 0, when)
+
+    def test_the_other_objects_get_their_view(self):
+        """Exploded view and its move, simulation and its motion, snapshot, instance pattern; also
+        in a file that an earlier build saved in the window since"""
+        self.savedWithTheOthers()
+        before = self.fileHash()
+        doc = self.opened()
+        self.checkOthers(doc, "opened")
+        self.assertEqual(self.fileHash(), before)
+        for name, *_ in self.OTHERS:
+            doc.getObject(name).ViewObject.Proxy = 1
+        doc.save()
+        self.closed(doc)
+        self.checkOthers(self.opened(), "saved by an earlier build")
+
+    def test_a_selected_exploded_view_is_exploded(self):
+        """Selecting the exploded view moves its part and draws the move's line; it goes back"""
+        self.savedWithTheOthers()
+        doc = self.opened()
+        Gui.ActiveDocument = Gui.getDocument(doc.Name)
+        self.assertTrue(Gui.ActiveDocument.setEdit(doc.Assembly))
+        Gui.Selection.addSelection(doc.View)
+        self.assertAlmostEqual(doc.B.Placement.Base.z, 30, delta=1e-9)
+        self.assertEqual(doc.Move.ViewObject.Proxy.lineSetGroup.getNumChildren(), 1)
+        Gui.Selection.clearSelection()
+        self.assertAlmostEqual(doc.B.Placement.Base.z, 0, delta=1e-9)
 
     def test_the_view_is_kept_by_a_save(self):
         """Saved in the window and opened again, the joints have the view providers of the file."""
@@ -226,6 +354,10 @@ class TestJointWithoutViewGui(unittest.TestCase):
         doc = self.opened()
         self.checkViews(doc, "opened")
         self.assertFalse(Gui.getDocument(doc.Name).Modified)
+        for name in ("Joint", "Ground"):
+            doc.getObject(name).Visibility = True
+        self.checkDrawn(doc, "turned on")
+        self.assertGreaterEqual(self.drawn(doc.Ground), 0)
 
     def test_a_hidden_joint_stays_hidden(self):
         self.savedWithoutAWindow(hidden=True)
