@@ -506,6 +506,27 @@ TopoShape ProfileBased::getTopoShapeVerifiedFace(
     }
 }
 
+App::DocumentObjectExecReturn* ProfileBased::recompute()
+{
+    App::DocumentObjectExecReturn* result = nullptr;
+    try {
+        result = FeatureAddSub::recompute();
+    }
+    catch (const Base::AbortException&) {
+        throw;
+    }
+    catch (const Base::MemoryException&) {
+        throw;
+    }
+    catch (Base::Exception& e) {
+        App::DocumentObjectExecReturn said(e.what(), this);
+        withOpenOutline(this, &said);
+        e.setMessage(said.Why);
+        throw;
+    }
+    return withOpenOutline(this, result);
+}
+
 // TODO: Toponaming April 2024 Deprecated in favor of TopoShape method.  Remove when possible.
 TopoDS_Shape ProfileBased::getVerifiedFace(bool silent) const
 {

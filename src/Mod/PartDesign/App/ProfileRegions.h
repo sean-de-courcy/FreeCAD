@@ -18,6 +18,7 @@
 namespace App
 {
 class DocumentObject;
+class DocumentObjectExecReturn;
 }
 
 namespace PartDesign
@@ -75,6 +76,18 @@ PartDesignExport Part::TopoShape wiresOfFaces(const Part::TopoShape& faces);
 PartDesignExport std::vector<Part::TopoShape> outerLoopsFirst(
     const std::vector<Part::TopoShape>& wires,
     std::size_t* holes = nullptr
+);
+
+/// FreeCAD-CH (ops#1557): the sentence for the message of a feature that failed, or lost a picked
+/// region, because the outline of its sketch is open: which curves of which sketch end apart, by how
+/// much, and whether an edit opened the corner. Empty where every region it uses is there. Asked
+/// only once the feature has a message: nothing is searched in a feature that works.
+PartDesignExport std::string openOutlineOf(const App::DocumentObject* feature);
+
+/// Adds that sentence to what the feature's recompute says: its error, or its warning
+PartDesignExport App::DocumentObjectExecReturn* withOpenOutline(
+    App::DocumentObject* feature,
+    App::DocumentObjectExecReturn* result
 );
 
 /// The message of a section (loft, multi-section pipe) whose whole sketch gives more than one

@@ -52,6 +52,7 @@
 #include <App/ElementNamingUtils.h>
 #include <Mod/Part/App/TopoShape.h>
 
+#include "ProfileRegions.h"
 #include "ShapeBinder.h"
 #include "StudioConfig.h"
 #include "Mod/Part/App/TopoShapeOpCode.h"
@@ -1529,7 +1530,7 @@ App::DocumentObjectExecReturn* SubShapeBinder::recompute()
             );
         }
     }
-    return inherited::recompute();
+    return withOpenOutline(this, inherited::recompute());
 }
 
 App::DocumentObjectExecReturn* SubShapeBinder::execute()

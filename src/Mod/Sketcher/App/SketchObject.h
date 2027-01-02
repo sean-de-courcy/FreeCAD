@@ -1313,6 +1313,25 @@ public:
     // Validation routines
     std::vector<Base::Vector3d> getOpenVertices() const;
 
+    /// Two curves (GeoIds) whose ends should make a corner and lie gap apart
+    struct OpenCorner
+    {
+        int first;
+        int second;
+        double gap;
+    };
+    struct OpenCorners
+    {
+        std::vector<OpenCorner> corners;
+        /// They were closed before an edit; else they are only near each other
+        bool opened = false;
+    };
+    /** FreeCAD-CH (ops#1557): where the outline is open, for the message of a feature that lost a
+     * region by it. The corners that were closed before an edit opened them; with none known, the pairs of loose ends much nearer to each other than their curves are
+     * long. Nothing is searched until it is asked.
+     */
+    OpenCorners getOpenCorners() const;
+
     // Signaled when solver has done update
     fastsignals::signal<void()> signalSolverUpdate;
     fastsignals::signal<void()> signalElementsChanged;
@@ -1961,6 +1980,11 @@ private:
     std::unique_ptr<GeoHistory> geoHistory;
 
     mutable std::map<std::string, std::string> internalElementMap;
+
+    // FreeCAD-CH (ops#1557): the Shape before the edit that took ends of its curves apart, and how
+    // many were loose in it; null while no more are. Not saved
+    Part::TopoShape joinedShape;
+    int joinedShapeLoose = 0;
 };
 
 inline int SketchObject::initTemporaryMove(std::vector<GeoElementId> moved, bool fine /*=true*/)
