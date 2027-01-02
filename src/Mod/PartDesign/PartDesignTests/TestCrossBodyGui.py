@@ -790,10 +790,12 @@ class TestResultBoxGui(ResultBoxGuiCase):
 
     @siblingEraPath
     def testOkBeforeTheMoveRuns(self):
-        """PR 303 round 1: New part is chosen and OK is clicked before the queued move runs. OK
-        commits the pad where it is, in the enclosure (25000), and the move then does nothing:
-        it ran outside any transaction, so the pad sat in a new Body that no undo covered, and a
-        panel opened again. One undo step removes the pad."""
+        """PR 303 round 1: New part is chosen and OK is clicked before the queued move runs. Either
+        OK commits the pad where it is, in the enclosure (25000), and the move then does nothing, or
+        the move runs inside the click, in OK's transaction (ops#1473): the pad is the new part
+        (9000) and the enclosure is as it was (16000). It used to run outside any transaction, so
+        the pad sat in a new Body that no undo covered, and a panel opened again. Both ways one undo
+        step takes back everything."""
         self.enclosure()
         before = sorted(o.Name for o in self.doc.Objects)
         lid = self.lidPad()
@@ -801,9 +803,14 @@ class TestResultBoxGui(ResultBoxGuiCase):
         taskButton(QtWidgets.QDialogButtonBox.Ok).click()
         pump(1.0)
         self.assertFalse(Gui.Control.activeDialog())
-        self.assertIs(lid.getParentGeoFeatureGroup(), self.body)
-        self.assertEqual(self.bodies(), ["Enclosure"])
-        self.assertAlmostEqual(self.body.Shape.Volume, 25000, places=3)
+        part = lid.getParentGeoFeatureGroup()
+        if part is self.body:
+            self.assertEqual(self.bodies(), ["Enclosure"])
+            self.assertAlmostEqual(self.body.Shape.Volume, 25000, places=3)
+        else:
+            self.assertEqual(len(self.bodies()), 2, self.bodies())
+            self.assertAlmostEqual(part.Shape.Volume, 9000, places=3)
+            self.assertAlmostEqual(self.body.Shape.Volume, 16000, places=3)
         self.assertFalse(self.doc.HasPendingTransaction)
         self.assertEqual(len(self.doc.UndoNames), 1, self.doc.UndoNames)
         self.doc.undo()
