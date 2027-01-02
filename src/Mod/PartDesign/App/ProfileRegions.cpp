@@ -512,6 +512,11 @@ App::DocumentObjectExecReturn* withOpenOutline(
 )
 {
     if (result != App::DocumentObject::StdReturn) {
+        // An input's failure passed on: the report view, the notification and the feature list
+        // know it by how it ends, and name the input alone
+        if (result->Why.ends_with("has an error")) {
+            return result;
+        }
         if (const std::string place = openOutlineOf(feature); !place.empty()) {
             result->Why = joinSentences(result->Why, place);
         }

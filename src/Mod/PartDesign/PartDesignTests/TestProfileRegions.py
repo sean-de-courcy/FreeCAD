@@ -987,6 +987,28 @@ class TestOpenOutlineMessage(unittest.TestCase):
         self.length(sk, datum, 7)
         self.assertPlace(pipe, self.PLACE)
 
+    def testAFailedSketchIsNamedAlone(self):
+        """The sketch itself fails while a corner of it is open: the pad passes that on in the
+        words the notification and the feature list know it by, without the corner."""
+        sk = self.newSketch()
+        datum = self.looseRect(sk)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        sheet = self.Doc.addObject("Spreadsheet::Sheet", "Sheet")
+        sheet.set("A1", "0 mm")
+        self.Doc.recompute()
+        sk.setExpression(".AttachmentOffset.Base.z", "Sheet.A1")
+        self.length(sk, datum, 7)
+        self.assertPlace(pad, self.PLACE)
+        sheet.set("A1", "none")
+        self.Doc.recompute()
+        self.assertFalse(sk.isValid())
+        self.assertEqual(pad.getStatusString(), "Profile links to 'Figure', which has an error")
+        sheet.set("A1", "0 mm")
+        self.Doc.recompute()
+        self.assertEqual(sk.getStatusString(), "Valid")
+        self.assertPlace(pad, self.PLACE)
+
     def testABinderOfARegion(self):
         sk = self.newSketch()
         datum = self.looseRect(sk)
