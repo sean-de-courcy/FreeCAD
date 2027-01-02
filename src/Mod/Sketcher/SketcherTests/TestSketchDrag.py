@@ -373,3 +373,35 @@ class TestSketchDrag(unittest.TestCase):
         self.assertLess(math.hypot(end.x, end.y), 30.0001)
         self.assertAlmostEqual(self.sk.getPoint(a, START).distanceToPoint(V()), 0, 7)
         self.assertEqual(self.sk.solve(), 0)
+
+    # -- two circles' outer outline, dragged by a crossing (ops#1621) -------------------------------
+    def outline(self):
+        """radius 20 about the origin and 15 about (25, 0), without the parts inside each other;
+        only the radii are set, and the first centre"""
+        self.sk.deleteAllGeometry()
+        at = math.degrees(math.atan2(12, 16))
+        to = math.degrees(math.atan2(12, -9))
+        a = self.arc(0, 0, 20, at, 360 - at)
+        b = self.arc(25, 0, 15, -to, to)
+        self.con("Coincident", a, START, b, END)
+        self.con("Coincident", a, END, b, START)
+        self.con("Coincident", a, MID, -1, START)
+        self.con("Radius", a, 20.0)
+        self.con("Radius", b, 15.0)
+        return a, b
+
+    def testAnOutlinesCrossingKeepsItsArcs(self):
+        """the outer part stays the outer part, however far the crossing is pulled"""
+        for pos, by in ((START, (5, -28)), (END, (-5, 28)), (START, (2, -9)), (START, (-28, 5))):
+            with self.subTest(pos=pos, by=by):
+                a, b = self.outline()
+                self.drag(a, pos, *by, True)
+                self.assertEqual(self.sk.solve(), 0)
+                one, other = (self.sk.Geometry[g] for g in (a, b))
+                apart = (other.Center - one.Center).Length
+                self.assertGreater(apart, 4.9)
+                for arc, r, rest in ((one, 20, 15), (other, 15, 20)):
+                    cos = (apart**2 + r**2 - rest**2) / (2 * apart * r)
+                    half = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
+                    sweep = math.degrees(arc.LastParameter - arc.FirstParameter)
+                    self.assertAlmostEqual(sweep, 360 - 2 * half, 1)

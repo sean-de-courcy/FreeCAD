@@ -914,6 +914,9 @@ private:
         bool atLimit = false;  ///< the step before got no further
     };
     ShownStep shownStep;
+    /// FreeCAD-CH (ops#1621): the arcs of circles whose two ends are both joined to something: a drag
+    /// that takes one end past the other would leave the part of the circle that was not there
+    std::vector<int> dragJoinedArcs;
     /// the values the equations hold; the solver has pointers to them
     std::array<double, 5> dragValues {};
     /// the last of the two constraints that hold a dragged arc's centre a little, -1 if none
@@ -1080,6 +1083,11 @@ private:
 
     // FreeCAD-CH (ops#1455): a drag as Onshape does it, notes in ops, sketcher-drag-1455.md
     void addMoveTargets(const std::vector<GeoElementId>& geoEltIds);
+    /// the arcs of circles whose ends are both joined to, or lie on, something
+    std::vector<int> arcsJoinedAtBothEnds() const;
+    /// false once the solver's angles of the arc have taken one end past the other: written back, it
+    /// would be the rest of the circle
+    bool isArcInOrder(int geoId) const;
     void rememberShownStep();
     std::vector<double> parameterValues() const;
     void putParameters(const std::vector<double>& values);

@@ -5382,6 +5382,15 @@ bool Sketch::updateGeometry()
             return false;
         }
     }
+    // FreeCAD-CH (ops#1621): the solver's angles are not wrapped, the written arc's are: an end that
+    // passed the other one leaves the rest of the circle instead of the arc
+    if (isInitMove && moveKind == MoveKind::Dragged) {
+        for (const int geoId : dragJoinedArcs) {
+            if (!isArcInOrder(geoId)) {
+                return false;
+            }
+        }
+    }
     return true;
 }
 
@@ -6500,7 +6509,13 @@ int Sketch::initMove(const std::vector<GeoElementId>& geoEltIds, bool fine, Move
         chooseDragHolds(geoEltIds);
     }
     shownStep = {};
+    dragJoinedArcs.clear();
     if (kind == MoveKind::Dragged) {
+        for (const int geoId : arcsJoinedAtBothEnds()) {
+            if (isArcInOrder(geoId)) {
+                dragJoinedArcs.push_back(geoId);
+            }
+        }
         rememberShownStep();
         shownStep.moved = false;
     }
@@ -7242,6 +7257,35 @@ int Sketch::moveGeometries(
         Base::Console().log("Drag: no step taken, a constraint that depends on the others would not hold\n");
     }
     return result;
+}
+
+bool Sketch::isArcInOrder(int geoId) const
+{
+    const GCS::Arc& arc = Arcs[Geoms[geoId].index];
+    const double sweep = *arc.endAngle - *arc.startAngle;
+    return sweep > 0.0 && sweep < 2.0 * std::numbers::pi;
+}
+
+std::vector<int> Sketch::arcsJoinedAtBothEnds() const
+{
+    std::set<std::pair<int, PointPos>> joined;
+    for (const ConstrDef& def : Constrs) {
+        const Constraint* c = def.constr;
+        if (c && c->Second != GeoEnum::GeoUndef
+            && (c->Type == Coincident || c->Type == PointOnObject || c->Type == Tangent
+                || c->Type == Perpendicular)) {
+            joined.emplace(checkGeoId(c->First), c->FirstPos);
+            joined.emplace(checkGeoId(c->Second), c->SecondPos);
+        }
+    }
+    std::vector<int> arcs;
+    for (int geoId = 0; geoId < static_cast<int>(Geoms.size()); ++geoId) {
+        if (Geoms[geoId].type == Arc && joined.contains({geoId, PointPos::start})
+            && joined.contains({geoId, PointPos::end})) {
+            arcs.push_back(geoId);
+        }
+    }
+    return arcs;
 }
 
 std::vector<double> Sketch::parameterValues() const
