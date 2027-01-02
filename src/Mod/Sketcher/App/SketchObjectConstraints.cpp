@@ -4316,7 +4316,45 @@ int SketchObject::solve(bool updateGeoAfterSolving /*=true*/)
         noteSolvedFigure();
         return 0;
     }
-    const int err = solveAsDrawn(true);
+    // FreeCAD-CH (ops#1555, notes/left-out-then-freed-1555.md): a dimension left out as conflicting, then what
+    // was in its way taken away: solved as one typed now, from the length drawn. It is no changed value, so a
+    // line whose ends it moves past each other was not turned but shrunk to almost nothing. The values given
+    // are for this solve: it writes its own or clears them, one that ends otherwise must not leave them.
+    // A deletion can't be refused as a value can: where that solve fails, the plain one decides, as before
+    struct DrawnStart
+    {
+        SketchObject& sketch;
+        bool given {false};
+        ~DrawnStart()
+        {
+            if (given) {
+                sketch.lastSolvedDatums.clear();
+            }
+        }
+    } drawnStart {*this};
+    std::vector<std::unique_ptr<Part::Geometry>> externals;  // lent to one solve: kept for the plain one
+    if (const auto freed = pendingNewcomer < 0 ? freedDimension() : std::nullopt) {
+        for (const auto& geo : externalsBeforeRebuild) {
+            externals.emplace_back(geo->clone());
+        }
+        lastSolvedDatums = datumsOf(Constraints.getValues());
+        lastSolvedDatums[freed->first].second = freed->second;
+        drawnStart.given = true;
+    }
+    int err = solveAsDrawn(true);
+    if (err != 0 && drawnStart.given) {
+        lastSolvedDatums.clear();
+        externalsBeforeRebuild = std::move(externals);
+        err = solveAsDrawn(true);
+        // tried once, not at every recompute. None asked for yet says that nothing was solved since opening
+        if (err != 0 && walkStart.asked.empty()) {
+            noteSavedDatums();
+        }
+        else if (err != 0) {
+            walkStart.asked = datumsOf(Constraints.getValues());
+        }
+    }
+    drawnStart.given = false;
     noteSolvedFigure();
     return err;
 }
@@ -5731,6 +5769,103 @@ std::optional<double> SketchObject::drawnLength(int constrId, double value) cons
         return std::nullopt;
     }
     return length;
+}
+
+std::optional<std::pair<int, double>> SketchObject::freedDimension() const
+{
+    const auto& asked = lastAskedDatums();
+    if (!lastSolvedDatums.empty() || asked.empty()) {
+        return std::nullopt;  // the solve before met every dimension
+    }
+    // The constraints asked for then, in their order, less the ones deleted, switched off or made a reference
+    // since. By what they constrain: a deletion moves the others up. A new or a changed one is another edit
+    const std::vector<Constraint*>& present = Constraints.getValues();
+    std::vector<std::array<int, 7>> takenAway;
+    const auto take = [&](const std::pair<std::array<int, 7>, double>& before) {
+        Constraint kind;
+        kind.Type = static_cast<ConstraintType>(before.first[0]);
+        if (std::isfinite(before.second) || !kind.isDimensional()) {  // a reference was in nobody's way
+            takenAway.push_back(before.first);
+        }
+    };
+    std::size_t at = 0;
+    for (const auto& [identity, value] : datumsOf(present)) {
+        const bool isDatum = std::isfinite(value);
+        while (at < asked.size()
+               && (asked[at].first != identity
+                   || (isDatum
+                       && (!std::isfinite(asked[at].second) || isAnotherValue(asked[at].second, value))))) {
+            take(asked[at++]);
+        }
+        if (at == asked.size()) {
+            return std::nullopt;
+        }
+        if (!isDatum && std::isfinite(asked[at].second)) {
+            take(asked[at]);
+        }
+        ++at;
+    }
+    while (at < asked.size()) {
+        take(asked[at++]);
+    }
+    if (takenAway.empty()) {
+        return std::nullopt;
+    }
+
+    // copies, since a set-up writes the references; in a sketch of its own, as in drawnLength()
+    std::vector<std::unique_ptr<Constraint>> copies;
+    std::vector<Constraint*> constraints;
+    for (const Constraint* c : present) {
+        copies.emplace_back(c->clone());
+        constraints.push_back(copies.back().get());
+    }
+    Sketch probe;
+    if (probe.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount()) < 0) {
+        return std::nullopt;
+    }
+    int missed = -1;
+    for (const auto& [tag, error] : probe.calculateConstraintErrors()) {
+        if (std::abs(error) < 1e-7 || tag < 1 || tag > static_cast<int>(present.size())
+            || !present[tag - 1]->isDriving || !present[tag - 1]->isActive) {
+            continue;
+        }
+        if (missed >= 0) {
+            return std::nullopt;
+        }
+        missed = tag - 1;
+    }
+    if (missed < 0) {
+        return std::nullopt;
+    }
+    // Taken away from the same figure: a constraint of curves that nothing ties to this one's was not in its way
+    std::set<int> figure;
+    const auto reach = [&](const Constraint& c) {
+        for (std::size_t i = 0; i < c.getElementsSize(); ++i) {
+            if (c.getGeoId(i) >= 0) {
+                figure.insert(c.getGeoId(i));
+            }
+        }
+    };
+    reach(*present[missed]);
+    for (std::size_t known = 0; known != figure.size();) {
+        known = figure.size();
+        for (const Constraint* c : present) {
+            bool touches = false;
+            for (std::size_t i = 0; c->isDriving && c->isActive && i < c->getElementsSize(); ++i) {
+                touches = touches || figure.contains(c->getGeoId(i));
+            }
+            if (touches) {
+                reach(*c);
+            }
+        }
+    }
+    if (std::ranges::none_of(takenAway, [&](const auto& identity) {
+            return figure.contains(identity[1]) || figure.contains(identity[3]) || figure.contains(identity[5]);
+        })) {
+        return std::nullopt;
+    }
+    const std::optional<double> length = drawnLength(missed, present[missed]->getValue());
+    return length ? std::optional(std::pair(missed, *length)) : std::nullopt;
 }
 
 int SketchObject::setDatum(int ConstrId, double Datum)

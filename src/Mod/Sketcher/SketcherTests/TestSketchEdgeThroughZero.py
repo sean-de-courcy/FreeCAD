@@ -753,6 +753,161 @@ class TestSketchEdgeThroughZero(unittest.TestCase):
             self._edge(40.0)
             self.assertFalse(self._half())
 
+    # A width in conflict with the height, left out with a warning: drawn 44, drawn further as it is.
+    def _leftOut(self, w):
+        self._corner()
+        self._named(h=C("Distance", 4, 26.0))
+        self.sk.delConstraint(self._index("w"))
+        self._named(w=C("Distance", 0, 1, 0, 2, w))
+        self.Doc.recompute()
+
+    def _takeAway(self, name, how):
+        index = self._index(name)
+        if how == "deleted":
+            self.sk.delConstraint(index)
+        elif how == "off":
+            self.sk.setActive(index, False)
+        else:
+            self.sk.setDriving(index, False)
+
+    def _again(self):
+        App.closeDocument(self.Doc.Name)
+        self.setUp()
+
+    # ops#1555: what was in the width's way is taken away. The figure is the one of the width typed after that: the
+    # line turns round and the height stays. It shrank to 0.004 mm, and the height went from 26 to 28.7, silently.
+    def testLeftOutThenMet(self):
+        for w in (40.0, 37.0, 34.0, 20.5, 5.0):
+            for how in ("deleted", "off", "reference"):
+                for opened in (False, True):
+                    with self.subTest(width=w, how=how, opened=opened), tempfile.TemporaryDirectory() as folder:
+                        self._leftOut(w)
+                        if w < 37.8:
+                            self.assertIn("Warning", self.sk.State)
+                            self.assertAlmostEqual(self.sk.Geometry[0].length(), 44.0, delta=TOL)
+                        if opened:
+                            self._reopen(folder)
+                        self._takeAway("h", how)
+                        self.Doc.recompute()
+                        self._healthy()
+                        self._edge(w)
+                        self.assertEqual(self._half(), w < 37.8)
+                        after = self._figure()
+                        self.sk.touch()
+                        self.Doc.recompute()
+                        self._sameFigure(after)
+                    self._again()
+
+    # The same where the line's distance from the origin is taken away: as the width typed after that.
+    def testLeftOutThenTheDistanceDeleted(self):
+        for w in (34.0, 20.5, 5.0):
+            with self.subTest(width=w):
+                figures = []
+                for typed in (False, True):
+                    self._leftOut(44.0 if typed else w)
+                    self._takeAway("q", "deleted")
+                    self.Doc.recompute()
+                    if typed:
+                        self._set("w", w)
+                    self._healthy()
+                    figures.append(self._figure())
+                    self._again()
+                for p, q in zip(*figures, strict=True):
+                    self.assertLess((p - q).Length, TOL)
+
+    # A plate 60 x 30 with both upper corners cut, every line with a direction. One length is left free.
+    def _plate(self, free):
+        p = [(0, 0), (60, 0), (60, 20), (50, 30), (12, 30), (0, 22)]
+        for i in range(6):
+            self.sk.addGeometry(_ls(*p[i], *p[(i + 1) % 6]))
+        self.sk.addConstraint([C("Coincident", i, 2, (i + 1) % 6, 1) for i in range(6)])
+        self.sk.addConstraint(
+            [C("Coincident", 0, 1, -1, 1), C("Horizontal", 0), C("Vertical", 1), C("Horizontal", 3), C("Vertical", 5)]
+            + [C("Angle", 2, math.radians(135)), C("Angle", 4, math.atan2(-8, -12))]
+        )
+        self._named(**{n: c for n, c in self._plateDims().items() if n != free})
+        self.Doc.recompute()
+        self._healthy()
+
+    def _plateDims(self, **values):
+        v = dict(width=60, right=20, height=30, top=38, left=22) | values
+        height = C("DistanceY", -1, 1, 3, 1, v["height"])
+        return dict(height=height) | {
+            n: C("Distance", i, v[n]) for n, i in (("width", 0), ("right", 1), ("top", 3), ("left", 5))
+        }
+
+    # A value left out is also met where the plain solve still found it in conflict, though nothing was in its way
+    # any more: a line has to turn round. It stayed left out, with the warning.
+    def testLeftOutThenFreed(self):
+        for free, name, value, other in (
+            ("left", "width", 30, "right"),
+            ("left", "width", 30, "height"),
+            ("left", "right", 32, "width"),
+            ("left", "right", 44, "height"),
+            ("top", "right", 32, "left"),
+            ("top", "right", 44, "height"),
+            ("top", "height", 15, "width"),
+        ):
+            with self.subTest(free=free, name=name, value=value, other=other):
+                figures = []
+                for typed in (False, True):
+                    self._again()
+                    self._plate(free)
+                    if not typed:
+                        self.sk.delConstraint(self._index(name))
+                        self._named(**{name: self._plateDims(**{name: value})[name]})
+                        self.Doc.recompute()
+                        self.assertIn("Warning", self.sk.State)
+                    self._takeAway(other, "deleted")
+                    self.Doc.recompute()
+                    if typed:
+                        self._set(name, float(value))
+                    self.assertNotIn("Warning", self.sk.State)
+                    self._healthy()
+                    figures.append(self._figure())
+                for p, q in zip(*figures, strict=True):
+                    self.assertLess((p - q).Length, TOL)
+
+    # Undone, the sketch is as it was left: the width left out, with the warning. Redone, the same figure.
+    def testLeftOutThenMetUndone(self):
+        self._leftOut(34.0)
+        drawn = self._figure()
+        self.Doc.openTransaction("delete")
+        self._takeAway("h", "deleted")
+        self.Doc.recompute()
+        self.Doc.commitTransaction()
+        self._edge(34.0)
+        for _ in range(2):
+            self.Doc.undo()
+            self._sameFigure(drawn)
+            self.sk.touch()
+            self.Doc.recompute()
+            self._sameFigure(drawn)
+            self.assertFalse(self._half())
+            self.Doc.redo()
+            self.Doc.recompute()
+            self._edge(34.0)
+            self.assertTrue(self._half())
+
+    # Something is added elsewhere, or taken away that was not in the way: the height still is, and nothing moves.
+    def testLeftOutStaysLeftOut(self):
+        self._leftOut(34.0)
+        drawn = self._figure()
+        a, b = self.sk.addGeometry([_ls(80, 0, 90, 5), _ls(90, 5, 95, 0)])
+        self._named(
+            length=C("Distance", a, 15), tie=C("Coincident", a, 2, b, 1), level=C("Horizontal", b), read=C("Distance", 1, 5)
+        )
+        self.sk.setDriving(self._index("read"), False)
+        for name in ("", "read", "length", "level", "tie"):
+            with self.subTest(deleted=name):
+                if name:
+                    self.sk.delConstraint(self._index(name))
+                self.Doc.recompute()
+                self.assertIn("Warning", self.sk.State)
+                self.assertFalse(self._half())
+                for p, q in zip(self._figure()[:10], drawn, strict=True):
+                    self.assertLess((p - q).Length, 1e-7)
+
     # A constraint added to the drawing is no changed dimension: solved as before.
     def testAddedConstraint(self):
         self._corner()
