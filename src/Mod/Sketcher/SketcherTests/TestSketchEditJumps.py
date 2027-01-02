@@ -194,7 +194,7 @@ class TestSketchEditJumps(unittest.TestCase):
 
     def testAnEditAfterARefusedValueIsTheSameAfterOpening(self):
         """a pitch circle's place that the point can't follow is refused and left out. The next edit gives one
-        figure, whether the file was closed between them or not"""
+        figure, whether the file was closed between them or not, and keeps the point under the centre (ops#1612)"""
         for refused in (300, 120):
             with self.subTest(refused=refused):
                 figures = []
@@ -212,6 +212,9 @@ class TestSketchEditJumps(unittest.TestCase):
                         sk.setDatum("Height", App.Units.Quantity(33, App.Units.Length))
                         self.assertAlmostEqual((sk.getPoint(0, 2) - sk.getPoint(0, 1)).Length, 33, delta=TOL)
                         figures.append(sk.getPoint(2, 1))
+                        centre = sk.getPoint(1, 3)
+                        under = centre.y - math.sqrt(400 - (figures[-1].x - centre.x) ** 2)
+                        self._assertPoint(figures[-1], 60 + 20 * math.cos(math.radians(-5)), under, f"opened {reopened}")
                         App.closeDocument(self.doc.Name)
                         self.doc = App.newDocument("SketchEditJumps")
                 self.assertLess((figures[0] - figures[1]).Length, TOL, f"in the session {figures[0]}, opened {figures[1]}")

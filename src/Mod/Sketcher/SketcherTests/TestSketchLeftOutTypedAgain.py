@@ -114,10 +114,17 @@ class TestSketchLeftOutTypedAgain(unittest.TestCase):
             self._same(self._figure(sk), before)
 
     def testTheSavedValueTypedAgain(self):
-        sk = self._saved()
-        before = self._figure(sk)
-        self._set(sk, "gap", 25.5)
-        self._is_applied(sk, 25.5, before)
+        """as the first edit after opening, where nothing was solved yet, and after a recompute that solved"""
+        for solved in (False, True):
+            with self.subTest(solved=solved):
+                sk = self._saved()
+                before = self._figure(sk)
+                if solved:
+                    sk.touch()
+                    self.doc.recompute()
+                    self._is_left_out(sk, 42.5)
+                self._set(sk, "gap", 25.5)
+                self._is_applied(sk, 25.5, before)
 
     def testUndone(self):
         """the saved figure comes back and stays, and the redo applies the value again"""

@@ -1825,7 +1825,8 @@ private:
     /// FreeCAD-CH (ops#1303): set by setUpSketch(), unless the constraints are withheld; cleared by
     /// a solve and by every write of the geometry, the external geometry or the constraints. Only
     /// for the restore: the trial set-ups of diagnoseAdditionalConstraints() and of a drag don't
-    /// clear it
+    /// clear it. And for setDatum() to spare a set-up (ops#1612): told wrongly, drawnLength() decides or
+    /// the edit goes as without it
     bool solverSetUpIsCurrent {false};
     int solverSetUpCount {0};
     /// FreeCAD-CH (ops#658): the driving datums the written geometry was last solved with, by

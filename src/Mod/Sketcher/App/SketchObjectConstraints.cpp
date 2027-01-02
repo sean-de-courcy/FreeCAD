@@ -5151,9 +5151,9 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             return false;
         }
         const std::vector<Constraint*>& constraints = Constraints.getValues();
-        // an edited dimension, against the values the drawing was solved with, as a continuation takes them: none
-        // after a refused value, also where the file was closed since. A recompute that only follows other
-        // geometry stays as it was
+        // an edited dimension, against the values the drawing was solved with, as a continuation takes them. After
+        // a refused value, also where the file was closed since, those setDatum() read from the drawing (ops#1612),
+        // else none. A recompute that only follows other geometry stays as it was
         const bool edited = std::ranges::any_of(changedValues(), [](const auto& change) {
             return isAnotherValue(change.second, change.first->getValue());
         });
@@ -5761,8 +5761,17 @@ int SketchObject::setDatum(int ConstrId, double Datum)
     // FreeCAD-CH (ops#1612, notes/left-out-value-typed-again-1612.md): a dimension left out so far, in a file
     // or by the edit before, has a value that the drawing doesn't meet, so no solve knows where to start
     std::optional<double> drawn;
-    if (!first && lastSolvedDatums.empty() && lastSolvedAroundConflict
-        && lastNotApplied.contains(ConstrId)) {
+    const auto leftOutSoFar = [&]() {
+        if (lastSolvedAroundConflict) {
+            return lastNotApplied.contains(ConstrId);
+        }
+        // no solve has written a figure since the file was opened or a step undone: the drawing tells. While
+        // the set-up of the restore stands, a dimension that the drawing meets needs no further one
+        return !savedDatums.empty() && walkStart.asked.empty()
+            && !(solverSetUpIsCurrent
+                 && std::abs(solvedSketch.calculateConstraintError(ConstrId + 1)) < 1e-7);
+    };
+    if (!first && lastSolvedDatums.empty() && leftOutSoFar()) {
         drawn = drawnLength(ConstrId, Datum);
     }
     newVals[ConstrId] = newVals[ConstrId]->clone();
