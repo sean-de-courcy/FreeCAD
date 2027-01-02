@@ -164,6 +164,64 @@ class TestBooleanToolsDisplayGui(unittest.TestCase):
         vo.Display = "Tools"
         self.assertToolsShown(lo=(0, 0, -5))
 
+    def shown(self):
+        """The mode switch's child that is drawn: 0 the tools, above it the result, -1 nothing"""
+        return self.boolean.ViewObject.SwitchNode.whichChild.getValue()
+
+    def test_tools_are_drawn(self):
+        """Display = Tools draws the tools, not the result, and Result the result again; after a hide
+        and show, another DisplayMode and a reopen too (ops#1500: the result stayed drawn)"""
+        vo = self.boolean.ViewObject
+        result = self.shown()
+        self.assertGreater(result, 0)
+        vo.Display = "Tools"
+        self.assertEqual(self.shown(), 0)
+        vo.hide()
+        self.assertEqual(self.shown(), -1)
+        vo.show()
+        self.assertEqual(self.shown(), 0)
+        vo.DisplayMode = "Wireframe"
+        self.assertEqual(self.shown(), 0)
+        vo.DisplayMode = "Flat Lines"
+        self.assertEqual(self.shown(), 0)
+        vo.Display = "Result"
+        self.assertEqual(self.shown(), result)
+        vo.Display = "Tools"
+        self.reopen()
+        self.assertEqual(self.shown(), 0)
+        self.assertToolsShown()
+
+    def test_display_of_a_hidden_boolean(self):
+        """Display changed while the Boolean is hidden does not show it (ops#1500)"""
+        vo = self.boolean.ViewObject
+        vo.hide()
+        for display, drawn in (("Tools", 0), ("Result", 1)):
+            vo.Display = display
+            self.assertEqual(self.shown(), -1, display)
+            vo.show()
+            self.assertEqual(min(self.shown(), 1), drawn, display)
+            vo.hide()
+
+    def test_display_while_a_tool_body_is_active(self):
+        """Display changed while a tool's Body is active is drawn at once and stays when that Body
+        is no longer active; a hidden Boolean stays hidden (ops#1500)"""
+        vo = self.boolean.ViewObject
+        view = Gui.ActiveDocument.ActiveView
+        result = self.shown()
+        for display, drawn in (("Tools", 0), ("Result", result)):
+            view.setActiveObject("pdbody", self.doc.getObject("CylTool"))
+            vo.Display = display
+            self.assertEqual(self.shown(), drawn, display)
+            view.setActiveObject("pdbody", None)
+            self.assertEqual(self.shown(), drawn, display)
+        vo.hide()
+        view.setActiveObject("pdbody", self.doc.getObject("CylTool"))
+        for display in ("Tools", "Result"):
+            vo.Display = display
+            self.assertEqual(self.shown(), -1, display)
+        view.setActiveObject("pdbody", None)
+        self.assertEqual(self.shown(), -1)
+
     def test_visibility_activation_undo(self):
         """B5: with Tools, the display matches Group after hide/show, a Body's activation and undo/redo"""
         vo = self.boolean.ViewObject

@@ -446,6 +446,15 @@ const char* ViewProviderBoolean::getDefaultDisplayMode() const
     return "Flat Lines";
 }
 
+void ViewProviderBoolean::setDisplayMode(const char* ModeName)
+{
+    ViewProvider::setDisplayMode(ModeName);
+
+    if (Display.getValue() != 0) {
+        setDisplayMaskMode("BooleanTools");
+    }
+}
+
 std::vector<App::DocumentObject*> ViewProviderBoolean::claimChildren3D() const
 {
     auto* feature = getObject<PartDesign::Boolean>();
@@ -463,9 +472,14 @@ void ViewProviderBoolean::onChanged(const App::Property* prop)
         if (toolsDisplayWanted()) {
             updateToolsDisplay();
         }
+        const bool wasShown = Gui::ViewProvider::isShow();
         setDisplayMode(getConfiguredDisplayMode());
         if (_activeBodyExposure) {
             _activeBodyExposure->booleanMode = getActualMode();
+        }
+        if (!wasShown) {
+            // FreeCAD-CH (ops#1500): a mode moves the switch, which shows a hidden Boolean
+            setTemporaryVisible(this, false);
         }
     }
 
@@ -657,10 +671,6 @@ void ViewProviderBoolean::updateToolsDisplay()
     _toolsDisplayStale = false;
 }
 
-// Display = Tools does not move the switch onto the group at this commit (ops#1303, c803, run on
-// integration e135d88ed3: whichChild stays on the result's mode after Display = Tools and a hide
-// and show): setDisplayMode("BooleanTools") reaches no setDisplayMaskMode. The group is still
-// filled then, as before, so a fix there needs nothing here.
 bool ViewProviderBoolean::toolsDisplayWanted() const
 {
     if (Display.getValue() != 0) {
