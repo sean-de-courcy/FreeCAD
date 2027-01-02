@@ -1192,6 +1192,31 @@ RESULT_CHANGES = [
         "still left out in release 27. Not where geometry the sketch uses moves in the same recompute: that "
         "goes as before (ops#1554)",
     },
+    {
+        "release": 29,
+        "issue": "ops#1595",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("FullRoundFillet",),
+        "text": "a fillet of constant radius on a wall twice the radius wide to within rounding, where "
+        "two rounds meet along one line on a face, could fail at one position and build at "
+        "another a last digit away, because the one cut by all its rounds left a round's "
+        "material or face behind. Where OCCT fails and every other route refuses, that cut is "
+        "now made once more with a tolerance of 1e-5 mm, and its result is taken only if it is "
+        "one valid solid that removes the rounds' volume by hand calculation. A fillet that "
+        "builds today takes the same route as before. In a studio step over several parts, a "
+        "part whose fillet failed this way and was passed through unrounded is now rounded "
+        "(ops#1595)",
+    },
+    {
+        "release": 29,
+        "issue": "ops#1553",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("LooseEdgeUnderOverhang",),
+        "text": "a fillet along a free-form edge that ends under an overhang no longer leaves loose "
+        "edges inside its round's face, edges that bound nothing. At some sizes it did, beside "
+        "the line where the round meets the wall. The solid is the same, but its edges can be "
+        "numbered differently (ops#1553)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

@@ -851,6 +851,10 @@ names it.
 | `fix/i1604-edit-jumps` | fix | ops#1604 | - | `fix/i1601-following-constraint` `72f731c8a4` | - | never (fork fix; an edit leaves a part it need not move where it is, not at its mirror image) |
 | `fix/i1554-on-train20` | fix | ops#1554 | - | `cand/train19` `ed7cc6eb45` | - | never (fork fix; a large dimension change is reached, and a line keeps its side of a circle, as the first edit after opening the file too) |
 | `cand/train20` | infra | ops#1303 | - | `cand/train19` `ed7cc6eb45` | (fork PR 876) | never (train 20: the parts without a PR of their own: ops#1554, ops#1602, ops#1604, ops#1605) |
+| `fix/i1595-full-round` | fix | ops#1595 | - | `cand/train18` `e2f6d115a3` | - | never (fork fix; a fillet whose two rounds meet along one line redoes a cut that lost a tool) |
+| `fix/i1553-loose-edges` | fix | ops#1553 | - | picked onto `cand/train22` | - | never (fork fix; a round under an overhang leaves no loose edge in its face) |
+| `fix/i1580-pick-tests` | test | ops#1580 | - | picked onto `cand/train22` | - | never (fork test; a model edge is clicked beside its middle, from above) |
+| `cand/train22` | infra | ops#1303 | - | `integration` `baece9cf74` | - | never (train 22: the parts without a PR of their own: ops#1553, ops#1580, ops#1595) |
 
 ## Fork-only commits in carried topics
 
