@@ -414,6 +414,7 @@ void EditModeGeometryCoinManager::updateGeometryColor(
         auto preselectpoint = ViewProviderSketchCoinAttorney::getPreselectPoint(viewProvider);
         auto preselectcross = ViewProviderSketchCoinAttorney::getPreselectCross(viewProvider);
         auto preselectcurve = ViewProviderSketchCoinAttorney::getPreselectCurve(viewProvider);
+        auto toolcurve = ViewProviderSketchCoinAttorney::getToolHighlightedCurve(viewProvider);
 
         auto raisePoint = [](SbVec3f& point, float height) {
             float x, y, z;
@@ -514,7 +515,7 @@ void EditModeGeometryCoinManager::updateGeometryColor(
                 int indexes = (editModeScenegraphNodes.CurveSet[l][t]->numVertices[i]);
 
                 // FreeCAD-CH (ops#640 polish P7): a hovered region's boundary curves too
-                bool preselected = (preselectcurve == GeoId)
+                bool preselected = (preselectcurve == GeoId) || (toolcurve == GeoId)
                     || ViewProviderSketchCoinAttorney::isCurveRegionHovered(viewProvider, GeoId);
 
                 auto* obj = viewProvider.getSketchObject();

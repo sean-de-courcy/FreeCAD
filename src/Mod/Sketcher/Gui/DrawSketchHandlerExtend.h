@@ -40,6 +40,59 @@
 namespace SketcherGui
 {
 
+/// FreeCAD-CH (ops#1610): a click on a line's or an arc's end means that curve, as a click beside it
+/// does (the end point takes the pick up to some 11 px around it). The one curve of the sketch that
+/// ends at the picked point, if it is a line or an arc, and which of its ends is there. A point where
+/// two curves end, or none (a centre, a lone point), gives GeoUndef. Another curve passing through
+/// doesn't count, nor do external curves: Extend can't change them.
+inline int loneCurveEndingAt(
+    Sketcher::SketchObject* sketch,
+    const Base::Vector3d& point,
+    Sketcher::PointPos& end
+)
+{
+    // ends held together by the solver can lie a little apart
+    constexpr double together = 1e-4;
+    int found = Sketcher::GeoEnum::GeoUndef;
+    for (int geoId = 0; geoId <= sketch->getHighestCurveIndex(); ++geoId) {
+        const Part::Geometry* geom = sketch->getGeometry(geoId);
+        if (!geom || !geom->isDerivedFrom<Part::GeomBoundedCurve>()) {
+            continue;
+        }
+        for (auto pos : {Sketcher::PointPos::start, Sketcher::PointPos::end}) {
+            if ((Sketcher::SketchObject::getPoint(geom, pos) - point).Length() > together) {
+                continue;
+            }
+            if (found != Sketcher::GeoEnum::GeoUndef) {
+                return Sketcher::GeoEnum::GeoUndef;
+            }
+            found = geoId;
+            end = pos;
+        }
+    }
+    if (found == Sketcher::GeoEnum::GeoUndef) {
+        return found;
+    }
+    const Part::Geometry* geom = sketch->getGeometry(found);
+    if (!(geom->is<Part::GeomLineSegment>() || geom->is<Part::GeomArcOfCircle>())
+        || sketch->getGroupHandleIfInGroup(found) != found) {  // a click beside it takes the group
+        return Sketcher::GeoEnum::GeoUndef;
+    }
+    return found;
+}
+
+/// The same for a vertex index, as the preselection and VertexN (N - 1) count them.
+inline int loneCurveEndingAtVertex(Sketcher::SketchObject* sketch, int vertex, Sketcher::PointPos& end)
+{
+    int geoId = Sketcher::GeoEnum::GeoUndef;
+    Sketcher::PointPos pos = Sketcher::PointPos::none;
+    sketch->getGeoVertexIndex(vertex, geoId, pos);
+    if (geoId == Sketcher::GeoEnum::GeoUndef) {
+        return geoId;
+    }
+    return loneCurveEndingAt(sketch, sketch->getPoint(geoId, pos), end);
+}
+
 class ExtendSelection: public Gui::SelectionFilterGate
 {
     App::DocumentObject* object;
@@ -70,6 +123,14 @@ public:
             if (geom->is<Part::GeomLineSegment>() || geom->is<Part::GeomArcOfCircle>()) {
                 return true;
             }
+        }
+        else if (element.substr(0, 6) == "Vertex" || element == "RootPoint") {
+            auto* sketch = static_cast<Sketcher::SketchObject*>(object);
+            auto end = Sketcher::PointPos::none;
+            const int geoId = element == "RootPoint"
+                ? loneCurveEndingAt(sketch, Base::Vector3d(0, 0, 0), end)
+                : loneCurveEndingAtVertex(sketch, std::atoi(element.substr(6).c_str()) - 1, end);
+            return geoId != Sketcher::GeoEnum::GeoUndef;
         }
         return false;
     }
@@ -208,7 +269,13 @@ public:
                 double modStartAngle = start;
                 double modArcAngle = end - start;
                 bool outOfArc = arcHalf.GetAngle(angle) * 2.0 > arcAngle;
-                if (ExtendFromStart) {
+                // FreeCAD-CH (ops#1610): on the end itself either side is a matter of rounding, and
+                // the wrong one is a full turn: nothing to extend there
+                constexpr double onTheEnd = 1e-6;
+                if ((ExtendFromStart ? angleToStartAngle : angleToEndAngle) < onTheEnd) {
+                    // as it is
+                }
+                else if (ExtendFromStart) {
                     bool isCCWFromStart = crossProduct(angle, startAngle) < 0;
                     if (outOfArc) {
                         if (isCCWFromStart) {
@@ -281,6 +348,15 @@ public:
         }
     }
 
+    /// FreeCAD-CH (ops#1610): before the first click, an end point under the cursor highlights the
+    /// curve a click there takes, as the cursor on the curve itself does
+    int highlightedCurve() const override
+    {
+        auto end = Sketcher::PointPos::none;
+        return Mode == STATUS_SEEK_First ? curveOfHoveredEnd(end)
+                                         : static_cast<int>(Sketcher::GeoEnum::GeoUndef);
+    }
+
     bool pressButton(Base::Vector2d onSketchPos) override
     {
         Q_UNUSED(onSketchPos);
@@ -292,6 +368,10 @@ public:
         Q_UNUSED(onSketchPos);
         if (Mode == STATUS_SEEK_First) {
             BaseGeoId = getPreselectCurve();
+            auto pickedEnd = Sketcher::PointPos::none;
+            if (BaseGeoId < 0) {
+                BaseGeoId = curveOfHoveredEnd(pickedEnd);
+            }
             if (BaseGeoId > -1) {
                 const Part::Geometry* geom = sketchgui->getSketchObject()->getGeometry(BaseGeoId);
                 if (geom->is<Part::GeomLineSegment>()) {
@@ -300,7 +380,9 @@ public:
                     Base::Vector3d end3d = seg->getEndPoint();
                     Base::Vector2d start = Base::Vector2d(start3d.x, start3d.y);
                     Base::Vector2d end = Base::Vector2d(end3d.x, end3d.y);
-                    SavedExtendFromStart = (onSketchPos.Distance(start) < onSketchPos.Distance(end));
+                    SavedExtendFromStart = pickedEnd == Sketcher::PointPos::none
+                        ? onSketchPos.Distance(start) < onSketchPos.Distance(end)
+                        : pickedEnd == Sketcher::PointPos::start;
                     ExtendFromStart = SavedExtendFromStart;
                     Mode = STATUS_SEEK_Second;
                 }
@@ -314,11 +396,14 @@ public:
                         = Base::Vector2d(onSketchPos.x - center.x, onSketchPos.y - center.y);
                     double angleToStart = angle.GetAngle(Base::Vector2d(cos(start), sin(start)));
                     double angleToEnd = angle.GetAngle(Base::Vector2d(cos(end), sin(end)));
-                    ExtendFromStart = (angleToStart < angleToEnd);  // move start point if closer to
-                                                                    // angle than end point
+                    // move start point if closer to angle than end point
+                    ExtendFromStart = pickedEnd == Sketcher::PointPos::none
+                        ? angleToStart < angleToEnd
+                        : pickedEnd == Sketcher::PointPos::start;
                     EditCurve.resize(31);
                     Mode = STATUS_SEEK_Second;
                 }
+                Increment = 0;  // a second click without a move between extends by nothing
                 filterGate->setDisabled(true);
             }
         }
@@ -411,6 +496,18 @@ private:
         return QStringLiteral("Sketcher_Pointer_Extension");
     }
 
+    /// The line or arc whose own end is under the cursor (loneCurveEndingAt), or GeoUndef
+    int curveOfHoveredEnd(Sketcher::PointPos& end) const
+    {
+        Sketcher::SketchObject* sketch = sketchgui->getSketchObject();
+        if (getPreselectCross() == 0) {  // the origin, which takes the pick from an end on it
+            return loneCurveEndingAt(sketch, Base::Vector3d(0, 0, 0), end);
+        }
+        const int vertex = getPreselectPoint();
+        return vertex < 0 ? static_cast<int>(Sketcher::GeoEnum::GeoUndef)
+                          : loneCurveEndingAtVertex(sketch, vertex, end);
+    }
+
 protected:
     SelectMode Mode;
     std::vector<Base::Vector2d> EditCurve;
@@ -444,7 +541,7 @@ public:
     }
 
 private:
-    int crossProduct(Base::Vector2d& vec1, Base::Vector2d& vec2)
+    double crossProduct(Base::Vector2d& vec1, Base::Vector2d& vec2)
     {
         return vec1.x * vec2.y - vec1.y * vec2.x;
     }

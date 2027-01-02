@@ -5789,6 +5789,15 @@ int ViewProviderSketch::getPreselectCurve() const
     return -1;
 }
 
+int ViewProviderSketch::getToolHighlightedCurve() const
+{
+    // a tool being started is stored, and the curves recoloured, before it knows its sketch
+    if (!isInEditMode() || !sketchHandler || !sketchHandler->sketchgui) {
+        return Sketcher::GeoEnum::GeoUndef;
+    }
+    return sketchHandler->highlightedCurve();
+}
+
 int ViewProviderSketch::getPreselectCross() const
 {
     // TODO: This function spreads over several files. It should be refactored into something less

@@ -1004,6 +1004,8 @@ private:
     int getPreselectPoint() const;
     int getPreselectCurve() const;
     int getPreselectCross() const;
+    /// FreeCAD-CH (ops#1610): the curve the active tool highlights, or GeoUndef
+    int getToolHighlightedCurve() const;
     void setPreselectPoint(int PreselectPoint);
     void setPreselectRootPoint();
     void resetPreselectPoint();
