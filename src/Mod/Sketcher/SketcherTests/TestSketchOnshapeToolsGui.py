@@ -1564,6 +1564,127 @@ class TestSketchTrimDragGui(SketchSplitTestCase):
         self.assertEqual(len(self.lines()), 6, f"Expected nothing else changed: {self.sketch.Geometry}")
         self.assertEqual(self.modals["seen"], [])
 
+    def draw(self, *lines):
+        """The sketch holds these lines only, each ((x, y), (x, y))."""
+        self.sketch.deleteAllGeometry()
+        for p, q in lines:
+            self.sketch.addGeometry(Part.LineSegment(V(*p, 0), V(*q, 0)), False)
+        self.doc.recompute()
+
+    def assert_lines(self, *lines):
+        for p, q in lines:
+            self.assertTrue(self.has_line(V(*p, 0), V(*q, 0)), f"Expected {p}-{q}: {self.sketch.Geometry}")
+        self.assertEqual(len(self.lines()), len(lines), f"Expected no other line: {self.sketch.Geometry}")
+        self.assertEqual(self.modals["seen"], [])
+
+    def test_one_long_move_trims_every_line_it_crosses(self):
+        """ops#1622: a quick hand is past several lines before the next mouse move comes."""
+        self.start_trim()
+        self.drag((1.0, 8), (7.0, 8), (7.2, 8.2))
+        self.assert_lines(
+            ((0, 5), (8, 5)), *[((x, 0), (x, 5)) for x in (2, 4, 6)], *[((x, 0), (x, 10)) for x in (12, 14)]
+        )
+        # one step takes back the whole drag
+        self.doc.undo()
+        self.flush_gui(60)
+        self.assert_lines(((0, 5), (8, 5)), *[((x, 0), (x, 10)) for x in (2, 4, 6, 12, 14)])
+
+    def test_a_drag_trims_pieces_shorter_than_the_reach_of_their_ends(self):
+        """ops#1622: the three lines stand out by 0.4 only, where the ends take the pick."""
+        self.draw(((0, 5), (8, 5)), *[((x, 0), (x, 5.4)) for x in (2, 4, 6)])
+        self.start_trim()
+        # pressed away from V, which the pick reaches from the path
+        self.drag((1.0, 6.5), (1.0, 5.2), *[(1 + 0.2 * k, 5.2) for k in range(1, 31)])
+        self.assert_lines(((0, 5), (8, 5)), *[((x, 0), (x, 5)) for x in (2, 4, 6)])
+
+    def test_a_drag_beside_the_middle_of_lines_takes_one_half(self):
+        """ops#1622: V crosses the lines at their middle, which the cursor snaps to."""
+        self.draw(((0, 5), (8, 5)), *[((x, 0), (x, 10)) for x in (2, 4, 6)])
+        self.start_trim()
+        self.drag((1.0, 5.35), *[(1 + 0.2 * k, 5.35) for k in range(1, 31)])
+        self.assert_lines(((0, 5), (8, 5)), *[((x, 0), (x, 5)) for x in (2, 4, 6)])
+
+    def test_a_hand_that_shakes_during_the_press_takes_no_neighbour(self):
+        """ops#1622: the press trims G2's upper end; the small move after it crosses nothing."""
+        self.start_trim()
+        self.trace((4.0, 7.0), (4.0, 6.0))
+        self.drag((4.0, 5.5), (4.05, 5.2), (4.1, 5.15))
+        self.assert_lines(
+            ((0, 5), (8, 5)), ((4, 0), (4, 5)), *[((x, 0), (x, 10)) for x in (2, 6, 12, 14)]
+        )
+
+    def test_a_drag_across_circles_takes_the_pieces_it_crosses(self):
+        """ops#1622: two circles of radius 3 with centres 4 apart; the path along
+        the level through the centres crosses the right circle's inner arc at x = 4 and the left
+        one's at x = 6. The outer arcs stay, each from one common
+        point to the other: 360 - 2 acos(2 / 3) degrees."""
+        self.sketch.deleteAllGeometry()
+        for x in (3, 7):
+            self.sketch.addGeometry(Part.Circle(V(x, 5, 0), V(0, 0, 1), 3), False)
+        self.doc.recompute()
+        self.start_trim()
+        self.drag((3.5, 5.0), (6.5, 5.1), (6.7, 5.1))
+        arcs = self.sketch.Geometry
+        self.assertEqual(len(arcs), 2, arcs)
+        for arc in arcs:
+            self.assertAlmostEqual(arc.length(), 3 * (2 * math.pi - 2 * math.acos(2 / 3)), places=5)
+
+    def test_an_undo_with_the_button_held_keeps_the_later_trims_undoable(self):
+        """ops#1622: G1 trimmed, undone before the release; G2, trimmed after that, is a step."""
+        whole = (((0, 5), (8, 5)), *[((x, 0), (x, 10)) for x in (2, 4, 6, 12, 14)])
+        self.start_trim()
+        held = QtCore.Qt.LeftButton
+        press, move, release = (
+            QtCore.QEvent.MouseButtonPress,
+            QtCore.QEvent.MouseMove,
+            QtCore.QEvent.MouseButtonRelease,
+        )
+        self.move(self.viewport, self.screen_point(1.0, 8))
+        self.send_mouse(self.viewport, press, self.screen_point(1.0, 8), held, held)
+        for x in (1.5, 3.0):
+            self.send_mouse(self.viewport, move, self.screen_point(x, 8), QtCore.Qt.NoButton, held)
+            self.pump(80)
+        self.assertTrue(self.has_line(V(2, 0, 0), V(2, 5, 0)), self.sketch.Geometry)
+        self.doc.undo()
+        self.pump(80)
+        self.assert_lines(*whole)
+        self.send_mouse(self.viewport, move, self.screen_point(5.0, 8), QtCore.Qt.NoButton, held)
+        self.pump(80)
+        self.send_mouse(
+            self.viewport, release, self.screen_point(5.0, 8), held, QtCore.Qt.NoButton
+        )
+        self.flush_gui(150)
+        self.assertTrue(self.has_line(V(4, 0, 0), V(4, 5, 0)), self.sketch.Geometry)
+        self.doc.undo()
+        self.flush_gui(60)
+        self.assert_lines(*whole)
+
+    def test_a_drag_leaves_a_hidden_line(self):
+        """ops#1622: G2 is unticked in the element list (layer 2), so nobody sees it."""
+        import SketcherGui
+
+        kind = "SketcherGui::ViewProviderSketchGeometryExtension"
+        geometry = self.sketch.Geometry
+        extension = SketcherGui.ViewProviderSketchGeometryExtension()
+        extension.VisualLayerId = 2
+        geometry[2].setExtension(extension)
+        self.sketch.Geometry = geometry
+        self.doc.recompute()
+        self.assertEqual(self.sketch.Geometry[2].getExtensionOfType(kind).VisualLayerId, 2)
+        self.start_trim()
+        self.drag((1.0, 8), (3.0, 8), (5.0, 8), (7.0, 8))
+        self.assertTrue(self.has_line(V(4, 0, 0), V(4, 10, 0)), self.sketch.Geometry)
+
+    def test_a_shaking_click_at_a_crossing_takes_one_piece(self):
+        """ops#1622: along V to its crossing with G2; the click takes G2's upper end, and a pixel
+        or two across V while the button is down leaves V whole."""
+        self.start_trim()
+        self.trace((2.8, 5.0), (3.4, 5.0), (4.0, 5.0))
+        self.drag((4.0, 5.0), (3.95, 4.95), (3.95, 5.05))
+        self.assert_lines(
+            ((0, 5), (8, 5)), ((4, 0), (4, 5)), *[((x, 0), (x, 10)) for x in (2, 6, 12, 14)]
+        )
+
     def test_a_drag_across_free_lines_deletes_them(self):
         self.start_trim()
         self.trace((11.0, 8), (11.5, 8))

@@ -24,6 +24,8 @@
 
 #pragma once
 
+#include <algorithm>
+
 #include <QApplication>
 #include <Base/Tools.h>
 
@@ -115,19 +117,57 @@ public:
         Gui::Selection().rmvSelectionGate();
     }
 
+    void mouseMove(SnapManager::SnapHandle snapHandle) override
+    {
+        // FreeCAD-CH (ops#1622): a sweep follows the cursor itself, not snapped: the snap to a line's
+        // middle (a twentieth of its length each way) put the cut on a crossing there, and both
+        // halves went
+        const Base::Vector2d cursor = snapHandle.cursorPos;
+        if (mousePressed) {
+            if (!snapHandle.mgr) {
+                return;  // the tool panel repeats the last position after a change (key U)
+            }
+            Base::Vector2d last = cursor;
+            toolWidgetManager.enforceControlParameters(last);  // that position is this one
+            // a hand that shakes during a click is no sweep
+            if (!sweeping && (cursor - cursorPos).Length() <= 0.6 * SketchCurveTracer::pickRadius(sketchgui)) {  // NOLINT
+                return;
+            }
+            sweeping = true;
+            sweep(cursorPos, cursor);
+            cursorPos = cursor;
+            hoverPos = cursor;  // where the next press is, if no move comes between
+            return;
+        }
+        if (snapHandle.mgr) {
+            cursorPos = cursor;
+            hasCursor = true;
+        }
+        DrawSketchHandlerTrimmingBase::mouseMove(snapHandle);
+    }
+
     bool pressButton(Base::Vector2d onSketchPos) override
     {
+        closeTrims();  // a release that never came
         mousePressed = true;
+        sweeping = false;
+        inPress = true;
+        if (!hasCursor) {
+            cursorPos = onSketchPos;
+        }
         pressing = hasHover;  // the press trims what the last hover showed
         // FreeCAD-CH (sketcher 4): a button event's position is the point the pick hit, often a
         // vertex of the curve's drawn polyline (a line's middle, millimetres from the cursor), so
         // a click trimmed the wrong piece; the last hover's position is the cursor's
-        return DrawSketchControllableHandler::pressButton(hasHover ? hoverPos : onSketchPos);
+        const bool done = DrawSketchControllableHandler::pressButton(hasHover ? hoverPos : onSketchPos);
+        inPress = false;
+        return done;
     }
 
     bool releaseButton(Base::Vector2d onSketchPos) override
     {
         mousePressed = false;
+        closeTrims();
         return DrawSketchControllableHandler::releaseButton(onSketchPos);
     }
 
@@ -142,8 +182,11 @@ public:
     {
         int preselect = getPreselectCurve();
 
-        // Hold-and-drag trim; the press itself trims what the last hover resolved
+        // The press trims what the last hover resolved; the moves after it, see sweep()
         if (mousePressed) {
+            if (!inPress) {
+                return;
+            }
             if (!pressing) {
                 trimPos = onSketchPos;
                 geoIdToTrim = preselect;
@@ -243,7 +286,13 @@ public:
         Gui::Selection().rmvPreselect();
 
         try {
-            openCommand(QT_TRANSLATE_NOOP("Command", "Trim edge"));
+            // FreeCAD-CH (ops#1622): one undo step from the press to the release (closeTrims); Esc
+            // before the release takes back the whole sweep
+            if (!isStepOpen()) {
+                openCommand(QT_TRANSLATE_NOOP("Command", "Trim edge"));
+                trimsOpen = true;
+                trimmed = false;
+            }
             Gui::cmdAppObjectArgs(
                 sketchgui->getObject(),
                 "trim(%d,App.Vector(%.12g,%.12g,0),%s)",
@@ -252,8 +301,7 @@ public:
                 trimPos.y,
                 includeAxes ? "True" : "False"
             );
-            commitCommand();
-            tryAutoRecompute(sketchgui->getObject<Sketcher::SketchObject>());
+            trimmed = true;
         }
         catch (const Base::Exception&) {
             Gui::NotifyError(
@@ -261,13 +309,122 @@ public:
                 QT_TRANSLATE_NOOP("Notifications", "Error"),
                 QT_TRANSLATE_NOOP("Notifications", "Failed to trim edge")
             );
-            abortCommand();
+            if (!trimmed) {
+                abortCommand();
+                trimsOpen = false;
+            }
         }
         // the geometry changed: the traced curve's index and its crossings are stale
         tracer.reset();
     }
 
 private:
+    /// Whether the undo step of this click or sweep is still open: an undo with the button held ends it.
+    bool isStepOpen() const
+    {
+        return trimsOpen
+            && sketchgui->getObject()->getDocument()->getBookedTransactionID() == currentTransactionID;
+    }
+
+    /// Ends the undo step of a click or a sweep.
+    void closeTrims()
+    {
+        if (isStepOpen()) {
+            commitCommand();
+            tryAutoRecompute(sketchgui->getObject<Sketcher::SketchObject>());
+        }
+        trimsOpen = false;
+        trimmed = false;
+    }
+
+    struct Crossing
+    {
+        double along;  // on the path, 0 to 1
+        int geoId;
+        Base::Vector2d at;
+    };
+
+    /// The places where the path from one cursor position to the next crosses a curve Trim takes,
+    /// from `start` on (0 to 1 along the path), in the path's order.
+    std::vector<Crossing> crossingsOf(const Base::Vector2d& from, const Base::Vector2d& to, double start) const
+    {
+        std::vector<Crossing> found;
+        const Base::Vector2d path = to - from;
+        const double length = path.Length();
+        constexpr double onCurve = 1e-7;
+        constexpr double slack = 1e-9;  // a crossing at a position between two moves is on both paths
+        if (length <= onCurve) {
+            return found;
+        }
+        Part::GeomLineSegment segment;
+        segment.setPoints(Base::Vector3d(from.x, from.y, 0), Base::Vector3d(to.x, to.y, 0));
+        const auto* sketch = sketchgui->getSketchObject();
+        for (int geoId = 0; geoId <= sketch->getHighestCurveIndex(); ++geoId) {
+            if (!isTrimmable(geoId) || !isShown(geoId)) {
+                continue;
+            }
+            const auto* curve = dynamic_cast<const Part::GeomCurve*>(sketch->getGeometry(geoId));
+            std::vector<std::pair<Base::Vector3d, Base::Vector3d>> points;
+            try {
+                if (!curve || !curve->intersect(&segment, points, onCurve)) {
+                    continue;
+                }
+            }
+            catch (...) {  // no intersection found
+                continue;
+            }
+            for (const auto& pair : points) {
+                const Base::Vector2d at(pair.first.x, pair.first.y);
+                const double along = ((at - from) * path) / (length * length);
+                // a curve that only ends on the path isn't crossed: so is one trimmed there just now
+                if (along >= start - slack && along <= 1 + slack && (!endsAt(geoId, at) || Sketcher::SketchObject::isClosedCurve(curve))) {
+                    found.push_back({along, geoId, at});
+                }
+            }
+        }
+        std::ranges::stable_sort(found, {}, &Crossing::along);
+        return found;
+    }
+
+    /// Whether the curve is drawn: one unticked in the element list isn't.
+    bool isShown(int geoId) const
+    {
+        const auto layers = sketchgui->VisualLayerList.getValues();
+        const int layer = getSafeGeomLayerId(sketchgui->getSketchObject()->getGeometry(geoId));
+        return layer < 0 || layer >= static_cast<int>(layers.size()) || layers[layer].isVisible();
+    }
+
+    /// FreeCAD-CH (ops#1622): a move with the button held trims every piece its path crosses, and
+    /// nothing else. The preselection at the new position alone missed the pieces a quick hand passed
+    /// between two moves, never found one so short that its ends take the pick, and took a
+    /// neighbour within the pick radius.
+    void sweep(const Base::Vector2d& from, const Base::Vector2d& to)
+    {
+        double start = 0;
+        auto crossings = crossingsOf(from, to, start);
+        while (!crossings.empty()) {
+            const Crossing next = crossings.front();
+            geoIdToTrim = next.geoId;
+            trimPos = next.at;
+            // where other curves meet the curve just there, the piece on the side the path goes to
+            const auto* sketch = sketchgui->getSketchObject();
+            if (!curvesThrough(sketch, next.at, [&](int g) { return g == next.geoId; }).empty()) {
+                Base::Vector2d inside;
+                if (pointBeside(next.geoId, next.at, cursorSide(to), inside)) {
+                    trimPos = inside;
+                }
+            }
+            executeCommands();
+            auto left = crossingsOf(from, to, start);
+            if (left.size() >= crossings.size()) {  // refused: on to what follows
+                start = next.along + 2e-9;  // NOLINT: past crossingsOf's slack
+                left = crossingsOf(from, to, start);
+            }
+            crossings = std::move(left);
+        }
+        geoIdToTrim = Sketcher::GeoEnum::GeoUndef;
+    }
+
     std::string getToolName() const override
     {
         return "DSH_Trimming";
@@ -493,10 +650,16 @@ private:
 private:
     std::vector<Base::Vector2d> EditMarkers;
     SketchCurveTracer tracer;
+    Base::Vector2d cursorPos;  // the cursor at the last move, not snapped
+    bool hasCursor = false;
     Base::Vector2d hoverPos;  // the cursor's position at the last move without a button held
     bool hasHover = false;
     bool pressing = false;  // the press's own update: it trims what the last hover resolved
     bool mousePressed = false;
+    bool inPress = false;    // in pressButton: the only updates with the button held that trim
+    bool sweeping = false;   // the cursor has left the place of the press
+    bool trimsOpen = false;  // this click or sweep opened its undo step, see isStepOpen
+    bool trimmed = false;    // and holds a trim
     Base::Vector2d trimPos;
     int geoIdToTrim = Sketcher::GeoEnum::GeoUndef;
     bool includeAxes = false;
