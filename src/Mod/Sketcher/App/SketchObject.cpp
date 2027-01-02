@@ -27,18 +27,24 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <numbers>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <string_view>
 
 #include <BRep_Tool.hxx>
 #include <BRepAdaptor_Curve.hxx>
+#include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_Copy.hxx>
 #include <BRepBuilderAPI_MakeVertex.hxx>
+#include <BRepExtrema_DistShapeShape.hxx>
+#include <Bnd_Box.hxx>
 #include <GCPnts_AbscissaPoint.hxx>
 #include <TopExp.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopoDS.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
@@ -1179,6 +1185,27 @@ static bool inline checkSmallEdge(const Part::TopoShape &s) {
 }
 
 // clang-format on
+// FreeCAD-CH (ops#1557): how many ends of a sketch's curves meet no other (a closed curve has none)
+static int looseEndsOf(const Part::TopoShape& shape)
+{
+    TopTools_IndexedMapOfShape vertices;
+    std::vector<int> ends;
+    for (TopExp_Explorer it(shape.getShape(), TopAbs_EDGE); it.More(); it.Next()) {
+        TopoDS_Vertex first;
+        TopoDS_Vertex last;
+        TopExp::Vertices(TopoDS::Edge(it.Current()), first, last);
+        if (first.IsNull() || last.IsNull() || first.IsSame(last)) {
+            continue;
+        }
+        for (const auto& vertex : {first, last}) {
+            const auto index = static_cast<std::size_t>(vertices.Add(vertex));
+            ends.resize(std::max(ends.size(), index + 1));
+            ++ends[index];
+        }
+    }
+    return static_cast<int>(std::ranges::count(ends, 1));
+}
+
 void SketchObject::buildShape()
 {
     ZoneScoped;
@@ -1393,7 +1420,23 @@ void SketchObject::buildShape()
         }
     }
 
-    InternalShape.setValue(buildInternals(result.located(TopLoc_Location())));
+    Part::TopoShape internals = buildInternals(result.located(TopLoc_Location()));
+    // FreeCAD-CH (ops#1557): while the curves have more loose ends than before, the last Shape
+    // without them is kept, so that getOpenCorners() can tell which corner an edit opened. Not the
+    // number of regions: curves that come apart can cross, and make others
+    const int looseNow = looseEndsOf(result);
+    if (!joinedShape.isNull()) {
+        if (looseNow <= joinedShapeLoose) {
+            joinedShape = Part::TopoShape();
+        }
+    }
+    else if (!Shape.getShape().isNull()) {
+        if (const int looseBefore = looseEndsOf(Shape.getShape()); looseNow > looseBefore) {
+            joinedShape = Shape.getShape();
+            joinedShapeLoose = looseBefore;
+        }
+    }
+    InternalShape.setValue(internals);
     // Must set Shape property after InternalShape so that
     // GeoFeature::updateElementReference() can run properly on change of Shape
     // property, because some reference may pointing to the InternalShape
@@ -4325,6 +4368,236 @@ std::vector<Base::Vector3d> SketchObject::getOpenVertices() const
         points = analyser->getOpenVertices();
 
     return points;
+}
+
+namespace
+{
+// An end of a curve of the sketch's Shape (ops#1557)
+struct CurveEnd
+{
+    int geoId;
+    bool last;
+    gp_Pnt point;
+    double tolerance;
+    double length;
+};
+
+// For each end, the number of the place it lies at: ends within their tolerances share one
+std::vector<std::size_t> placesOf(const std::vector<CurveEnd>& ends)
+{
+    std::vector<std::size_t> order(ends.size());
+    std::iota(order.begin(), order.end(), std::size_t(0));
+    std::ranges::sort(order, [&ends](std::size_t a, std::size_t b) {
+        return ends[a].point.X() < ends[b].point.X();
+    });
+    double widest = 0;
+    for (const auto& end : ends) {
+        widest = std::max(widest, end.tolerance);
+    }
+    std::vector<std::size_t> place(ends.size());
+    std::iota(place.begin(), place.end(), std::size_t(0));
+    const auto root = [&place](std::size_t i) {
+        while (place[i] != i) {
+            i = place[i] = place[place[i]];
+        }
+        return i;
+    };
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        const CurveEnd& a = ends[order[i]];
+        for (std::size_t j = i + 1; j < order.size(); ++j) {
+            const CurveEnd& b = ends[order[j]];
+            if (b.point.X() - a.point.X() > 2 * widest) {
+                break;
+            }
+            if (a.point.Distance(b.point) <= a.tolerance + b.tolerance) {
+                place[root(order[i])] = root(order[j]);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < place.size(); ++i) {
+        place[i] = root(i);
+    }
+    return place;
+}
+}  // namespace
+
+SketchObject::OpenCorners SketchObject::getOpenCorners() const
+{
+    OpenCorners result;
+    // The curves by the name their edges carry in the Shape, which an edit and a reopen keep
+    std::map<std::string, int, std::less<>> geoIds;
+    for (int geoId = 0; geoId <= getHighestCurveIndex(); ++geoId) {
+        geoIds.emplace(
+            convertSubName(Data::IndexedName::fromConst("Edge", geoId + 1), false), geoId);
+    }
+    for (int i = 2; i < ExternalGeo.getSize(); ++i) {
+        geoIds.emplace(
+            convertSubName(Data::IndexedName::fromConst("ExternalEdge", i - 1), false), -i - 1);
+    }
+    const auto endsOf = [&geoIds](const Part::TopoShape& shape) {
+        std::vector<CurveEnd> ends;
+        const int count = shape.isNull() ? 0 : static_cast<int>(shape.countSubShapes(TopAbs_EDGE));
+        for (int i = 1; i <= count; ++i) {
+            const std::string name
+                = shape.getMappedName(Data::IndexedName::fromConst("Edge", i)).toString();
+            const auto found = geoIds.find(std::string_view(name).substr(0, name.find(';')));
+            if (found == geoIds.end()) {
+                continue;
+            }
+            const TopoDS_Edge edge = TopoDS::Edge(shape.getSubShape(TopAbs_EDGE, i));
+            TopoDS_Vertex first;
+            TopoDS_Vertex last;
+            TopExp::Vertices(edge, first, last);
+            if (first.IsNull() || last.IsNull() || first.IsSame(last)) {
+                continue;  // closed in itself
+            }
+            BRepAdaptor_Curve curve(edge);
+            const double length = GCPnts_AbscissaPoint::Length(curve, Precision::Confusion());
+            ends.push_back({found->second, false, BRep_Tool::Pnt(first),
+                            BRep_Tool::Tolerance(first), length});
+            ends.push_back({found->second, true, BRep_Tool::Pnt(last),
+                            BRep_Tool::Tolerance(last), length});
+        }
+        return ends;
+    };
+
+    const std::vector<CurveEnd> ends = endsOf(Shape.getShape());
+    const std::vector<std::size_t> places = placesOf(ends);
+    std::map<std::size_t, int> endsAt;
+    for (const std::size_t place : places) {
+        ++endsAt[place];
+    }
+    const auto loose = [&](std::size_t end) { return endsAt[places[end]] == 1; };
+    // An end that lies on the middle of another curve closes a region there as a corner does
+    std::vector<std::pair<TopoDS_Edge, Bnd_Box>> curves;
+    for (TopExp_Explorer it(Shape.getShape().getShape(), TopAbs_EDGE); it.More(); it.Next()) {
+        Bnd_Box box;
+        BRepBndLib::Add(it.Current(), box);
+        curves.emplace_back(TopoDS::Edge(it.Current()), box);
+    }
+    const auto restsOnACurve = [&](std::size_t end) {
+        if (!loose(end)) {
+            return false;
+        }
+        const TopoDS_Vertex vertex = BRepBuilderAPI_MakeVertex(ends[end].point);
+        return std::ranges::any_of(curves, [&](const auto& curve) {
+            if (curve.second.IsOut(ends[end].point)) {
+                return false;
+            }
+            TopoDS_Vertex first;
+            TopoDS_Vertex last;
+            TopExp::Vertices(curve.first, first, last);
+            const auto isAt = [&](const TopoDS_Vertex& v) {
+                return !v.IsNull()
+                    && BRep_Tool::Pnt(v).Distance(ends[end].point) <= 2 * ends[end].tolerance;
+            };
+            if (!first.IsNull() && !first.IsSame(last) && (isAt(first) || isAt(last))) {
+                return false;  // its own curve
+            }
+            const BRepExtrema_DistShapeShape distance(vertex, curve.first);
+            return distance.IsDone() && distance.NbSolution() > 0
+                && distance.Value() <= 2 * ends[end].tolerance;
+        });
+    };
+    // In the order of the sketch's own numbers, the external curves last
+    const auto cornerOf = [&](std::size_t a, std::size_t b) {
+        const auto rank = [](int geoId) {
+            return std::pair(geoId < 0, std::abs(geoId));
+        };
+        if (rank(ends[b].geoId) < rank(ends[a].geoId)) {
+            std::swap(a, b);
+        }
+        return OpenCorner {ends[a].geoId, ends[b].geoId, ends[a].point.Distance(ends[b].point)};
+    };
+
+    // 1. What met before the edit and lies apart now
+    if (!joinedShape.isNull()) {
+        std::map<std::pair<int, bool>, std::size_t> now;
+        for (std::size_t i = 0; i < ends.size(); ++i) {
+            now.emplace(std::pair(ends[i].geoId, ends[i].last), i);
+        }
+        const std::vector<CurveEnd> before = endsOf(joinedShape);
+        // An end joined to a curve drawn since (a fillet's arc) has a new corner, not an open one
+        std::set<int> known;
+        for (const auto& end : before) {
+            known.insert(end.geoId);
+        }
+        std::set<std::size_t> remade;
+        for (std::size_t i = 0; i < ends.size(); ++i) {
+            if (!known.contains(ends[i].geoId)) {
+                remade.insert(places[i]);
+            }
+        }
+        const std::vector<std::size_t> placesBefore = placesOf(before);
+        std::map<std::size_t, std::vector<std::size_t>> corners;  // the ends of today at each
+        for (std::size_t i = 0; i < before.size(); ++i) {
+            const auto found = now.find({before[i].geoId, before[i].last});
+            if (found != now.end()) {
+                corners[placesBefore[i]].push_back(found->second);
+            }
+        }
+        // Loops that only part from each other leave no loose end, and lose no region
+        for (const auto& [corner, members] : corners) {
+            std::vector<std::size_t> apart;  // one end for each place the corner fell into
+            for (const std::size_t end : members) {
+                if (std::ranges::any_of(apart, [&](auto seen) { return places[seen] == places[end]; })) {
+                    continue;
+                }
+                if (!apart.empty()) {
+                    const auto distance = [&](std::size_t other) {
+                        return ends[other].point.Distance(ends[end].point);
+                    };
+                    const std::size_t nearest = *std::ranges::min_element(apart, {}, distance);
+                    if ((loose(nearest) || loose(end)) && !remade.contains(places[nearest])
+                        && !remade.contains(places[end]) && !restsOnACurve(nearest)
+                        && !restsOnACurve(end)) {
+                        result.corners.push_back(cornerOf(nearest, end));
+                    }
+                }
+                apart.push_back(end);
+            }
+        }
+        if (!result.corners.empty()) {
+            result.opened = true;
+            return result;
+        }
+    }
+
+    // 2. Loose ends that are each other's nearest and much nearer than their curves are long
+    std::vector<std::size_t> free;
+    for (std::size_t i = 0; i < ends.size(); ++i) {
+        if (loose(i)) {
+            free.push_back(i);
+        }
+    }
+    constexpr std::size_t most = 2000;  // every pair is measured
+    if (free.size() < 2 || free.size() > most) {
+        return result;
+    }
+    const auto nearestTo = [&](std::size_t end) {
+        std::size_t best = end;
+        double distance = std::numeric_limits<double>::max();
+        for (const std::size_t other : free) {
+            const double d = ends[other].point.Distance(ends[end].point);
+            if (other != end && d < distance) {
+                best = other;
+                distance = d;
+            }
+        }
+        return best;
+    };
+    for (const std::size_t end : free) {
+        const std::size_t other = nearestTo(end);
+        if (other < end || nearestTo(other) != end) {
+            continue;
+        }
+        const double gap = ends[end].point.Distance(ends[other].point);
+        if (gap <= 0.1 * std::min(ends[end].length, ends[other].length) && !restsOnACurve(end)
+            && !restsOnACurve(other)) {
+            result.corners.push_back(cornerOf(end, other));
+        }
+    }
+    return result;
 }
 
 // Python Sketcher feature ---------------------------------------------------------

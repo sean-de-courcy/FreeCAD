@@ -3,7 +3,10 @@
 // A sketch's profile as Onshape's regions (FreeCAD-CH, feat/profile-regions): see ProfileRegions.h
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <numeric>
 #include <unordered_map>
 
@@ -25,13 +28,16 @@
 #include <TopTools_IndexedDataMapOfShapeListOfShape.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 
+#include <App/Document.h>
 #include <App/DocumentObject.h>
 #include <App/ElementNamingUtils.h>
+#include <App/ReferenceReport.h>
 #include <Base/Console.h>
 #include <Mod/Part/App/FaceMaker.h>
 #include <Mod/Sketcher/App/SketchImprint.h>
 #include <Mod/Sketcher/App/SketchObject.h>
 
+#include "FeatureHole.h"
 #include "ProfileRegions.h"
 
 FC_LOG_LEVEL_INIT("PartDesign", true, true)
@@ -293,6 +299,35 @@ const Sketcher::SketchObject* sketchOf(const App::DocumentObject* profile)
     return dynamic_cast<const Sketcher::SketchObject*>(profile->getLinkedObject(true));
 }
 
+/// Whether a reference names a region of a sketch that is gone ("Sketch.?InternalFace2")
+bool isGoneRegion(const std::string& sub)
+{
+    const std::string gone = std::string(Data::MISSING_PREFIX)
+        + Sketcher::SketchObject::internalPrefix() + "Face";
+    return sub.compare(sub.rfind('.') + 1, gone.size(), gone) == 0;
+}
+
+/// Whether a sketch has a region: a closed loop, for a sketch that makes no regions of its own
+bool hasRegion(const Sketcher::SketchObject& sketch)
+{
+    if (sketch.MakeInternals.getValue()) {
+        const TopoShape& regions = sketch.InternalShape.getShape();
+        return !regions.isNull() && regions.hasSubShape(TopAbs_FACE);
+    }
+    return std::ranges::any_of(
+        sketch.Shape.getShape().getSubTopoShapes(TopAbs_WIRE),
+        [](const TopoShape& wire) { return wire.isClosed(); }
+    );
+}
+
+std::string joinSentences(std::string text, const std::string& next)
+{
+    while (!text.empty() && (text.back() == '.' || std::isspace(static_cast<unsigned char>(text.back())))) {
+        text.pop_back();
+    }
+    return text.empty() ? next : text + ". " + next;
+}
+
 /// The sketch's regions as it made them, when they are those of its own curves alone: the
 /// arrangement of new sketches, without model edges
 bool ownRegions(const Sketcher::SketchObject* sketch)
@@ -372,6 +407,137 @@ TopoShape WholeSketchRegions::faces() const
         nullptr,
         TopoShape::SingleShapeCompoundCreationPolicy::returnShape
     );
+}
+
+std::string openOutlineOf(const App::DocumentObject* feature)
+{
+    if (!feature || !feature->isAttachedToDocument()) {
+        return {};
+    }
+    try {
+        std::vector<const Sketcher::SketchObject*> sketches;
+        const auto add = [&sketches](const Sketcher::SketchObject* sketch) {
+            if (sketch && std::ranges::find(sketches, sketch) == sketches.end()) {
+                sketches.push_back(sketch);
+            }
+        };
+        // A picked region that is gone
+        for (const auto& slot : App::ReferenceReport::slotsOf(feature)) {
+            if (!slot.obj || !isGoneRegion(slot.sub)) {
+                continue;
+            }
+            const std::string path(slot.sub, 0, slot.sub.rfind('.') + 1);
+            add(sketchOf(path.empty() ? slot.obj : slot.obj->getSubObject(path.c_str())));
+        }
+        // A whole sketch without any. Not a Pipe's spine, nor a thin wall's profile, which are
+        // open by right, nor a Hole's points
+        const auto* thin = freecad_cast<const App::PropertyEnumeration*>(
+            feature->getPropertyByName("BodyType")
+        );
+        const auto* profiled = freecad_cast<const ProfileBased*>(feature);
+        if (profiled && !feature->isDerivedFrom<Hole>()
+            && (!thin || !thin->isValid() || thin->getValue() == 0)) {
+            const auto whole = [&add](const App::DocumentObject* obj, const std::vector<std::string>& subs) {
+                const auto* sketch = subs.empty() || subs.front().empty() ? sketchOf(obj) : nullptr;
+                if (sketch && !sketch->Shape.getShape().isNull() && !hasRegion(*sketch)) {
+                    add(sketch);
+                }
+            };
+            whole(profiled->Profile.getValue(), profiled->Profile.getSubValues());
+            if (const auto* sections = freecad_cast<const App::PropertyLinkSubList*>(
+                    feature->getPropertyByName("Sections")
+                )) {
+                for (const auto& [obj, subs] : sections->getSubListValues()) {
+                    whole(obj, subs);
+                }
+            }
+        }
+
+        std::string text;
+        for (const auto* sketch : sketches) {
+            const auto open = sketch->getOpenCorners();
+            // Only near each other, in a sketch that still has regions: the lost one need not
+            // have been theirs
+            if (open.corners.empty() || (!open.opened && hasRegion(*sketch))) {
+                continue;
+            }
+            const auto* original = App::ReferenceReport::sketchOfHiddenCopy(sketch);
+            const std::string label = (original ? original : sketch)->Label.getValue();
+            const std::size_t count = open.corners.size();
+            text += text.empty() ? "" : ". ";
+            text += !open.opened ? "The outline of " + label + " is open: "
+                : count == 1     ? "An edit opened a corner of " + label + ": "
+                                 : "An edit opened " + std::to_string(count) + " corners of " + label
+                    + ": ";
+            const auto nameOf = [sketch](int geoId) {
+                const auto* geo = sketch->getGeometry(geoId);
+                const std::string kind = !geo     ? ""
+                    : geo->is<Part::GeomLineSegment>() ? "line "
+                    : geo->is<Part::GeomArcOfCircle>() ? "arc "
+                                                       : "curve ";
+                return kind
+                    + (geoId >= 0 ? "Edge" + std::to_string(geoId + 1)
+                                  : "ExternalEdge" + std::to_string(-geoId - 2));
+            };
+            constexpr std::size_t shown = 3;
+            for (std::size_t i = 0; i < std::min(count, shown); ++i) {
+                const auto& corner = open.corners[i];
+                std::array<char, 32> gap {};
+                std::snprintf(gap.data(), gap.size(), "%.3g mm", corner.gap);
+                text += (i ? "; " : "")
+                    + (corner.first == corner.second
+                           ? "the two ends of " + nameOf(corner.first) + " are "
+                           : nameOf(corner.first) + " and " + nameOf(corner.second) + " end ")
+                    + gap.data() + " apart";
+            }
+            if (count > shown) {
+                text += "; and " + std::to_string(count - shown) + " more";
+            }
+        }
+        return text;
+    }
+    // The feature's own message stands
+    catch (const Base::Exception& e) {
+        FC_LOG("Open outline of " << feature->getFullName() << ": " << e.what());
+    }
+    catch (const Standard_Failure& e) {
+        FC_LOG("Open outline of " << feature->getFullName() << ": " << e.GetMessageString());
+    }
+    return {};
+}
+
+App::DocumentObjectExecReturn* withOpenOutline(
+    App::DocumentObject* feature,
+    App::DocumentObjectExecReturn* result
+)
+{
+    if (result != App::DocumentObject::StdReturn) {
+        // An input's failure passed on: the report view, the notification and the feature list
+        // know it by how it ends, and name the input alone
+        if (result->Why.ends_with("has an error")) {
+            return result;
+        }
+        if (const std::string place = openOutlineOf(feature); !place.empty()) {
+            result->Why = joinSentences(result->Why, place);
+        }
+        return result;
+    }
+    // It computed on the regions that are left
+    auto* doc = feature->getDocument();
+    const char* warning = doc ? doc->getWarningDescription(feature) : nullptr;
+    if (!warning
+        || std::ranges::none_of(App::ReferenceReport::slotsOf(feature), [](const auto& slot) {
+               return isGoneRegion(slot.sub);
+           })) {
+        return result;
+    }
+    const std::string said(warning);
+    if (const std::string place = openOutlineOf(feature); !place.empty()) {
+        // After the references' own line; what the run added stands below it
+        const auto end = std::min(said.find('\n'), said.size());
+        doc->setWarning(feature, joinSentences(said.substr(0, end), place) + said.substr(end));
+    }
+    return result;
 }
 
 bool picksRegions(const std::vector<std::string>& subs)

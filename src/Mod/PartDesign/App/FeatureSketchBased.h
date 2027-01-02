@@ -71,6 +71,8 @@ public:
     App::PropertyBool AllowMultiFace;
 
     short mustExecute() const override;
+    /// Says where the sketch's outline is open when the feature lost a region by it (ops#1557)
+    App::DocumentObjectExecReturn* recompute() override;
     /// The profile, a Loft's sections, a Pipe's spines, the up-to faces and shapes, a
     /// revolution's axis (FreeCAD-CH ops#308 T4, F2)
     std::vector<const char*> placerProperties() const override;

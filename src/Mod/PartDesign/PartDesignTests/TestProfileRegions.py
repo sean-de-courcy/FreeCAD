@@ -10,6 +10,7 @@
 
 import math
 import os
+import tempfile
 import time
 import unittest
 
@@ -817,6 +818,394 @@ class TestProfileRegions(unittest.TestCase):
             self.internalsWith(sk, mode)
             spent[mode] = time.perf_counter() - start
         self.assertLess(spent["on"], spent["off"] / 2.5, spent)
+
+class TestOpenOutlineMessage(unittest.TestCase):
+    """FreeCAD-CH ops#1557: a feature that fails, or loses a picked region, because its sketch's
+    outline is open says where: which two curves end apart, by how much, and whether an edit opened
+    the corner. A sketch that merely has an open corner, and a feature that fails for another
+    reason, say nothing of it."""
+
+    PLACE = "An edit opened a corner of Figure: line Edge3 and line Edge4 end 1 mm apart"
+
+    def setUp(self):
+        self.Doc = FreeCAD.newDocument("TestOpenOutlineMessage")
+        self.body = self.Doc.addObject("PartDesign::Body", "Body")
+
+    def tearDown(self):
+        FreeCAD.closeDocument(self.Doc.Name)
+
+    def newSketch(self, label="Figure", z=0):
+        sk = self.body.newObject("Sketcher::SketchObject", "Sketch")
+        sk.Label = label
+        sk.Placement = FreeCAD.Placement(V(0, 0, z), FreeCAD.Rotation())
+        return sk
+
+    def looseRect(self, sk, x=5, y=5, w=10, h=8):
+        """After a construction line (so that the sketch's numbers are not its shape's), a
+        rectangle whose corner between the right and the top side is drawn closed and tied by
+        nothing. Returns the datum of the right side's length: a shorter one opens
+        that corner (a longer one still touches the top side, and the region stays)."""
+        if not sk.GeometryCount:
+            sk.addGeometry(Part.LineSegment(V(0, 0, 0), V(3, 2, 0)), True)
+        p = [V(x, y, 0), V(x + w, y, 0), V(x + w, y + h, 0), V(x, y + h, 0)]
+        a = sk.GeometryCount
+        C = Sketcher.Constraint
+        for k in range(4):
+            sk.addGeometry(Part.LineSegment(p[k], p[(k + 1) % 4]), False)
+        for i, j in ((0, 1), (2, 3), (3, 0)):
+            sk.addConstraint(C("Coincident", a + i, 2, a + j, 1))
+        for i in (0, 2):
+            sk.addConstraint(C("Horizontal", a + i))
+            sk.addConstraint(C("Vertical", a + i + 1))
+        sk.addConstraint(C("DistanceX", -1, 1, a, 1, x))
+        sk.addConstraint(C("DistanceY", -1, 1, a, 1, y))
+        sk.addConstraint(C("DistanceX", a, 1, a, 2, w))
+        sk.addConstraint(C("DistanceY", a + 3, 2, a + 3, 1, h))
+        return sk.addConstraint(C("DistanceY", a + 1, 1, a + 1, 2, h))
+
+    def fixedRect(self, sk, x, y=5, w=10, h=8):
+        return rect(sk, x, y, x + w, y + h)
+
+    def feature(self, kind, sk, picks=None):
+        profile = (sk, picks) if picks else sk
+        if kind == "Section":
+            base = self.newSketch("Base", 20)
+            self.fixedRect(base, 5)
+            f = self.body.newObject("PartDesign::AdditiveLoft", "Feature")
+            f.Profile = base
+            f.Sections = [(sk, picks or [""])]
+            return f
+        f = self.body.newObject("PartDesign::" + kind, "Feature")
+        f.Profile = profile
+        if kind in ("Pad", "Pocket"):
+            f.Length = 3
+        elif kind == "Revolution":
+            f.ReferenceAxis = (sk, ["V_Axis"])
+            f.Angle = 90
+        elif kind == "AdditiveHelix":
+            f.ReferenceAxis = (sk, ["V_Axis"])
+            f.Pitch = 20
+            f.Height = 20
+        elif kind == "AdditiveLoft":
+            top = self.newSketch("Top", 20)
+            self.fixedRect(top, 5)
+            f.Sections = [top]
+        elif kind == "AdditivePipe":
+            path = self.newSketch("Path")
+            path.Placement = FreeCAD.Placement(V(0, 0, 0), FreeCAD.Rotation(V(1, 0, 0), 90))
+            path.addGeometry(Part.LineSegment(V(5, 0, 0), V(5, 30, 0)), False)
+            f.Spine = path
+        return f
+
+    def length(self, sk, datum, value):
+        sk.setDatum(datum, FreeCAD.Units.Quantity("%.17g mm" % value))
+        self.Doc.recompute()
+
+    def assertPlace(self, feature, place, valid=False):
+        text = feature.getStatusString()
+        self.assertEqual(feature.isValid(), valid, text)
+        self.assertEqual(text.count(" apart"), place.count(" apart"), text)
+        self.assertIn(place, text)
+
+    def eachFeature(self, picked):
+        for kind in (
+            "Pad", "Pocket", "Revolution", "AdditiveHelix", "AdditiveLoft", "Section", "AdditivePipe"
+        ):
+            with self.subTest(kind=kind):
+                self.tearDown()
+                self.setUp()
+                if kind == "Pocket":
+                    block = self.body.newObject("PartDesign::AdditiveBox", "Block")
+                    block.Length, block.Width, block.Height = 60, 30, 10
+                sk = self.newSketch(z=10 if kind == "Pocket" else 0)
+                datum = self.looseRect(sk)
+                self.Doc.recompute()
+                feature = self.feature(kind, sk, ["InternalFace1"] if picked else None)
+                self.Doc.recompute()
+                self.assertEqual(feature.getStatusString(), "Valid")
+                volume = feature.Shape.Volume
+                self.length(sk, datum, 7)
+                self.assertEqual(sk.getStatusString(), "Valid")
+                self.assertPlace(feature, self.PLACE)
+                self.length(sk, datum, 8)
+                self.assertEqual(feature.getStatusString(), "Valid")
+                self.assertAlmostEqual(feature.Shape.Volume, volume, delta=1e-6 * volume)
+
+    def testEachFeatureOnAWholeSketch(self):
+        self.eachFeature(False)
+
+    def testEachFeatureOnAPickedRegion(self):
+        self.eachFeature(True)
+
+    def testTheFeaturesOwnWordsStay(self):
+        sk = self.newSketch()
+        datum = self.looseRect(sk)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        self.Doc.recompute()
+        self.length(sk, datum, 7)
+        self.assertEqual(pad.getStatusString(), "The sketch has no closed region. " + self.PLACE)
+
+    def testARegionLostBesideOthers(self):
+        """Two picked rectangles, one of which opens: the pad keeps the other, with its warning."""
+        sk = self.newSketch()
+        datum = self.looseRect(sk)
+        self.fixedRect(sk, 25)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk, ["InternalFace1", "InternalFace2"])
+        self.Doc.recompute()
+        self.assertAlmostEqual(pad.Shape.Volume, 480, places=5)
+        self.length(sk, datum, 7)
+        self.assertAlmostEqual(pad.Shape.Volume, 240, places=5)
+        self.assertPlace(pad, self.PLACE, valid=True)
+        self.assertIn("computed on 1 of 2", pad.getStatusString())
+
+    def testARegionLostWhereOthersAppear(self):
+        """A corner opens while another edit of the sketch adds a region: the number of regions
+        stays, and the lost one is still told of."""
+        sk = self.newSketch()
+        datum = self.looseRect(sk)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        pad.Profile = (sk, ["InternalFace1"])
+        self.Doc.recompute()
+        self.assertEqual(pad.getStatusString(), "Valid")
+        self.fixedRect(sk, 200, 200, 3, 2)
+        self.length(sk, datum, 7)
+        self.assertEqual(len(sk.InternalShape.Faces), 1)
+        self.assertPlace(pad, self.PLACE)
+
+    def testAPipesLostPick(self):
+        """A pipe does not go on with the regions left: its error says where too."""
+        sk = self.newSketch()
+        datum = self.looseRect(sk)
+        self.fixedRect(sk, 25)
+        self.Doc.recompute()
+        pipe = self.feature("AdditivePipe", sk, ["InternalFace1", "InternalFace2"])
+        self.Doc.recompute()
+        self.assertEqual(pipe.getStatusString(), "Valid")
+        self.length(sk, datum, 7)
+        self.assertPlace(pipe, self.PLACE)
+
+    def testAFailedSketchIsNamedAlone(self):
+        """The sketch itself fails while a corner of it is open: the pad passes that on in the
+        words the notification and the feature list know it by, without the corner."""
+        sk = self.newSketch()
+        datum = self.looseRect(sk)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        sheet = self.Doc.addObject("Spreadsheet::Sheet", "Sheet")
+        sheet.set("A1", "0 mm")
+        self.Doc.recompute()
+        sk.setExpression(".AttachmentOffset.Base.z", "Sheet.A1")
+        self.length(sk, datum, 7)
+        self.assertPlace(pad, self.PLACE)
+        sheet.set("A1", "none")
+        self.Doc.recompute()
+        self.assertFalse(sk.isValid())
+        self.assertEqual(pad.getStatusString(), "Profile links to 'Figure', which has an error")
+        sheet.set("A1", "0 mm")
+        self.Doc.recompute()
+        self.assertEqual(sk.getStatusString(), "Valid")
+        self.assertPlace(pad, self.PLACE)
+
+    def testABinderOfARegion(self):
+        sk = self.newSketch()
+        datum = self.looseRect(sk)
+        self.Doc.recompute()
+        binder = self.body.newObject("PartDesign::SubShapeBinder", "Binder")
+        binder.Support = (sk, ["InternalFace1"])
+        self.Doc.recompute()
+        self.length(sk, datum, 7)
+        self.assertPlace(binder, self.PLACE)
+
+    def testALaterEditStillSaysThatAnEditOpenedIt(self):
+        sk = self.newSketch()
+        datum = self.looseRect(sk)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        self.Doc.recompute()
+        self.length(sk, datum, 7)
+        self.length(sk, datum, 5.5)
+        self.assertPlace(pad, self.PLACE.replace("1 mm", "2.5 mm"))
+
+    def testTheFirstEditAfterOpeningTheFile(self):
+        sk = self.newSketch()
+        datum = self.looseRect(sk)
+        self.Doc.recompute()
+        self.feature("Pad", sk)
+        self.Doc.recompute()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "outline.FCStd")
+            self.Doc.saveAs(path)
+            FreeCAD.closeDocument(self.Doc.Name)
+            self.Doc = FreeCAD.openDocument(path)
+            sk = self.Doc.getObjectsByLabel("Figure")[0]
+            self.length(sk, datum, 7)
+            self.assertPlace(self.Doc.getObject("Feature"), self.PLACE)
+
+    def testSeveralCorners(self):
+        """Both ends of the top side are loose, drawn closed: a shorter right and a shorter left
+        side open two corners."""
+        C = Sketcher.Constraint
+        sk = self.newSketch()
+        for a, b in (((0, 0), (10, 0)), ((10, 0), (10, 8)), ((10, 8), (0, 8)), ((0, 8), (0, 0))):
+            sk.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)), False)
+        sk.addConstraint([C("Block", 0), C("Block", 2), C("Coincident", 1, 1, 0, 2)])
+        sk.addConstraint([C("Coincident", 3, 2, 0, 1), C("Vertical", 1), C("Vertical", 3)])
+        right = sk.addConstraint(C("DistanceY", 1, 1, 1, 2, 8))
+        left = sk.addConstraint(C("DistanceY", 3, 2, 3, 1, 8))
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        self.Doc.recompute()
+        self.assertAlmostEqual(pad.Shape.Volume, 240, places=5)
+        sk.setDatum(right, FreeCAD.Units.Quantity("7.999 mm"))
+        sk.setDatum(left, FreeCAD.Units.Quantity("7.5 mm"))
+        self.Doc.recompute()
+        text = pad.getStatusString()
+        self.assertIn("An edit opened 2 corners of Figure: ", text)
+        self.assertRegex(text, r"line Edge[23] and line Edge[23] end 0\.001 mm apart")
+        self.assertRegex(text, r"line Edge[34] and line Edge[34] end 0\.5 mm apart")
+
+    def testAGapDrawnOpen(self):
+        """Never closed: no edit is blamed. A gap nobody can see is named, 1e-5 to 1e-2 mm."""
+        for gap, said in ((1e-5, "1e-05"), (1e-3, "0.001"), (1e-2, "0.01")):
+            with self.subTest(gap=gap):
+                self.tearDown()
+                self.setUp()
+                sk = self.newSketch()
+                p = [V(0, 0, 0), V(10, 0, 0), V(10, 8, 0), V(0, 8, 0)]
+                for k in range(4):
+                    start = p[k] + V(0, gap, 0) if k == 1 else p[k]
+                    sk.addGeometry(Part.LineSegment(start, p[(k + 1) % 4]), False)
+                self.Doc.recompute()
+                pad = self.feature("Pad", sk)
+                self.Doc.recompute()
+                self.assertPlace(
+                    pad,
+                    "The outline of Figure is open: line Edge1 and line Edge2 end %s mm apart" % said,
+                )
+
+    def testAnArcAndALine(self):
+        sk = self.newSketch()
+        sk.addGeometry(Part.LineSegment(V(-5, 0, 0), V(5, 0, 0)), False)
+        arc = Part.ArcOfCircle(Part.Circle(V(0, 0.01, 0), V(0, 0, 1), 5), 0, math.pi)
+        sk.addGeometry(arc, False)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        self.Doc.recompute()
+        text = pad.getStatusString()
+        self.assertEqual(text.count("line Edge1 and arc Edge2 end 0.01 mm apart"), 2, text)
+
+    # -- where nothing is said -----------------------------------------------------------------
+
+    def testAnOpenCornerThatCostsNothing(self):
+        """A whole sketch with a closed rectangle and one open from the start: no message."""
+        sk = self.newSketch()
+        self.fixedRect(sk, 25)
+        for a, b in (((0, 0), (10, 0)), ((10, 0.001), (10, 8))):
+            sk.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)), False)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        self.Doc.recompute()
+        self.assertEqual(sk.getStatusString(), "Valid")
+        self.assertEqual(pad.getStatusString(), "Valid")
+
+    def testCurvesThatNeverMadeAnOutline(self):
+        """Two lines far apart close nothing: the pad's own words alone."""
+        sk = self.newSketch()
+        sk.addGeometry(Part.LineSegment(V(0, 0, 0), V(10, 0, 0)), False)
+        sk.addGeometry(Part.LineSegment(V(0, 5, 0), V(10, 8, 0)), False)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        self.Doc.recompute()
+        self.assertEqual(pad.getStatusString(), "The sketch has no closed region")
+
+    def lostBeside(self, sk, feature, first):
+        """The second picked rectangle, whose lines start at first, is deleted."""
+        sk.delGeometries([first, first + 1, first + 2, first + 3])
+        self.Doc.recompute()
+        text = feature.getStatusString()
+        self.assertIn("computed on 1 of 2", text)
+        self.assertNotIn(" apart", text)
+
+    def testACornerThatStillCloses(self):
+        """A longer right side runs past the top side, whose end now lies on it: that region
+        stays, and the other one's loss is not blamed on it."""
+        sk = self.newSketch()
+        datum = self.looseRect(sk)
+        other = self.fixedRect(sk, 25)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk, ["InternalFace1", "InternalFace2"])
+        self.Doc.recompute()
+        self.length(sk, datum, 9)
+        self.assertEqual(pad.getStatusString(), "Valid")
+        self.lostBeside(sk, pad, other)
+
+    def testACornerRoundedSince(self):
+        """A line left open, then a corner rounded: the rounded corner is not an open one."""
+        sk = self.newSketch()
+        self.fixedRect(sk, 5)
+        other = self.fixedRect(sk, 25)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk, ["InternalFace1", "InternalFace2"])
+        self.Doc.recompute()
+        sk.addGeometry(Part.LineSegment(V(50, 0, 0), V(50, 9, 0)), False)
+        self.Doc.recompute()
+        sk.fillet(0, 1, V(14, 5, 0), V(15, 6, 0), 1, True, False)
+        self.Doc.recompute()
+        self.assertEqual(len(sk.InternalShape.Faces), 2)
+        self.assertTrue(pad.isValid(), pad.getStatusString())
+        self.lostBeside(sk, pad, other)
+
+    def testAGapElsewhere(self):
+        """A picked region is deleted; the nearly closed corner of other lines lost nothing."""
+        sk = self.newSketch()
+        self.fixedRect(sk, 5)
+        other = self.fixedRect(sk, 25)
+        for a, b in (((50, 0), (60, 0)), ((60, 0.001), (60, 8))):
+            sk.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)), False)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk, ["InternalFace1", "InternalFace2"])
+        self.Doc.recompute()
+        self.assertEqual(pad.getStatusString(), "Valid")
+        self.lostBeside(sk, pad, other)
+
+    def testASideDeleted(self):
+        """The region is gone because its side is: no corner opened."""
+        sk = self.newSketch()
+        self.fixedRect(sk, 5)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        self.Doc.recompute()
+        sk.delGeometry(2)
+        self.Doc.recompute()
+        self.assertEqual(pad.getStatusString(), "The sketch has no closed region")
+
+    def testAnotherFault(self):
+        """A pad of length 0 on a closed rectangle beside a nearly closed corner."""
+        sk = self.newSketch()
+        self.fixedRect(sk, 25)
+        for a, b in (((0, 0), (10, 0)), ((10, 0.001), (10, 8))):
+            sk.addGeometry(Part.LineSegment(V(*a, 0), V(*b, 0)), False)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk)
+        pad.Length = 0
+        self.Doc.recompute()
+        self.assertFalse(pad.isValid())
+        self.assertNotIn(" apart", pad.getStatusString())
+
+    def testLoopsThatPart(self):
+        """Two rectangles that touch at a corner and part: both regions stay, nothing is said."""
+        sk = self.newSketch()
+        datums = dimensionedRect(sk, 0, 0, 10, 8)
+        dimensionedRect(sk, 10, 8, 10, 8)
+        self.Doc.recompute()
+        pad = self.feature("Pad", sk, ["InternalFace1", "InternalFace2"])
+        self.Doc.recompute()
+        self.length(sk, datums[3], 7)
+        self.assertEqual(pad.getStatusString(), "Valid")
+
 
 if __name__ == "__main__":
     unittest.main()

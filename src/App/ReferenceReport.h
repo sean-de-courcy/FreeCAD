@@ -123,6 +123,10 @@ public:
     /// PropertyXLink, PropertyXLinkSubList), properties by name.
     static std::vector<Slot> slotsOf(const DocumentObject* obj);
 
+    /// The sketch that \a obj is a hidden working copy of (a transferred document's, ops#1593), or
+    /// null. The user never made the copy: a message names the sketch.
+    static const DocumentObject* sketchOfHiddenCopy(const DocumentObject* obj);
+
     /** True if a link property of \a obj holds a missing sub-element reference; \a why then lists
      * them, with their candidates from the report:
      * `Missing edge reference: Edge3 (Base[0], candidates: Edge7, Edge12)`, as consumers word it,

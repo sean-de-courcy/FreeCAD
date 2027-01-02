@@ -266,6 +266,16 @@ const DocumentObject* hiddenCopyOf(const DocumentObject* obj)
     return nullptr;
 }
 
+}  // namespace
+
+const DocumentObject* ReferenceReport::sketchOfHiddenCopy(const DocumentObject* obj)
+{
+    return obj ? hiddenCopyOf(obj) : nullptr;
+}
+
+namespace
+{
+
 // What got worse in a recompute, for the one message it gives (ops#1455, ops#1434)
 class Worse
 {
