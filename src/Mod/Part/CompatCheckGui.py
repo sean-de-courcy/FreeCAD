@@ -429,6 +429,7 @@ def _look():
         _dialogs = [d for d in _dialogs if d.dialog.isVisible()] + [_found]
         _found.dialog.show()
     compareLater()  # a document opened meanwhile
+    Gui.Command.update()  # the menu entry: a mark that ends tells nobody
 
 
 def _tellClosed(documents):

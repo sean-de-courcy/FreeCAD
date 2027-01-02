@@ -418,7 +418,8 @@ def readBy(doc):
 class Watch:
     """A document observer. The mark (App.setOlderResults) ends when every object that held older
     results has been recomputed here, and no document it reads from has one; an undo after that
-    brings it back. And a file saved to another folder gets its old file beside it.
+    brings it back, unless the undo itself recomputed every object. And a file saved to another
+    folder gets its old file beside it.
 
     `get`, `put`: App.getOlderResults and App.setOlderResults. `keep(doc, path)`: called after a
     save, for a document with a mark. `frozen(obj)`: left out of every recompute, by the user."""
@@ -429,6 +430,10 @@ class Watch:
         self.ended = {}  # document name -> the mark that ended
         self.added = {}  # document name -> the objects made or pasted since, not recomputed yet
         self.after = {}  # document name -> the same, of those made or pasted after the mark ended
+        # document name -> (its steps to undo and to redo, the objects recomputed while it had these):
+        # an undo moves one over, regenerates the model (ops#640) and is told only then. A step made
+        # in between starts anew: its end leaves none to redo
+        self.fresh = {}
 
     def _objects(self, doc):
         return {o.Name for o in doc.Objects if not self.frozen(o)}
@@ -439,7 +444,7 @@ class Watch:
 
     def forget(self, doc):
         """`doc` has no mark any more"""
-        for kept in (self.left, self.added, self.ended, self.after):
+        for kept in (self.left, self.added, self.ended, self.after, self.fresh):
             kept.pop(doc.Name, None)
 
     def endAsCompared(self, doc):
@@ -456,6 +461,14 @@ class Watch:
 
     def slotCreatedObject(self, obj):
         name = obj.Document.Name
+        if obj.Document.Restoring and not obj.Document.Importing:  # a paste is both
+            # a Revert, which sends no "document deleted" before it when every object was deleted:
+            # read from the document's own file, so not pasted
+            if name in self.left:
+                self.left[name].add(obj.Name)
+            for kept in (self.added, self.after):
+                kept.get(name, set()).discard(obj.Name)
+            return
         if name in self.left:  # pasted, it can hold older results; a new one is recomputed anyway
             self.left[name].add(obj.Name)
             self.added[name].add(obj.Name)
@@ -467,6 +480,13 @@ class Watch:
         if obj.isValid():
             for kept in (self.left, self.added, self.after):
                 kept.get(name, set()).discard(obj.Name)
+            if name in self.left or name in self.ended:
+                steps = self._steps(obj.Document)
+                if self.fresh.get(name, (None,))[0] != steps:
+                    self.fresh[name] = (steps, set())
+                self.fresh[name][1].add(obj.Name)
+        elif name in self.fresh:
+            self.fresh[name][1].discard(obj.Name)
 
     def slotRecomputedDocument(self, doc):
         mark = self.get(doc)
@@ -477,23 +497,47 @@ class Watch:
             self.begin(doc)
             return
         left &= self._objects(doc)
-        if left or any(other is not doc and self.get(other) for other in readBy(doc)):
+        if left or self._readsOlder(doc):
             return
         before = self.ended.get(doc.Name)
+        fresh = self.fresh.get(doc.Name)
         self.forget(doc)
+        if fresh:  # an undo of several steps is told once more after this
+            self.fresh[doc.Name] = fresh
         # what was pasted after a first end has no file: the one the document came from still counts
         self.ended[doc.Name] = before if before and not mark[1] else mark
         self.put(doc, 0)
 
+    @staticmethod
+    def _steps(doc):
+        return doc.UndoCount, doc.RedoCount
+
+    def _readsOlder(self, doc):
+        return any(other is not doc and self.get(other) for other in readBy(doc))
+
     def slotUndoDocument(self, doc):
+        if doc.Name not in self.ended and doc.Name not in self.left:
+            return
+        steps, fresh = self.fresh.pop(doc.Name, (None, set()))
+        if steps != self._steps(doc):
+            fresh = set()  # recomputed before this undo, which can have brought older results back
+        older = self._objects(doc) - fresh
         if doc.Name in self.ended:
             if not self.get(doc):  # a paste brings a mark: these were only new, or deleted before
                 self.after.pop(doc.Name, None)
+            if not older and not self._readsOlder(doc):
+                return  # the undo computed every object anew: still this build's results
             self.put(doc, *self.ended.pop(doc.Name))
             self.begin(doc)  # with what was pasted after the end: that file doesn't have it
             self.after.pop(doc.Name, None)
+            self.left[doc.Name] = older
         elif doc.Name in self.left:
-            self.left[doc.Name] = self._objects(doc)
+            self.left[doc.Name] = older
+
+    def slotRedoDocument(self, doc):
+        self.fresh.pop(doc.Name, None)
+
+    slotCommitTransaction = slotAbortTransaction = slotRedoDocument
 
     def slotDeletedDocument(self, doc):  # and before a Revert reads the file again
         self.forget(doc)

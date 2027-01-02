@@ -425,6 +425,19 @@ class CompatLaterGuiTest(unittest.TestCase):
         self.addCleanup(CompatCheckGui._found.dialog.close)
         self.assertEqual(CompatCheckGui._found.table.item(0, 0).text(), "Box")
 
+    def testTheMenuEntryEndsWithTheMark(self):
+        """Nothing else happens in the window then that would update it"""
+        doc, _report = self._open(self._saved())
+        CompatCheckGui.afterOpen()
+        action = Gui.Command.get("Part_CompareOlderResults").getAction()[0]
+        Gui.Command.update()
+        self._polled()
+        self.assertTrue(action.isEnabled())
+        self._waited()
+        self.assertIsNone(App.getOlderResults(doc))
+        self._polled()
+        self.assertFalse(action.isEnabled())
+
     def testInTheToolsMenu(self):
         """In the shell's menu and in the workbenches' own"""
         menus = Gui.getMainWindow().menuBar().actions()
