@@ -1560,6 +1560,11 @@ protected:
                      std::map<int, double>& allowedErrors) const;
     /// FreeCAD-CH (ops#1523): notes the dimensions as they are in the restored file
     void noteSavedDatums();
+    /// FreeCAD-CH (ops#1612): the length the drawing has at the dimension \a constrId, where that isn't the
+    /// dimension's own value and the drawing meets every other constraint. None for an angle (a drawing tells
+    /// it up to full turns) and with external geometry (nothing tells on which side it was before it moved);
+    /// nor for a \a value of the other sign, the one to be set
+    std::optional<double> drawnLength(int constrId, double value) const;
     /// FreeCAD-CH (ops#1523): when a changed dimension takes the ends of a line with an Angle past each
     /// other, solves with that line turned round. True: the solver holds that solution, the lines are
     /// in its getTurnedLines() and writeTurnedLines() is due with the geometry. False: no such line,
@@ -1820,7 +1825,8 @@ private:
     /// FreeCAD-CH (ops#1303): set by setUpSketch(), unless the constraints are withheld; cleared by
     /// a solve and by every write of the geometry, the external geometry or the constraints. Only
     /// for the restore: the trial set-ups of diagnoseAdditionalConstraints() and of a drag don't
-    /// clear it
+    /// clear it. And for setDatum() to spare a set-up (ops#1612): told wrongly, drawnLength() decides or
+    /// the edit goes as without it
     bool solverSetUpIsCurrent {false};
     int solverSetUpCount {0};
     /// FreeCAD-CH (ops#658): the driving datums the written geometry was last solved with, by
@@ -1830,7 +1836,8 @@ private:
     std::vector<std::pair<std::array<int, 7>, double>> lastSolvedDatums;
     /// FreeCAD-CH (ops#1602): the same after a solve that left constraints out, which clears those: the
     /// values the written geometry meets, one left out with the value it had before, and all values as
-    /// that solve was asked for them. Only for a continuation, which checks the geometry against them:
+    /// that solve was asked for them, which tell an edit after a refused value: see lastAskedDatums().
+    /// As values to start from only for a continuation, which checks the geometry against them:
     /// the other readers of lastSolvedDatums take its values as met. After opening a file, met
     /// begins with the file's values (ops#1554), which the geometry may not meet
     struct WalkStart
@@ -1840,6 +1847,15 @@ private:
     };
     WalkStart walkStart;
     void noteWalkStart();
+    /// FreeCAD-CH (ops#1617): the values the solve before was asked for, met or refused; the restored ones
+    /// after opening, an undo or a solve that held the drawing. They tell which dimension was edited since,
+    /// and are not values the drawing meets. setDatum() may put the length drawn there for its own (ops#1612)
+    const std::vector<std::pair<std::array<int, 7>, double>>& lastAskedDatums() const
+    {
+        return !lastSolvedDatums.empty() ? lastSolvedDatums
+            : !walkStart.asked.empty()   ? walkStart.asked
+                                         : savedDatums;
+    }
     // FreeCAD-CH (ops#1455): NewcomerScope's state. Never saved
     int newcomerScopes {0};    // how many are open, one in another
     int newcomerAdds {0};      // the constraints added since the outer one opened

@@ -56,6 +56,8 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchEndsPass.py
     SketcherTests/TestSketchLoosePoint.py
     SketcherTests/TestSketchFollowingConstraint.py
+    SketcherTests/TestSketchLeftOutTypedAgain.py
+    SketcherTests/TestSketchAfterRefusal.py
     SketcherTests/TestSketchEditJumps.py
     SketcherTests/TestSketchPointReadBack.py
     SketcherTests/TestSketchSplitOutline.py
@@ -124,6 +126,7 @@ if(BUILD_GUI)
           SketcherTests/TestSketchReleaseGui.py
           SketcherTests/TestSketchNewcomerGui.py
           SketcherTests/TestSketchHeldAsSavedGui.py
+          SketcherTests/TestSketchLeftOutTypedAgainGui.py
           SketcherTests/TestSketchTallViewGui.py
           SketcherTests/TestSketchDxfGui.py
     )
