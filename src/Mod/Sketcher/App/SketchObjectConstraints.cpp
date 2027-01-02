@@ -4195,6 +4195,9 @@ static std::optional<int> solveWithoutFollowers(
 // the HalfTurn flag, and the sides read against it are exchanged. Only where a changed dimension is
 // all that is missed as drawn: after an added constraint or a moved model the drawing says nothing
 // about the way there.
+// ops#1625 (notes/sketcher-tangent-line-turns-1625.md): a line tied to a circle or an arc by a Tangent at a
+// point turns too, and the round stays as it is. The Tangent has the sense of the two stored in its value,
+// which is exchanged as the sides are.
 bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, bool sided)
 {
     const std::vector<Constraint*>& constraints = Constraints.getValues();
@@ -4206,7 +4209,19 @@ bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, b
         return c->Type == Angle && c->isDriving && c->isActive && c->Third == GeoEnum::GeoUndef
             && isLine(c->First) && (c->Second == GeoEnum::GeoUndef || isLine(c->Second));
     };
-    if (!sided && std::none_of(constraints.begin(), constraints.end(), isLineAngle)) {
+    const auto isRound = [this](int geoId) {
+        const Part::Geometry* geo = geoId == GeoEnum::GeoUndef ? nullptr : getGeometry(geoId);
+        return dynamic_cast<const Part::GeomCircle*>(geo)
+            || dynamic_cast<const Part::GeomArcOfCircle*>(geo);
+    };
+    const auto isBesideARound = [&](const Constraint* c) {
+        return c->Type == Tangent && c->isDriving && c->isActive
+            && (c->FirstPos != PointPos::none || c->Third != GeoEnum::GeoUndef)
+            && ((isLine(c->First) && isRound(c->Second)) || (isRound(c->First) && isLine(c->Second)));
+    };
+    if (!sided && std::none_of(constraints.begin(), constraints.end(), [&](const Constraint* c) {
+            return isLineAngle(c) || isBesideARound(c);
+        })) {
         return false;
     }
     if (!missesOnlyChangedDimensions()) {
@@ -4265,6 +4280,34 @@ bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, b
                })) {
             return false;
         }
+        // (ops#1625) a line beside a round has no direction that is known, and with freedom left it may
+        // swing: so the figure is the test's own, and no line turns that the test doesn't name
+        if (turned->besideARound) {
+            std::vector<Part::Geometry*> there;
+            for (const auto& geo : turned->geometry) {
+                there.push_back(geo.get());
+            }
+            std::vector<std::unique_ptr<Part::Geometry>> solved;
+            std::vector<Part::Geometry*> curves;
+            for (Part::Geometry* geo : solvedSketch.extractGeometry()) {
+                solved.emplace_back(geo);
+                curves.push_back(geo);
+            }
+            if (!liesTheSame(there, curves)) {
+                return false;
+            }
+            for (int geoId = 0; geoId <= getHighestCurveIndex(); ++geoId) {
+                if (!isLine(geoId) || turned->geoIds.count(geoId)) {
+                    continue;
+                }
+                const Base::Vector3d drawn =
+                    getPoint(geoId, PointPos::end) - getPoint(geoId, PointPos::start);
+                if (drawn * (solvedSketch.getPoint(geoId, PointPos::end)
+                             - solvedSketch.getPoint(geoId, PointPos::start)) < 0.0) {
+                    return false;
+                }
+            }
+        }
         // the sides are exchanged for lines that run the other way: one that does not is a figure
         // on the other side of it
         if (sided && !std::ranges::all_of(turned->geoIds, [this](int geoId) {
@@ -4297,6 +4340,8 @@ void SketchObject::writeTurnedLines()
     // in place: solve() and the solver hold pointers to the constraints
     Constraints.changeOrientations([this](const Constraint& constraint) {
         return solvedSketch.orientationAfterTurn(constraint);
+    }, [this](const Constraint& constraint) {
+        return solvedSketch.valueAfterTurn(constraint);
     });
     solvedSketch.setTurnedLines({});
 }

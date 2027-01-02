@@ -24,6 +24,7 @@
 
 #include <cassert>
 #include <limits>
+#include <tuple>
 
 #include <App/Document.h>
 #include <App/DocumentObject.h>
@@ -140,22 +141,29 @@ void PropertyConstraintList::set1Value(const int idx, const Constraint* lValue)
 }
 
 void PropertyConstraintList::changeOrientations(
-    const std::function<ConstraintOrientation(const Constraint&)>& changed
+    const std::function<ConstraintOrientation(const Constraint&)>& changed,
+    const std::function<double(const Constraint&)>& values
 )
 {
-    std::vector<std::pair<Constraint*, ConstraintOrientation>> changes;
+    std::vector<std::tuple<Constraint*, ConstraintOrientation, double>> changes;
     for (Constraint* constr : _lValueList) {
         const ConstraintOrientation wanted = changed(*constr);
-        if (wanted.toUnderlyingType() != constr->Orientation.toUnderlyingType()) {
-            changes.emplace_back(constr, wanted);
+        const double now = constr->getValue();
+        const double value = values ? values(*constr) : now;
+        if (wanted.toUnderlyingType() != constr->Orientation.toUnderlyingType()
+            || (values && value != now)) {
+            changes.emplace_back(constr, wanted, value);
         }
     }
     if (changes.empty()) {
         return;
     }
     aboutToSetValue();
-    for (const auto& [constr, wanted] : changes) {
+    for (const auto& [constr, wanted, value] : changes) {
         constr->Orientation = wanted;
+        if (values) {
+            constr->setValue(value);
+        }
     }
     hasSetValue();
 }

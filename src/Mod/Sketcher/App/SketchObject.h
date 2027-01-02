@@ -1509,6 +1509,7 @@ protected:
         bool isSame(const SolveInputs& other) const;
     };
     /// withSides: with the constraints' orientations, else 0 for each
+    /// and a Tangent's stored value without its sign (ops#1625)
     SolveInputs solveInputs(bool withSides = true) const;
     /// FreeCAD-CH (ops#1551, notes/sketcher-value-typed-back-1551.md): a figure this sketch had, by what it
     /// was solved with. When those values and that used geometry return, so does the figure
@@ -1522,6 +1523,8 @@ protected:
         std::map<std::string, std::vector<Base::Vector3d>> placedAt;
         std::vector<long> structure;  ///< which constraints and curves there are, those not in force too
         std::vector<ConstraintOrientations> sides;  ///< of each constraint
+        /// ops#1625: of each Tangent at a point the value stored, which says the sense of its curves; else 0
+        std::vector<double> senses;
         std::vector<TurnedMark> turned;  ///< of each constraint: ops#1486's mark, which goes with the figure
         std::uint64_t figure {0};     ///< of the curves' places and sizes, to the bit
         bool heldAsSaved {false};     ///< ops#1557: with settledInputs
@@ -1550,7 +1553,7 @@ protected:
     /// Whether each curve lies where \a figure has it, within 1e-7
     bool liesAsIn(const RememberedFigure& figure) const;
     /// Writes the places and sizes of \a figure into the curves as they are now (their Ids, construction
-    /// and other extensions stay), and the sides and the turned marks of \a state into the constraints
+    /// and other extensions stay), and the sides, senses and turned marks of \a state into the constraints
     void writeFigure(const std::vector<std::unique_ptr<Part::Geometry>>& figure,
                      const FigureState& state);
     /// Forgets the figures when something else than a solve moved a curve, turned a side, or added or
@@ -1595,6 +1598,9 @@ protected:
     /// at, or the figure next to it that it is set up at instead
     /// \a sided (ops#1455): lines without an Angle too, where a distance is measured from them. Only
     /// for an edit that did not solve: it is another figure than a plain solve finds
+    /// Also, and before a plain solve too, a line that a Tangent at a point ties to a circle or an arc
+    /// (ops#1625, ops#1627): the sense stored in the Tangent doesn't let its ends pass each other, and the
+    /// solver either finds nothing or, with freedom left, a figure far from the drawn one
     bool solveTurningLines(const std::vector<Part::Geometry*>& from, bool sided = false);
     /// FreeCAD-CH (ops#1523): whether changed dimensions, and nothing else, are missed where the solver
     /// stands: after an added constraint or a moved model the drawing says nothing about the way there

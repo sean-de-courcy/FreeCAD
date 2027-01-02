@@ -2598,7 +2598,8 @@ SketchObject::SolveInputs SketchObject::solveInputs(bool withSides) const
             }
         }
         const bool hasValue = c->isDimensional() || c->Type == Tangent || c->Type == Perpendicular;
-        inputs.values.push_back(hasValue ? c->getValue() : 0.0);
+        const double value = hasValue ? c->getValue() : 0.0;
+        inputs.values.push_back(c->Type == Tangent && !withSides ? std::abs(value) : value);
         if (c->Type == Text) {
             inputs.texts.push_back(c->MetaData);
         }
@@ -2741,6 +2742,7 @@ void SketchObject::readDrawing(FigureState& state) const
     const std::size_t count = Constraints.getSize();
     state.structure.reserve(12 * count + 2 * Geometry.getSize());
     state.sides.reserve(count);
+    state.senses.reserve(count);
     state.turned.reserve(count);
     for (const Constraint* c : Constraints.getValues()) {
         state.structure.insert(state.structure.end(),
@@ -2753,6 +2755,7 @@ void SketchObject::readDrawing(FigureState& state) const
             state.structure.push_back(c->getPosIdAsInt(i));
         }
         state.sides.push_back(c->Orientation.getFlags());
+        state.senses.push_back(c->Type == Tangent ? c->getValue() : 0.0);
         state.turned.push_back(c->turned);
     }
     state.figure = 1469598103934665603ULL;
@@ -2808,6 +2811,9 @@ void SketchObject::writeFigure(const std::vector<std::unique_ptr<Part::Geometry>
     Constraints.changeOrientations([&](const Constraint& c) {
         const auto it = indices.find(&c);
         return it == indices.end() ? c.Orientation : ConstraintOrientation(state.sides[it->second]);
+    }, [&](const Constraint& c) {
+        const auto it = indices.find(&c);
+        return it == indices.end() || c.Type != Tangent ? c.getValue() : state.senses[it->second];
     });
     Constraints.changeTurned([&](const Constraint& c) {
         const auto it = indices.find(&c);
@@ -2844,7 +2850,7 @@ void SketchObject::forgetFiguresIfEdited(const FigureState& now)
         return;
     }
     if (now.structure == standing->structure && now.sides == standing->sides
-        && now.figure == standing->figure) {
+        && now.senses == standing->senses && now.figure == standing->figure) {
         for (std::size_t i = 0; i < now.turned.size() && i < standing->turned.size(); ++i) {
             if (standing->turned[i].isSet && !now.turned[i].isSet) {
                 for (RememberedFigure& one : figures) {
@@ -2877,7 +2883,7 @@ bool SketchObject::returnToFigure(FigureState now)
     };
     if (standing->clean) {
         if (standing->hasSameInputs(now)) {
-            if (now.sides != standing->sides) {
+            if (now.sides != standing->sides || now.senses != standing->senses) {
                 figures.clear();  // the used geometry turned a side: more changed than the inputs say
                 return false;
             }
@@ -3009,7 +3015,7 @@ bool SketchObject::isStandingFigure() const
     }
     const FigureState now = figureStateNow();
     return now.structure == standing->structure && now.sides == standing->sides
-        && now.figure == standing->figure && sameLeftBehind(now.turned, standing->turned)
+        && now.senses == standing->senses && now.figure == standing->figure && sameLeftBehind(now.turned, standing->turned)
         && std::ranges::equal(now.turned, standing->turned, {}, &TurnedMark::isSet, &TurnedMark::isSet)
         && standing->hasSameInputs(now);
 }

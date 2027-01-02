@@ -1143,6 +1143,19 @@ private:
 public:
     ConstraintAngleViaPoint(Curve& acrv1, Curve& acrv2, Point p, double* angle);
     ~ConstraintAngleViaPoint() override;
+    /// FreeCAD-CH (ops#1625): the two curves and the point, on the parameters the constraint has now
+    const Curve& first() const
+    {
+        return *crv1;
+    }
+    const Curve& second() const
+    {
+        return *crv2;
+    }
+    const Point& point() const
+    {
+        return poa;
+    }
     ConstraintType getTypeId() override;
     double error() override;
     double grad(double*) override;

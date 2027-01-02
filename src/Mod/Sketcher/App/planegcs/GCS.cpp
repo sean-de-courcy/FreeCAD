@@ -1773,7 +1773,12 @@ std::map<int, double> System::calculateConstraintErrorsByTag() const
 }
 
 std::optional<System::TurnedLines>
-System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided)
+System::linesTurnedByLeastMotion(
+    int maxUnknowns,
+    const SET_pD& held,
+    bool sided,
+    const std::set<int>& tangencies
+)
 {
     constexpr double met = 1e-5;         // the solver's bar for a constraint that holds
     constexpr double shortest = 1e-3;    // a line shorter than this has no direction to keep
@@ -1806,6 +1811,50 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
             return deriv / length;
         }
     };
+    // A line tangent to a circle or an arc at a point (ops#1625): the line's vector times the radius
+    // there, over the length and the radius as drawn. Zero whichever way the line runs, no jump where
+    // it has no length, and no direction that would have to be known: the line may swing.
+    struct Tangency
+    {
+        Constraint* constr;
+        std::array<double*, 4> p;       // x and y of the line's start, then of its end
+        std::array<double*, 2> at;      // of the point they touch in
+        std::array<double*, 2> centre;  // of the circle
+        double scale = 1.0;             // the length times the radius, as drawn
+        double sense = 1.0;             // of the line as drawn: 1 where it runs counterclockwise
+        std::array<double, 2> along() const
+        {
+            return {*p[2] - *p[0], *p[3] - *p[1]};
+        }
+        std::array<double, 2> radius() const
+        {
+            return {*at[0] - *centre[0], *at[1] - *centre[1]};
+        }
+        double error() const
+        {
+            return (along()[0] * radius()[0] + along()[1] * radius()[1]) / scale;
+        }
+        double grad(const double* param) const
+        {
+            double deriv = 0.0;
+            for (std::size_t i = 0; i < 2; ++i) {
+                deriv += param == p[i + 2] ? radius()[i] : 0.0;
+                deriv -= param == p[i] ? radius()[i] : 0.0;
+                deriv += param == at[i] ? along()[i] : 0.0;
+                deriv -= param == centre[i] ? along()[i] : 0.0;
+            }
+            return deriv / scale;
+        }
+        // above zero where the line runs counterclockwise round the circle
+        double running() const
+        {
+            return radius()[0] * along()[1] - radius()[1] * along()[0];
+        }
+        bool isTurned() const
+        {
+            return running() * sense < 0.0;
+        }
+    };
     // The distance of a point from such a line (P2LDistance, also a tangent circle; PointOnLine), or
     // of a circle (C2LDistance): the solver's own is signed by the way the line runs, so it would jump
     // to the other side with it. Measured across the angle's direction instead, linear too.
@@ -1818,9 +1867,34 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
         double* radius = nullptr;     // of a circle: its distance counts from its edge,
         double outward = 1.0;         // outside of it, or -1 inside
         double side = 1.0;            // of the line, as the angle's direction sees it
+        // of a line beside a round, across the radius at the point they touch in: that is the line's
+        // normal wherever it swings to, and it doesn't turn round with the line (ops#1625)
+        const Tangency* round = nullptr;
+        double normal = 1.0;  // 1 where the line's left is away from the centre, as drawn
         double value() const
         {
+            if (round) {
+                const auto [x, y] = round->radius();
+                return normal * (x * (*p[0] - *p[2]) + y * (*p[1] - *p[3])) / std::hypot(x, y);
+            }
             return ca * (*p[1] - *p[3]) - sa * (*p[0] - *p[2]);
+        }
+        double acrossTheRadius(const double* param) const
+        {
+            const auto [x, y] = round->radius();
+            const double length = std::hypot(x, y);
+            const std::array<double, 2> unit {x / length, y / length};
+            const std::array<double, 2> from {*p[0] - *p[2], *p[1] - *p[3]};
+            const double out = unit[0] * from[0] + unit[1] * from[1];
+            double deriv = 0.0;
+            for (std::size_t i = 0; i < 2; ++i) {
+                deriv += param == p[i] ? unit[i] : 0.0;
+                deriv -= param == p[i + 2] ? unit[i] : 0.0;
+                const double swing = (from[i] - out * unit[i]) / length;
+                deriv += param == round->at[i] ? swing : 0.0;
+                deriv -= param == round->centre[i] ? swing : 0.0;
+            }
+            return normal * deriv;
         }
         double error() const
         {
@@ -1830,10 +1904,15 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
         double grad(const double* param) const
         {
             double deriv = 0.0;
-            deriv += param == p[0] ? -sa : 0.0;
-            deriv += param == p[1] ? ca : 0.0;
-            deriv += param == p[2] ? sa : 0.0;
-            deriv += param == p[3] ? -ca : 0.0;
+            if (round) {
+                deriv += acrossTheRadius(param);
+            }
+            else {
+                deriv += param == p[0] ? -sa : 0.0;
+                deriv += param == p[1] ? ca : 0.0;
+                deriv += param == p[2] ? sa : 0.0;
+                deriv += param == p[3] ? -ca : 0.0;
+            }
             deriv += param == distance ? (*distance < 0.0 ? side : -side) * outward : 0.0;
             deriv += param == radius ? -side : 0.0;
             return deriv;
@@ -1843,6 +1922,7 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
     // that hold as drawn say (below): both keep the direction they are drawn in
     std::map<Constraint*, std::vector<Direction>> directions;
     std::map<Constraint*, Offset> offsets;
+    std::map<Constraint*, Tangency> tangent;
     std::vector<Constraint*> active;
     std::map<double*, std::vector<Constraint*>> users;  // of every unknown, the held ones too
     const auto isFree = [&](double* param) {
@@ -1857,6 +1937,31 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
             if (pIndex.count(param)) {
                 users[param].push_back(constr);
             }
+        }
+        if (constr->getTypeId() == AngleViaPoint && tangencies.count(constr->getTag())
+            && std::abs(constr->error()) < met) {
+            const auto* touching = static_cast<const ConstraintAngleViaPoint*>(constr);
+            const auto* line = dynamic_cast<const Line*>(&touching->first());
+            const auto* circle = dynamic_cast<const Circle*>(line ? &touching->second()
+                                                                  : &touching->first());
+            line = line ? line : dynamic_cast<const Line*>(&touching->second());
+            if (!line || !circle) {
+                continue;
+            }
+            Tangency found {constr,
+                            {line->p1.x, line->p1.y, line->p2.x, line->p2.y},
+                            {touching->point().x, touching->point().y},
+                            {circle->center.x, circle->center.y}};
+            const double length = std::hypot(found.along()[0], found.along()[1]);
+            const double radius = std::hypot(found.radius()[0], found.radius()[1]);
+            // (a line that can't move can't turn: where its sense changes, the round went over)
+            if (length >= shortest && radius >= shortest
+                && std::ranges::any_of(found.p, [&](double* param) { return pIndex.count(param) > 0; })) {
+                found.scale = length * radius;
+                found.sense = found.running() < 0.0 ? -1.0 : 1.0;
+                tangent.emplace(constr, found);
+            }
+            continue;
         }
         const bool ofTwo = constr->getTypeId() == L2LAngle;
         if ((!ofTwo && constr->getTypeId() != P2PAngle) || !(std::abs(constr->error()) < met)) {
@@ -2044,7 +2149,7 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
             }
         }
     }
-    if (directions.empty() && sidedLines.empty()) {
+    if (directions.empty() && sidedLines.empty() && tangent.empty()) {
         return TurnedLines {};
     }
     std::vector<const Direction*> kept;  // every line whose direction is known
@@ -2057,6 +2162,22 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
         kept.push_back(&line);
     }
 
+    // the side the constraint asks for
+    const auto takeSide = [](Offset& offset, Constraint* constr, const VEC_pD& all, bool ofCircle) {
+        if (ofCircle) {
+            offset.distance = all[0];
+            offset.radius = all[3];
+            // its error is the place asked for less the centre's, and grows with the radius on
+            // the line's left
+            offset.side = constr->grad(offset.radius) < 0.0 ? -1.0 : 1.0;
+            const double centre = offset.side * (offset.value() + constr->error());
+            offset.outward = centre < *offset.radius ? -1.0 : 1.0;
+        }
+        else {
+            offset.distance = all.size() > 6 ? all[6] : nullptr;
+            offset.side = offset.value() - constr->error() < 0.0 ? -1.0 : 1.0;
+        }
+    };
     for (Constraint* constr : active) {
         const bool ofCircle = constr->getTypeId() == C2LDistance;
         if (!ofCircle && constr->getTypeId() != P2LDistance && constr->getTypeId() != PointOnLine) {
@@ -2080,20 +2201,26 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
             const double sense = same ? 1.0 : -1.0;
             Offset offset {constr, sense * direction->ca, sense * direction->sa};
             offset.p = {all[ofCircle ? 1 : 0], all[ofCircle ? 2 : 1], ends[0], ends[1]};
-            // the side the constraint asks for
-            if (ofCircle) {
-                offset.distance = all[0];
-                offset.radius = all[3];
-                // its error is the place asked for less the centre's, and grows with the radius on
-                // the line's left
-                offset.side = constr->grad(offset.radius) < 0.0 ? -1.0 : 1.0;
-                const double centre = offset.side * (offset.value() + constr->error());
-                offset.outward = centre < *offset.radius ? -1.0 : 1.0;
+            takeSide(offset, constr, all, ofCircle);
+            offsets.emplace(constr, offset);
+        }
+        for (Constraint* touching : active) {  // in the order of clist: the same on every run
+            const auto it = tangent.find(touching);
+            if (it == tangent.end() || offsets.count(constr)) {
+                continue;
             }
-            else {
-                offset.distance = all.size() > 6 ? all[6] : nullptr;
-                offset.side = offset.value() - constr->error() < 0.0 ? -1.0 : 1.0;
+            const Tangency& round = it->second;
+            const bool reversed = round.p[0] == ends[2] && round.p[1] == ends[3]
+                && round.p[2] == ends[0] && round.p[3] == ends[1];
+            if (round.p != ends && !reversed) {
+                continue;
             }
+            Offset offset {constr, 0.0, 0.0};
+            offset.p = {all[ofCircle ? 1 : 0], all[ofCircle ? 2 : 1], ends[0], ends[1]};
+            offset.round = &round;
+            // the left of a line that runs counterclockwise is where the centre is
+            offset.normal = (round.sense < 0.0) != reversed ? 1.0 : -1.0;
+            takeSide(offset, constr, all, ofCircle);
             offsets.emplace(constr, offset);
         }
     }
@@ -2104,7 +2231,9 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
     std::vector<double*> unknowns;
     std::vector<Constraint*> open;
     for (Constraint* constr : active) {  // in the order of clist: the same on every run
-        if (directions.count(constr) || (sided && offsets.count(constr))) {
+        // of the lines beside a round only those that what is missed can move (ops#1625)
+        if (directions.count(constr) || (sided && offsets.count(constr))
+            || (!tangent.empty() && !(std::abs(constr->error()) < met))) {
             reached.insert(constr);
             open.push_back(constr);
         }
@@ -2132,6 +2261,8 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
         Constraint* constr;
         const Direction* direction;  // in place of the constraint's own error, if any
         const Offset* offset;        // the same
+        const Tangency* tangency;    // the same
+        VEC_pD params;               // that its error depends on
     };
     std::vector<Row> rows;  // in the order of clist: the same on every run
     for (Constraint* constr : active) {
@@ -2140,12 +2271,27 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
         }
         if (const auto it = directions.find(constr); it != directions.end()) {
             for (const Direction& direction : it->second) {
-                rows.push_back({constr, &direction, nullptr});
+                rows.push_back({constr, &direction, nullptr, nullptr, constr->params()});
             }
             continue;
         }
+        if (const auto it = tangent.find(constr); it != tangent.end()) {
+            rows.push_back({constr, nullptr, nullptr, &it->second, constr->params()});
+            continue;
+        }
         const auto offset = offsets.find(constr);
-        rows.push_back({constr, nullptr, offset == offsets.end() ? nullptr : &offset->second});
+        rows.push_back({constr, nullptr, offset == offsets.end() ? nullptr : &offset->second, nullptr,
+                        constr->params()});
+        Row& row = rows.back();
+        if (row.offset && row.offset->round) {
+            const Tangency& round = *row.offset->round;
+            row.params.insert(row.params.end(), round.at.begin(), round.at.end());
+            row.params.insert(row.params.end(), round.centre.begin(), round.centre.end());
+        }
+    }
+    if (held.empty() && directions.empty() && sidedLines.empty()
+        && std::ranges::none_of(rows, [](const Row& row) { return row.tangency != nullptr; })) {
+        return TurnedLines {};  // what is missed moves no such line
     }
 
     if (!held.empty()
@@ -2179,11 +2325,13 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
     auto errorOf = [](const Row& row) {
         return row.direction ? row.direction->across()
             : row.offset     ? row.offset->error()
+            : row.tangency   ? row.tangency->error()
                              : row.constr->error();
     };
     auto gradOf = [](const Row& row, double* param) {
         return row.direction ? row.direction->grad(param)
             : row.offset     ? row.offset->grad(param)
+            : row.tangency   ? row.tangency->grad(param)
                              : row.constr->grad(param);
     };
     auto residual = [&]() {
@@ -2196,7 +2344,7 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
     auto step = [&](const Eigen::VectorXd& missed) {
         Eigen::MatrixXd jacobian = Eigen::MatrixXd::Zero(m, n);
         for (int i = 0; i < m; ++i) {
-            for (double* param : rows[i].constr->params()) {
+            for (double* param : rows[i].params) {
                 const auto col = column.find(param);
                 if (col != column.end()) {
                     jacobian(i, col->second) = gradOf(rows[i], param);
@@ -2228,6 +2376,11 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
         for (const Direction& line : sidedLines) {
             if (line.along() < 0.0) {
                 lines.emplace_back(line.p[0], line.p[2]);
+            }
+        }
+        for (const Row& row : rows) {
+            if (row.tangency && row.tangency->isTurned()) {
+                lines.emplace_back(row.tangency->p[0], row.tangency->p[2]);
             }
         }
         return lines;
@@ -2280,6 +2433,9 @@ System::linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided
     }
     TurnedLines found {turned(), {}};
     if (!found.lines.empty()) {
+        found.besideARound = std::ranges::any_of(rows, [](const Row& row) {
+            return row.tangency && row.tangency->isTurned();
+        });
         for (double* param : unknowns) {
             found.end.emplace_back(param, *param);
         }

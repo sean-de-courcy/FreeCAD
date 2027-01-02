@@ -668,6 +668,7 @@ public:
     {
         std::vector<std::pair<double*, double*>> lines;  ///< the x of each line's two ends, in either order
         std::vector<std::pair<double*, double>> end;     ///< where the path ends; empty with no line
+        bool besideARound = false;  ///< ops#1625: one of them is tied by one of the tangencies named
     };
     /** FreeCAD-CH (ops#1523): the lines with an angle (P2PAngle, or L2LAngle between two lines) that
      * holds at the current parameters, and that run the other way once the constraints now missed are met by least
@@ -682,9 +683,18 @@ public:
      * With @p sided (ops#1455) also the lines without such an angle that a point or a circle has a
      * distance from, on a side the constraint reads by the way the line runs: where the other
      * constraints that hold fix the line's direction.
+     *
+     * @p tangencies (ops#1625): the tags of constraints that hold an AngleViaPoint between a line and
+     * a circle or an arc tangent to each other there. Such a line counts too: the tangency is met
+     * whichever way the line runs, and the line runs the other way when its sense against the round
+     * is no more the one it has now. It needs no direction that is known, and may swing on the way.
      */
-    std::optional<TurnedLines>
-    linesTurnedByLeastMotion(int maxUnknowns, const SET_pD& held, bool sided = false);
+    std::optional<TurnedLines> linesTurnedByLeastMotion(
+        int maxUnknowns,
+        const SET_pD& held,
+        bool sided = false,
+        const std::set<int>& tangencies = {}
+    );
 
     void rescaleConstraint(int id, double coeff);
 

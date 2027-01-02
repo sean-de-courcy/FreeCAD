@@ -2377,7 +2377,7 @@ int Sketch::addConstraint(const Constraint* constraint)
             if (!isSpecialCase) {
                 // any other point-wise tangency (endpoint-to-curve, endpoint-to-endpoint,
                 // tangent-via-point)
-                c.value = new double(constraint->getValue());
+                c.value = new double(valueAfterTurn(*constraint));  // FreeCAD-CH (ops#1625)
                 if (c.driving) {
                     FixParameters.push_back(c.value);
                 }
@@ -6268,6 +6268,16 @@ ConstraintOrientation Sketch::orientationAfterTurn(const Constraint& constraint)
     return orientation;
 }
 
+double Sketch::valueAfterTurn(const Constraint& constraint) const
+{
+    const double value = constraint.getValue();
+    const bool atAPoint = constraint.FirstPos != PointPos::none || constraint.Third != GeoEnum::GeoUndef;
+    return constraint.Type == Tangent && constraint.isDriving && atAPoint && value != 0.0
+            && turnedLines.count(constraint.First) != turnedLines.count(constraint.Second)
+        ? -value
+        : value;
+}
+
 bool Sketch::isHalfTurn(const Constraint& constraint) const
 {
     // a reference reads the drawing
@@ -6290,7 +6300,16 @@ std::optional<Sketch::TurnedLines> Sketch::linesTurnedByLeastMotion(
             }
         }
     }
-    const auto found = GCSsys.linesTurnedByLeastMotion(maxUnknowns, held, sided);
+    // the Tangents at a point (ops#1625): of these the solver takes those between a line and a round
+    std::set<int> tangencies;
+    for (std::size_t i = 0; i < Constrs.size(); ++i) {
+        const Constraint* c = Constrs[i].constr;
+        if (c && Constrs[i].driving && c->Type == Tangent && c->isActive
+            && (c->FirstPos != PointPos::none || c->Third != GeoEnum::GeoUndef)) {
+            tangencies.insert(static_cast<int>(i) + 1);
+        }
+    }
+    const auto found = GCSsys.linesTurnedByLeastMotion(maxUnknowns, held, sided, tangencies);
     if (!found) {
         return std::nullopt;
     }
@@ -6311,12 +6330,37 @@ std::optional<Sketch::TurnedLines> Sketch::linesTurnedByLeastMotion(
             }
         }
     }
+    turned.besideARound = found->besideARound;
+    // in whole turns; less than none, or none, where an arc has no size
+    const auto turnsOf = [](const GCS::Arc& arc) {
+        constexpr double smallest = 1e-4;
+        const double sweep = *arc.endAngle - *arc.startAngle;
+        const double turns = std::floor(sweep / (2 * std::numbers::pi));
+        const double rest = sweep - turns * 2 * std::numbers::pi;
+        return *arc.rad > 1e-3 && rest > smallest && rest < 2 * std::numbers::pi - smallest
+            ? std::optional(turns)
+            : std::nullopt;
+    };
+    std::vector<std::optional<double>> sweeps;
+    for (const GCS::Arc& arc : Arcs) {
+        sweeps.push_back(turnsOf(arc));
+    }
     std::vector<std::pair<double*, double>> drawn;
     for (const auto& [param, value] : found->end) {
         drawn.emplace_back(param, *param);
         *param = value;
     }
-    const bool placed = updateGeometry();
+    bool placed = true;
+    if (turned.besideARound) {
+        // an arc that has passed nothing is another figure, not this one's (ops#1621)
+        for (std::size_t i = 0; i < Arcs.size() && placed; ++i) {
+            placed = !sweeps[i] || sweeps[i] == turnsOf(Arcs[i]);
+        }
+        placed = placed && std::ranges::all_of(Circles, [](const GCS::Circle& circle) {
+            return *circle.rad > 0.0;
+        });
+    }
+    placed = placed && updateGeometry();
     if (placed) {
         for (Part::Geometry* geo : extractGeometry()) {
             turned.geometry.emplace_back(geo);
