@@ -1,0 +1,33 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchQuietSolvers.testAFailedLastSolveIsOneError (an arc from 270 to 72 degrees, 64 posts from 20 to 30, all from one sheet)",
+   "integration": "as drawn, \"Up-to-date\", one warning; at the next recompute \"Solving the sketch failed\" (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected as drawn, one error at both"
+  },
+  {
+   "case": "TestSketchQuietSolvers.testAfterAFailedLastSolveAnotherValueIsTaken (then 80 degrees)",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1585",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1585",
+  "release": 31,
+  "text": "a sketch that could not be solved after more than 64 of its dimensions changed at once is marked as failed. It stayed as drawn with a message, but counted as solved, and could be called fully constrained; the next recompute marked it as failed. Its figure is the same (ops#1585)",
+  "records": [
+   "FailedLastSolve"
+  ],
+  "types": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "releaseNote": "A sketch that can't be solved after many dimensions changed at once is now marked as failed straight away.",
+ "why": "ops#1585 in the ops repo. A first solution that shrinks a curve is not taken, nothing was found to leave out (with more than 64 missed constraints that is not tried), and the plain solve from the drawing failed without its error being returned. No figure changes: a solved sketch stays solved, an unsolved one is called so. Features after it do as after any other sketch that fails: outside a Body they keep their last shape, inside one they fail and pass on the shape before them. That came only at the next recompute before."
+}

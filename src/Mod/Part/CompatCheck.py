@@ -1250,6 +1250,37 @@ RESULT_CHANGES = [
         "moved where a line should have turned round. Some such values were refused. A file "
         "opens as it was saved: a figure that has already changed this way stays (ops#1617)",
     },
+    {
+        "release": 31,
+        "issue": "ops#1585",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("FailedLastSolve",),
+        "text": "a sketch that could not be solved after more than 64 of its dimensions changed at "
+        "once is marked as failed. It stayed as drawn with a message, but counted as solved, "
+        "and could be called fully constrained; the next recompute marked it as failed. Its "
+        "figure is the same (ops#1585)",
+    },
+    {
+        "release": 31,
+        "issue": "ops#1555",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LeftOutThenFreed",),
+        "text": "a length, radius or diameter that was left out as conflicting is solved as a value "
+        "typed now once a constraint in its way is deleted, switched off or made a reference. "
+        "It could stay left out with a warning, or shrink a line to almost nothing and move "
+        "free sizes without a message, where the typed value turns the line round. Opening or "
+        "recomputing a file changes nothing (ops#1555)",
+    },
+    {
+        "release": 31,
+        "issue": "ops#1616",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("FirstEditOutsideMoves",),
+        "text": "the first edit after opening a file is also taken when it changes an angle by much "
+        "and, in the same recompute, moves outside geometry that the sketch uses, as the same "
+        "edit is in the session that saved the file. It was left out with a warning, and the "
+        "figure stayed as it was. A file opens as it was saved (ops#1616)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

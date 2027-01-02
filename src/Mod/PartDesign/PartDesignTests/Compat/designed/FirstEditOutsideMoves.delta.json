@@ -1,0 +1,33 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchFirstEditAfterOpening.testOneCellMovesTheOutsideGeometryToo (an arc of r 4000 from 270 to 72 or 150 degrees, eight bars from 140 to 100 or 60; one cell also shifts the line outside by 0.001, 0.1, -0.1 or 1 mm for each degree)",
+   "integration": "in the session right; as the first edit after opening 12 of the 16 left out with a warning (all but 1 mm for each degree) (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right in all 16, the same figure in the session and after opening"
+  },
+  {
+   "case": "TestSketchFirstEditAfterOpening.testSavedWithARefusedValueAndTheLineMoves (a value out of reach, saved; then another one)",
+   "integration": "left out with a warning, the figure goes with the line (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1616",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1616",
+  "release": 31,
+  "text": "the first edit after opening a file is also taken when it changes an angle by much and, in the same recompute, moves outside geometry that the sketch uses, as the same edit is in the session that saved the file. It was left out with a warning, and the figure stayed as it was. A file opens as it was saved (ops#1616)",
+  "records": [
+   "FirstEditOutsideMoves"
+  ],
+  "types": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "releaseNote": "A large change of an angle is now also taken as the first edit after opening a file when it also moves outside geometry that the sketch uses.",
+ "why": "notes/first-edit-outside-geometry-1616.md in the ops repo. The steps to a far angle start from the values the drawing meets; after opening, those are the file's if the drawing meets them. That was asked with the outside geometry at its new place, so they were dropped. It is now asked with the geometry from before the recompute. Only an edit that was left out changes: the steps are tried only once the plain solve has failed."
+}

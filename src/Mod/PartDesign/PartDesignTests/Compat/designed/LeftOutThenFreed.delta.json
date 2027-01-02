@@ -1,0 +1,48 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchEdgeThroughZero.testLeftOutThenMet (a cut corner, width 40, 37, 34, 20.5 or 5 in conflict with the height; the height deleted, switched off or made a reference, in the session and after opening)",
+   "integration": "right at 40; at the others the cut line shrinks (0.0036 mm at 34) and the height moves, without a message (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right in all 30"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testLeftOutThenTheDistanceDeleted (34, 20.5, 5)",
+   "integration": "the cut line shrinks to 0.475, 0.0067 and 0.0021 mm, without a message (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected as the width typed after the deletion"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testLeftOutThenFreed (a plate with two cut corners, 7 cases)",
+   "integration": "5 stay left out with a warning, 2 end in another figure without a message (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected as the value typed after the deletion"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testLeftOutThenMetUndone",
+   "integration": "the cut line shrinks (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right; undone, as it was left"
+  },
+  {
+   "case": "TestSketchEdgeThroughZero.testLeftOutStaysLeftOut",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1555",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1555",
+  "release": 31,
+  "text": "a length, radius or diameter that was left out as conflicting is solved as a value typed now once a constraint in its way is deleted, switched off or made a reference. It could stay left out with a warning, or shrink a line to almost nothing and move free sizes without a message, where the typed value turns the line round. Opening or recomputing a file changes nothing (ops#1555)",
+  "records": [
+   "LeftOutThenFreed"
+  ],
+  "types": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "releaseNote": "A dimension that was left out with a warning is now applied as if typed once what was in its way is deleted; a line no longer shrinks to almost nothing.",
+ "why": "notes/left-out-then-freed-1555.md in the ops repo. A line is turned round only for a dimension that was changed, and one left out before was not. The solve now starts from the length drawn, as for a value typed again (ops#1612). Only when constraints were taken away, nothing else changed, and the drawing misses that one dimension."
+}

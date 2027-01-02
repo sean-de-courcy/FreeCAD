@@ -860,6 +860,20 @@ names it.
 | `fix/i1617-after-refusal` | fix | ops#1617 | - | `fix/i1612-on-train20` `f9ee4a62a7` | - | never (fork fix; the edit after a refused value gives the figure it gives without the refusal) |
 | `fix/i1580-filter-pick-test` | test | ops#1580 | - | `cand/train22-1595` `0265322a25` | - | never (fork test; the filter's pick is seen from above the plate) |
 | `cand/train23` | infra | ops#1303 | - | `cand/train22-1595` `0265322a25` | - | never (train 23: the parts without a PR of their own: ops#1580, ops#1601, ops#1612, ops#1617) |
+| `fix/i1616-outside-geometry` | fix | ops#1616 | - | `fix/i1617-after-refusal` `e4d6bff7a8` | - | never (fork fix; the first edit after opening is taken when outside geometry moves with it) |
+| `fix/i1585-last-solve-fails` | fix | ops#1585 | - | `fix/i1617-after-refusal` `e4d6bff7a8` | - | never (fork fix; a last solve that fails is an error, not a solved sketch) |
+| `fix/i1617-refused-angle` | test | ops#1617 | - | `fix/i1617-after-refusal` `e4d6bff7a8` | - | never (fork test; another angle after a refused one) |
+| `fix/i1603-refusal-time` | fix | ops#1603 | - | `fix/i1617-after-refusal` `e4d6bff7a8` | - | never (fork fix; a dimension that can't be met is refused sooner) |
+| `fix/i1555-left-out-then-freed` | fix | ops#1555 | - | `cand/train24-sketch` `fc119c6ac8` | - | never (fork fix; a dimension left out is solved as typed once its way is free) |
+| `fix/i1610-extend-at-end` | fix | ops#1610 | - | `integration` `baece9cf74` | - | never (fork fix; Extend takes a click on or near a line's or arc's own end) |
+| `fix/i1557-passed-on` | fix | ops#1557 | - | `integration` `baece9cf74` | - | never (fork fix; a feature that lost a region says which corner of its sketch is open) |
+| `fix/i1556-mark-after-undo` | fix | ops#1556 | - | `integration` `baece9cf74` | - | never (fork fix; the mark of older results is right after an undo, a Revert and a comparison) |
+| `infra/i1542-unregistered-tests` | test | ops#1542 | - | `integration` `baece9cf74` | - | never (fork test; five test classes that no suite ran are registered) |
+| `fix/i1578-check-face-edge` | fix | ops#1578 | - | `integration` `baece9cf74` | - | never (fork fix; the upgrade check reads a joint's older edge pick within its face) |
+| `fix/i1473-gui-tests-wait` | test | ops#1473 | - | `integration` `baece9cf74` | - | never (fork test; three GUI tests wait for the view and for the tab, not for a fixed time) |
+| `fix/i1500-boolean-tools-drawn` | fix | ops#1500 | - | `integration` `baece9cf74` | - | never (fork fix; Display = Tools on a Boolean draws the tools) |
+| `fix/i1613-joint-view` | fix | ops#1613 | - | `integration` `baece9cf74` | - | never (fork fix; a joint of a file saved without a window gets its icon and double-click) |
+| `cand/train24` | infra | ops#1303 | - | `cand/train23` `24eaff1e76` | - | never (train 24: the parts without a PR of their own: ops#1473, ops#1500, ops#1542, ops#1555, ops#1556, ops#1557, ops#1578, ops#1585, ops#1603, ops#1610, ops#1613, ops#1616, ops#1617) |
 
 ## Fork-only commits in carried topics
 
