@@ -125,20 +125,42 @@ static bool midpointsOffTheirArcs(const SketchObject& sketch)
     return false;
 }
 
+// FreeCAD-CH (ops#1621): the arcs, drawn under half a turn, whose ends the solution takes past each other.
+// Written back such an arc is the rest of its circle
+static std::vector<int> arcsTheLongWay(const SketchObject& sketch, const Sketch& solved)
+{
+    std::vector<int> arcs = solved.arcsPastTheirEnds();
+    std::erase_if(arcs, [&](int geoId) {
+        if (geoId > sketch.getHighestCurveIndex()) {
+            return true;
+        }
+        const auto* arc = dynamic_cast<const Part::GeomArcOfCircle*>(sketch.getGeometry(geoId));
+        if (!arc) {
+            return true;
+        }
+        double start = 0.0;
+        double end = 0.0;
+        arc->getRange(start, end, /*emulateCCWXY=*/true);
+        return end - start >= std::numbers::pi;
+    });
+    return arcs;
+}
+
 // FreeCAD-CH (ops#640): whether the solver's solution shrinks a curve the sketch has with a size
 // to a point (a line with no length, an arc with no radius or whose ends meet). The solver can
 // meet constraints that conflict that way: a Perpendicular between two horizontal lines holds when
 // one has no length, and the rank test at the drawn parameters sees no conflict. Onshape keeps
 // the lines and names the conflict (PL1d), so such a solution counts as a failed one. The size is
 // the GUI's refusal's (ConflictRefusal.cpp).
-static bool collapsesACurve(const SketchObject& sketch, const Sketch& solved)
+// \a shrunk (ops#1621): arcs that are to have no length
+static bool collapsesACurve(const SketchObject& sketch, const Sketch& solved, const std::vector<int>& shrunk = {})
 {
     constexpr double size = 1e-3;
     const int count = std::min(sketch.getHighestCurveIndex() + 1, solved.getGeometrySize());
     try {
         for (int geoId = 0; geoId < count; ++geoId) {
             const Part::Geometry* drawn = sketch.getGeometry(geoId);
-            if (!drawn) {
+            if (!drawn || std::ranges::find(shrunk, geoId) != shrunk.end()) {
                 continue;
             }
             auto at = [&](PointPos pos) { return solved.getPoint(geoId, pos); };
@@ -943,7 +965,8 @@ static bool holdsAsAnAngle(const SketchObject& sketch, const Sketch& solved, int
 //    for a solve that does not converge with no diagnosis;
 // 3. otherwise the newest constraint still in conflict is left out, one per diagnosis (at most 10
 //    such steps, then all that is still in conflict).
-// \a keepsArcsApart (ops#1586): nor is a solution taken whose arcs in pieces lie over themselves.
+// \a keepsArcsApart (ops#1586): nor is a solution taken whose arcs in pieces lie over themselves, or
+// (ops#1621) with an arc whose ends passed each other.
 // A redundant constraint that does not hold is left out the same way. Returns false, with nothing
 // left out, when the rest still fails (malformed, no convergence).
 bool SketchObject::solveAroundConflict(const std::vector<int>& tags, bool keepsArcsApart)
@@ -976,6 +999,7 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags, bool keepsA
         const int status = solvedSketch.solve();
         if (status == 0 && !collapsesACurve(*this, solvedSketch)
             && arcsOverThemselves(*this, solvedSketch, arcs).empty()
+            && (!keepsArcsApart || arcsTheLongWay(*this, solvedSketch).empty())
             && meetsAnAngleByShrinking(*this, solvedSketch).level != Shrunk::OverTheBar) {
             const std::vector<int>& redundant = solvedSketch.getRedundant();
             const bool allHold = std::all_of(redundant.begin(), redundant.end(), [&](int tag) {
@@ -2935,6 +2959,7 @@ bool SketchObject::closeTwinCorners(
         || collapsesACurve(*this, solvedSketch)) {
         return false;
     }
+    const bool longWayBefore = !arcsTheLongWay(*this, solvedSketch).empty();  // ops#1621
     // the corners open at the solver's solution and not tied yet; false when there are none
     std::vector<bool> isTied(corners.size(), false);
     auto tieOpened = [&](bool all) {
@@ -3022,6 +3047,7 @@ bool SketchObject::closeTwinCorners(
     auto isSound = [&]() {
         return std::none_of(corners.begin(), corners.end(), isOpen) && blockedStay()
             && !collapsesACurve(*this, solvedSketch)
+            && (longWayBefore || arcsTheLongWay(*this, solvedSketch).empty())
             && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No;
     };
 
@@ -3561,6 +3587,26 @@ bool SketchObject::missesOnlyChangedDimensions() const
         changed = true;
     }
     return changed;
+}
+
+// FreeCAD-CH (ops#1621): whether the sketch has a figure in which these arcs have no length, both their ends at
+// one point. There Onshape shrinks an arc whose ends would pass each other (row tr3-1, an arc between two lines
+// on one upright). Where the ends are held to curves that don't meet on the circle there is none, and Onshape
+// draws the arc the long way round, as here (row tb-2). Asked of a sketch of its own, with copies of the
+// constraints: a solve writes the reference dimensions
+static bool canShrink(const SketchObject& sketch, const std::vector<int>& arcs)
+{
+    std::vector<std::unique_ptr<Constraint>> copies;
+    std::vector<Constraint*> constraints;
+    for (const Constraint* c : sketch.Constraints.getValues()) {
+        copies.emplace_back(c->clone());
+        constraints.push_back(copies.back().get());
+    }
+    Sketch probe;
+    probe.setShrunkArcs({arcs.begin(), arcs.end()});
+    return probe.setUpSketch(sketch.getCompleteGeometry(), constraints, sketch.getExternalGeometryCount()) >= 0
+        && !probe.hasMalformedConstraints() && !probe.hasConflicts() && probe.solve() == GCS::Success
+        && everyConstraintHolds(constraints, probe) && !collapsesACurve(sketch, probe, arcs);
 }
 
 // FreeCAD-CH (ops#1455): the lines that Split cut into pieces: a driving Tangent ties the ends of two
@@ -5203,6 +5249,39 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         together = true;        // but one from there does
         return true;
     };
+    // set up with every constraint, its diagnosis the sketch's
+    const auto setUpFrom = [&](const std::vector<Part::Geometry*>& start) {
+        solvedSketch.setSkippedConstraints({});
+        lastDoF = solvedSketch.setUpSketch(start, Constraints.getValues(), getExternalGeometryCount());
+        retrieveSolverDiagnostics();
+        return lastDoF >= 0 && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts();
+    };
+    // once refused, the figure stays the last one and no value is remembered for it: the next
+    // recompute refuses again where a dimension of its own is all that the drawing misses
+    const auto missesOnlyDimensions = [&]() {
+        if (!lastSolvedDatums.empty()) {
+            return missesOnlyChangedDimensions();
+        }
+        const auto isOwn = [](int geoId) {
+            return geoId == GeoEnum::GeoUndef || geoId > GeoEnum::RefExt;
+        };
+        const std::vector<Constraint*>& constraints = Constraints.getValues();
+        bool any = false;
+        for (const auto& [tag, error] : solvedSketch.calculateConstraintErrors()) {
+            if (tag < 1 || tag > static_cast<int>(constraints.size()) || std::abs(error) <= 1e-5) {
+                continue;
+            }
+            const Constraint* c = constraints[tag - 1];
+            if (!c->isDriving || !c->isActive) {
+                continue;
+            }
+            if (!c->isDimensional() || !isOwn(c->First) || !isOwn(c->Second) || !isOwn(c->Third)) {
+                return false;
+            }
+            any = true;
+        }
+        return any;
+    };
     // FreeCAD-CH (ops#1586, notes/split-outline-1586.md): a solve that meets every constraint and gives another
     // outline than the drawn one: an arc in pieces that lies over itself, or a line's end at the other
     // crossing of its circle. Solved again with the split points moving along; the arc is refused where a
@@ -5232,45 +5311,13 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         catch (const Standard_Failure&) {
             return false;
         }
-        const auto setUp = [&](const std::vector<Part::Geometry*>& start) {
-            solvedSketch.setSkippedConstraints({});
-            lastDoF = solvedSketch.setUpSketch(start, Constraints.getValues(), getExternalGeometryCount());
-            retrieveSolverDiagnostics();
-            return lastDoF >= 0 && !solvedSketch.hasMalformedConstraints() && !solvedSketch.hasConflicts();
-        };
-        // once refused, the figure stays the last one and no value is remembered for it: the next
-        // recompute refuses again where a dimension of its own is all that the drawing misses
-        const auto missesOnlyDimensions = [&]() {
-            if (!lastSolvedDatums.empty()) {
-                return missesOnlyChangedDimensions();
-            }
-            const auto isOwn = [](int geoId) {
-                return geoId == GeoEnum::GeoUndef || geoId > GeoEnum::RefExt;
-            };
-            const std::vector<Constraint*>& constraints = Constraints.getValues();
-            bool any = false;
-            for (const auto& [tag, error] : solvedSketch.calculateConstraintErrors()) {
-                if (tag < 1 || tag > static_cast<int>(constraints.size()) || std::abs(error) <= 1e-5) {
-                    continue;
-                }
-                const Constraint* c = constraints[tag - 1];
-                if (!c->isDriving || !c->isActive) {
-                    continue;
-                }
-                if (!c->isDimensional() || !isOwn(c->First) || !isOwn(c->Second) || !isOwn(c->Third)) {
-                    return false;
-                }
-                any = true;
-            }
-            return any;
-        };
         try {
             auto first = geometryOf(solvedSketch);
             auto dof = over.empty() || held
                 ? std::nullopt
                 : solveSlidingJoints(*this, solvedSketch, over, externalsBefore);
             const bool onlyChanged =
-                !dof && setUp(getCompleteGeometry()) && missesOnlyDimensions();
+                !dof && setUpFrom(getCompleteGeometry()) && missesOnlyDimensions();
             if (onlyChanged && over.empty()) {
                 dof = solveAtTheirCrossings(
                     *this, solvedSketch, std::move(first), crossed, externalsBefore);
@@ -5297,7 +5344,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         // the first solution again
         lastSolvedAroundConflict = false;
         lastNotApplied.clear();
-        setUp(getCompleteGeometry());
+        setUpFrom(getCompleteGeometry());
         lastSolverStatus = solveLadderOrPlain(Constraints.getValues(), newcomer);
         if (lastSolverStatus != 0) {
             err = -1;
@@ -5366,6 +5413,110 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         setUp(lastNotApplied);
         lastSolverStatus = solvedSketch.solve();
         return lastSolverStatus == 0 || solveAroundConflict(tags);
+    };
+    // FreeCAD-CH (ops#1621, notes/trimmed-parts-1621.md): an arc whose ends passed each other would be drawn as
+    // the rest of its circle, without a word. Not written where the arc could have shrunk to nothing instead, as
+    // Onshape shrinks it; otherwise the figure stands. Seen after a solve, or a walk, from the drawing; a way
+    // that sets up again from its own solution has lost the angles that tell. A changed dimension is walked to
+    // first: the arc may have grown to there, and the angles alone do not tell. Else the dimension is left out,
+    // with its warning, and so is a constraint just added; where something else moved the ends (a used edge), the
+    // solve fails and the drawing stays. Also where the drawing is held as saved
+    const auto refusesTheLongWay = [&]() {
+        const std::vector<int> passed = arcsTheLongWay(*this, solvedSketch);
+        if (passed.empty()) {
+            return;
+        }
+        try {
+            if (!canShrink(*this, passed)) {
+                return;
+            }
+        }
+        catch (const Base::Exception&) {  // not known to: the figure stands
+            return;
+        }
+        catch (const Standard_Failure&) {
+            return;
+        }
+        catch (const std::exception&) {
+            return;
+        }
+        const std::vector<Constraint*>& constraints = Constraints.getValues();
+        const auto putBackReferences = [&]() {
+            for (const auto& [constraint, value] : references) {
+                constraint->setValue(value);
+            }
+        };
+        way = Found::OtherWay;  // a plain solve from the drawing does not repeat what follows
+        together = false;
+        solvedSketch.setTurnedLines({});
+        const bool leftOutAlready = lastSolvedAroundConflict;
+        lastSolvedAroundConflict = false;
+        lastNotApplied.clear();
+        try {
+            const auto from = held ? std::map<const Constraint*, double>() : changedValues();
+            putBackReferences();
+            const bool isSetUp = setUpFrom(getCompleteGeometry());
+            const bool onlyDimensions = isSetUp && missesOnlyDimensions();
+            if (onlyDimensions && !from.empty()
+                && solvedSketch.solveByContinuation(from) == GCS::Success
+                && everyConstraintHolds(constraints, solvedSketch)
+                && !collapsesACurve(*this, solvedSketch)
+                && meetsAnAngleByShrinking(*this, solvedSketch).level == Shrunk::No
+                && arcsTheLongWay(*this, solvedSketch).empty()
+                && arcsOverThemselves(*this, solvedSketch, arcsInPieces(*this)).empty()
+                && !(lastDoF > 0 && turnsALine(*this, solvedSketch))) {
+                lastSolverStatus = 0;
+                return;
+            }
+            // all that the drawing misses is the sketch's own: also a constraint just added
+            const auto missesOnlyItsOwn = [&]() {
+                return std::ranges::none_of(
+                    solvedSketch.calculateConstraintErrors(), [&](const auto& missed) {
+                        const auto& [tag, error] = missed;
+                        if (tag < 1 || tag > static_cast<int>(constraints.size())
+                            || std::abs(error) <= 1e-5 || !constraints[tag - 1]->isDriving) {
+                            return false;
+                        }
+                        const Constraint* c = constraints[tag - 1];
+                        return std::ranges::any_of(std::array {c->First, c->Second, c->Third}, [](int geoId) {
+                            return geoId != GeoEnum::GeoUndef && geoId <= GeoEnum::RefExt;
+                        });
+                    });
+            };
+            if (!isSetUp || leftOutAlready || missesOnlyItsOwn()) {
+                std::vector<int> tags;
+                if (!isSetUp) {
+                    tags = lastHasConflict ? lastConflicting : lastRedundant;
+                }
+                else if (newcomer >= 0) {
+                    tags.push_back(newcomer + 1);
+                }
+                putBackReferences();
+                if (solveAroundConflict(tags, /*keepsArcsApart*/ true)) {
+                    return;
+                }
+            }
+        }
+        catch (const Base::Exception&) {  // not solved, as below
+        }
+        catch (const Standard_Failure&) {
+        }
+        catch (const std::exception&) {
+        }
+        lastSolvedAroundConflict = false;
+        lastNotApplied.clear();
+        setUpFrom(getCompleteGeometry());  // the solver holds the drawing again
+        lastSolverStatus = GCS::Failed;
+        err = -1;
+        std::string names;
+        for (int geoId : passed) {
+            names += (names.empty() ? "" : ", ") + std::to_string(geoId + 1);
+        }
+        Base::Console().warning(
+            this->getFullLabel(),
+            QT_TRANSLATE_NOOP("Notifications", "The sketch stays as drawn: the ends of arc %s would "
+                              "pass each other.") "\n",
+            names.c_str());
     };
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {
@@ -5522,6 +5673,10 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
             retrieveSolverDiagnostics();
             way = Found::OtherWay;  // a plain solve does not repeat it
         }
+    }
+
+    if (err == 0 && lastSolverStatus == 0 && updateGeoAfterSolving && !backToThePoint) {
+        refusesTheLongWay();
     }
 
     if (backToThePoint) {

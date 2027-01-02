@@ -1066,7 +1066,9 @@ int Sketch::addArc(const Part::GeomArcOfCircle& circleSegment, bool fixed)
 
     Base::Vector3d center = aoc->getCenter();
     Base::Vector3d startPnt = aoc->getStartPoint(/*emulateCCW=*/true);
-    Base::Vector3d endPnt = aoc->getEndPoint(/*emulateCCW=*/true);
+    // FreeCAD-CH (ops#1621): with one angle for both ends, they start at one point
+    const bool shrunk = !fixed && shrunkArcs.contains(static_cast<int>(Geoms.size()));
+    Base::Vector3d endPnt = shrunk ? startPnt : aoc->getEndPoint(/*emulateCCW=*/true);
     double radius = aoc->getRadius();
     double startAngle, endAngle;
     aoc->getRange(startAngle, endAngle, /*emulateCCW=*/true);
@@ -1099,7 +1101,9 @@ int Sketch::addArc(const Part::GeomArcOfCircle& circleSegment, bool fixed)
     double* r = params[params.size() - 1];
     params.push_back(new double(startAngle));
     double* a1 = params[params.size() - 1];
-    params.push_back(new double(endAngle));
+    if (!shrunk) {
+        params.push_back(new double(endAngle));
+    }
     double* a2 = params[params.size() - 1];
 
     // set the arc for later constraints
@@ -5455,6 +5459,13 @@ void Sketch::updateArcOfCircle(const GeoDef& def)
     GeomArcOfCircle* aoc = static_cast<GeomArcOfCircle*>(def.geo);
     aoc->setCenter(Vector3d(*Points[def.midPointId].x, *Points[def.midPointId].y, 0.0));
     aoc->setRadius(*myArc.rad);
+    if (myArc.startAngle == myArc.endAngle) {  // FreeCAD-CH (ops#1621): no arc has no length
+        double start = 0.0;
+        double end = 0.0;
+        aoc->getRange(start, end, /*emulateCCWXY=*/true);
+        aoc->setRange(*myArc.startAngle, *myArc.startAngle + end - start, /*emulateCCWXY=*/true);
+        return;
+    }
     aoc->setRange(*myArc.startAngle, *myArc.endAngle, /*emulateCCWXY=*/true);
 }
 
@@ -7291,6 +7302,40 @@ std::vector<int> Sketch::arcsJoinedAtBothEnds() const
         }
     }
     return arcs;
+}
+
+std::vector<int> Sketch::arcsPastTheirEnds() const
+{
+    const auto mayRunOn = [&](const Constraint& c, int arcId) {
+        const auto isArc = [&](int id) {
+            return id != GeoEnum::GeoUndef && checkGeoId(id) == arcId;
+        };
+        switch (c.Type) {
+            case Tangent:
+            case Perpendicular:
+                return (isArc(c.First) && c.FirstPos != PointPos::none)
+                    || (isArc(c.Second) && c.SecondPos != PointPos::none)
+                    // the joint is a point of its own, or the tangency is with the whole curve
+                    || (c.Third != GeoEnum::GeoUndef && (isArc(c.First) || isArc(c.Second)));
+            case Pattern:
+            case Group:
+            case Text:
+                return c.involvesGeoId(arcId);
+            default:
+                return false;
+        }
+    };
+    std::vector<int> past;
+    for (int geoId : arcsJoinedAtBothEnds()) {
+        const GCS::Arc& arc = Arcs[Geoms[geoId].index];
+        if (*arc.endAngle < *arc.startAngle
+            && std::ranges::none_of(Constrs, [&](const ConstrDef& def) {
+                   return def.constr && def.constr->isActive && mayRunOn(*def.constr, geoId);
+               })) {
+            past.push_back(geoId);
+        }
+    }
+    return past;
 }
 
 std::vector<double> Sketch::parameterValues() const

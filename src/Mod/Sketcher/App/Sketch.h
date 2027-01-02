@@ -120,6 +120,12 @@ public:
      * @return GCS::Success with the second figure; otherwise GCS::Failed with the first, to the bit
      */
     int solveNearer(const std::function<bool()>& accept);
+    /** FreeCAD-CH (ops#1621): the arcs of circles whose ends the solve took past each other: both are
+     * joined to, or lie on, something, and the solver's end angle is below its start angle. Written back,
+     * such an arc is the rest of its circle. Not one that runs on (a Tangent or a Perpendicular at an end),
+     * nor one of a pattern or a group. Only of a solution from the drawing: a set-up takes the angles anew
+     */
+    std::vector<int> arcsPastTheirEnds() const;
     /// FreeCAD-CH (ops#656): sets the whole sketch up again after solveHolding(); with @p solved,
     /// finishes the solve as solve() does. Returns GCS::Success when that finish succeeded.
     int endHolding(bool solved);
@@ -162,6 +168,13 @@ public:
     const std::set<int>& getTurnedLines() const
     {
         return turnedLines;
+    }
+    /// FreeCAD-CH (ops#1621): arcs of circles that the next setUpSketch gives one angle for both their ends
+    /// (a trial): no length, as Onshape shrinks an arc whose ends would pass each other. Until set again.
+    /// The arc is written with the length it had
+    void setShrunkArcs(std::set<int> geoIds)
+    {
+        shrunkArcs = std::move(geoIds);
     }
     /// FreeCAD-CH (ops#1590): lines whose length the next setUpSketch takes along X or Y in the direction
     /// they have in its geometry (a trial), as DistanceX and DistanceY do; until set again. Only for
@@ -825,6 +838,7 @@ private:
     std::set<int> skippedConstraints;
     std::set<int> turnedLines;  // ops#1523, never reset by clear()
     std::set<int> directedLengths;  // ops#1590, never reset by clear()
+    std::set<int> shrunkArcs;       // ops#1621, nor this
     std::vector<HeldShare> heldShares;  // ops#1455, never reset by clear()
     void addHeldShares();
     bool redundancyByEquation = false;
