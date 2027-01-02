@@ -230,3 +230,41 @@ class TestSketchDragGui(SketcherGuiTestCase):
         self.assertAt(0, END, 10, 6, 1e-12)
         self.assertEqual(self.doc.UndoCount, self.undo_start)
         self.assertEqual(FreeCADGui.Selection.getSelectionEx(), [])
+
+    # -- past what the sketch allows (ops#1623) ---------------------------------------------------
+    def two_bars(self):
+        """6 and 4 long, from the origin: along x, then up"""
+        self.sketch.addGeometry(
+            [Part.LineSegment(V(), V(6, 0)), Part.LineSegment(V(6, 0), V(6, 4))], False
+        )
+        self.sketch.addConstraint(
+            [
+                Sketcher.Constraint("Coincident", 0, START, -1, START),
+                Sketcher.Constraint("Coincident", 1, START, 0, END),
+                Sketcher.Constraint("Distance", 0, 6.0),
+                Sketcher.Constraint("Distance", 1, 4.0),
+            ]
+        )
+        self.doc.recompute()
+
+    def test09_past_the_limit_it_stays_at_the_limit(self):
+        self.two_bars()
+        self.start_edit()
+        self.drag((6, 4), (9, 16), 25)
+        self.release(9, 16)
+        end = self.sketch.getPoint(1, END)
+        self.assertGreater(end.Length, 9.9)  # of 10: both bars stretched out
+        self.assertLess(end.Length, 10.0001)
+        self.assertLess(math.degrees(end.getAngle(V(9, 16))), 3)
+        self.assertEqual(self.doc.UndoCount, self.undo_start + 1)
+
+    def test10_back_from_the_limit_it_follows_again(self):
+        self.two_bars()
+        self.start_edit()
+        self.drag((6, 4), (9, 16), 12)
+        for i in range(1, 13):
+            self.send(
+                QtCore.QEvent.MouseMove, 9 - 4 * i / 12, 16 - 11 * i / 12, QtCore.Qt.NoButton
+            )
+        self.release(5, 5)
+        self.assertAt(1, END, 5, 5, 0.2)

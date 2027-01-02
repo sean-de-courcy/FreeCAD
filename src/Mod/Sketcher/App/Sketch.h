@@ -905,6 +905,15 @@ private:
     // FreeCAD-CH (ops#1601): the drag goes without a constraint that depends on the others, and a step
     // not taken for it has not been reported yet
     bool saysStuckDrag = false;
+    /// FreeCAD-CH (ops#1623): the last figure a drag's step was shown at, and what it was asked for
+    struct ShownStep
+    {
+        std::vector<double> parameters;
+        std::vector<double> targets;
+        bool moved = false;    ///< false: still the figure of the press
+        bool atLimit = false;  ///< the step before got no further
+    };
+    ShownStep shownStep;
     /// the values the equations hold; the solver has pointers to them
     std::array<double, 5> dragValues {};
     /// the last of the two constraints that hold a dragged arc's centre a little, -1 if none
@@ -1071,6 +1080,11 @@ private:
 
     // FreeCAD-CH (ops#1455): a drag as Onshape does it, notes in ops, sketcher-drag-1455.md
     void addMoveTargets(const std::vector<GeoElementId>& geoEltIds);
+    void rememberShownStep();
+    std::vector<double> parameterValues() const;
+    void putParameters(const std::vector<double>& values);
+    double distanceToMoveTargets();
+    int goOnFromShownStep(const std::vector<GeoElementId>& geoEltIds, bool relative, int result);
     void setMoveTargets(
         const std::vector<GeoElementId>& geoEltIds,
         const Base::Vector3d& toPoint,

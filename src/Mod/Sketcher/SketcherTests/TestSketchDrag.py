@@ -337,3 +337,39 @@ class TestSketchDrag(unittest.TestCase):
         self.sk.moveGeometry(a, CURVE, V(0, 5), True)
         self.assertAt(a, START, 40, 0)
         self.assertAt(a, END, 60, 5)
+
+    # -- past what the sketch allows (ops#1623) ---------------------------------------------------
+    def bars(self, *lengths):
+        """bars along x, one after the other from the origin, each of a set length"""
+        lines, x = [], 0
+        for length in lengths:
+            a = self.line(x, 0, x + length, 0)
+            self.con("Coincident", a, START, *((lines[-1], END) if lines else (-1, START)))
+            self.con("Distance", a, float(length))
+            lines.append(a)
+            x += length
+        return lines
+
+    def testAPointGoesAsFarAsItMay(self):
+        """the end of a bar about the origin goes to the place on its circle nearest to the mouse"""
+        for far in (1.5, 5, 50):
+            with self.subTest(far=far):
+                self.setUp()
+                (a,) = self.bars(20)
+                self.drag(a, END, 12 * far, 16 * far)
+                self.assertAt(a, START, 0, 0)
+                self.assertAt(a, END, 12, 16, 3)
+                self.assertEqual(self.sk.solve(), 0)
+                App.closeDocument(self.doc.Name)
+        self.setUp()
+
+    def testTwoBarsStretchOut(self):
+        """bent, then pulled far along y: both bars upright, to a hundredth of their length"""
+        a, b = self.bars(20, 10)
+        self.drag(b, END, 20, 10)
+        self.drag(b, END, 0, 200)
+        end = self.sk.getPoint(b, END)
+        self.assertGreater(end.y, 29.7)
+        self.assertLess(math.hypot(end.x, end.y), 30.0001)
+        self.assertAlmostEqual(self.sk.getPoint(a, START).distanceToPoint(V()), 0, 7)
+        self.assertEqual(self.sk.solve(), 0)

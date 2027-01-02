@@ -6359,8 +6359,9 @@ int Sketch::internalSolve(std::string& solvername, int level)
             GCSsys.undoSolution();
             updateGeometry();
             Base::Console().log("Invalid solution from %s solver.\n", solvername.c_str());
-            if (dragHolds.rule != DragHolds::Rule::None) {
-                ret = GCS::SuccessfulSolutionInvalid;  // FreeCAD-CH (ops#1455): goes on without them
+            if (moveKind == MoveKind::Dragged) {
+                // FreeCAD-CH (ops#1455, ops#1623): goes on without what is held, or from the last step
+                ret = GCS::SuccessfulSolutionInvalid;
             }
         }
         else {
@@ -6497,6 +6498,11 @@ int Sketch::initMove(const std::vector<GeoElementId>& geoEltIds, bool fine, Move
     if (kind == MoveKind::Dragged) {
         saysStuckDrag = GCSsys.leaveOutDependent();  // FreeCAD-CH (ops#1601)
         chooseDragHolds(geoEltIds);
+    }
+    shownStep = {};
+    if (kind == MoveKind::Dragged) {
+        rememberShownStep();
+        shownStep.moved = false;
     }
     isInitMove = true;
 
@@ -7228,11 +7234,148 @@ int Sketch::moveGeometries(
             applyGroupTransformations();
         }
     }
+    if (moveKind == MoveKind::Dragged) {
+        result = goOnFromShownStep(geoEltIds, relative, result);
+    }
     // FreeCAD-CH (ops#1601): the figure stays where the last step that held left it. Said once a drag
     if (result != GCS::Success && std::exchange(saysStuckDrag, false)) {
         Base::Console().log("Drag: no step taken, a constraint that depends on the others would not hold\n");
     }
     return result;
+}
+
+std::vector<double> Sketch::parameterValues() const
+{
+    std::vector<double> values;
+    values.reserve(Parameters.size());
+    for (const double* param : Parameters) {
+        values.push_back(*param);
+    }
+    return values;
+}
+
+void Sketch::putParameters(const std::vector<double>& values)
+{
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        *Parameters[i] = values[i];
+    }
+    GCSsys.evaluateDrivenConstraints();
+}
+
+void Sketch::rememberShownStep()
+{
+    shownStep.parameters = parameterValues();
+    shownStep.targets = MoveParameters;
+    shownStep.moved = true;
+}
+
+double Sketch::distanceToMoveTargets()
+{
+    return std::fabs(GCSsys.calculateConstraintErrorByTag(GCS::DefaultTemporaryConstraint));
+}
+
+// FreeCAD-CH (ops#1623): every step of a drag is solved from the figure of the press, and one that
+// asks for more than the sketch allows often finds nothing there: the figure went back to the press,
+// or stayed there when the mouse was let go. Such a step goes on from the figure shown last, in parts
+// where the whole way fails, and keeps the one that gets nearest to the mouse. The next step starts
+// from the press again, so that a mouse that comes back brings the figure back.
+int Sketch::goOnFromShownStep(const std::vector<GeoElementId>& geoEltIds, bool relative, int result)
+{
+    if (shownStep.parameters.size() != Parameters.size()
+        || shownStep.targets.size() != MoveParameters.size() || MoveParameters.empty()) {
+        if (result == GCS::Success) {
+            rememberShownStep();
+        }
+        return result;
+    }
+
+    const auto noFarther = [](double distance, double than) {
+        return distance <= than * (1.0 + 1e-6) + Precision::Confusion();
+    };
+    const std::vector<double> asked = MoveParameters;
+    const std::vector<double> found = parameterValues();
+    if (result == GCS::Success) {
+        const double distance = distanceToMoveTargets();
+        putParameters(shownStep.parameters);
+        const bool nearer = noFarther(distance, distanceToMoveTargets());
+        putParameters(found);
+        if (nearer) {
+            rememberShownStep();
+            shownStep.atLimit = false;
+            return result;
+        }
+        captureGroupStates();  // the members went with this step: they go back with the frame
+    }
+
+    GCSsys.undoSolution();
+    const std::vector<double> pressed = parameterValues();
+    putParameters(shownStep.parameters);
+    updateGeometry();
+    applyGroupTransformations();
+    captureGroupStates();
+
+    std::vector<double> from = shownStep.targets;
+    const Base::Vector2d mouse(asked[0], asked[1]);
+    if (!shownStep.moved && !relative && geoEltIds.size() == 1 && geoEltIds[0].Pos == PointPos::none) {
+        // a circle is taken hold of anywhere on it: the way starts at the place nearest to the mouse
+        const GeoDef& geo = Geoms[checkGeoId(geoEltIds[0].GeoId)];
+        if (geo.type == Circle || geo.type == Arc) {
+            const GCS::Circle& circle = geo.type == Circle
+                ? Circles[geo.index]
+                : static_cast<const GCS::Circle&>(Arcs[geo.index]);
+            const Base::Vector2d centre(*circle.center.x, *circle.center.y);
+            const Base::Vector2d out = mouse - centre;
+            if (out.Length() > Precision::Confusion()) {
+                const Base::Vector2d rim = centre + out * (*circle.rad / out.Length());
+                from[0] = rim.x;
+                from[1] = rim.y;
+            }
+        }
+    }
+
+    // at the limit most of the steps get no further: few tries then, for the speed of a large sketch
+    const int tries = shownStep.atLimit ? 4 : 12;
+    std::vector<double> best = shownStep.parameters;
+    double done = 0.0;
+    double part = 1.0;
+    for (int i = 0; i < tries && done < 1.0; ++i) {
+        const double next = std::min(1.0, done + part);
+        for (std::size_t j = 0; j < asked.size(); ++j) {
+            MoveParameters[j] = std::lerp(from[j], asked[j], next);
+        }
+        const double before = distanceToMoveTargets();
+        GCSsys.startFromCurrent();
+        std::string solvername;
+        if (internalSolve(solvername) == GCS::Success && noFarther(distanceToMoveTargets(), before)) {
+            best = parameterValues();
+            done = next;
+            part *= 2.0;
+        }
+        else {
+            putParameters(best);
+            part /= 2.0;
+        }
+    }
+
+    putParameters(pressed);
+    GCSsys.startFromCurrent();
+    MoveParameters = asked;
+    if (done == 0.0 && !shownStep.moved) {
+        updateGeometry();
+        applyGroupTransformations();
+        return result;
+    }
+    putParameters(best);
+    updateGeometry();
+    updateNonDrivingConstraints();
+    applyGroupTransformations();
+    rememberShownStep();
+    // where the way came to, not what was asked: the next step goes on from there
+    for (std::size_t j = 0; j < asked.size(); ++j) {
+        shownStep.targets[j] = std::lerp(from[j], asked[j], done);
+    }
+    shownStep.atLimit = done < 1.0;
+    return GCS::Success;
 }
 
 void Sketch::setMoveTargets(
