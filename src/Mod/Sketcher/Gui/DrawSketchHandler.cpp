@@ -670,6 +670,43 @@ static bool isArcMiddleAutoConstraint(const SketchObject* obj, int geoId, const 
     return (pos - middle).Length() < radius * (last - first) * 0.05;
 }
 
+// FreeCAD-CH (ops#1632): whether the centre of the circle being drawn lies on the curve that its
+// rim crosses at \a rim (a hole on its pitch circle). The nearest circle about it that touches the
+// curve has radius 0, so the Tangent would make the circle vanish. "On" is within a quarter of the
+// radius: the Tangent would leave less than that of it, and a centre just picked on the curve is
+// off it by the pick's pixels. Where the rim runs along the curve instead of across (a circle
+// twice as large, touching its pitch circle from outside), the Tangent is right.
+static bool crossesCurveThroughCentre(
+    const SketchObject* obj,
+    int geoId,
+    const Base::Vector2d& centre,
+    const Base::Vector2d& rim
+)
+{
+    const auto* curve = dynamic_cast<const Part::GeomCurve*>(obj->getGeometry(geoId));
+    if (!curve) {
+        return false;
+    }
+    try {
+        // the whole curve, also beyond an arc's ends: the constraint sees no ends either
+        const Base::Vector3d point(centre.x, centre.y, 0.0);
+        const Base::Vector3d onRim(rim.x, rim.y, 0.0);
+        const Base::Vector3d radial = onRim - point;
+        double u = 0.0;
+        if (!curve->closestParameterToBasisCurve(point, u)
+            || (curve->pointAtParameter(u) - point).Length() >= 0.25 * radial.Length()) {
+            return false;
+        }
+        // across: the radius to the rim lies within 60 degrees of the curve's direction there
+        Base::Vector3d along;
+        return curve->closestParameterToBasisCurve(onRim, u) && curve->tangent(u, along)
+            && std::abs(along * radial) > 0.5 * radial.Length();
+    }
+    catch (const Base::Exception&) {
+        return false;  // no point of the curve is nearest
+    }
+}
+
 void DrawSketchHandler::seekPreselectionAutoConstraint(
     std::vector<AutoConstraint>& suggestedConstraints,
     const Base::Vector2d& Pos,
@@ -703,6 +740,16 @@ void DrawSketchHandler::seekPreselectionAutoConstraint(
         }
         else if (type == AutoConstraint::CURVE && preSel.posId == PointPos::none) {
             constr.Type = Sketcher::Tangent;
+            // Dir, where a tool gives it, runs from the centre to the rim
+            if (Dir.Length() > Precision::Confusion()
+                && crossesCurveThroughCentre(
+                    sketchgui->getSketchObject(),
+                    preSel.geoId,
+                    Pos - Dir,
+                    Pos
+                )) {
+                return;
+            }
         }
 
         if (constr.Type == Sketcher::Tangent && preSel.isLine) {

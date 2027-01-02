@@ -374,3 +374,52 @@ class TestAutoConstraintsGui(SketcherGuiTestCase):
             self.has_constraint("PointOnObject", 1, 1, 0), f"Got {self.describe()}")
         self.assertFalse(
             any(c.Type == "Midpoint" for c in self.sketch.Constraints), f"Got {self.describe()}")
+
+    # A hole on its pitch circle (ops#1632) ---------------------------------------------------
+
+    def draw_circle(self, centre, rim):
+        self.start_edit()
+        self.draw("Sketcher_CreateCircle", (centre, rim), "a circle")
+        return self.sketch.Geometry[-1]
+
+    def test_b1_a_hole_on_a_pitch_circle_keeps_its_radius(self):
+        """B1: circle 0, radius 8 about (5, 5); a hole centred on it, its rim clicked where it
+        crosses circle 0, 2 from the centre: on a circle of radius R a chord of 2 spans the angle
+        2 asin(2 / 2R). The centre is on circle 0 and the radius is the one clicked; the automatic
+        Tangent to circle 0 gave it radius 0."""
+        for degrees in (30, 120, 200, 300):
+            with self.subTest(degrees):
+                self.sketch.deleteAllGeometry()
+                self.sketch.addGeometry(Part.Circle(V(5, 5, 0), V(0, 0, 1), 8), False)
+                self.doc.recompute()
+                angle = math.radians(degrees)
+                other = angle + 2 * math.asin(2 / 16)
+                points = [(5 + 8 * math.cos(a), 5 + 8 * math.sin(a)) for a in (angle, other)]
+                hole = self.draw_circle(*points)
+                self.assertAlmostEqual(hole.Radius, 2.0, delta=0.3, msg=f"{self.describe()}")
+                self.assertTrue(self.has_constraint("PointOnObject", 1, 3, 0), f"{self.describe()}")
+                self.assertFalse(
+                    any(c.Type == "Tangent" for c in self.sketch.Constraints), f"{self.describe()}"
+                )
+                FreeCADGui.ActiveDocument.resetEdit()
+
+    def test_b2_a_circle_beside_a_curve_still_gets_its_tangent(self):
+        """B2: a rim clicked on a line below the centre, and on circle 0 from inside, gives the
+        automatic Tangent as before; so does the circle that touches circle 0 (radius 5) from
+        outside with its centre on it, at twice the radius."""
+        cases = (
+            (Part.LineSegment(V(0, 2, 0), V(12, 2, 0)), (4, 7), (4, 2), 5.0),
+            (Part.Circle(V(5, 5, 0), V(0, 0, 1), 8), (8, 5), (13, 5), 5.0),
+            (Part.Circle(V(5, 5, 0), V(0, 0, 1), 5), (10, 5), (0, 5), 10.0),
+        )
+        for curve, centre, rim, radius in cases:
+            with self.subTest(f"{type(curve).__name__}, centre {centre}"):
+                self.sketch.deleteAllGeometry()
+                self.sketch.addGeometry(curve, False)
+                self.doc.recompute()
+                circle = self.draw_circle(centre, rim)
+                self.assertTrue(
+                    any(c.Type == "Tangent" for c in self.sketch.Constraints), f"{self.describe()}"
+                )
+                self.assertAlmostEqual(circle.Radius, radius, delta=0.3)
+                FreeCADGui.ActiveDocument.resetEdit()
