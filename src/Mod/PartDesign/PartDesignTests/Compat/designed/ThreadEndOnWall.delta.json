@@ -1,0 +1,30 @@
+{
+ "approved": "pending",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestRevolve.testThreadEndFlushWithTheWallIsNeverWrong: a thread on a tube of radius 50, cut off flush with the wall, its end face turned 240 degrees about its two corners there",
+   "here": "refused: the result does not follow the revolution where its axis lies on the base's surface",
+   "integration": "one valid solid with 0.500 of the tool added, where 0.376 of it is free"
+  },
+  {
+   "case": "TestRevolve.testThreadEndFlushWithTheWallFurtherRoundIsNeverWrong: the same on a tube of radius 40, a finer thread, cut at 150 degrees",
+   "here": "refused: the result does not follow the revolution where its axis lies on the base's surface",
+   "integration": "one valid solid with 0.500 of the tool added, where 0.376 of it is free"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#739",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#739",
+  "objectTypes": [
+   "PartDesign::Revolution"
+  ],
+  "release": null,
+  "text": "a revolution that adds material about a line on the body's surface and came out wrong without a message, part of it added where the body already is, stops with an error: a thread's end cut flush with the wall and rounded about its two corners there, for instance. A revolution that came out right does not change (ops#739)"
+ },
+ "releaseNote": "A thread's end rounded about its two corners on the wall no longer adds wrong material without a message: where the geometry kernel misses the wall, the revolution stops with an error.",
+ "why": "ops#739. The geometry kernel splits the turned end face along its own plane but not along the wall, and adds half of it where 0.376 is free: one valid solid, inside the volume bounds. Where a vertex of the tool on the turning line lies on the body's boundary, every face of the tool is now sampled, and the fuse is refused when at least four points, each confirmed by distance, lie inside the body on a face of the result or outside it on none. Not built yet: 'here' is the expected message."
+}

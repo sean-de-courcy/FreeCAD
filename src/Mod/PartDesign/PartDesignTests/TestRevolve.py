@@ -4128,6 +4128,121 @@ class TestRevolve(unittest.TestCase):
         else:
             self.assertIn("geometry kernel", revolution.getStatusString())
 
+    def _threadEndFlushWithTheWall(self, R, pitch, width, tip, turn):
+        """A thread on a tube's outside, cut off across at `turn` degrees down to the wall and not
+        into it; the cut face turned 240 degrees, symmetric, about the line through its two corners
+        on the wall. Returns the thread's feature and the Revolution (ops#739)."""
+        V = FreeCAD.Vector
+        depth = 0.8
+        body = self.Doc.addObject("PartDesign::Body", "Body")
+        origin = {f.Role: f for f in body.Origin.OriginFeatures}
+
+        def sketch(plane, geometry):
+            result = body.newObject("Sketcher::SketchObject", "Sketch")
+            result.AttachmentSupport = [(origin[plane], "")]
+            result.MapMode = "FlatFace"
+            for curve in geometry:
+                result.addGeometry(curve)
+            return result
+
+        circles = [Part.Circle(V(0, 0, 0), V(0, 0, 1), r) for r in (R, R - 5)]
+        pad = body.newObject("PartDesign::Pad", "Pad")
+        pad.Profile = sketch("XY_Plane", circles)
+        pad.Length = 12.0
+        middle = 2.0 + width / 2
+        corners = [
+            V(R, 2, 0),
+            V(R, 2 + width, 0),
+            V(R + depth, middle + tip / 2, 0),
+            V(R + depth, middle - tip / 2, 0),
+        ]
+        helix = body.newObject("PartDesign::AdditiveHelix", "Helix")
+        helix.Profile = sketch(
+            "XZ_Plane",
+            [Part.LineSegment(a, b) for a, b in zip(corners, corners[1:] + corners[:1])],
+        )
+        helix.ReferenceAxis = (origin["Z_Axis"], [""])
+        helix.Mode = "pitch-height-angle"
+        helix.Pitch = pitch
+        helix.Height = 1.75 * pitch
+        helix.Refine = True
+        first, last = math.radians(-30), math.radians(turn)
+
+        def at(radius, angle):
+            return V(radius * math.cos(angle), radius * math.sin(angle), 0)
+
+        outer = R + 3 * depth
+        sector = [
+            Part.ArcOfCircle(Part.Circle(V(0, 0, 0), V(0, 0, 1), r), first, last)
+            for r in (R, outer)
+        ]
+        sector += [Part.LineSegment(at(R, a), at(outer, a)) for a in (first, last)]
+        cut = body.newObject("PartDesign::Pocket", "Cut")
+        cut.Profile = sketch("XY_Plane", sector)
+        cut.Type = "ThroughAll"
+        cut.Midplane = True
+        cut.Refine = True
+        self.Doc.recompute()
+        self.assertTrue(cut.isValid(), cut.getStatusString())
+        base = cut.Shape
+
+        normal = V(-math.sin(last), math.cos(last), 0)
+        height = middle + pitch * turn / 360
+        ends = [
+            i
+            for i, f in enumerate(base.Faces)
+            if f.Surface.TypeId == "Part::GeomPlane"
+            and abs(abs(f.Surface.Axis.dot(normal)) - 1) < 1e-6
+            and abs(f.CenterOfMass.dot(normal)) < 1e-4
+            and abs(f.CenterOfMass.z - height) < 0.3
+        ]
+        self.assertEqual(len(ends), 1)
+        onWall = [
+            v
+            for v in base.Faces[ends[0]].Vertexes
+            if abs(math.hypot(v.Point.x, v.Point.y) - R) < 1e-3
+        ]
+        self.assertEqual(len(onWall), 2)
+        names = [
+            "Vertex%d" % (i + 1)
+            for i, v in enumerate(base.Vertexes)
+            if any(v.isSame(w) for w in onWall)
+        ]
+        axis = body.newObject("PartDesign::Line", "Axis")
+        axis.AttachmentSupport = [(cut, name) for name in names]
+        axis.MapMode = "TwoPointLine"
+        revolution = body.newObject("PartDesign::Revolution", "Revolution")
+        revolution.Profile = (cut, ["Face%d" % (ends[0] + 1)])
+        revolution.ReferenceAxis = (axis, [""])
+        revolution.SideType = "Symmetric"
+        revolution.Angle = 240
+        revolution.Refine = True
+        self.Doc.recompute()
+        return cut, revolution
+
+    def _assertThreadEndIsNeverWrong(self, *model):
+        """Of 240 degrees, 90 and a little more lie outside the wall, which curves away: 0.376 of
+        the tool. Either that much is added, or the feature stops with an error."""
+        cut, revolution = self._threadEndFlushWithTheWall(*model)
+        self.assertFalse(revolution.AddSubShape.isNull())
+        if revolution.isValid():
+            result = revolution.Shape
+            self.assertTrue(result.isValid())
+            self.assertEqual(len(result.Solids), 1)
+            share = (result.Volume - cut.Shape.Volume) / revolution.AddSubShape.Volume
+            self.assertAlmostEqual(share, 0.376, delta=0.01)
+        else:
+            self.assertIn("its axis lies on the base's surface", revolution.getStatusString())
+
+    def testThreadEndFlushWithTheWallIsNeverWrong(self):
+        """OCCT split the tool along the thread's end face only, not along the wall: half the tool
+        was added, a valid solid, without a word (ops#739)."""
+        self._assertThreadEndIsNeverWrong(50.0, 3.0, 1.4, 0.5, 55.0)
+
+    def testThreadEndFlushWithTheWallFurtherRoundIsNeverWrong(self):
+        """The same on a smaller wall, with a finer thread cut off further round (ops#739)."""
+        self._assertThreadEndIsNeverWrong(40.0, 2.5, 1.0, 0.3, 150.0)
+
     def tearDown(self):
         # closing doc
         FreeCAD.closeDocument("PartDesignTestRevolve")

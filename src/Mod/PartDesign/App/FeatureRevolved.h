@@ -129,7 +129,14 @@ private:
     );
     // The base operation's volume must be possible for a correct fuse or cut of the two; with
     // `checkVolume` (an up-to-face tool, ops#293), its edges must also meet within tolerance
-    void setResult(const TopoShape& base, const TopoShape& revolved, bool checkVolume = false);
+    // `turningLine`: the axis, in the frame of the two; where it lies on the base's boundary, a fuse
+    // must follow the tool on all its faces (ops#739)
+    void setResult(
+        const TopoShape& base,
+        const TopoShape& revolved,
+        const gp_Ax1& turningLine,
+        bool checkVolume
+    );
     // A side's tool was built by constructFirstContact() in this recompute (ops#293 D2): its
     // volume checks integrate over knot spans (FirstContact::spanVolume())
     mutable bool constructedTool = false;

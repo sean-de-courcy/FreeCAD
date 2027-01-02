@@ -125,6 +125,7 @@
 #include <Base/Tools.h>
 #include <Base/Translation.h>
 #include <Mod/Part/App/FilletFallback.h>
+#include <Mod/Part/App/FuzzyHelper.h>
 #include <Mod/Part/App/KernelBudget.h>
 #include <Mod/Part/App/MassProperties.h>
 #include <Mod/Part/App/Tools.h>
@@ -2047,6 +2048,181 @@ bool toolAgreesAtPoles(
     return true;
 }
 
+// How a fuse of a revolution's tool with the base follows the tool where the turning line lies on
+// the base's boundary (ops#739). A thread's end face, flush with the wall and turned about the line
+// through its two corners there, was split along the face's plane but not along the wall: half the
+// tool was added where 0.376 of it is free, one valid solid inside the volume bounds, its apexes
+// right. OCCT finds the crossing and loses it when it builds the whole. So where a vertex of the
+// tool on the turning line lies on the base's boundary, every face of the tool is sampled as
+// toolAgreesAtPoles() does. Other revolutions pay only the look at those vertices.
+// The point classifier alone is not believed: it read a right solid wrong at 48 points, and says "on"
+// beside a tangent wall. A miss counts only where the distance to the result's faces confirms it: a
+// point inside the base on a face of the result (the two overlap there), or a point outside the
+// base with no face of the result at it (that part of the tool is missing).
+enum class TurningLineCheck
+{
+    NotNeeded,  // the turning line doesn't touch the base's boundary
+    Agrees,
+    Unsure,  // samples disagree, but too few are confirmed to say so
+    Misses
+};
+
+TurningLineCheck fuseFollowsToolAtTurningLine(
+    const TopoDS_Shape& base,
+    const TopoDS_Shape& tool,
+    const TopoDS_Shape& result,
+    const gp_Ax1& turningLine
+)
+{
+    const double tolerance = std::max(
+        {Precision::Confusion(), largestTolerance(base), largestTolerance(tool)}
+    );
+    const gp_Lin line(turningLine);
+    std::unique_ptr<SolidStates> baseStates;
+    bool touches = false;
+    TopTools_IndexedMapOfShape vertices;
+    TopExp::MapShapes(tool, TopAbs_VERTEX, vertices);
+    for (int i = 1; i <= vertices.Extent() && !touches; ++i) {
+        const gp_Pnt point = BRep_Tool::Pnt(TopoDS::Vertex(vertices(i)));
+        if (line.Distance(point) > tolerance) {
+            continue;
+        }
+        if (!baseStates) {
+            baseStates = std::make_unique<SolidStates>(base);
+        }
+        touches = (*baseStates)(point, tolerance) == TopAbs_ON;
+    }
+    if (!touches) {
+        return TurningLineCheck::NotNeeded;
+    }
+
+    auto classifiers = [](const TopoDS_Shape& shape) {
+        std::vector<std::unique_ptr<BRepClass3d_SolidClassifier>> solids;
+        for (TopExp_Explorer solid(shape, TopAbs_SOLID); solid.More(); solid.Next()) {
+            solids.push_back(std::make_unique<BRepClass3d_SolidClassifier>(solid.Current()));
+        }
+        return solids;
+    };
+    // how many of the solids hold the point inside, and how many on their boundary
+    auto count = [tolerance](const auto& solids, const gp_Pnt& point) {
+        std::pair<int, int> states {0, 0};
+        for (const auto& solid : solids) {
+            solid->Perform(point, tolerance);
+            states.first += solid->State() == TopAbs_IN ? 1 : 0;
+            states.second += solid->State() == TopAbs_ON ? 1 : 0;
+        }
+        return states;
+    };
+    const auto toolSolids = classifiers(tool);
+    const auto resultSolids = classifiers(result);
+
+    // Closer than this to the base's boundary a sample may be on either side of it: one right thread
+    // end had a sample 0.6 tolerances from the wall. The fuse joins what its automatic tolerance
+    // spans (setAutoFuzzy()), and may raise the tolerances of the result
+    Bnd_Box bounds;
+    BRepBndLib::Add(base, bounds);
+    BRepBndLib::Add(tool, bounds);
+    const double band = 2.0
+        * std::max(
+            {tolerance,
+             largestTolerance(result),
+             Part::FuzzyHelper::getBooleanFuzzy() * std::sqrt(bounds.SquareExtent())
+                 * Precision::Confusion()}
+        );
+    // Asked only of a sample that disagrees, the faces' boxes made once. Nothing where a distance
+    // can't be measured
+    using BoxedFaces = std::vector<std::pair<Bnd_Box, TopoDS_Shape>>;
+    BoxedFaces baseFaces;
+    BoxedFaces resultFaces;
+    auto isAtFaces =
+        [band](const TopoDS_Shape& shape, BoxedFaces& boxed, const gp_Pnt& point) -> std::optional<bool> {
+        if (boxed.empty()) {
+            for (TopExp_Explorer faces(shape, TopAbs_FACE); faces.More(); faces.Next()) {
+                Bnd_Box faceBox;
+                BRepBndLib::Add(faces.Current(), faceBox);
+                boxed.emplace_back(faceBox, faces.Current());
+            }
+        }
+        const TopoDS_Vertex vertex = BRepBuilderAPI_MakeVertex(point);
+        Bnd_Box reach;
+        reach.Add(point);
+        reach.Enlarge(band);
+        bool measured = true;
+        for (const auto& [faceBox, face] : boxed) {
+            if (faceBox.IsOut(reach)) {
+                continue;
+            }
+            const BRepExtrema_DistShapeShape distance(vertex, face);
+            if (!distance.IsDone()) {
+                measured = false;
+            }
+            else if (distance.Value() < band) {
+                return true;
+            }
+        }
+        return measured ? std::optional<bool>(false) : std::nullopt;
+    };
+
+    int inside = 0;
+    int outside = 0;
+    int misses = 0;
+    int unconfirmed = 0;
+    // enough on both sides of the boundary and enough misses (the wrong fuses had 10 to 13), or
+    // nothing was shown
+    constexpr int enough = 4;
+    for (TopExp_Explorer faces(tool, TopAbs_FACE); faces.More(); faces.Next()) {
+        Part::KernelBudget::stopIfPastDeadline("The check of the revolution's boolean");
+        const TopoDS_Face& face = TopoDS::Face(faces.Current());
+        double uMin = 0.0;
+        double uMax = 0.0;
+        double vMin = 0.0;
+        double vMax = 0.0;
+        BRepTools::UVBounds(face, uMin, uMax, vMin, vMax);
+        const BRepAdaptor_Surface surface(face);
+        BRepTopAdaptor_FClass2d inFace(face, Precision::PConfusion());
+        constexpr int grid = 4;
+        for (int i = 0; i < grid; ++i) {
+            for (int j = 0; j < grid; ++j) {
+                const double u = uMin + (uMax - uMin) * (i + 0.5) / grid;
+                const double v = vMin + (vMax - vMin) * (j + 0.5) / grid;
+                if (inFace.Perform(gp_Pnt2d(u, v)) != TopAbs_IN) {
+                    continue;
+                }
+                const gp_Pnt point = surface.Value(u, v);
+                // a face two of the tool's solids share is not on the whole tool's boundary
+                if (toolSolids.size() > 1 && count(toolSolids, point) != std::pair<int, int>(0, 1)) {
+                    continue;
+                }
+                const TopAbs_State inBase = (*baseStates)(point, tolerance);
+                if (inBase == TopAbs_ON) {
+                    continue;
+                }
+                const auto [in, on] = count(resultSolids, point);
+                const bool isInside = inBase == TopAbs_IN;
+                const bool follows = isInside ? (in == 1 && on == 0) : (in == 0 && on > 0);
+                if (!follows) {
+                    // beside the base's boundary, or not known: says nothing
+                    if (isAtFaces(base, baseFaces, point).value_or(true)) {
+                        ++unconfirmed;
+                        continue;
+                    }
+                    const std::optional<bool> atResult = isAtFaces(result, resultFaces, point);
+                    if (!atResult || *atResult != isInside) {
+                        ++unconfirmed;  // misread by the classifier, or not known
+                        continue;
+                    }
+                    ++misses;
+                }
+                (isInside ? inside : outside) += 1;
+                if (misses >= enough && inside >= enough && outside >= enough) {
+                    return TurningLineCheck::Misses;
+                }
+            }
+        }
+    }
+    return misses + unconfirmed > 0 ? TurningLineCheck::Unsure : TurningLineCheck::Agrees;
+}
+
 // The u-iso lines that split the base's faces the tool touches where their parameter range holds
 // their periodic surface's u origin (a multiple of the period) inside it (ops#1324). The refine's
 // UnifySameDomain fallback (ops#1323) merges a bore's two halves into one face over u = 0 with no
@@ -3876,6 +4052,7 @@ App::DocumentObjectExecReturn* Revolved::tryExecuteRevolved(Part::RevolMode revo
     setResult(
         base,
         result,
+        gp_Ax1(pnt, dir),
         revolvesUpToFace(method, revolMode)
             || (sideType == "Two sides" && revolvesUpToFace(method2, revolMode))
     );
@@ -3952,7 +4129,12 @@ TopoShape Revolved::fuseWithoutTolerance(
     return {};
 }
 
-void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool checkVolume)
+void Revolved::setResult(
+    const TopoShape& base,
+    const TopoShape& revolved,
+    const gp_Ax1& turningLine,
+    bool checkVolume
+)
 {
     if (revolved.isNull()) {
         throw Base::RuntimeError(QT_TRANSLATE_NOOP("Exception", "Could not revolve the sketch!"));
@@ -4187,6 +4369,42 @@ void Revolved::setResult(const TopoShape& base, const TopoShape& revolved, bool 
             if (splineConeLines) {
                 retriedVolume = precise(result).value;
                 retriedSolids = result.countSubShapes(TopAbs_SOLID);
+            }
+            // Every face of the tool, where the turning line lies on the base's boundary (ops#739):
+            // refused, never rebuilt: no second result is known to be right there. Also of a first
+            // result executeRevolved() keeps: it compared volumes only, and the revolution surfaces
+            // miss the same crossing
+            if (fuse) {
+                TurningLineCheck check = TurningLineCheck::NotNeeded;
+                try {
+                    check = fuseFollowsToolAtTurningLine(
+                        base.getShape(),
+                        tool.getShape(),
+                        result.getShape(),
+                        turningLine
+                    );
+                }
+                catch (const Standard_Failure& e) {
+                    // a check that fails says nothing about the result
+                    Base::Console().log(
+                        "%s: the revolution's boolean was not checked at its axis: %s\n",
+                        getFullLabel().c_str(),
+                        e.GetMessageString()
+                    );
+                }
+                if (check == TurningLineCheck::Unsure) {
+                    Base::Console().log(
+                        "%s: the check of the revolution's boolean at its axis is not conclusive: kept\n",
+                        getFullLabel().c_str()
+                    );
+                }
+                if (check == TurningLineCheck::Misses) {
+                    throw Base::RuntimeError(QT_TRANSLATE_NOOP(
+                        "Exception",
+                        "Could not combine the revolution with the base: the result does not follow "
+                        "the revolution where its axis lies on the base's surface"
+                    ));
+                }
             }
             // the kept first result, computed again with the check off, is the one refused
             if (skipPointCheck
