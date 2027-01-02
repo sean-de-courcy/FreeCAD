@@ -11,14 +11,21 @@
 # A's corner x 34..40, y 14..20, z 6..10), inserted after the box, before the bosses. It changes
 # A's face and edge numbering and adds edges to the top face. Expected, geometrically: C's
 # top-face centre stays at (10, 10, 10), the centre of P's circle, not Q's (30, 10, 10).
+#
+# FreeCAD-CH (ops#1578): the upgrade check reads a pick saved the old way within its face too, so it
+# lists the joint only when the picked edge moved.
 
 import math
 import os
+import re
 import tempfile
 import unittest
+import zipfile
 
 import FreeCAD as App
 
+import CompatCheck
+import CompatRecord
 import JointObject
 import UtilsAssembly
 
@@ -31,8 +38,11 @@ class TestFaceEdgePicks(unittest.TestCase):
     def setUp(self):
         self.doc = App.newDocument(self.__class__.__name__)
         self.files = []
+        self.cleanCheck = None
 
     def tearDown(self):
+        if self.cleanCheck:
+            self.cleanCheck()
         for name in list(App.listDocuments()):
             if name.startswith(self.__class__.__name__):
                 App.closeDocument(name)
@@ -416,3 +426,116 @@ class TestFaceEdgePicks(unittest.TestCase):
         self.c = self.doc.getObject("C")
         self.doc.recompute()
         self.check("legacy assembly opened on a renumbered studio")
+
+    # ---- the upgrade check (ops#1578)
+
+    def circleKey(self):
+        """The centre of the circle that the record of the open document reads for the joint's pick on
+        A, or None."""
+        refs = CompatRecord.record(self.doc, names=False)["objects"]["Fastened"]["refs"]
+        found = [r for r in refs.values() if r["sub"].split(".")[-1].startswith("Edge")]
+        self.assertEqual(len(found), 1, refs)
+        circle = found[0]["key"].get("circle")
+        self.assertIsNotNone(circle, found)
+        return V(*circle[:3])
+
+    def openedByTheCheck(self, change=None):
+        """The document saved as by the release before this one and opened, so that the check compares
+        it; @change(doc) stands in for what this build computes differently. Returns the check's
+        report."""
+        folder = os.path.realpath(tempfile.mkdtemp(prefix="picks1578-"))
+        saved = os.path.join(folder, "Saved.FCStd")
+        path = os.path.join(folder, self.__class__.__name__ + ".FCStd")
+        cache = os.path.join(folder, "cache.json")
+        legacy = os.path.join(folder, f"legacy-before-{CompatCheck._folderTag()}")
+
+        def clean():
+            copies = [os.path.join(legacy, n) for n in (os.path.basename(path), CompatCheck.LEGACY_RECORD)]
+            for name in list(App.listDocuments()):
+                if name.startswith(self.__class__.__name__):
+                    App.closeDocument(name)
+            for file in [saved, path, cache] + copies:
+                if os.path.exists(file):
+                    os.remove(file)
+            for emptied in (legacy, folder):
+                if os.path.isdir(emptied) and not os.listdir(emptied):
+                    os.rmdir(emptied)
+
+        self.cleanCheck = clean
+        for obj in self.doc.Objects:
+            obj.purgeTouched()  # up to date when saved, or the check leaves it out
+        self.doc.saveAs(saved)
+        App.closeDocument(self.doc.Name)
+        older = App.getForkRelease() - 1
+        with zipfile.ZipFile(saved) as old, zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as new:
+            for item in old.infolist():
+                data = old.read(item.filename)
+                if item.filename == "Document.xml":
+                    text, count = re.subn(
+                        r'(<Document\b[^>]*\bForkRelease=")\d+(")',
+                        lambda m: f"{m[1]}{older}{m[2]}",
+                        data.decode("utf-8"),
+                        count=1,
+                    )
+                    self.assertEqual(count, 1)
+                    data = text.encode("utf-8")
+                new.writestr(item, data)
+        for name, value in (("cachePath", lambda: cache), ("beforeRecompute", change)):
+            self.addCleanup(setattr, CompatCheck, name, getattr(CompatCheck, name))
+            setattr(CompatCheck, name, value)
+        env = os.environ.pop("FREECAD_COMPAT_CHECK", None)
+        if env is not None:
+            self.addCleanup(os.environ.__setitem__, "FREECAD_COMPAT_CHECK", env)
+        CompatCheck.reports.clear()
+        self.doc = App.openDocument(path)
+        self.joint = self.doc.getObject("Fastened")
+        return CompatCheck.reports[self.doc.Name]
+
+    @staticmethod
+    def moveBossP(doc):
+        doc.getObject("BossP").Placement = App.Placement(V(13, 10, 10), App.Rotation())
+
+    def pickedEdge(self):
+        refs = [getattr(self.joint, n) for n in ("Reference1", "Reference2")]
+        names = [UtilsAssembly.getElementName(s) for r in refs for s in r[1]]
+        return [n for n in names if n.startswith("Edge")][0]
+
+    def testTheCheckDoesNotListALegacyPickThatStays(self):
+        self.build(legacy=True)
+        inFace = self.pickedEdge()
+        report = self.openedByTheCheck()
+        self.assertEqual(report.get("verdict"), "same", report)
+        self.assertNotEqual(self.pickedEdge(), inFace, "the edge has another number in the part")
+        self.assertNear(self.circleKey(), P_CENTRE, "the pick")
+
+    def testTheCheckListsALegacyPickThatMoved(self):
+        """P's boss moves 3 in x: its circle, the joint's pick, moves with it."""
+        self.build(legacy=True)
+        report = self.openedByTheCheck(self.moveBossP)
+        self.assertEqual(report.get("verdict"), "differ", report)
+        self.assertRegex(str(report["objects"].get("Fastened")), r"references moved: .*Edge")
+        self.assertNear(self.circleKey(), V(13, 10, 10), "the pick")
+
+    def testTheCheckReadsANewPickByThePart(self):
+        """A pick saved by its number within the part is not read within the face."""
+        self.build()
+        report = self.openedByTheCheck()
+        self.assertEqual(report.get("verdict"), "same", report)
+        self.assertNear(self.circleKey(), P_CENTRE, "the pick")
+
+    def testTheCheckListsANewPickThatMoved(self):
+        self.build()
+        report = self.openedByTheCheck(self.moveBossP)
+        self.assertRegex(str(report["objects"].get("Fastened")), r"references moved: .*Edge")
+        self.assertNear(self.circleKey(), V(13, 10, 10), "the pick")
+
+    def testTheRecordReadsAKeptPickWithinItsFace(self):
+        """A legacy pick not converted yet (opened by this release, nothing recomputed): kept by its
+        number within the face, with or without the mark that it was checked."""
+        self.build(legacy=True)
+        inFace = self.pickedEdge()
+        self.saveAndReopen()
+        which = 1 if self.joint.FaceLocalEdge1 else 2
+        for kept in (inFace, JointObject.SETTLED + inFace):
+            setattr(self.joint, f"FaceLocalEdge{which}", kept)
+            self.assertNear(self.circleKey(), P_CENTRE, kept)

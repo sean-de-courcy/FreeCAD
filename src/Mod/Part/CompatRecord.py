@@ -153,8 +153,10 @@ def _object(obj, doc, masker, names, shapes=None):
             continue
         if any(t in kind for t in _LINK_SUB_TYPES):
             props[name] = [kind, _targets(value, doc)]
-            for index, (target, sub) in enumerate(_pairs(value)):
-                refs[f"{name}[{index}]"] = _reference(target, sub, doc)
+            pairs = _pairs(value)
+            within = _edgeWithinFace(obj, name, pairs)
+            for index, (target, sub) in enumerate(pairs):
+                refs[f"{name}[{index}]"] = _reference(target, sub, doc, within if index == 1 else None)
         elif kind == _FILLET_EDGES:
             props[name] = [kind, _plain(value, doc)]
             base = getattr(obj, "Base", None)
@@ -396,13 +398,44 @@ def _targets(value, doc):
     return out
 
 
-def _reference(target, sub, doc):
+_JOINT_PICK = re.compile(r"Reference([12])")
+_FACE_SUB = re.compile(r"(?:.*\.)?Face\d+")
+_EDGE_SUB = re.compile(r"(?:.*\.)?(Edge\d+)")
+
+
+def _edgeWithinFace(obj, name, pairs):
+    """FreeCAD-CH (ops#1578): how to read the second name of a joint's pick on a face and one of its
+    edges: (the face's sub, the edge's name within the face), or None where the name is the part's,
+    as in any other reference. A joint saved before ops#1381 names the edge by its number within
+    the face. The same rule as the Assembly's (JointObject.Joint.onDocumentRestored): such a joint
+    has no FaceEdgeNames yet, or, once it is restored, keeps that name in FaceLocalEdge1/2 until
+    it is converted ("=" before it: checked)."""
+    pick = _JOINT_PICK.fullmatch(name)
+    if pick is None or len(pairs) != 2:
+        return None
+    proxy = type(getattr(obj, "Proxy", None))
+    if (proxy.__module__, proxy.__name__) != ("JointObject", "Joint"):
+        return None
+    face, edge = pairs[0][1], _EDGE_SUB.fullmatch(pairs[1][1])
+    if edge is None or _FACE_SUB.fullmatch(face) is None:
+        return None
+    if not hasattr(obj, "FaceEdgeNames"):
+        return face, edge[1]
+    kept = getattr(obj, f"FaceLocalEdge{pick[1]}", "").removeprefix("=")
+    return (face, kept) if kept else None
+
+
+def _reference(target, sub, doc, within=None):
+    """`within`: `_edgeWithinFace`'s answer for this sub."""
     entry = {"target": _linkName(target, doc), "sub": sub}
     if sub.startswith("?") or ".?" in sub:
         entry["key"] = {"broken": True}
         return entry
     try:
-        element = target.getSubObject(sub)
+        if within is None:
+            element = target.getSubObject(sub)
+        else:
+            element = target.getSubObject(within[0]).getElement(within[1])
     except Exception as e:
         element = None
         entry["error"] = type(e).__name__
