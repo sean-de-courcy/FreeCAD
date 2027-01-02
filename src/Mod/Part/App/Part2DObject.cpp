@@ -22,6 +22,9 @@
  *                                                                         *
  ***************************************************************************/
 
+#include <limits>
+#include <utility>
+
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS.hxx>
@@ -140,7 +143,33 @@ bool Part2DObject::seekTrimPoints(
 
     // find the parameter of the picked point on the primary curve
     Projector.Init(gp_Pnt2d(point.x, point.y), primaryCurve);
-    double pickedParam = Projector.LowerDistanceParameter();
+    // FreeCAD-CH (ops#1622): beyond an end of the curve no perpendicular falls on it (an exception
+    // till now), or only one at the far side of a long arc: then the nearer end is what was picked
+    double pickedParam = 0;
+    double pickedDistance = std::numeric_limits<double>::max();
+    if (Projector.NbPoints() > 0) {
+        pickedParam = Projector.LowerDistanceParameter();
+        pickedDistance = Projector.LowerDistance();
+    }
+    if (!periodic) {
+        const double first = primaryCurve->FirstParameter();
+        const double last = primaryCurve->LastParameter();
+        // a hair inside, so that a curve that meets this one at that end is a cutter beyond the pick
+        const double hair = 1e-5 * (last - first);
+        for (const auto& [end, inside] :
+             {std::pair {first, first + hair}, std::pair {last, last - hair}}) {
+            const double distance = primaryCurve->Value(end).Distance(gp_Pnt2d(point.x, point.y));
+            if (distance < pickedDistance) {
+                pickedParam = inside;
+                pickedDistance = distance;
+            }
+        }
+    }
+    if (pickedDistance == std::numeric_limits<double>::max()) {
+        // a closed curve picked at its centre, no place on it is nearer than another: this raises, as
+        // before (false would make the trim delete the whole curve)
+        pickedParam = Projector.LowerDistanceParameter();
+    }
 
     // find intersection points
     geometryIndex1 = -1;

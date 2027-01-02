@@ -1699,6 +1699,131 @@ class TestSketchTrimDragGui(SketchSplitTestCase):
         self.drag((1.0, 8), (3.0, 8), (5.0, 8), (7.0, 8))
         self.assertTrue(self.has_line(V(4, 0, 0), V(4, 10, 0)), self.sketch.Geometry)
 
+    def press_in_place(self, x, y):
+        """A click where the pointer rests: no move comes before it."""
+        at, none = self.screen_point(x, y), QtCore.Qt.NoButton
+        left = QtCore.Qt.LeftButton
+        self.send_mouse(self.viewport, QtCore.QEvent.MouseButtonPress, at, left, left)
+        self.pump(30)
+        self.send_mouse(self.viewport, QtCore.QEvent.MouseButtonRelease, at, left, none)
+        self.flush_gui(150)
+
+    def test_a_second_click_in_place_takes_no_neighbour(self):
+        """ops#1622: L's piece from 2 to 4 goes; a click on the gap left there takes nothing."""
+        uprights = [((x, 0), (x, 10)) for x in (2, 4, 6, 12, 14)]
+        self.start_trim()
+        self.trace((3.1, 7.0), (3.1, 6.0), (3.1, 5.0))
+        for _ in range(3):
+            self.press_in_place(3.1, 5.0)
+            self.assert_lines(((0, 5), (2, 5)), ((4, 5), (8, 5)), *uprights)
+
+    def test_a_double_click_at_a_crossing_takes_one_piece(self):
+        """ops#1622: the second click at G2's crossing with L takes neither G2's rest nor L."""
+        self.start_trim()
+        self.trace((4.0, 8.0), (4.0, 7.0), (4.0, 6.0), (4.0, 5.5), (4.0, 5.1))
+        for _ in range(3):
+            self.press_in_place(4.0, 5.1)
+            self.assert_lines(
+                ((0, 5), (8, 5)), ((4, 0), (4, 5)), *[((x, 0), (x, 10)) for x in (2, 6, 12, 14)]
+            )
+
+    def test_a_double_click_after_a_drag_takes_one_piece(self):
+        """ops#1622: a drag that crosses nothing ends beside L, near G1: L's end goes, G1 stays."""
+        self.start_trim()
+        self.drag((1.0, 8.0), (1.0, 7.0), (1.88, 5.05))
+        for _ in range(3):
+            self.press_in_place(1.88, 5.05)
+            self.assert_lines(((2, 5), (8, 5)), *[((x, 0), (x, 10)) for x in (2, 4, 6, 12, 14)])
+
+    def test_a_click_after_an_undo_where_the_hover_found_nothing(self):
+        """ops#1622: G1's upper end goes, the pointer moves a pixel in the gap, the undo brings the
+        end back under it: no curve more than before, and the click takes it again."""
+        self.start_trim()
+        self.trace((1.0, 8.0), (1.5, 8.0), (2.0, 8.0))
+        self.press_in_place(2.0, 8.0)
+        self.assertTrue(self.has_line(V(2, 0, 0), V(2, 5, 0)), self.sketch.Geometry)
+        self.trace((2.05, 8.0))
+        self.doc.undo()
+        self.flush_gui(150)
+        self.assertTrue(self.has_line(V(2, 0, 0), V(2, 10, 0)), self.sketch.Geometry)
+        self.press_in_place(2.05, 8.0)
+        self.assertTrue(self.has_line(V(2, 0, 0), V(2, 5, 0)), self.sketch.Geometry)
+
+    def test_a_double_click_on_a_short_piece_takes_no_neighbour(self):
+        """ops#1622: the same in a gap of 0.8 (17 pixels), where both neighbours are near."""
+        self.sketch.addGeometry(Part.LineSegment(V(2.8, 0, 0), V(2.8, 10, 0)), False)
+        self.flush_gui(60)
+        self.start_trim()
+        self.trace((3.4, 5.0), (3.0, 5.0), (2.6, 5.0), (2.4, 5.0))
+        for _ in range(3):
+            self.press_in_place(2.4, 5.0)
+            self.assert_lines(
+                ((0, 5), (2, 5)),
+                ((2.8, 5), (8, 5)),
+                *[((x, 0), (x, 10)) for x in (2, 2.8, 4, 6, 12, 14)],
+            )
+
+    def test_a_click_in_place_after_an_undo_takes_the_piece_there(self):
+        """ops#1622: L is cut in two, the pointer rests on its new piece, and the undo makes L one
+        again: the curve the hover had found is gone. The click takes L's end, where it rests."""
+        uprights = [((x, 0), (x, 10)) for x in (2, 4, 6, 12, 14)]
+        self.start_trim()
+        self.trace((3.1, 7.0), (3.1, 6.0), (3.1, 5.0))
+        self.press_in_place(3.1, 5.0)
+        self.trace((5.0, 7.0), (7.1, 7.0), (7.1, 5.0))
+        self.doc.undo()
+        self.flush_gui(150)
+        self.assert_lines(((0, 5), (8, 5)), *uprights)
+        self.press_in_place(7.1, 5.0)
+        self.assert_lines(((0, 5), (6, 5)), *uprights)
+
+    def test_a_pick_just_beyond_an_end_takes_the_end_piece(self):
+        """ops#1622: no perpendicular falls on L from there; the trim raised an exception."""
+        self.sketch.trim(0, V(8.05, 5.05, 0))
+        self.assert_lines(
+            ((0, 5), (6, 5)), *[((x, 0), (x, 10)) for x in (2, 4, 6, 12, 14)]
+        )
+
+    def test_a_pick_just_beyond_a_corner_takes_the_piece_at_it(self):
+        """ops#1622: four turned rectangles, each with a side cut in the middle and picked a hair
+        beyond its corner: the half at that corner goes, whatever the rounding there."""
+        for turn in (0, 17, 33, 71):
+            with self.subTest(turn=turn):
+                sketch = self.doc.addObject("Sketcher::SketchObject", "Corner")
+                spin = FreeCAD.Rotation(V(0, 0, 1), turn)
+                corners = [spin.multVec(V(*p, 0)) for p in ((0, 0), (4, 0), (4, 3), (0, 3))]
+                for a, b in zip(corners, corners[1:] + corners[:1]):
+                    sketch.addGeometry(Part.LineSegment(a, b), False)
+                cutter = [spin.multVec(V(2, y, 0)) for y in (-1, 1)]
+                sketch.addGeometry(Part.LineSegment(*cutter), False)
+                sketch.trim(0, spin.multVec(V(4.05, 0, 0)))
+                self.assertEqual(sketch.GeometryCount, 5, sketch.Geometry)
+                self.assertAlmostEqual(sketch.Geometry[0].length(), 2, 5)
+                self.assertLess((sketch.Geometry[0].StartPoint - corners[0]).Length, 1e-5)
+
+    def test_a_pick_at_a_circles_centre_trims_nothing(self):
+        """ops#1622: no place on the circle is nearer than another; the trim raises."""
+        sketch = self.doc.addObject("Sketcher::SketchObject", "Centre")
+        sketch.addGeometry(Part.Circle(V(0, 0, 0), V(0, 0, 1), 3), False)
+        sketch.addGeometry(Part.LineSegment(V(1, -9, 0), V(1, 9, 0)), False)
+        with self.assertRaises(FreeCAD.Base.FreeCADError):
+            sketch.trim(0, V(0, 0, 0))
+        self.assertIsInstance(sketch.Geometry[0], Part.Circle)
+
+    def test_a_pick_just_beyond_an_arcs_end_takes_that_end(self):
+        """ops#1622: an arc of 340 degrees, radius 3, from 0, cut at 90 and 270. The perpendicular
+        from a pick at -1 degree falls on its far side (179): the piece there went, not 0 to 90."""
+        sketch = self.doc.addObject("Sketcher::SketchObject", "Arc")
+        circle = Part.Circle(V(0, 0, 0), V(0, 0, 1), 3)
+        sketch.addGeometry(Part.ArcOfCircle(circle, 0, math.radians(340)), False)
+        sketch.addGeometry(Part.LineSegment(V(0, -9, 0), V(0, 9, 0)), False)
+        angle = math.radians(-1)
+        sketch.trim(0, V(3 * math.cos(angle), 3 * math.sin(angle), 0))
+        arcs = [g for g in sketch.Geometry if isinstance(g, Part.ArcOfCircle)]
+        self.assertEqual(len(arcs), 1, sketch.Geometry)
+        self.assertAlmostEqual(arcs[0].length(), 3 * math.radians(250), 5)
+        self.assertLess((arcs[0].StartPoint - V(0, 3, 0)).Length, 1e-5)
+
     def test_a_shaking_click_at_a_crossing_takes_one_piece(self):
         """ops#1622: along V to its crossing with G2; the click takes G2's upper end, and a pixel
         or two across V while the button is down leaves V whole."""

@@ -25,6 +25,8 @@
 #pragma once
 
 #include <algorithm>
+#include <limits>
+#include <memory>
 
 #include <QApplication>
 #include <Base/Tools.h>
@@ -134,6 +136,7 @@ public:
                 return;
             }
             sweeping = true;
+            swept = true;
             sweep(cursorPos, cursor);
             cursorPos = cursor;
             hoverPos = cursor;  // where the next press is, if no move comes between
@@ -145,6 +148,11 @@ public:
         }
         // not snapped here either: a click below a crossing at the middle took the upper half
         DrawSketchHandlerTrimmingBase::mouseMove(SnapManager::SnapHandle(nullptr, cursor));
+        if (snapHandle.mgr) {  // the pointer moved: what it has found counts again
+            spent = false;
+            swept = false;
+            remember();
+        }
     }
 
     bool pressButton(Base::Vector2d onSketchPos) override
@@ -156,6 +164,9 @@ public:
             cursorPos = onSketchPos;
         }
         pressing = hasHover;  // the press trims what the last hover showed
+        if (hasHover) {
+            pickForPress();
+        }
         // FreeCAD-CH (sketcher 4): a button event's position is the point the pick hit, often a
         // vertex of the curve's drawn polyline (a line's middle, millimetres from the cursor), so
         // a click trimmed the wrong piece; the last hover's position is the cursor's
@@ -269,6 +280,9 @@ public:
             return false;
         }
         const Part::Geometry* geo = sketchgui->getSketchObject()->getGeometry(geoIdToTrim);
+        if (!geo) {
+            return false;
+        }
         return geo->isDerivedFrom<Part::GeomTrimmedCurve>() || geo->is<Part::GeomCircle>()
             || geo->is<Part::GeomEllipse>() || geo->is<Part::GeomBSplineCurve>();
     }
@@ -308,9 +322,85 @@ public:
         }
         // the geometry changed: the traced curve's index and its crossings are stale
         tracer.reset();
+        spent = true;
+        if (inPress) {
+            swept = false;  // the next press in place is a double click's
+        }
+        remember();
     }
 
 private:
+    /// From p to curve geoId, its ends included
+    double distanceTo(int geoId, const Base::Vector2d& p) const
+    {
+        const auto* curve
+            = dynamic_cast<const Part::GeomCurve*>(sketchgui->getSketchObject()->getGeometry(geoId));
+        const Base::Vector3d at(p.x, p.y, 0);
+        double u = 0;
+        if (!curve || !curve->closestParameter(at, u)) {
+            return std::numeric_limits<double>::max();
+        }
+        // the ends too: beyond one, a long arc's perpendicular may fall on its far side
+        double distance = (curve->value(u) - at).Length();
+        for (const double end : {curve->getFirstParameter(), curve->getLastParameter()}) {
+            distance = std::min(distance, (curve->value(end) - at).Length());
+        }
+        return distance;
+    }
+
+    /// FreeCAD-CH (ops#1622): remembers the curve that was found and how many there are, for changed().
+    void remember()
+    {
+        const auto* sketch = sketchgui->getSketchObject();
+        const Part::Geometry* geo = geoIdToTrim >= 0 ? sketch->getGeometry(geoIdToTrim) : nullptr;
+        seenGeoId = geoIdToTrim;
+        seenCurve.reset(geo ? geo->copy() : nullptr);
+        seenCount = sketch->getHighestCurveIndex();
+        seenUndos = sketch->getDocument()->getAvailableUndos();
+    }
+
+    /// Whether the sketch has changed there since: an undo, say, under a resting pointer
+    bool changed() const
+    {
+        const auto* sketch = sketchgui->getSketchObject();
+        // fewer steps to undo: an undo, wherever it changed the sketch
+        if (sketch->getHighestCurveIndex() != seenCount
+            || sketch->getDocument()->getAvailableUndos() < seenUndos) {
+            return true;
+        }
+        const Part::Geometry* geo = seenGeoId >= 0 ? sketch->getGeometry(seenGeoId) : nullptr;
+        if (!geo || !seenCurve) {
+            return geo || seenCurve;
+        }
+        return !geo->isSame(*seenCurve, 1e-7, 1e-9);  // NOLINT
+    }
+
+    /// What a press takes that no move came before: after a change the nearest curve in the pick's
+    /// reach, as what the hover had found may be gone or be another curve; after a trim nothing, or
+    /// the second click of a double click takes the neighbour; else what the hover showed.
+    void pickForPress()
+    {
+        if (!swept && !changed()) {
+            if (spent) {
+                geoIdToTrim = Sketcher::GeoEnum::GeoUndef;
+            }
+            return;
+        }
+        geoIdToTrim = Sketcher::GeoEnum::GeoUndef;
+        trimPos = hoverPos;
+        double best = SketchCurveTracer::pickRadius(sketchgui);  // NOLINT
+        for (int geoId = 0; geoId <= sketchgui->getSketchObject()->getHighestCurveIndex(); ++geoId) {
+            if (!isTrimmable(geoId) || !isShown(geoId)) {
+                continue;
+            }
+            const double distance = distanceTo(geoId, hoverPos);
+            if (distance < best) {
+                best = distance;
+                geoIdToTrim = geoId;
+            }
+        }
+    }
+
     struct Crossing
     {
         double along;  // on the path, 0 to 1
@@ -632,6 +722,12 @@ private:
     bool mousePressed = false;
     bool inPress = false;    // in pressButton: the only updates with the button held that trim
     bool sweeping = false;   // the cursor has left the place of the press
+    bool spent = false;      // trimmed since the last move
+    bool swept = false;      // the last move was one with the button held
+    int seenGeoId = Sketcher::GeoEnum::GeoUndef;  // see remember
+    int seenCount = 0;
+    int seenUndos = 0;
+    std::unique_ptr<Part::Geometry> seenCurve;
     Base::Vector2d trimPos;
     int geoIdToTrim = Sketcher::GeoEnum::GeoUndef;
     bool includeAxes = false;
