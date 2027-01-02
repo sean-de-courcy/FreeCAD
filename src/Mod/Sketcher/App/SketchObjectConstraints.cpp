@@ -946,7 +946,9 @@ static bool holdsAsAnAngle(const SketchObject& sketch, const Sketch& solved, int
 // \a keepsArcsApart (ops#1586): nor is a solution taken whose arcs in pieces lie over themselves.
 // A redundant constraint that does not hold is left out the same way. Returns false, with nothing
 // left out, when the rest still fails (malformed, no convergence).
-bool SketchObject::solveAroundConflict(const std::vector<int>& tags, bool keepsArcsApart)
+bool SketchObject::solveAroundConflict(const std::vector<int>& tags,
+                                       bool keepsArcsApart,
+                                       bool wholeFails)
 {
     const std::vector<Constraint*>& constraints = Constraints.getValues();
     const int count = static_cast<int>(constraints.size());
@@ -972,6 +974,9 @@ bool SketchObject::solveAroundConflict(const std::vector<int>& tags, bool keepsA
         if (solvedSketch.hasConflicts()) {
             pending = solvedSketch.getConflicting();
             return false;
+        }
+        if (wholeFails && skipped.empty() && !solvedSketch.hasRedundancies()) {
+            return false;  // ops#1603: the same solve again, four methods that all fail
         }
         const int status = solvedSketch.solve();
         if (status == 0 && !collapsesACurve(*this, solvedSketch)
@@ -5355,7 +5360,11 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     // again (or nothing can be): an edit of another one, met with the warning standing, costs no steps
     // towards the refused value, and neither does a recompute. Nothing that solves comes here
     auto continuesOrLeavesOut = [&](const std::vector<int>& tags) {
-        const bool leftOut = solveAroundConflict(tags);
+        // ops#1603: without a diagnosis it is the first solve that failed, the same as the one with nothing
+        // left out. Not with a tangency at a held point, which has two forms
+        const bool wholeFails = err == -1 && !lastHasRedundancies && !held && !tangentAtHeldPoint
+            && !heldTangentMetAsDrawn;
+        const bool leftOut = solveAroundConflict(tags, false, wholeFails);
         if (held || !lastSolvedDatums.empty() || heldTangents != Sketch::HeldTangents::UnlessMet) {
             // not from a figure solved around a conflict: the steps were tried before. Nor in a second
             // form of a tangency at a point, whose solution could lie on the other side
@@ -5410,7 +5419,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
         }
         setUp(lastNotApplied);
         lastSolverStatus = solvedSketch.solve();
-        return lastSolverStatus == 0 || solveAroundConflict(tags);
+        return lastSolverStatus == 0 || solveAroundConflict(tags, false, wholeFails);
     };
     if (!lastHasMalformedConstraints) {
         if ((err == -3 || err == -4) && lastHasConflict) {

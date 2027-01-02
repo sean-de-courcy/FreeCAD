@@ -77,6 +77,60 @@ class TestSketchDatumAtScale(unittest.TestCase):
                     self.assertArc(sk, a, r, to)
                     self.doc.removeObject(sk.Name)
 
+    def testLongArcsTheStepsMustNotGiveUpOn(self):
+        """ops#1603: the steps towards a value end early where there is no figure. On these arcs they
+        get nearer more slowly than the iterations allow for a while, and arrive."""
+        for r in (1000, 4000):
+            for start, to in ((350, 5), (5, 350), (200, 20), (30, 179), (181, 90)):
+                with self.subTest(r=r, start=start, to=to):
+                    sk, a, angle = self.arc(r, start)
+                    sk.setDatum(angle, App.Units.Quantity(f"{to} deg"))
+                    self.doc.recompute()
+                    self.assertArc(sk, a, r, to)
+                    self.doc.removeObject(sk.Name)
+
+    def testLongArcsChangedTogether(self):
+        """ops#1603: two arcs that share nothing, both Angles from one cell, so changed in one solve."""
+        sheet = self.doc.addObject("Spreadsheet::Sheet", "Sheet")
+        sheet.set("A1", "270 deg")
+        self.doc.recompute()
+        sk, a, angle = self.arc(4000)
+        b = sk.addGeometry(
+            Part.ArcOfCircle(Part.Circle(V(0, 0, 0), V(0, 0, 1), 600), 0, math.radians(270)), False
+        )
+        sk.addConstraint(Sketcher.Constraint("Coincident", b, 3, -1, 1))
+        sk.addConstraint(Sketcher.Constraint("PointOnObject", b, 1, -1))
+        sk.addConstraint(Sketcher.Constraint("Radius", b, 600))
+        other = sk.addConstraint(Sketcher.Constraint("Angle", b, math.radians(270)))
+        sk.setExpression(f"Constraints[{angle}]", "Sheet.A1")
+        sk.setExpression(f"Constraints[{other}]", "Sheet.A1")
+        self.doc.recompute()
+        for to in (72, 250):
+            with self.subTest(to=to):
+                sheet.set("A1", f"{to} deg")
+                self.doc.recompute()
+                self.assertArc(sk, a, 4000, to)
+                self.assertArc(sk, b, 600, to)
+
+    def testALongArcCarriesOtherCurves(self):
+        """ops#1603: an ellipse's centre and a B-spline's first pole lie on the arc's end."""
+        sk, a, angle = self.arc(4000)
+        end = sk.Geometry[a].EndPoint
+        ellipse = sk.addGeometry(Part.Ellipse(end, 30, 20), False)
+        sk.addConstraint(Sketcher.Constraint("Coincident", ellipse, 3, a, 2))
+        spline = Part.BSplineCurve()
+        spline.buildFromPoles([end, end + V(50, 0, 0), end + V(50, 50, 0), end + V(100, 50, 0)])
+        curve = sk.addGeometry(spline, False)
+        sk.addConstraint(Sketcher.Constraint("Coincident", curve, 1, a, 2))
+        self.doc.recompute()
+        self.assertArc(sk, a, 4000, 270)
+        sk.setDatum(angle, App.Units.Quantity("72 deg"))
+        self.doc.recompute()
+        self.assertArc(sk, a, 4000, 72)
+        end = V(4000 * math.cos(math.radians(72)), 4000 * math.sin(math.radians(72)), 0)
+        self.assertLess((sk.Geometry[ellipse].Center - end).Length, 1e-3)
+        self.assertLess((sk.Geometry[curve].StartPoint - end).Length, 1e-3)
+
     def testAngleChangedByAnExpression(self):
         """The path of a #variable: the expression engine sets the value, the recompute solves."""
         sk, a, angle = self.arc(4000)
