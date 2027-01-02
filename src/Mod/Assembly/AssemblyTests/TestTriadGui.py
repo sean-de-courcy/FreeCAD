@@ -44,6 +44,16 @@ def waitFor(condition, timeout=5.0):
     return bool(condition())
 
 
+def viewShown():
+    """Whether the window shell shows the document's view: until its next refresh after the first
+    document is made it still shows the Documents page, where nothing can be clicked. Bringing the
+    view up activates the document's tab, which starts the assembly's edit again (ops#1473)"""
+    import chshell
+
+    shell = chshell.get()
+    return shell is None or shell.stack.currentWidget() is shell.workspace
+
+
 def turnedAbout(pivot, rotation):
     """The placement that turns by @rotation about @pivot: what a ring does to a part at identity."""
     return App.Placement(pivot, rotation) * App.Placement(-pivot, App.Rotation())
@@ -64,6 +74,7 @@ class TriadGuiCase(unittest.TestCase):
         self.b = self.cube("B", V(40, 0, 0))
         self.doc.recompute()
         Gui.ActiveDocument = Gui.getDocument(self.doc.Name)
+        self.assertTrue(waitFor(viewShown), "the document's view is not shown")
         Gui.ActiveDocument.setEdit(self.assembly.Name)
         self.assertTrue(waitFor(lambda: Gui.ActiveDocument.getInEdit() is not None))
         self.vp = self.assembly.ViewObject
