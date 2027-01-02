@@ -915,6 +915,8 @@ private:
                     pendingVertex = true;
                     moveToNextMode();
                     drawPendingFillet();
+                    // the size typed next goes to the field: this click put the focus in the view
+                    toolWidgetManager.focusParameter(0);
                 }
                 else if (vtId != -1) {
                     setState(SelectMode::End);
@@ -946,7 +948,9 @@ private:
             }
         }
         else if (pendingVertex && state() == SelectMode::SeekSecond) {
-            // FreeCAD-CH (ops#640, C-4): a click makes the previewed fillet, as Enter does
+            // FreeCAD-CH (ops#640, C-4): a click makes the previewed fillet, as Enter does, at
+            // the size typed (ops#1630: it came out at the last size the field had taken)
+            toolWidgetManager.commitTypedParameters();
             setState(SelectMode::End);
             return;  // the handler may be gone (not in continuous mode)
         }

@@ -184,6 +184,20 @@ bool SketcherToolDefaultWidget::eventFilter(QObject* object, QEvent* event)
     }
     else if (event->type() == QEvent::KeyPress) {
         QKeyEvent* ke = static_cast<QKeyEvent*>(event);
+        // FreeCAD-CH (ops#1630): a tool may wait for Enter; otherwise Return goes as Tab, and the
+        // keypad's Enter to the field
+        if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
+            for (int i = 0; i < nParameters; i++) {
+                if (object == getParameterSpinBox(i)) {
+                    bool taken = false;
+                    signalParameterEnterPressed(i, &taken);
+                    if (taken) {
+                        return true;
+                    }
+                    break;
+                }
+            }
+        }
         if (ke->key() == Qt::Key_Tab || ke->key() == Qt::Key_Return) {
             for (int i = 0; i < nParameters; i++) {
                 if (object == getParameterSpinBox(i)) {
@@ -445,6 +459,14 @@ void SketcherToolDefaultWidget::setParameterEnabled(int parameterindex, bool act
     }
 
     THROWM(Base::IndexError, QT_TRANSLATE_NOOP("Exceptions", "ToolWidget parameter index out of range"));
+}
+
+void SketcherToolDefaultWidget::commitParameters()
+{
+    for (int i = 0; i < nParameters; i++) {
+        // QuantitySpinBox takes what was typed on this signal (the fields don't track the keyboard)
+        Q_EMIT getParameterSpinBox(i)->editingFinished();
+    }
 }
 
 void SketcherToolDefaultWidget::setParameterFocus(int parameterindex)

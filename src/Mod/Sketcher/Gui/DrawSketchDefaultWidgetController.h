@@ -24,12 +24,20 @@
 
 #pragma once
 
+#include <QApplication>
+#include <QKeyEvent>
+
 #include <Base/Tools.h>
+#include <Gui/Application.h>
+#include <Gui/Document.h>
 #include <Gui/EditableDatumLabel.h>
+#include <Gui/View3DInventor.h>
+#include <Gui/View3DInventorViewer.h>
 
 #include "DrawSketchController.h"
 
 #include "DrawSketchKeyboardManager.h"
+#include "SketchEnterTarget.h"
 
 namespace SketcherGui
 {
@@ -105,6 +113,7 @@ private:
     using Connection = fastsignals::advanced_connection;
 
     Connection connectionParameterTabOrEnterPressed;
+    Connection connectionParameterEnterPressed;
     Connection connectionParameterValueChanged;
     Connection connectionCheckboxCheckedChanged;
     Connection connectionComboboxSelectionChanged;
@@ -135,6 +144,7 @@ public:
     ~DrawSketchDefaultWidgetController() override
     {
         connectionParameterTabOrEnterPressed.disconnect();
+        connectionParameterEnterPressed.disconnect();
         connectionParameterValueChanged.disconnect();
         connectionCheckboxCheckedChanged.disconnect();
         connectionComboboxSelectionChanged.disconnect();
@@ -167,6 +177,56 @@ public:
     {
         Q_UNUSED(parameterindex);
         passFocusToNextParameter();
+    }
+
+    /** FreeCAD-CH (ops#1630): Enter in a size field. A tool that waits for Enter (the Fillet
+     * tool's previewed corner) gets it, with the size typed; for any other *taken stays false.
+     */
+    void parameterEnterPressed(int parameterindex, bool* taken)
+    {
+        auto* target = dynamic_cast<SketchEnterTarget*>(handler);
+        auto* guiDoc = Gui::Application::Instance->activeDocument();
+        auto* view = guiDoc ? dynamic_cast<Gui::View3DInventor*>(guiDoc->getActiveView()) : nullptr;
+        if (!target || !target->takesEnter() || !view) {
+            return;
+        }
+        *taken = true;
+        commitTypedParameters();
+        // The key goes the way it goes with the focus in the 3D view, once this call is over: the
+        // tool may end on it, and this controller and the field go with it
+        for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+            QApplication::postEvent(
+                view->getViewer(),
+                new QKeyEvent(type, Qt::Key_Return, Qt::NoModifier)
+            );
+        }
+        // A tool that goes on: the next number typed replaces this one
+        QMetaObject::invokeMethod(
+            toolWidget,
+            [widget = toolWidget, parameterindex]() {
+                if (widget->isVisible()) {
+                    widget->setParameterFocus(parameterindex);
+                }
+            },
+            Qt::QueuedConnection
+        );
+    }
+
+    /// FreeCAD-CH (ops#1630): the keys go to this size field from now on (a click in the 3D view
+    /// takes the focus there)
+    void focusParameter(int parameterindex)
+    {
+        if (toolWidget) {
+            toolWidget->setParameterFocus(parameterindex);
+        }
+    }
+
+    /// FreeCAD-CH (ops#1630): a size typed in a field and not yet taken counts from now on
+    void commitTypedParameters()
+    {
+        if (toolWidget) {
+            toolWidget->commitParameters();
+        }
     }
 
     /** boost slot triggering when a checkbox has changed in the widget
@@ -416,6 +476,10 @@ private:
 
         connectionParameterTabOrEnterPressed = toolWidget->registerParameterTabOrEnterPressed(
             std::bind(&DrawSketchDefaultWidgetController::parameterTabOrEnterPressed, this, sp::_1)
+        );
+
+        connectionParameterEnterPressed = toolWidget->registerParameterEnterPressed(
+            std::bind(&DrawSketchDefaultWidgetController::parameterEnterPressed, this, sp::_1, sp::_2)
         );
 
         connectionParameterValueChanged = toolWidget->registerParameterValueChanged(

@@ -538,10 +538,10 @@ class TestSketchFilletFieldsGui(SketchToolsTestCase):
         FreeCADGui.runCommand(command)
         self.flush_gui(200)
 
-    def corner_click(self):
+    def corner_click(self, x=2, y=2):
         """Hovers and clicks the corner; skips where the 3D view doesn't preselect off screen."""
-        self.move_to(2.3, 2.3)
-        self.move_to(2, 2)
+        self.move_to(x + 0.3, y + 0.3)
+        self.move_to(x, y)
         names = []
         try:
             names = list(FreeCADGui.Selection.getPreselection().SubElementNames)
@@ -549,7 +549,32 @@ class TestSketchFilletFieldsGui(SketchToolsTestCase):
             pass
         if not any(name.startswith("Vertex") for name in names):
             self.skipTest("the 3D view doesn't preselect here (off screen without OpenGL)")
-        self.click_at(2, 2)
+        self.click_at(x, y)
+
+    def real_corner_click(self, x=2, y=2):
+        """corner_click through the window, as the system delivers it: such a press moves the
+        focus to the 3D view, which one sent to the viewport itself does not."""
+        from PySide6.QtTest import QTest
+
+        self.move_to(x + 0.3, y + 0.3)
+        self.move_to(x, y)
+        window = FreeCADGui.getMainWindow()
+        QTest.mouseClick(
+            window.windowHandle(),
+            QtCore.Qt.LeftButton,
+            QtCore.Qt.NoModifier,
+            self.viewport.mapTo(window, self.screen_point(x, y)),
+        )
+        self.flush_gui(200)
+
+    def type_where_the_focus_is(self, *keys):
+        """Keys as a person's: to the widget that has the focus, whichever it is."""
+        from PySide6.QtTest import QTest
+
+        for key in keys:
+            QTest.keyClick(FreeCADGui.getMainWindow().windowHandle(), key)
+            self.flush_gui(50)
+        self.flush_gui(200)
 
     def lines_ending_at(self, a, b, tolerance=1e-6):
         found = []
@@ -622,6 +647,77 @@ class TestSketchFilletFieldsGui(SketchToolsTestCase):
         arcs = self.arcs()
         self.assertEqual(len(arcs), 1, "Expected one fillet arc")
         self.assertAlmostEqual(arcs[0].Radius, 3.0, places=6)
+
+    def test_a_size_typed_and_enter_make_the_fillet(self):
+        """ops#1630: a corner, the size typed, Enter (the main one or the keypad's): the fillet of
+        that size is there. The keys go to the size field, which has the focus then; it kept Enter
+        for itself and nothing was made."""
+        for enter in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter):
+            with self.subTest(str(enter)):
+                self.set_param(TOOLS, "Float", "FilletRadius", 5.0)
+                self.start_tool("Sketcher_CreateFillet")
+                self.corner_click()
+                self.type_where_the_focus_is(QtCore.Qt.Key_3)
+                self.assertIn(
+                    "3", self.size_boxes()["Radius"].property("text"), "the field didn't get the key"
+                )
+                self.assertEqual(self.arcs(), [], "the fillet was made before Enter")
+                self.type_where_the_focus_is(enter)
+                self.assertEqual([round(a.Radius, 6) for a in self.arcs()], [3.0])
+                self.assertAlmostEqual(FreeCAD.ParamGet(TOOLS).GetFloat("FilletRadius"), 3.0)
+                FreeCADGui.ActiveDocument.resetEdit()
+                self.sketch.deleteAllGeometry()
+                self.build()
+                self.doc.recompute()
+
+    def test_enter_without_a_size_typed_makes_the_fillet(self):
+        """ops#1630: with the size field's own value."""
+        self.set_param(TOOLS, "Float", "FilletRadius", 4.0)
+        self.start_tool("Sketcher_CreateFillet")
+        self.corner_click()
+        self.type_where_the_focus_is(QtCore.Qt.Key_Return)
+        self.assertEqual([round(a.Radius, 6) for a in self.arcs()], [4.0])
+
+    def test_a_second_corner_works_as_the_first(self):
+        """ops#1630: corner, size, Enter, corner, size, Enter in one run of the tool; then a third
+        corner and Enter alone takes the last size. The clicks go through the window: the size
+        typed after one went to the 3D view, and the fillet came out at the size before."""
+        self.sketch.addGeometry(Part.LineSegment(V(12, 2, 0), V(12, 12, 0)), False)
+        self.sketch.addGeometry(Part.LineSegment(V(2, 12, 0), V(12, 12, 0)), False)
+        self.sketch.addConstraint(Sketcher.Constraint("Coincident", 0, 2, 2, 1))
+        self.sketch.addConstraint(Sketcher.Constraint("Coincident", 1, 2, 3, 1))
+        self.doc.recompute()
+        self.set_param(SKETCHER, "Bool", "ContinuousCreationMode", True)
+        self.set_param(TOOLS, "Float", "FilletRadius", 5.0)
+        self.start_tool("Sketcher_CreateFillet")
+        made = []
+        for (x, y), key, size in (
+            ((2, 2), QtCore.Qt.Key_3, 3.0),
+            ((12, 2), QtCore.Qt.Key_2, 2.0),
+            ((2, 12), None, 2.0),
+        ):
+            self.real_corner_click(x, y)
+            self.type_where_the_focus_is(*([key] if key else []), QtCore.Qt.Key_Return)
+            made.append(size)
+            self.assertEqual(sorted(round(a.Radius, 6) for a in self.arcs()), sorted(made))
+
+    def test_the_keypads_enter_still_takes_a_size_before_the_corner(self):
+        """ops#1630: with no corner waiting, the keypad's Enter is the field's, as before."""
+        self.set_param(TOOLS, "Float", "FilletRadius", 5.0)
+        self.start_tool("Sketcher_CreateFillet")
+        self.type_where_the_focus_is(QtCore.Qt.Key_3, QtCore.Qt.Key_Enter)
+        self.assertAlmostEqual(FreeCAD.ParamGet(TOOLS).GetFloat("FilletRadius"), 3.0)
+        self.assertEqual(self.arcs(), [])
+
+    def test_a_click_makes_the_fillet_at_the_size_typed(self):
+        """ops#1630: a size typed, then a click instead of Enter: the size typed counts, not the
+        one before it."""
+        self.set_param(TOOLS, "Float", "FilletRadius", 5.0)
+        self.start_tool("Sketcher_CreateFillet")
+        self.corner_click()
+        self.type_where_the_focus_is(QtCore.Qt.Key_3)
+        self.click_at(8, 8)
+        self.assertEqual([round(a.Radius, 6) for a in self.arcs()], [3.0])
 
     def test_esc_drops_the_previewed_fillet(self):
         """Esc after the corner's preview makes nothing."""

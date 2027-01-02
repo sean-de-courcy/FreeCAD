@@ -132,6 +132,8 @@ public:
 
     void setParameterEnabled(int parameterindex, bool active = true);
     void setParameterFocus(int parameterindex);
+    /// FreeCAD-CH (ops#1630): a size typed but not yet taken counts from now on
+    void commitParameters();
 
     void setParameterVisible(int parameterindex, bool visible = true);
 
@@ -181,6 +183,12 @@ public:
             std::forward<F>(fn),
             fastsignals::advanced_tag()
         );
+    }
+
+    template<typename F>
+    fastsignals::advanced_connection registerParameterEnterPressed(F&& fn)
+    {
+        return signalParameterEnterPressed.connect(std::forward<F>(fn), fastsignals::advanced_tag());
     }
 
     template<typename F>
@@ -250,6 +258,8 @@ private:
     std::unique_ptr<Ui_SketcherToolDefaultWidget> ui;
 
     fastsignals::signal<void(int parameterindex)> signalParameterTabOrEnterPressed;
+    /// FreeCAD-CH (ops#1630): *taken is set where the tool takes the Enter itself
+    fastsignals::signal<void(int parameterindex, bool* taken)> signalParameterEnterPressed;
     fastsignals::signal<void(int parameterindex, double value)> signalParameterValueChanged;
     fastsignals::signal<void(int checkboxindex, bool value)> signalCheckboxCheckedChanged;
     fastsignals::signal<void(int comboindex, int value)> signalComboboxSelectionChanged;
