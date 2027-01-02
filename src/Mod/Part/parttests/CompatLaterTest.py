@@ -161,6 +161,14 @@ class WatchTest(unittest.TestCase):
 
     class Document:
         Name = "Doc"
+        UndoCount = 5
+        RedoCount = 0
+        Restoring = False
+        Importing = False
+        reads = ()
+
+        def getDependentDocuments(self, _sort):
+            return [self, *self.reads]
 
     def setUp(self):
         self.doc = self.Document()
@@ -175,7 +183,9 @@ class WatchTest(unittest.TestCase):
     def _paste(self, name):
         obj = self.Object(self.doc, name)
         self.doc.Objects.append(obj)
+        self.doc.Restoring = self.doc.Importing = True  # both, as Document::importObjects() does
         self.watch.slotCreatedObject(obj)
+        self.doc.Restoring = self.doc.Importing = False
 
     def _recompute(self, *names):
         for obj in self.doc.Objects:
@@ -232,10 +242,121 @@ class WatchTest(unittest.TestCase):
         """The object comes back as a new one, before the undo is told"""
         self._recompute("A", "B")
         self.watch.slotCreatedObject(self.doc.Objects[1])
-        self.watch.slotUndoDocument(self.doc)
+        self._undo()
         self.assertEqual(self.mark, (3, "ab:1"))
         self.watch.endAsCompared(self.doc)
         self.assertIsNone(self.mark)
+
+    def _undo(self, *names):
+        """As App::Document::undo(): one more step to redo, the objects it changed are recomputed,
+        and only then it is told"""
+        self.doc.UndoCount -= 1
+        self.doc.RedoCount += 1
+        if names:
+            self._recompute(*names)
+        self.watch.slotUndoDocument(self.doc)
+
+    def testAnUndoThatRecomputesEverything(self):
+        """It shows this build's results, as before it: no mark, also after a second one"""
+        self._recompute("A", "B")
+        self._undo("A", "B")
+        self.assertIsNone(self.mark)
+        self._undo("A", "B")
+        self.assertIsNone(self.mark)
+        self._undo()  # brings the shapes back as they were
+        self.assertEqual(self.mark, (3, "ab:1"))
+
+    def testAnUndoThatRecomputesAPart(self):
+        """The rest can show older results again: only that is waited for"""
+        self._recompute("A", "B")
+        self._undo("A")
+        self.assertEqual(self.mark, (3, "ab:1"))
+        self._recompute("B")
+        self.assertIsNone(self.mark)
+
+    def testARecomputeBeforeTheUndoIsNotIts(self):
+        """Nor one before a redo, when there were as many steps to redo"""
+        self._undo("A", "B")
+        self.doc.RedoCount = 0
+        self.watch.slotRedoDocument(self.doc)
+        self._recompute("A", "B")
+        self._undo()
+        self.assertEqual(self.mark, (3, "ab:1"))
+
+    def testAStepMadeBetweenTwoUndos(self):
+        """B recomputed in a step that is open while there is still one to redo: the undo of that
+        step, which doesn't recompute it (held back during a sketch's edit), shows the older B"""
+        self._undo()
+        self._recompute("B")
+        self.watch.slotCommitTransaction(self.doc)
+        self.doc.RedoCount = 0
+        self._undo()
+        self._recompute("A")
+        self.assertEqual(self.mark, (3, "ab:1"))
+        self._recompute("B")
+        self.assertIsNone(self.mark)
+
+    def testAnUndoAfterTheRedosWereDropped(self):
+        """A recompute of everything drops them without a word, and the next undo makes as many
+        again: it was not in that one that the objects were recomputed"""
+        self._undo()
+        self._recompute("A", "B")
+        self.assertIsNone(self.mark)
+        self.doc.RedoCount = 0
+        self._undo()
+        self.assertEqual(self.mark, (3, "ab:1"))
+
+    def testAnUndoThatFailsToRecompute(self):
+        """B fails at its second run in the undo: nobody knows what it shows"""
+        self._recompute("A", "B")
+        self.doc.RedoCount += 1
+        self._recompute("A", "B")
+        self._patchInvalid(self.doc.Objects[1])
+        self._recompute("B")
+        self.watch.slotUndoDocument(self.doc)
+        self.assertEqual(self.mark, (3, "ab:1"))
+
+    @staticmethod
+    def _patchInvalid(obj):
+        obj.isValid = lambda: False
+
+    def testAnUndoOfSeveralSteps(self):
+        """Each is told, and the model is computed once, before the last is told"""
+        self._recompute("A", "B")
+        self._undo()
+        self.assertEqual(self.mark, (3, "ab:1"))
+        self._undo("A", "B")
+        self.assertIsNone(self.mark)
+
+    def testAnUndoReadingAnOlderDocument(self):
+        """Computed anew, but from a document that shows older results again"""
+        self._recompute("A", "B")
+        other = self.Document()
+        other.Name = "Other"
+        self.doc.reads = (other,)
+        mine, self.watch.get = self.watch.get, lambda doc: (3, "cd:1") if doc is other else mine(doc)
+        self._undo("A", "B")
+        self.assertEqual(self.mark, (3, "ab:1"))
+
+    def testReadAgainIsNoPaste(self):
+        """A Revert after every object was deleted, with and without a recompute of nothing"""
+        for recomputed in (False, True):
+            with self.subTest(recomputed=recomputed):
+                self.setUp()
+                objects, self.doc.Objects = self.doc.Objects, []
+                if recomputed:
+                    self._recompute()
+                    self.assertIsNone(self.mark)
+                self.doc.Restoring = True
+                self.doc.Objects = objects
+                for obj in objects:
+                    self.watch.slotCreatedObject(obj)
+                self.doc.Restoring = False
+                self.mark = (3, "ab:1")
+                self._recompute("A")
+                self.assertEqual(self.mark, (3, "ab:1"))
+                self.watch.endAsCompared(self.doc)
+                self.assertIsNone(self.mark)
 
     def testAnUndoBeyondThePaste(self):
         """The paste undone, then the recompute: the older file is known again, and nothing else is left"""
@@ -526,6 +647,52 @@ class OpenAsSavedTest(unittest.TestCase):
         doc.save()
         doc.restore()  # this build's file by now, with the mark in it
         self.assertEqual(App.getOlderResults(doc), mark)
+
+    def testAnUndoThatComputesEverythingAnew(self):
+        """As in the window, where an undo regenerates the model (ops#640) before it is told: the
+        document shows this build's results, so nothing says that they are older ones"""
+        for regenerated in (True, False):
+            with self.subTest(regenerated=regenerated):
+                doc, _report = self._open(self._saved(f"OpenAsSavedUndo{regenerated:d}", length=12))
+                mark = App.getOlderResults(doc)
+                box = doc.getObject("Box")
+                doc.UndoMode = 1
+                doc.RegenerateOnCommit = regenerated
+                doc.openTransaction("Width")
+                box.Width = 7
+                doc.recompute()
+                doc.commitTransaction()
+                self.assertIsNone(App.getOlderResults(doc))
+                doc.undo()
+                self.assertEqual(box.Width.Value, 10)
+                shown = box.Shape.BoundBox.XLength
+                self.assertAlmostEqual(shown, 12 if regenerated else 10)
+                self.assertEqual(App.getOlderResults(doc), None if regenerated else mark)
+
+    def testAPastedObjectOfAnOlderReleaseKeepsAMark(self):
+        """The file is found the same, which says nothing of what was pasted"""
+        source, _report = self._open(self._saved("OpenAsSavedSource"))
+        doc, _report = self._open(self._saved())
+        release, _file = App.getOlderResults(doc)
+        doc.copyObject(source.getObject("Box"))
+        App.closeDocument(source.Name)
+        App.setActiveDocument(doc.Name)
+        self.assertEqual(self._compare(), [])
+        self.assertEqual(App.getOlderResults(doc), (release, ""))
+
+    def testARevertAfterEverythingWasDeleted(self):
+        """The objects read again are the file's: found the same, they end the mark"""
+        for recomputed in (False, True):
+            with self.subTest(recomputed=recomputed):
+                doc, _report = self._open(self._saved(f"OpenAsSavedGone{recomputed:d}"))
+                mark = App.getOlderResults(doc)
+                doc.removeObject("Box")
+                if recomputed:
+                    doc.recompute()
+                doc.restore()
+                self.assertEqual(App.getOlderResults(doc), mark)
+                self.assertEqual(self._compare(), [])
+                self.assertIsNone(App.getOlderResults(doc))
 
     def testNamesThatNeedTheUpdateGetTheCheck(self):
         """Such a document is recomputed at the open anyway"""
