@@ -1584,10 +1584,26 @@ class TestSketchTrimDragGui(SketchSplitTestCase):
         self.assert_lines(
             ((0, 5), (8, 5)), *[((x, 0), (x, 5)) for x in (2, 4, 6)], *[((x, 0), (x, 10)) for x in (12, 14)]
         )
-        # one step takes back the whole drag
-        self.doc.undo()
-        self.flush_gui(60)
-        self.assert_lines(((0, 5), (8, 5)), *[((x, 0), (x, 10)) for x in (2, 4, 6, 12, 14)])
+        # each undo brings back one piece, the last first (Onshape, row tm-1)
+        for back in ((6,), (4, 6), (2, 4, 6)):
+            self.doc.undo()
+            self.flush_gui(60)
+            self.assert_lines(
+                ((0, 5), (8, 5)),
+                *[((x, 0), (x, 10 if x in back else 5)) for x in (2, 4, 6)],
+                *[((x, 0), (x, 10)) for x in (12, 14)],
+            )
+
+    def test_a_press_beside_a_line_takes_it_and_the_drag_goes_on(self):
+        """ops#1622, Onshape row tm-1: pressed 0.14 (3 pixels) left of G1, which the pick reaches,
+        then dragged away from it: G1's upper end goes, as by a click. G2, passed at the same
+        distance with the button held, stays."""
+        self.start_trim()
+        self.trace((1.0, 8.0), (1.5, 8.0), (1.86, 8.0))
+        self.drag((1.86, 8.0), (1.86, 11.0), (3.86, 11.0), (3.86, 8.0), (3.86, 7.0))
+        self.assert_lines(
+            ((0, 5), (8, 5)), ((2, 0), (2, 5)), *[((x, 0), (x, 10)) for x in (4, 6, 12, 14)]
+        )
 
     def test_a_drag_trims_pieces_shorter_than_the_reach_of_their_ends(self):
         """ops#1622: the three lines stand out by 0.4 only, where the ends take the pick."""

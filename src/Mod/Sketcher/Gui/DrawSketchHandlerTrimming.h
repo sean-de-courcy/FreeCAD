@@ -149,7 +149,6 @@ public:
 
     bool pressButton(Base::Vector2d onSketchPos) override
     {
-        closeTrims();  // a release that never came
         mousePressed = true;
         sweeping = false;
         inPress = true;
@@ -168,7 +167,6 @@ public:
     bool releaseButton(Base::Vector2d onSketchPos) override
     {
         mousePressed = false;
-        closeTrims();
         return DrawSketchControllableHandler::releaseButton(onSketchPos);
     }
 
@@ -287,13 +285,8 @@ public:
         Gui::Selection().rmvPreselect();
 
         try {
-            // FreeCAD-CH (ops#1622): one undo step from the press to the release (closeTrims); Esc
-            // before the release takes back the whole sweep
-            if (!isStepOpen()) {
-                openCommand(QT_TRANSLATE_NOOP("Command", "Trim edge"));
-                trimsOpen = true;
-                trimmed = false;
-            }
+            // one undo step for each piece, in a sweep too, as in Onshape (oracle row tm-1)
+            openCommand(QT_TRANSLATE_NOOP("Command", "Trim edge"));
             Gui::cmdAppObjectArgs(
                 sketchgui->getObject(),
                 "trim(%d,App.Vector(%.12g,%.12g,0),%s)",
@@ -302,7 +295,8 @@ public:
                 trimPos.y,
                 includeAxes ? "True" : "False"
             );
-            trimmed = true;
+            commitCommand();
+            tryAutoRecompute(sketchgui->getObject<Sketcher::SketchObject>());
         }
         catch (const Base::Exception&) {
             Gui::NotifyError(
@@ -310,34 +304,13 @@ public:
                 QT_TRANSLATE_NOOP("Notifications", "Error"),
                 QT_TRANSLATE_NOOP("Notifications", "Failed to trim edge")
             );
-            if (!trimmed) {
-                abortCommand();
-                trimsOpen = false;
-            }
+            abortCommand();
         }
         // the geometry changed: the traced curve's index and its crossings are stale
         tracer.reset();
     }
 
 private:
-    /// Whether the undo step of this click or sweep is still open: an undo with the button held ends it.
-    bool isStepOpen() const
-    {
-        return trimsOpen
-            && sketchgui->getObject()->getDocument()->getBookedTransactionID() == currentTransactionID;
-    }
-
-    /// Ends the undo step of a click or a sweep.
-    void closeTrims()
-    {
-        if (isStepOpen()) {
-            commitCommand();
-            tryAutoRecompute(sketchgui->getObject<Sketcher::SketchObject>());
-        }
-        trimsOpen = false;
-        trimmed = false;
-    }
-
     struct Crossing
     {
         double along;  // on the path, 0 to 1
@@ -659,8 +632,6 @@ private:
     bool mousePressed = false;
     bool inPress = false;    // in pressButton: the only updates with the button held that trim
     bool sweeping = false;   // the cursor has left the place of the press
-    bool trimsOpen = false;  // this click or sweep opened its undo step, see isStepOpen
-    bool trimmed = false;    // and holds a trim
     Base::Vector2d trimPos;
     int geoIdToTrim = Sketcher::GeoEnum::GeoUndef;
     bool includeAxes = false;
