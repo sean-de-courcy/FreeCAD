@@ -4438,6 +4438,7 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
     // FreeCAD-CH (ops#1554): whether the drawing meets every constraint at the values \a from. A file saved
     // with a value left out has values that its figure doesn't meet. Asked of a sketch of its own, with
     // copies of the constraints: solvedSketch may hold a solution that is still to be written
+    // FreeCAD-CH (ops#1616): with the external geometry it was drawn with, which may have moved in this recompute
     const auto isDrawnWith = [&](const std::map<const Constraint*, double>& from) {
         std::vector<std::unique_ptr<Constraint>> copies;
         std::vector<Constraint*> constraints;
@@ -4448,8 +4449,18 @@ int SketchObject::solveAsDrawn(bool updateGeoAfterSolving)
                 copies.back()->setValue(found->second);
             }
         }
+        std::vector<Part::Geometry*> geometry = getCompleteGeometry();  // the external one last, in reverse
+        const auto externals = static_cast<std::size_t>(getExternalGeometryCount());
+        for (std::size_t i = 0; i < std::min(externalsBefore.size(), externals); ++i) {
+            Part::Geometry*& now = geometry[geometry.size() - 1 - i];
+            Part::Geometry* before = externalsBefore[i].get();
+            if (before->getTypeId() == now->getTypeId()
+                && GeometryFacade::getId(before) == GeometryFacade::getId(now)) {
+                now = before;
+            }
+        }
         Sketch probe;
-        return probe.setUpSketch(getCompleteGeometry(), constraints, getExternalGeometryCount()) >= 0
+        return probe.setUpSketch(geometry, constraints, getExternalGeometryCount()) >= 0
             && everyConstraintHolds(constraints, probe);
     };
     // the driving dimensions whose value is not the one of theirs in datums, and that one

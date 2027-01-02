@@ -65,27 +65,36 @@ class TestSketchFirstEditAfterOpening(unittest.TestCase):
         self.doc.UndoMode = 1
         return self.doc.addObject("Sketcher::SketchObject", "Sketch")
 
-    def arc(self, r, angle):
-        """an arc about the origin, its start on the X axis"""
+    def newOnALine(self):
+        """an empty sketch that uses a line outside it, drawn along the X axis from the origin: GeoId -3"""
         sk = self.new()
+        line = self.doc.addObject("Part::Line", "Line")
+        line.X2, line.Y2, line.Z2 = 200, 0, 0
+        self.doc.recompute()
+        sk.addExternal("Line", "Edge1")
+        return sk
+
+    def arc(self, r, angle, on=-1):
+        """an arc about the origin, its start on the X axis; or (on=-3) both by a line outside the sketch"""
+        sk = self.new() if on == -1 else self.newOnALine()
         g = sk.addGeometry(
             Part.ArcOfCircle(Part.Circle(V(0, 0, 0), V(0, 0, 1), r), 0, math.radians(angle))
         )
         sk.addConstraint(
-            [C("Coincident", g, 3, -1, 1), C("PointOnObject", g, 1, -1), C("Radius", g, r)]
+            [C("Coincident", g, 3, on, 1), C("PointOnObject", g, 1, on), C("Radius", g, r)]
         )
         return sk.addConstraint(C("Angle", g, math.radians(angle)))
 
-    def bars(self, count=8, length=1000.0, turn=40.0):
+    def bars(self, count=8, length=1000.0, turn=40.0, on=-1):
         """bars end to end, each turned from the one before by an Angle; the first turn is changed"""
-        sk = self.new()
+        sk = self.new() if on == -1 else self.newOnALine()
         p, a, first = V(0, 0, 0), 0.0, None
         for i in range(count):
             a += turn if i else 0
             q = p + V(length * math.cos(math.radians(a)), length * math.sin(math.radians(a)), 0)
             g = sk.addGeometry(Part.LineSegment(p, q))
             if i == 0:
-                sk.addConstraint([C("Coincident", g, 1, -1, 1), C("Horizontal", g)])
+                sk.addConstraint([C("Coincident", g, 1, on, 1), C("Horizontal", g)])
             else:
                 sk.addConstraint(C("Coincident", g, 1, g - 1, 2))
                 turned = sk.addConstraint(C("Angle", g - 1, 2, g, 1, math.radians(180 - turn)))
@@ -212,6 +221,38 @@ class TestSketchFirstEditAfterOpening(unittest.TestCase):
                 self.close()
         self.assertSame(*figures)
 
+    def shiftLine(self, value, unit, slide):
+        """the cell that drives the dimension shifts the outside line too, by slide mm for each unit"""
+        shift = "(Sheet.v - %.12g %s) / (1 %s) * %.12g mm" % (value, unit, unit, slide)
+        for name, expression in (("X1", shift), ("X2", "200 mm + " + shift), ("Y1", shift), ("Y2", shift)):
+            self.doc.Line.setExpression(name, expression)
+        self.doc.recompute()
+
+    def testOneCellMovesTheOutsideGeometryToo(self):
+        """ops#1616: the line outside that the figure hangs on goes along in the same recompute"""
+        arc, bars = (lambda: self.arc(4000, 270, -3)), (lambda: self.bars(on=-3))
+        for make, value, to in ((arc, 270, 72), (arc, 270, 150), (bars, 140, 100), (bars, 140, 60)):
+            for slide in (0.001, 0.1, -0.1, 1):
+                with self.subTest(value=value, to=to, slide=slide):
+                    figures = []
+                    for opened in (False, True):
+                        self.close()
+                        self.drive(make(), value, "deg")
+                        self.shiftLine(value, "deg", slide)
+                        self.assertClean()
+                        if opened:
+                            self.reopen()
+                        self.doc.Sheet.set("A1", "=%d deg" % to)
+                        self.doc.recompute()
+                        self.assertClean()
+                        figures.append(self.figure())
+                    self.assertSame(*figures)
+                    moved = (to - value) * slide
+                    corner = self.sk.getPoint(0, 3 if make is arc else 1)
+                    self.assertLess((corner - V(moved, moved, 0)).Length, 1e-6)
+                    turn = self.sweep() if make is arc else 180 - self.turnAt(0, 1)
+                    self.assertAlmostEqual(turn, to, delta=1e-6)
+
     def testUndoAndRedoOfTheFirstEdit(self):
         index = self.arc(4000, 270)
         self.doc.recompute()
@@ -313,6 +354,31 @@ class TestSketchFirstEditAfterOpening(unittest.TestCase):
                 self.close()
         self.assertSame(results[0][0], results[1][0])
         self.assertSame(results[0][1], results[1][1])
+
+    def testSavedWithARefusedValueAndTheLineMoves(self):
+        """an arc saved with a value left out, by a bar that doesn't reach: the outside line moves and the value
+        stays out of reach. The figure goes with the line as it was, with the warning"""
+        r = 4000
+        for opened in (False, True):
+            with self.subTest(opened=opened):
+                self.close()
+                index = self.arc(r, 250, -3)
+                end = V(r * math.cos(math.radians(250)), r * math.sin(math.radians(250)), 0)
+                foot = V(end.x - math.sqrt((0.975 * r) ** 2 - end.y**2), 0, 0)
+                bar = self.sk.addGeometry(Part.LineSegment(end, foot))
+                self.sk.addConstraint([C("Coincident", 0, 2, bar, 1), C("PointOnObject", bar, 2, -3)])
+                self.sk.addConstraint(C("Distance", bar, 0.975 * r))
+                self.drive(index, 250, "deg")
+                self.shiftLine(250, "deg", 0.1)
+                self.assertClean()
+                for to in (270, 272):
+                    self.doc.Sheet.set("A1", "=%d deg" % to)
+                    self.doc.recompute()
+                    self.assertIn("Warning", self.sk.State)
+                    self.assertAlmostEqual(self.sweep(), 250, delta=0.1)  # nothing holds it exactly
+                    self.assertAlmostEqual(self.sk.Geometry[1].length(), 0.975 * r, delta=1e-4)
+                    if opened and to == 270:
+                        self.reopen()
 
     def testAfterARefusedFirstEdit(self):
         """the first edit after opening is refused, the second is one that needs the steps: an arc from 0
