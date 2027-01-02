@@ -201,6 +201,13 @@ public:
     bool isToolKey(bool pressed, int key);
     virtual void pressRightButton(Base::Vector2d pos);
 
+    /// FreeCAD-CH (ops#1610): a curve to highlight as preselected though the preselection is on
+    /// something else, such as the line whose end the cursor is on; GeoUndef: none
+    virtual int highlightedCurve() const
+    {
+        return Sketcher::GeoEnum::GeoUndef;
+    }
+
     virtual bool onSelectionChanged(const Gui::SelectionChanges&)
     {
         return false;

@@ -1513,6 +1513,234 @@ class TestSketchExtendGui(SketchSplitTestCase):
         self.extend_in_a_window(1500, False)
 
 
+class TestSketchExtendFromEndGui(SketchSplitTestCase):
+    """ops#1610: Extend's first click on a line's or an arc's own end means that curve, as a click
+    beside it does, whether the end point or the curve takes the pick. Line A (0,5)-(6,5), its end
+    free. Where two curves end, the point picks neither."""
+
+    WIDTHS = {"tall": 800, "wide": 1500}
+
+    def add(self, *geometry, construction=False):
+        for g in geometry:
+            self.sketch.addGeometry(g, construction)
+        self.doc.recompute()
+
+    def start_extend(self, shape="wide"):
+        window = FreeCADGui.getMainWindow()
+        window.show()
+        self._saved_main_window_size = window.size()  # tearDown restores it
+        window.resize(self.WIDTHS[shape], window.height())
+        self.flush_gui(200)
+        self.modals = self.answer_modals()
+        self.start_edit()
+        across, up = self.view.getSize()
+        self.assertEqual(up > across, shape == "tall", f"the view is {across} x {up}")
+        FreeCADGui.runCommand("Sketcher_Extend")
+        self.flush_gui(200)
+
+    def pixels(self, count):
+        """count viewport pixels in mm"""
+        across, up = self.view.getSize()
+        left, right = (self.view.getPoint(across // 2 + d, up // 2).x for d in (-50, 50))
+        return count * (right - left) / 100
+
+    def colour(self, x, y):
+        """The first curve's colour with the cursor at (x, y)"""
+        from pivy import coin
+
+        self.move_to(x, y)
+        search = coin.SoSearchAction()
+        search.setName("CurvesMaterials0")
+        search.setSearchingAll(True)
+        search.apply(self.view.getViewer().getSoRenderManager().getSceneGraph())
+        self.assertIsNotNone(search.getPath(), "Expected the sketch's curve materials")
+        return tuple(round(v, 3) for v in search.getPath().getTail().diffuseColor[0].getValue())
+
+    def extend_a(self, shape, before, picks):
+        """The first click before pixels short of A's end, where the cursor picks picks"""
+        self.add(Part.LineSegment(V(0, 5, 0), V(6, 5, 0)))
+        self.start_extend(shape)
+        x = 6 - self.pixels(before)
+        self.trace((3, 5), (4, 5))
+        self.require_preselection()
+        self.move_to(x, 5)
+        self.assertFalse(self.cursor_forbidden(), "Expected no 'no' cursor")
+        self.assertEqual(self.preselected(), [picks])
+        self.click_at(x, 5)
+        self.trace((7, 5), (7.5, 5))
+        self.click_at(8, 5)
+        self.assert_near(self.sketch.getPoint(0, 2), 8, 5, "A's end")
+        self.assertLess((self.sketch.getPoint(0, 1) - V(0, 5, 0)).Length, 1e-9, "Expected A's start kept")
+        self.assertEqual(self.modals["seen"], [])
+
+    def test_a_click_on_the_end_in_a_tall_view(self):
+        self.extend_a("tall", 0, "Vertex2")
+
+    def test_a_click_on_the_end_in_a_wide_view(self):
+        self.extend_a("wide", 0, "Vertex2")
+
+    def test_a_click_5_px_before_the_end_in_a_tall_view(self):
+        self.extend_a("tall", 5, "Vertex2")
+
+    def test_a_click_5_px_before_the_end_in_a_wide_view(self):
+        self.extend_a("wide", 5, "Vertex2")
+
+    def test_a_click_9_px_before_the_end_in_a_tall_view(self):
+        self.extend_a("tall", 9, "Vertex2")
+
+    def test_a_click_9_px_before_the_end_in_a_wide_view(self):
+        self.extend_a("wide", 9, "Vertex2")
+
+    def test_a_click_16_px_before_the_end_in_a_tall_view(self):
+        self.extend_a("tall", 16, "Edge1")
+
+    def test_a_click_16_px_before_the_end_in_a_wide_view(self):
+        self.extend_a("wide", 16, "Edge1")
+
+    def test_the_hover_on_the_end_highlights_the_line(self):
+        self.add(Part.LineSegment(V(0, 5, 0), V(6, 5, 0)))
+        self.start_extend()
+        rest, on_line = self.colour(8, 8), self.colour(3, 5)
+        self.require_preselection()
+        self.assertNotEqual(on_line, rest)
+        # from empty space: a refused pick keeps the highlight the cursor brought along the line
+        self.assertEqual(self.colour(8, 8), rest)
+        self.assertEqual(self.colour(6, 5), on_line, "Expected the line highlighted from its end")
+        self.assertEqual(self.colour(8, 8), rest)
+
+    def test_extend_started_on_the_end_highlights_the_line(self):
+        """Started by shortcut with the cursor on the end already: no move changes the preselection"""
+        self.add(Part.LineSegment(V(0, 5, 0), V(6, 5, 0)))
+        self.modals = self.answer_modals()
+        self.start_edit()
+        on_line, on_end = self.colour(3, 5), self.colour(6, 5)
+        self.assertEqual(self.preselected(), ["Vertex2"])
+        self.assertNotEqual(on_end, on_line, "Expected only the end hovered without a tool")
+        FreeCADGui.runCommand("Sketcher_Extend")
+        self.flush_gui(200)
+        self.assertEqual(self.colour(6, 5), on_line, "Expected the line highlighted from its end")
+
+    def test_extend_started_over_a_hovered_region(self):
+        """The region's hover ends, and the curves are recoloured, while the tool is starting"""
+        self.add(Part.Circle(V(5, 5, 0), V(0, 0, 1), 4))
+        self.modals = self.answer_modals()
+        self.start_edit()
+        rest = self.colour(12, 12)
+        if self.colour(6.5, 6.5) == rest:
+            self.skipTest("a region shows no hover here")
+        FreeCADGui.runCommand("Sketcher_Extend")
+        self.flush_gui(200)
+        self.assertEqual(self.colour(12, 12), rest)
+
+    def test_a_double_click_after_an_extend_adds_nothing(self):
+        """The second click came without a move and repeated the last extend's length"""
+        self.set_param(SKETCHER, "Bool", "ContinuousCreationMode", True)
+        self.add(Part.LineSegment(V(0, 5, 0), V(6, 5, 0)), Part.LineSegment(V(0, 2, 0), V(6, 2, 0)))
+        self.start_extend()
+        self.click_at(5, 5)
+        self.require_preselection()
+        self.trace((7, 5), (7.5, 5))
+        self.click_at(8, 5)
+        self.assert_near(self.sketch.getPoint(0, 2), 8, 5, "the first line's end")
+        self.pump(600)  # past the double-click interval
+        point = self.screen_point(5, 2)
+        self.move(self.viewport, point)
+        self.click(self.viewport, point)
+        self.click(self.viewport, point)
+        self.flush_gui(100)
+        self.assertLess((self.sketch.getPoint(1, 2) - V(6, 2, 0)).Length, 1e-9, "Expected the second line as it was")
+
+    def extend_from(self, at, *to):
+        self.move_to(*at)
+        self.assertTrue(self.preselected() or self.cursor_forbidden(), f"Nothing under the cursor at {at}")
+        self.click_at(*at)
+        self.trace(*to)
+        self.click_at(*to[-1])
+
+    def test_a_construction_lines_start(self):
+        self.add(Part.LineSegment(V(3, 5, 0), V(9, 5, 0)), construction=True)
+        self.start_extend()
+        self.move_to(6, 5)
+        self.require_preselection()
+        self.extend_from((3, 5), (2, 5), (1, 5))
+        self.assert_near(self.sketch.getPoint(0, 1), 1, 5, "the start")
+        self.assertLess((self.sketch.getPoint(0, 2) - V(9, 5, 0)).Length, 1e-9, "Expected the end kept")
+        self.assertTrue(self.sketch.getConstruction(0))
+
+    def test_an_arcs_end(self):
+        """Centre (5, 5), radius 3, from 0 to 90 degrees: its end goes on to 180 degrees"""
+        circle = Part.Circle(V(5, 5, 0), V(0, 0, 1), 3)
+        self.add(Part.ArcOfCircle(circle, 0, math.pi / 2))
+        self.start_extend()
+        half = 3 * math.sqrt(0.5)
+        self.move_to(5 + half, 5 + half)
+        self.require_preselection()
+        self.extend_from((5, 8), (5 - half, 5 + half), (2, 5))
+        self.assert_near(self.sketch.getPoint(0, 2), 2, 5, "the arc's end")
+        self.assert_near(self.sketch.getPoint(0, 1), 8, 5, "the arc's start", 1e-6)
+
+    def test_a_small_step_past_an_arcs_end(self):
+        """Radius 3, from 0 to 90 degrees: 0.6 mm past the end was nearly a full turn, which left the arc shorter"""
+        circle = Part.Circle(V(5, 5, 0), V(0, 0, 1), 3)
+        self.add(Part.ArcOfCircle(circle, 0, math.pi / 2))
+        self.start_extend()
+        before, past = math.pi / 2 - 0.35, math.pi / 2 + 0.2
+        self.click_at(5 + 3 * math.cos(before), 5 + 3 * math.sin(before))
+        self.require_preselection()
+        x, y = 5 + 3 * math.cos(past), 5 + 3 * math.sin(past)
+        self.trace((x - 0.1, y), (x, y))
+        self.click_at(x, y)
+        arc = self.sketch.Geometry[0]
+        self.assertAlmostEqual(arc.LastParameter - arc.FirstParameter, past, delta=0.05)
+
+    def test_an_end_on_the_origin(self):
+        self.add(Part.LineSegment(V(0, 0, 0), V(6, 0, 0)))
+        self.start_extend()
+        self.move_to(3, 0)
+        self.require_preselection()
+        self.extend_from((0, 0), (-1, 0), (-2, 0))
+        self.assert_near(self.sketch.getPoint(0, 1), -2, 0, "the start")
+
+    def test_an_end_on_another_lines_middle(self):
+        self.add(Part.LineSegment(V(0, 5, 0), V(6, 5, 0)), Part.LineSegment(V(6, 0, 0), V(6, 9, 0)))
+        self.start_extend()
+        self.move_to(3, 5)
+        self.require_preselection()
+        self.extend_from((6, 5), (7, 5), (8, 5))
+        self.assert_near(self.sketch.getPoint(0, 2), 8, 5, "A's end")
+        self.assertTrue(self.has_line(V(6, 0, 0), V(6, 9, 0)), "Expected the other line as it was")
+
+    def nothing_from(self, at, *geometry, ties=()):
+        self.add(*geometry)
+        for tie in ties:
+            self.sketch.addConstraint(tie)
+        self.doc.recompute()
+        before = [g.Content for g in self.sketch.Geometry]
+        self.start_extend()
+        self.trace((3, 5), (4, 5))
+        self.require_preselection()
+        self.move_to(*at)
+        self.assertTrue(self.cursor_forbidden(), "Expected the 'no' cursor")
+        self.extend_from(at, (7, 6), (8, 7))
+        self.assertEqual([g.Content for g in self.sketch.Geometry], before)
+
+    def test_a_corner_of_two_lines_picks_neither(self):
+        self.nothing_from(
+            (6, 5),
+            Part.LineSegment(V(0, 5, 0), V(6, 5, 0)),
+            Part.LineSegment(V(6, 5, 0), V(6, 0, 0)),
+            ties=[Sketcher.Constraint("Coincident", 0, 2, 1, 1)],
+        )
+
+    def test_two_ends_drawn_together_pick_neither(self):
+        self.nothing_from(
+            (6, 5), Part.LineSegment(V(0, 5, 0), V(6, 5, 0)), Part.LineSegment(V(6, 5, 0), V(6, 0, 0))
+        )
+
+    def test_a_circles_centre_picks_nothing(self):
+        self.nothing_from((8, 2), Part.LineSegment(V(0, 5, 0), V(6, 5, 0)), Part.Circle(V(8, 2, 0), V(0, 0, 1), 2))
+
+
 class TestSketchTrimDragGui(SketchSplitTestCase):
     """Onshape GA3-25 and sketch tools 1 extra 3 (ops#640): Trim by dragging. One drag with the
     button held across several curves trims each to its boundaries, and a curve with no boundary is

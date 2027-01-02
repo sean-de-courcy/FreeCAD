@@ -120,6 +120,7 @@ private:
     static inline std::optional<int> getGlyphHoverCurve(const ViewProviderSketch& vp);
     static inline std::optional<int> getGlyphHoverPoint(const ViewProviderSketch& vp);
     static inline int getPreselectCross(const ViewProviderSketch& vp);
+    static inline int getToolHighlightedCurve(const ViewProviderSketch& vp);
 
     static inline bool isConstraintPreselected(const ViewProviderSketch& vp, int constraintId);
     static inline bool isPointSelected(const ViewProviderSketch& vp, int pointId);
@@ -296,6 +297,11 @@ inline std::optional<int> ViewProviderSketchCoinAttorney::getGlyphHoverPoint(
 inline int ViewProviderSketchCoinAttorney::getPreselectCross(const ViewProviderSketch& vp)
 {
     return vp.getPreselectCross();
+}
+
+inline int ViewProviderSketchCoinAttorney::getToolHighlightedCurve(const ViewProviderSketch& vp)
+{
+    return vp.getToolHighlightedCurve();
 }
 
 inline bool ViewProviderSketchCoinAttorney::isConstraintPreselected(
