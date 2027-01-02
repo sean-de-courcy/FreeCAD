@@ -1218,6 +1218,37 @@ RESULT_CHANGES = [
         "the line where the round meets the wall. The solid is the same, but its edges can be "
         "numbered differently (ops#1553)",
     },
+    {
+        "release": 30,
+        "issue": "ops#1601",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LineEndPastPoints",),
+        "text": "in a sketch where a constraint already follows from the others, an edited dimension "
+        "is also taken when it makes a line so short that points lying on it end up past its "
+        "end. It was left out with a warning, and the figure stayed as it was (ops#1601)",
+    },
+    {
+        "release": 30,
+        "issue": "ops#1612",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LeftOutTypedAgain",),
+        "text": "a length, radius or diameter that was left out, in the file or by the edit before, "
+        "is taken when it is set again, also as the first edit after opening, where a figure "
+        "is found and the drawing meets every other constraint. It was left out again each "
+        "time. Opening or recomputing a file changes nothing (ops#1612)",
+    },
+    {
+        "release": 30,
+        "issue": "ops#1617",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("SameAfterRefusal",),
+        "text": "after a value that no figure fits was refused with a warning, the next value of a "
+        "dimension gives the same figure as without that refusal. Without a message it could "
+        "give another one, with every dimension met: a point went to its mirror place, a step "
+        "turned the other way, a line ended on the far side of its circle, or a free height "
+        "moved where a line should have turned round. Some such values were refused. A file "
+        "opens as it was saved: a figure that has already changed this way stays (ops#1617)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

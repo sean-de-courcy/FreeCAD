@@ -1,0 +1,63 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchAfterRefusal.testAPointStaysUnderItsPitchCircle (30, refused 120 or 300, then 33; by hand and by a formula, in the session and after opening)",
+   "integration": "silent: y 51.025, the mirror place, in all eight ways (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchAfterRefusal.testAStepStaysUp (37, refused 300, then 18 or 10)",
+   "integration": "silent: the step turned down, 9 mm off, in the session; right after opening (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchAfterRefusal.testALineKeepsItsSideOfTheCircle (45, refused 400, then 33 or 24)",
+   "integration": "24 silent: the line ends at 30, the circle's far side, in place of 18, in the session and after opening; 33 right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchAfterRefusal.testALineStillTurnsRound (44, refused 300, then 40, 34, 31 or 6)",
+   "integration": "in the session 34 is left out with a warning; 31 and 6 silent: the line is not turned and the free height goes from 26 to 30.869 and 54.180; 40 and everything after opening right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchAfterRefusal.testTheValueFromBefore",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  },
+  {
+   "case": "TestSketchAfterRefusal.testUndoneThenEdited",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  },
+  {
+   "case": "TestSketchAfterRefusal.testAnotherDimensionMakesRoom",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  },
+  {
+   "case": "TestSketchAfterRefusal.testARecomputeAfterARefusalIsNoEdit",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1617",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1617",
+  "release": 30,
+  "text": "after a value that no figure fits was refused with a warning, the next value of a dimension gives the same figure as without that refusal. Without a message it could give another one, with every dimension met: a point went to its mirror place, a step turned the other way, a line ended on the far side of its circle, or a free height moved where a line should have turned round. Some such values were refused. A file opens as it was saved: a figure that has already changed this way stays (ops#1617)",
+  "records": [
+   "SameAfterRefusal"
+  ],
+  "types": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "releaseNote": "After a dimension was refused, the next value gives the same figure as if the refused one had never been typed.",
+ "why": "ops#1617 in the ops repo. The checks of a figure after an edit (ops#1586, ops#1590, ops#1604) and the solve that turns a line round (ops#1523) told an edit by the values last solved with, and a refusal clears those. They are now told by the values the solve before was asked for, met or refused, and before the first solve after opening by the file's. A silent wrong figure becomes the right one (MANDATE P2, R3)."
+}

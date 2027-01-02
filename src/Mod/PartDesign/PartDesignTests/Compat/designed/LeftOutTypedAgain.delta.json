@@ -1,0 +1,68 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchLeftOutTypedAgain.testTheSavedValueTypedAgain (as the first edit after opening, and after a recompute that solved)",
+   "integration": "left out again with a warning (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testAnotherValueThenTheSavedOneTwice (42.5, 34 or 20, then 25.5 twice)",
+   "integration": "the second 25.5 is left out again with a warning (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testRightAfterARefusedValue",
+   "integration": "left out again with a warning (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testUndone",
+   "integration": "left out again with a warning (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testStaysAsSaved",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testAValueWithoutAFigure",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testTwoLeftOut",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testAPointAcrossItsLine",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  },
+  {
+   "case": "TestSketchLeftOutTypedAgain.testTheOtherSign",
+   "integration": "right (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1612",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1612",
+  "release": 30,
+  "text": "a length, radius or diameter that was left out, in the file or by the edit before, is taken when it is set again, also as the first edit after opening, where a figure is found and the drawing meets every other constraint. It was left out again each time. Opening or recomputing a file changes nothing (ops#1612)",
+  "records": [
+   "LeftOutTypedAgain"
+  ],
+  "types": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "releaseNote": "A dimension that was left out with a warning can be typed again and is then applied, where the sketch has a solution for it.",
+ "why": "notes/left-out-value-typed-again-1612.md in the ops repo. The file holds only the value that was left out, so no solve knew the length to start from; it is now read from the drawing. Not for angles, dimensions to external geometry and two dimensions left out at once: refused with a warning as before. In the window, Enter and OK apply such a value, also with its text unchanged; a click outside with the text unchanged leaves everything (TestSketchLeftOutTypedAgainGui)."
+}

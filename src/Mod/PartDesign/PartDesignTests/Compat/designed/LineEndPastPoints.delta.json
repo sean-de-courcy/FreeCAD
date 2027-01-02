@@ -1,0 +1,28 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchFollowingConstraint.testTheLineEndPassesPointsOnIt (a gap of 42.5 to 35, 30 and 25.5; the points on the line are at 23 and 14)",
+   "integration": "35 taken; 30 and 25.5 left out with a warning, the figure stays (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected right"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1601",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1601",
+  "release": 30,
+  "text": "in a sketch where a constraint already follows from the others, an edited dimension is also taken when it makes a line so short that points lying on it end up past its end. It was left out with a warning, and the figure stayed as it was (ops#1601)",
+  "records": [
+   "LineEndPastPoints"
+  ],
+  "types": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "releaseNote": "In a sketch with a constraint that already follows from the others, a dimension that shortens a line past points lying on it is now taken.",
+ "why": "notes/following-constraint-1601.md in the ops repo; goes on from the record FollowingConstraint. The last check of the figure asked every point to keep its side of a line's ends as well; now it asks only for the sides across a line, as the neighbouring solves do. In the same change a refused edit of a sketch with nothing free is refused sooner; no edit is known to end differently by that."
+}

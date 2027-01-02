@@ -855,6 +855,11 @@ names it.
 | `fix/i1553-loose-edges` | fix | ops#1553 | - | picked onto `cand/train22` | - | never (fork fix; a round under an overhang leaves no loose edge in its face) |
 | `fix/i1580-pick-tests` | test | ops#1580 | - | picked onto `cand/train22` | - | never (fork test; a model edge is clicked beside its middle, from above) |
 | `cand/train22` | infra | ops#1303 | - | `integration` `baece9cf74` | - | never (train 22: the parts without a PR of their own: ops#1553, ops#1580, ops#1595) |
+| `fix/i1601-on-train20` | fix | ops#1601 | - | `integration` `baece9cf74` | - | never (fork fix; an edited dimension may take a line's end past points on the line) |
+| `fix/i1612-on-train20` | fix | ops#1612 | - | `fix/i1601-on-train20` `865e310db1` | - | never (fork fix; a dimension left out is taken when it is set again) |
+| `fix/i1617-after-refusal` | fix | ops#1617 | - | `fix/i1612-on-train20` `f9ee4a62a7` | - | never (fork fix; the edit after a refused value gives the figure it gives without the refusal) |
+| `fix/i1580-filter-pick-test` | test | ops#1580 | - | `cand/train22-1595` `0265322a25` | - | never (fork test; the filter's pick is seen from above the plate) |
+| `cand/train23` | infra | ops#1303 | - | `cand/train22-1595` `0265322a25` | - | never (train 23: the parts without a PR of their own: ops#1580, ops#1601, ops#1612, ops#1617) |
 
 ## Fork-only commits in carried topics
 
