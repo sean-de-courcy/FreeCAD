@@ -423,8 +423,15 @@ class TestLoftOnshapeCircleSeams(LoftCase):
             and abs(e.Length - 10 * math.pi) < 1e-5
         ]
 
-    def assertRimsFilletable(self, loft, plain, thetas, msg):
-        """Each end rim is one edge, and a fillet r 0.5 on it is valid wherever OCCT fillets the plain loft's."""
+    # Ruled bend 0/120, r 0.5: where the ball touches the end circle's plane 90 degrees round from the
+    # bend's plane, in the circle's own axes (its centre r from the plane and r from the ruled wall)
+    TOUCH_120 = V(0.102667, 4.404025, 0)
+
+    def assertRimsFilletable(self, loft, plain, thetas, msg, touch=None):
+        """Each end rim is one edge, and a fillet r 0.5 on it is valid wherever OCCT fillets the plain loft's.
+        With `touch` (ops#1542) OCCT's own round is no ball's: it lays each arc square to the rim, which where
+        the wall's angle changes along the rim is not where a ball touches (0.0166 mm off at 120 degrees). The
+        fillet is then refused, or its edge runs through `touch`; r 0.25 (0.0018 mm off) is valid."""
         for theta in thetas:
             rim = self.rimEdges(loft.Shape, theta)
             self.assertEqual(len(rim), 1, (msg, theta))
@@ -440,13 +447,23 @@ class TestLoftOnshapeCircleSeams(LoftCase):
             fillet.Base = (loft, [f"Edge{rim[0]}"])
             fillet.Radius = 0.5
             self.doc.recompute()
+            if touch is not None:
+                if fillet.isValid():
+                    placement = App.Placement(self.bendCentre(theta), App.Rotation(V(0, 1, 0), theta))
+                    point = Part.Vertex(placement.multVec(touch))
+                    gap = min(point.distToShape(e)[0] for e in fillet.Shape.Edges)
+                    self.assertLess(gap, 0.01, (msg, theta, "the round is not the ball's"))
+                else:
+                    self.assertIn("not the round of its radius", fillet.getStatusString(), (msg, theta))
+                fillet.Radius = 0.25
+                self.doc.recompute()
             self.assertTrue(fillet.isValid(), (msg, theta, fillet.getStatusString()))
             self.assertLess(fillet.Shape.Volume, loft.Shape.Volume)
             self.body.removeObject(fillet)
             self.doc.removeObject(fillet.Name)
             self.doc.recompute()
 
-    def assertBendAsPlain(self, sections, ruled, spans):
+    def assertBendAsPlain(self, sections, ruled, spans, touch=None):
         msg = (sections, ruled)
         loft, plain = self.bendLoft(sections, ruled)
         shape = loft.Shape
@@ -455,19 +472,30 @@ class TestLoftOnshapeCircleSeams(LoftCase):
         self.assertAlmostEqual(shape.Volume, plain.Volume, delta=plain.Volume * 1e-6, msg=msg)
         self.assertEqual(len(self.sideFaces(plain)), spans, msg)
         self.assertEqual(len(self.sideFaces(shape)), spans, msg)
-        self.assertRimsFilletable(loft, plain, (sections[0][0], sections[-1][0]), msg)
+        self.assertRimsFilletable(loft, plain, (sections[0][0], sections[-1][0]), msg, touch)
         self.body = models.body(self.doc)
 
     def testBendPast90KeepsOneSide(self):
         """Review r2 T4: a bend past 90 degrees turns the seam by the bend's own angle (the smaller angle
         between the planes, at most 90, put it half a turn off: two side faces, a rim in two pieces),
         whichever way each sketch is drawn and turned."""
-        for bend in (91, 120, 150):
-            for flipped in (False, True):
-                for turn in (0, 180):
-                    for ruled in (True, False):
-                        self.assertBendAsPlain(((0, False, 0), (bend, flipped, turn)), ruled, 1)
-        self.assertBendAsPlain(((0, True, 90), (120, False, 0)), True, 1)  # the bottom drawn back, turned
+        self.assertBendsAsPlain(91)
+
+    def testBend120KeepsOneSide(self):
+        """The same at 120 degrees, where OCCT's own round of r 0.5 is off the ball (ops#1542)."""
+        self.assertBendsAsPlain(120, self.TOUCH_120)
+        # the bottom drawn back, turned
+        self.assertBendAsPlain(((0, True, 90), (120, False, 0)), True, 1, self.TOUCH_120)
+
+    def testBend150KeepsOneSide(self):
+        """The same at 150 degrees."""
+        self.assertBendsAsPlain(150)
+
+    def assertBendsAsPlain(self, bend, touch=None):
+        for flipped in (False, True):
+            for turn in (0, 180):
+                for ruled in (True, False):
+                    self.assertBendAsPlain(((0, False, 0), (bend, flipped, turn)), ruled, 1, touch)
 
     def testPerpendicularDrawnBackKeepsOneSide(self):
         """Review r2 T4/T5: a 90-degree bend, the top sketch drawn back: the normals at right angles take their

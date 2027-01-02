@@ -94,6 +94,7 @@ from PartDesignTests.TestPickFirstGui import TestPickFirstGui  # FreeCAD-CH, ops
 from PartDesignTests.TestPolishGui import TestHoverStatusGui  # FreeCAD-CH, ops#640 polish 1
 from PartDesignTests.TestPolishGui import TestShowConstraintsGui  # FreeCAD-CH, ops#640 polish 1
 from PartDesignTests.TestPolishGui import TestSketchDialogCheckboxesGui  # FreeCAD-CH, ops#640 polish 2
+from PartDesignTests.TestPolishGui import TestSketchDialogTitleGui  # FreeCAD-CH, ops#640, ops#1542
 from PartDesignTests.TestPolishGui import TestShellWordsGui  # FreeCAD-CH, ops#640 polish 2
 from PartDesignTests.TestPolishGui import TestWindowLeftoversGui  # FreeCAD-CH, ops#640 polish 3
 from PartDesignTests.TestPolishGui import TestFlatFeatureDialogGui  # FreeCAD-CH, ops#640 polish 4
@@ -130,7 +131,9 @@ from PartDesignTests.TestCardFormInUseGui import TestCardFormInUseGui  # ops#141
 from PartDesignTests.TestEscCancelsGui import TestEscCancelsGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestSketchPlaneGui import TestSketchPlaneGui  # FreeCAD-CH, ops#640
 from PartDesignTests.TestBooleanDialogGui import TestBooleanDialogGui  # FreeCAD-CH, ops#640
-from PartDesignTests.TestBooleanDialogGui import TestPartsListGui  # FreeCAD-CH, ops#640
+from PartDesignTests.TestBooleanDialogGui import (  # FreeCAD-CH, ops#640
+    TestPartsListGui as TestBooleanPartsListGui,  # TestPartsListGui's module has one too (ops#1542)
+)
 from PartDesignTests.TestBooleanOkUntouchedGui import TestBooleanOkUntouchedGui  # FreeCAD-CH, ops#1395
 from PartDesignTests.TestFileInputRetryGui import TestFileInputRetryGui  # FreeCAD-CH, ops#1491
 from PartDesignTests.TestBooleanToolsDisplayGui import TestBooleanToolsDisplayGui  # FreeCAD-CH, ops#1303
