@@ -293,8 +293,18 @@ class TestSelectionFilterGui(unittest.TestCase):
         self.doc.recompute()
         view = Gui.getDocument(self.doc.Name).ActiveView
         view.viewTop()
+        view.stopAnimating()
         view.fitAll()
         pump(0.3)
+        # Well above the plate. fitAll() can leave the camera below its top: a window's redraw then
+        # moves the clipping planes round the model, but off screen nothing is drawn, and the plate
+        # was cut off, so that the click took the cube's bottom edge
+        camera = view.getCameraNode()
+        x, y, _ = camera.position.getValue()
+        camera.position.setValue(x, y, 100.0)
+        camera.nearDistance.setValue(1.0)
+        camera.farDistance.setValue(200.0)
+        pump(0.1)
         target = App.Vector(25, 0, 16)
 
         picked = self.clickAt(target)
