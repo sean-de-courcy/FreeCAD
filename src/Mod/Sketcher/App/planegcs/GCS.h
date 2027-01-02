@@ -273,8 +273,12 @@ public:
     bool autoChooseAlgorithm;
     int autoQRThreshold;
     DogLegGaussStep dogLegGaussStep;
-    /// FreeCAD-CH (ops#1603): DogLeg gives up where 100 iterations take less than 2 % off the error
+    /// FreeCAD-CH (ops#1603): DogLeg gives up where 100 iterations take less than 2 % off the error, and where
+    /// it takes only small steps at a rate that the iterations left can't bring to a solution
     bool stopsWhenStalled = false;
+    /// FreeCAD-CH (ops#1603): set where DogLeg gave up so, or had no step left to take: as far as it can see,
+    /// no solution is there. Not set where it ran out of iterations. The caller clears it
+    bool stalled = false;
     /// FreeCAD-CH (ops#1604): DogLeg may take the whole Gauss-Newton step first, not one of 0.1 at most
     bool wholeFirstStep = false;
     double qrpivotThreshold;
