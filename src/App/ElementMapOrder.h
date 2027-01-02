@@ -50,4 +50,20 @@ public:
     ElementMapListScope& operator=(ElementMapListScope&&) = delete;
 };
 
+/** While one exists on this thread, no list is kept, whatever ElementMapListScope is open around it,
+ * and those scopes start with none after it: for code that may change a map (ops#1564). */
+class AppExport ElementMapListPause
+{
+public:
+    ElementMapListPause();
+    ~ElementMapListPause();
+    ElementMapListPause(const ElementMapListPause&) = delete;
+    ElementMapListPause& operator=(const ElementMapListPause&) = delete;
+    ElementMapListPause(ElementMapListPause&&) = delete;
+    ElementMapListPause& operator=(ElementMapListPause&&) = delete;
+
+private:
+    int depth;
+};
+
 }  // namespace Data

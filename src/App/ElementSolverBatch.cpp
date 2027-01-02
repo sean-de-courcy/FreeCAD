@@ -5176,8 +5176,10 @@ bool solveElementReferences(DocumentObject* feature,
     }
 
     // Write back, once per property visited, and rebuild its report for this target.
-    // Setting a property runs what listens to it: no list is kept past here
+    // Setting a property runs what listens to it: no list is kept past here, nor one of a solve
+    // this one runs inside
     listScope.reset();
+    const Data::ElementMapListPause listPause;
     SolverSiteTimer writeTimer(SolverSite::WriteBack);
     bool changed = false;
     for (const auto& [prop, touched] : batch.properties) {

@@ -164,6 +164,19 @@ ElementMapListScope::~ElementMapListScope()
     }
 }
 
+ElementMapListPause::ElementMapListPause()
+    : depth(listScopes.depth)
+{
+    listScopes.depth = 0;
+    listScopes.lists.clear();
+}
+
+ElementMapListPause::~ElementMapListPause()
+{
+    listScopes.depth = depth;
+    listScopes.lists.clear();
+}
+
 
 // Because the existence of hierarchical element maps, for the same document
 // we may store an element map more than once in multiple objects. And because
