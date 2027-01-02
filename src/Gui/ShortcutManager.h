@@ -98,6 +98,8 @@ protected:
     bool eventFilter(QObject*, QEvent* ev) override;
     bool checkShortcut(QObject* o, const QKeySequence& key);
     void onTimer();
+    /// FreeCAD-CH (ops#1628): onTimer() right after the events posted so far
+    void flushAfterPostedEvents();
 
 private:
     ParameterGrp::handle hShortcuts;
@@ -168,6 +170,8 @@ private:
 
     QTimer timer;
     int timeout;
+    /// Counts the waits, so a flush posted for an earlier one does nothing (ops#1628)
+    unsigned waitCount = 0;
 };
 
 }  // namespace Gui

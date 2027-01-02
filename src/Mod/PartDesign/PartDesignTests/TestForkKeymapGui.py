@@ -1003,6 +1003,85 @@ class TestForkKeymapGui(unittest.TestCase):
         # ms steps
         self.assertLess(elapsed, 0.28)
 
+    def timeOfKey(self, key, name):
+        """Seconds from the press of key in the 3D view until the command name runs."""
+        self.assertTrue(focus(self.view3d()), "the 3D view doesn't take the focus")
+        with self.watching(name) as fired:
+            start = time.monotonic()
+            QtTest.QTest.keyClick(Gui.getMainWindow().windowHandle(), key)
+            self.assertTrue(waitFor(lambda: fired), f"the key of {name} ran nothing")
+            elapsed = time.monotonic() - start
+        self.escapeTool()
+        self.escapeTool()
+        return elapsed
+
+    def testToolKeysStartTheirToolAtOnceEveryTime(self):
+        """ops#1628: after its first use a tool's group button has the tool's key too, and where no
+        shown widget holds that button the key waited 300 ms from then on; clicks made meanwhile
+        were lost. Every use starts the tool at once."""
+        self.editSketch()
+        for key, name in (
+            (QtCore.Qt.Key_C, "Sketcher_CreateCircle"),
+            (QtCore.Qt.Key_M, "Sketcher_Trimming"),
+            (QtCore.Qt.Key_X, "Sketcher_Extend"),
+            (QtCore.Qt.Key_G, "Sketcher_CreateRectangle"),
+        ):
+            with self.subTest(name):
+                times = [self.timeOfKey(key, name) for _ in range(4)]
+                # a late key is late each time: the quickest of the later uses tells, whatever
+                # else the machine does
+                self.assertLess(min(times[1:]), 0.28, times)
+
+    def testAKeyThatBeginsALongerSequenceWaits(self):
+        """ops#1628: a longer sequence is still waited for, also once the tool's group button has
+        the tool's key: with C, B as the user's key of Std_ViewFitAll, C alone starts the circle
+        after the wait, and C, B fits the view and starts no circle."""
+        self.editSketch()
+        self.timeOfKey(QtCore.Qt.Key_C, "Sketcher_CreateCircle")
+        App.ParamGet(SHORTCUTS).SetString("Std_ViewFitAll", "C, B")
+        pump(0.1)
+        self.assertTrue(same(shortcut("Std_ViewFitAll"), "C, B"), shortcut("Std_ViewFitAll"))
+        self.assertGreater(self.timeOfKey(QtCore.Qt.Key_C, "Sketcher_CreateCircle"), 0.28)
+        self.assertTrue(focus(self.view3d()), "the 3D view doesn't take the focus")
+        window = Gui.getMainWindow().windowHandle()
+        with self.watching("Sketcher_CreateCircle", "Std_ViewFitAll") as fired:
+            QtTest.QTest.keyClick(window, QtCore.Qt.Key_C)
+            pump(0.05)
+            QtTest.QTest.keyClick(window, QtCore.Qt.Key_B)
+            self.assertTrue(waitFor(lambda: fired), "C, B ran nothing")
+            pump(0.5)
+        self.escapeTool()
+        self.assertEqual(fired, ["Std_ViewFitAll"])
+
+    def testASharedKeyGoesByPriority(self):
+        """ops#1628: without the wait, every action with the key is still asked before one runs:
+        on C, Std_ViewFitAll runs in a sketch where the user gave it the higher priority, and the
+        circle, the edit's command, where neither has one. Three presses each: Qt hands a shared
+        key to its holders in turn, so each of them is the first one asked."""
+        priorities = App.ParamGet(SHORTCUTS + "/Priorities")
+        self.editSketch()
+        self.timeOfKey(QtCore.Qt.Key_C, "Sketcher_CreateCircle")
+        App.ParamGet(SHORTCUTS).SetString("Std_ViewFitAll", "C")
+        pump(0.1)
+        try:
+            for priority, expected in ((0, "Sketcher_CreateCircle"), (500, "Std_ViewFitAll")):
+                if priority:
+                    priorities.SetInt("Std_ViewFitAll", priority)
+                    pump(0.1)
+                for press in range(3):
+                    self.assertTrue(focus(self.view3d()), "the 3D view doesn't take the focus")
+                    with self.watching("Sketcher_CreateCircle", "Std_ViewFitAll") as fired:
+                        QtTest.QTest.keyClick(Gui.getMainWindow().windowHandle(), QtCore.Qt.Key_C)
+                        self.assertTrue(waitFor(lambda: fired), "C ran nothing")
+                        pump(0.5)
+                    self.escapeTool()
+                    self.escapeTool()
+                    self.assertEqual(fired, [expected], f"press {press + 1}")
+                    for name in ("Sketcher_CreateCircle", "Std_ViewFitAll"):
+                        self.assertTrue(waitFor(lambda: enabled(name)), f"{name} stayed disabled")
+        finally:
+            priorities.RemInt("Std_ViewFitAll")
+
     def testRMUSwitchToolsWhileAToolRuns(self):
         """In sketch edit with the corner rectangle running, M starts the trim tool, R the centre
         rectangle and U the projection (use): Onshape's keys switch tools while a tool runs, as

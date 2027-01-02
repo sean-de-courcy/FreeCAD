@@ -242,10 +242,12 @@ bool ShortcutManager::checkShortcut(QObject* o, const QKeySequence& key)
     pendingActions.emplace_back(action, key.count(), 0);
 
     // check for potential partial match, i.e. longer key sequences
+    ++waitCount;
     bool flush = true;
-    bool found = false;
+    bool longer = false;
     for (auto it = iter; it != index.end(); ++it) {
-        if (key.matches(it->key.shortcut) == QKeySequence::NoMatch) {
+        const auto match = key.matches(it->key.shortcut);
+        if (match == QKeySequence::NoMatch) {
             break;
         }
         if (action == it->action) {
@@ -258,13 +260,10 @@ bool ShortcutManager::checkShortcut(QObject* o, const QKeySequence& key)
             // active shortcuts. We'll fake the current key sequence below,
             // which will trigger all possible matches one by one.
             pendingActions.back().priority = getPriority(it->key.name);
-            found = true;
         }
         else if (it->action && it->action->isEnabled()) {
             flush = false;
-            if (found) {
-                break;
-            }
+            longer = longer || match == QKeySequence::PartialMatch;
         }
     }
 
@@ -308,8 +307,32 @@ bool ShortcutManager::checkShortcut(QObject* o, const QKeySequence& key)
         kev = new QKeyEvent(QEvent::KeyRelease, k, modifiers, 0, 0, 0);
         QApplication::postEvent(focus, kev);
     }
-    timer.start(timeout);
+    if (longer) {
+        timer.start(timeout);
+    }
+    else {
+        // FreeCAD-CH (ops#1628): the others have this very key and no longer one, so there is no
+        // further keystroke to wait for. Those that are active get the replayed keys now; one
+        // that no shown widget holds (a tool group's button, which takes its last tool's key)
+        // never does, and made the key wait the whole timeout.
+        timer.stop();
+        flushAfterPostedEvents();
+    }
     return true;
+}
+
+void ShortcutManager::flushAfterPostedEvents()
+{
+    // Posted, not a timer of 0 ms: a timer may fire before the replayed keys are delivered
+    QMetaObject::invokeMethod(
+        this,
+        [this, count = waitCount]() {
+            if (count == waitCount) {
+                onTimer();
+            }
+        },
+        Qt::QueuedConnection
+    );
 }
 
 bool ShortcutManager::eventFilter(QObject* o, QEvent* ev)
@@ -345,6 +368,7 @@ bool ShortcutManager::eventFilter(QObject* o, QEvent* ev)
                 else {
                     // Not handled. Clear any existing pending actions.
                     timer.stop();
+                    ++waitCount;
                     for (const auto& info : pendingActions) {
                         if (info.action) {
                             info.action->setEnabled(true);
@@ -514,6 +538,7 @@ bool isForEdit(QAction* action)
 void ShortcutManager::onTimer()
 {
     timer.stop();
+    ++waitCount;
 
     QAction* found = nullptr;
     int priority = -std::numeric_limits<int>::max();
