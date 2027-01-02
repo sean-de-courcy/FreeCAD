@@ -454,6 +454,32 @@ class CompatCheckGuiTest(unittest.TestCase):
         self.assertEqual([title for title, *_ in seen], ["Computes Differently: " + doc.Label])
         self.assertEqual(self._newMessages(before), [])
 
+    def testAnEarlierOpensTimerTellsNothingOfACheckUnderWay(self):
+        """ops#1599: the timer of an earlier open fires while the next file is being checked: that
+        file isn't called unchecked, and its result is told once."""
+        # Arrange
+        path = self._saved()
+
+        def change(doc):
+            doc.getObject("Tool").Height = 1.5
+            doc.getObject("Fillet").Edges = [(1, 500.0, 500.0)]  # wider than the box: it fails
+            CompatCheckGui._tellReports(entriesOnly=True)  # what the timer calls
+            told.append(notify.call_count)
+
+        CompatCheck.beforeRecompute = change
+        told = []
+
+        # Act
+        with mock.patch.object(CompatCheckGui, "_notify") as notify:
+            doc, _seen = self._loaded(path, "OK")
+
+        # Assert
+        self.assertEqual(told, [0], "told before the check's end")
+        notify.assert_called_once()
+        text = notify.call_args.args[1]
+        self.assertTrue(text.startswith(CompatCheck.reports[doc.Name]["headline"]), text)
+        self.assertIn("Fillet", text, "what failed")
+
     def testAFailureIsToldThoughAReportCannotBeShown(self):
         """A report that can't be shown keeps no failure from the user."""
         # Arrange
