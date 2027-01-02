@@ -573,6 +573,65 @@ class TestSketchTrimSplit(unittest.TestCase):
             for pos in (1, 2):
                 self.assertAlmostEqual(sk.getPoint(i, pos).y, -25.0, delta=TOL, msg="a bottom piece moved off its line")
 
+    def testATrimUpToAnEndAHairPastTheCutterLeavesNoSliver(self):
+        """ops#1622: an end that a solve left a hair past its cutter (here 1e-7 to 1e-5). A line
+        from x 0 with uprights at 4 and 10, and an arc of radius 10 from 0 to 90 degrees with
+        cutters at 30 and 90: the last piece goes, and nothing stays beyond the second cutter."""
+        for over in (0, 1e-7, 1e-6, 1e-5):
+            for kind in ("line", "arc"):
+                with self.subTest(kind=kind, over=over):
+                    doc = App.newDocument()
+                    try:
+                        sk = doc.addObject("Sketcher::SketchObject", "Sketch")
+                        if kind == "line":
+                            sk.addGeometry(Part.LineSegment(V(0, 0, 0), V(10 + over, 0, 0)), False)
+                            cutters = [(V(x, -3, 0), V(x, 3, 0)) for x in (4, 10)]
+                            pick, left = V(7, 0, 0), 4.0
+                        else:
+                            circle = Part.Circle(V(0, 0, 0), V(0, 0, 1), 10)
+                            sk.addGeometry(Part.ArcOfCircle(circle, 0, math.pi / 2 + over / 10), False)
+                            rays = [V(math.cos(a), math.sin(a), 0) for a in (math.pi / 6, math.pi / 2)]
+                            cutters = [(ray * 7, ray * 13) for ray in rays]
+                            pick, left = V(5, 5 * math.sqrt(3), 0), 10 * math.pi / 6
+                        for start, end in cutters:
+                            sk.addGeometry(Part.LineSegment(start, end), False)
+                        sk.trim(0, pick)
+                        lengths = [g.length() for g in sk.Geometry]
+                        self.assertEqual(len(lengths), 3, f"Expected no piece more: {lengths}")
+                        self.assertAlmostEqual(lengths[0], left, places=6)
+                        self.assertEqual(sk.solve(), 0)
+                    finally:
+                        App.closeDocument(doc.Name)
+
+    def testNoTrimmedPartOfACircleComesBack(self):
+        """ops#1622, ops#1621: six circles of radius 4 whose centres stand 4 from the origin; the
+        twelve places where they cross a circle of radius 3 round it are trimmed in turn. The solves
+        leave arc ends a hair past their cutters. The fault: one trim of an arc brought the whole
+        circle back at once, with no edit after it, as the sliver left beyond the cutter closed to
+        360 degrees. Here no trim makes a whole circle, and none makes the sketch longer."""
+        sk = self.doc.addObject("Sketcher::SketchObject", "Flower")
+        centres = [0.2 + math.pi * k / 3 for k in range(6)]
+        for a in centres:
+            centre = V(4 * math.cos(a), 4 * math.sin(a), 0)
+            sk.addGeometry(Part.Circle(centre, V(0, 0, 1), 4), False)
+        half = math.acos(3 / 8)  # from a circle's centre to its crossings, seen from the origin
+        angles = sorted((a + side * half - 0.2) % (2 * math.pi) for a in centres for side in (1, -1))
+        for angle in angles:
+            pick = V(3 * math.cos(angle + 0.2), 3 * math.sin(angle + 0.2), 0)
+            vertex = Part.Vertex(pick)
+            before = sum(g.length() for g in sk.Geometry)
+            whole = sum(g.length() > 8 * math.pi - 1e-3 for g in sk.Geometry)
+            reach = [g.toShape().distToShape(vertex)[0] for g in sk.Geometry]
+            sk.trim(reach.index(min(reach)), pick)
+            self.assertLessEqual(
+                sum(g.length() > 8 * math.pi - 1e-3 for g in sk.Geometry),
+                whole,
+                f"The trim at {pick} brought the whole circle back: {sk.Geometry}",
+            )
+            self.assertEqual(sk.solve(), 0)
+            after = sum(g.length() for g in sk.Geometry)
+            self.assertLess(after, before - 1e-3, f"Expected a part gone at {pick}: {sk.Geometry}")
+
 
 if __name__ == "__main__":
     unittest.main()

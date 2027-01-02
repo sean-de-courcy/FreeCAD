@@ -1561,11 +1561,22 @@ bool getParamLimitsOfNewGeosForTrim(
         return false;
     }
 
-    if (!obj->isClosedCurve(geoAsCurve) && areParamsWithinApproximation(firstParam, cut0Param)) {
+    // FreeCAD-CH (ops#1622): nothing to keep between an end and a cut this close to it, within what
+    // arePointsWithinPrecision takes for one point. By the parameter alone, an end that a solve left a
+    // hair past the cutter stayed as a piece nobody can see, with constraints of its own.
+    const auto nothingBetween = [&](double param1, double param2) {
+        return areParamsWithinApproximation(param1, param2)
+            || geoAsCurve->length(std::min(param1, param2), std::max(param1, param2))
+            < 500 * Precision::Confusion();
+    };
+
+    if (cuttingGeoIds[0] != GeoEnum::GeoUndef && !obj->isClosedCurve(geoAsCurve)
+        && nothingBetween(firstParam, cut0Param)) {
         cuttingGeoIds[0] = GeoEnum::GeoUndef;
     }
 
-    if (!obj->isClosedCurve(geoAsCurve) && areParamsWithinApproximation(lastParam, cut1Param)) {
+    if (cuttingGeoIds[1] != GeoEnum::GeoUndef && !obj->isClosedCurve(geoAsCurve)
+        && nothingBetween(lastParam, cut1Param)) {
         cuttingGeoIds[1] = GeoEnum::GeoUndef;
     }
 
