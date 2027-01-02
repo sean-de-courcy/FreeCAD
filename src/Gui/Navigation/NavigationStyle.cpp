@@ -1986,6 +1986,7 @@ void NavigationStyle::stopSelection()
 void NavigationStyle::resetButtonState()
 {
     button1down = button2down = button3down = false;
+    clearDeferredMouseDownEvent();
     setViewingMode(IDLE);
 }
 
