@@ -1281,6 +1281,17 @@ RESULT_CHANGES = [
         "edit is in the session that saved the file. It was left out with a warning, and the "
         "figure stayed as it was. A file opens as it was saved (ops#1616)",
     },
+    {
+        "release": 32,
+        "issue": "ops#1625",
+        "types": ("Sketcher::SketchObject",),
+        "records": ("LineBesideRoundTurns",),
+        "text": "a changed dimension that takes the ends of a line past each other is also taken "
+        "where the line is tied by a Tangent at a point to a circle or an arc: the line turns "
+        "round and the round stays as it is, as in Onshape. The value was refused with a "
+        "warning or, where a direction was free, the round became a longer or a shorter arc "
+        "without a message. A file opens as it was saved (ops#1625, ops#1627)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first

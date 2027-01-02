@@ -90,12 +90,16 @@ class TestSketchTangentLineTurns(unittest.TestCase):
         return [c.Value for c in self.sk.Constraints if c.Type == "Tangent"]
 
     # ---- the figures
-    def _round(self, level):
+    def _round(self, level, first=()):
         """st-1: a level line, a half round on from it, a short line back from there and an upright one from its
-        end, whose distance from the origin is typed. level: the short line has a Horizontal"""
+        end, whose distance from the origin is typed. level: the short line has a Horizontal. first: constraints
+        to come before the others, on a loose line (4)"""
         self.sk.addGeometry(
             [_ls((0, 0), (30, 0)), _arc((30, 10), 10, -90, 90), _ls((30, 20), (24, 20)), _ls((24, 20), (24, 35))]
         )
+        if first:
+            self.sk.addGeometry(_ls((-20, 0), (-10, 5)))
+            self.sk.addConstraint(list(first))
         self.sk.addConstraint(
             [
                 C("Coincident", 0, 1, -1, 1),
@@ -114,7 +118,8 @@ class TestSketchTangentLineTurns(unittest.TestCase):
         self._named(d=C("DistanceX", -1, 1, 3, 1, 24))
         self.doc.recompute()
         self._healthy()
-        self.assertEqual(self.sk.DoF, 0 if level else 1)
+        if not first:
+            self.assertEqual(self.sk.DoF, 0 if level else 1)
 
     def _assertRound(self, d):
         self._assertLine(0, (0, 0), (30, 0))
@@ -122,10 +127,21 @@ class TestSketchTangentLineTurns(unittest.TestCase):
         self._assertLine(2, (30, 20), (d, 20))
         self._assertLine(3, (d, 20), (d, 35))
 
+    def _assertRoundNearly(self, d, within):
+        line, arc = self.sk.Geometry[2], self.sk.Geometry[1]
+        for p, q in ((line.StartPoint, (30, 20)), (line.EndPoint, (d, 20)), (arc.Center, (30, 10))):
+            self.assertLess((p - V(*q, 0)).Length, within, str(line))
+        self.assertAlmostEqual(line.EndPoint.x, d, delta=TOL)
+        self.assertAlmostEqual(arc.LastParameter - arc.FirstParameter, math.pi, delta=max(within, 1e-7))
+
+    def _same(self, one, other):
+        for p, q in zip(one, other, strict=True):
+            self.assertLess((p - q).Length, TOL, f"{one}, {other}")
+
     def _slot(self):
         """a slot on its side: the two sides run between the rounds, both ends of each tied by a Tangent. Its
-        rounds' centres are 20 apart; the left one is fixed, the right one's distance from the origin is typed. The lower
-        side is held below"""
+        rounds' centres are 20 apart; the left one is fixed, the right one's distance from the origin is typed. The
+        lower side is held below"""
         self.sk.addGeometry(
             [
                 _ls((40, -5), (60, -5)),
@@ -305,19 +321,42 @@ class TestSketchTangentLineTurns(unittest.TestCase):
         self.doc.recompute()
         self._healthy()
 
+    def testConstraintsThatSayNothingBefore(self):
+        """a Block, and a constraint that is switched off, before the Tangents in the list: the solver has no
+        equations for them, but counts them"""
+        for level in (True, False):
+            for first in ([C("Block", 4)], [C("Distance", 4, math.hypot(10, 5))]):
+                with self.subTest(level=level, first=first[0].Type):
+                    self._round(level, first)
+                    if first[0].Type == "Distance":
+                        self.sk.toggleActive(0)
+                        self.assertFalse(self.sk.Constraints[0].IsActive)
+                    for d in (36.0, 24.0):
+                        self._set("d", d)
+                        self._assertRound(d)
+                self.sk.deleteAllGeometry()
+
     def testAfterARefusal(self):
-        """a value that no figure fits, then one that turns the line"""
+        """a value that no figure fits, then one that turns the line: as without the refusal. With a direction
+        free the strut pulls at the short line, which doesn't stay quite level then"""
         for level in (True, False):
             with self.subTest(level=level):
-                self._round(level)
-                self._strut(60)
-                self._type("d", 70.0)
-                self.doc.recompute()
-                self.assertIn("Warning", self.sk.State)
-                for d in (36.0, 24.0):
-                    self._set("d", d)
-                    self._assertLine(2, (30, 20), (d, 20))
-                    self._assertArc(1, (30, 10), 10, 180)
+                found = []
+                for refused in (False, True):
+                    self._round(level)
+                    self._strut(60)
+                    if refused:
+                        self._type("d", 70.0)
+                        self.doc.recompute()
+                        self.assertIn("Warning", self.sk.State)
+                    self._set("d", 36.0)
+                    found.append(self._figure())
+                    self._assertRoundNearly(36.0, TOL if level else 0.01)
+                    self._set("d", 24.0)
+                    self._assertRoundNearly(24.0, TOL if level else 0.01)
+                    if not refused:
+                        self.sk.deleteAllGeometry()
+                self._same(*found)
             self.sk.deleteAllGeometry()
 
     def testDrivenByAnExpression(self):

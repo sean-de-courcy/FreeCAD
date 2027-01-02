@@ -1,0 +1,63 @@
+{
+ "approved": "pending: FreeCAD Coordinator",
+ "changes": {},
+ "corpusEntries": 0,
+ "designedCases": [
+  {
+   "case": "TestSketchTangentLineTurns.testTurnsRound (a short line on from a half round, its end typed from 24 to 30.1, 36, 50 or 100, past the round's end at 30)",
+   "integration": "left out with a warning (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected the line turned, the round 180 degrees"
+  },
+  {
+   "case": "TestSketchTangentLineTurns.testTurnsRoundWithAFreeDirection (the same without a Horizontal; 30.1, 36, 50)",
+   "integration": "silent: the round 179, 99 and 18 degrees (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected the line turned, the round 180 degrees"
+  },
+  {
+   "case": "TestSketchTangentLineTurns.testOneEditAfterTheOther (ten values there and back, both forms)",
+   "integration": "left out with a warning; without the Horizontal silent, the round 341 degrees at 36 after 28 (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected the same figure whichever way a value is reached, back as drawn"
+  },
+  {
+   "case": "TestSketchTangentLineTurns.testTwoLinesAtOnce (both sides of a slot)",
+   "integration": "left out with a warning (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected both turned"
+  },
+  {
+   "case": "TestSketchTangentLineTurns.testViaAPoint (a Tangent via a point)",
+   "integration": "left out with a warning (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected turned, the point stays"
+  },
+  {
+   "case": "TestSketchTangentLineTurns.testSavedAndReopened, testDrivenByAnExpression, testUndoAndRedo, testAfterARefusal, testOlderTangentWithoutASense, testDistanceFromTheTurnedLine, testConstraintsThatSayNothingBefore",
+   "integration": "left out with a warning or the round at another sweep (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected as testTurnsRound"
+  },
+  {
+   "case": "TestSketchTangentLineTurns.testNoLengthAtTheValue (30), testNoFigure",
+   "integration": "the value refused, as it should be; the one after it, which turns the line, too (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected the first refused, the one after it taken"
+  },
+  {
+   "case": "TestSketchTangentLineTurns.testShortLineStays, testHeldSplitPointStaysRefused, testFreeSplitPointSlides",
+   "integration": "as now (measured on train 20, 30d9198e6e)",
+   "here": "NOT RUN, expected unchanged"
+  }
+ ],
+ "format": 1,
+ "issue": "ops#1625",
+ "label": "compat-change",
+ "registry": {
+  "issue": "ops#1625",
+  "release": 32,
+  "text": "a changed dimension that takes the ends of a line past each other is also taken where the line is tied by a Tangent at a point to a circle or an arc: the line turns round and the round stays as it is, as in Onshape. The value was refused with a warning or, where a direction was free, the round became a longer or a shorter arc without a message. A file opens as it was saved (ops#1625, ops#1627)",
+  "records": [
+   "LineBesideRoundTurns"
+  ],
+  "types": [
+   "Sketcher::SketchObject"
+  ]
+ },
+ "releaseNote": "A dimension that needs a line beside a round to turn round is now taken, as in Onshape; the round keeps its sweep.",
+ "why": "notes/sketcher-tangent-line-turns-1625.md in the ops repo; Onshape row st-1. A Tangent at a point stores the sense of its two curves, which the solver can't pass. The test by least motion that turns lines with an Angle (ops#1523) now knows a line beside a round by its sense against the round, and the stored sense is exchanged. A refusal becomes Onshape's figure, and a silent wrong figure the right one (MANDATE P2, R3)."
+}

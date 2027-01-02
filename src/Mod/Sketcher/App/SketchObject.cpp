@@ -2521,11 +2521,11 @@ std::vector<Base::Vector3d> placeAndSizeOf(const Part::Geometry* geo)
     return place;
 }
 
-bool samePoints(const std::vector<Base::Vector3d>& a, const std::vector<Base::Vector3d>& b)
+bool samePoints(const std::vector<Base::Vector3d>& a, const std::vector<Base::Vector3d>& b, double within = 1e-7)
 {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
-                      [](const Base::Vector3d& p, const Base::Vector3d& q) {
-                          return (p - q).Length() < 1e-7;  // false for NaN
+                      [within](const Base::Vector3d& p, const Base::Vector3d& q) {
+                          return (p - q).Length() < within;  // false for NaN
                       });
 }
 
@@ -2555,12 +2555,13 @@ bool SketchObject::SolveInputs::isSame(const SolveInputs& other) const
                       });
 }
 
-bool SketchObject::liesTheSame(const std::vector<Part::Geometry*>& a, const std::vector<Part::Geometry*>& b)
+bool SketchObject::liesTheSame(const std::vector<Part::Geometry*>& a, const std::vector<Part::Geometry*>& b,
+                               double within)
 {
     return std::equal(a.begin(), a.end(), b.begin(), b.end(),
-                      [](const Part::Geometry* one, const Part::Geometry* other) {
+                      [within](const Part::Geometry* one, const Part::Geometry* other) {
                           return one->getTypeId() == other->getTypeId()
-                              && samePoints(placeAndSizeOf(one), placeAndSizeOf(other));
+                              && samePoints(placeAndSizeOf(one), placeAndSizeOf(other), within);
                       });
 }
 

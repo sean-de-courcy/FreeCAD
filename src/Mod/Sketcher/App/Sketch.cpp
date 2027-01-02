@@ -210,6 +210,7 @@ void Sketch::clear()
     Redundant.clear();
     PartiallyRedundant.clear();
     MalformedConstraints.clear();
+    tangenciesAtPoints.clear();
 }
 
 bool Sketch::analyseBlockedGeometry(
@@ -2397,6 +2398,9 @@ int Sketch::addConstraint(const Constraint* constraint)
                     constraint->Type,
                     c.driving
                 );
+                if (c.driving && rtn > 0) {  // FreeCAD-CH (ops#1625)
+                    tangenciesAtPoints.insert(rtn);
+                }
             }
             break;
         }
@@ -6272,10 +6276,17 @@ double Sketch::valueAfterTurn(const Constraint& constraint) const
 {
     const double value = constraint.getValue();
     const bool atAPoint = constraint.FirstPos != PointPos::none || constraint.Third != GeoEnum::GeoUndef;
-    return constraint.Type == Tangent && constraint.isDriving && atAPoint && value != 0.0
-            && turnedLines.count(constraint.First) != turnedLines.count(constraint.Second)
-        ? -value
-        : value;
+    if (turnedLines.empty() || constraint.Type != Tangent || !constraint.isDriving || !atAPoint) {
+        return value;
+    }
+    const auto isRound = [this](int geoId) {
+        const int index = checkGeoId(geoId);
+        return index >= 0 && index < static_cast<int>(Geoms.size())
+            && (Geoms[index].type == Arc || Geoms[index].type == Circle);
+    };
+    const bool turns = (turnedLines.count(constraint.First) && isRound(constraint.Second))
+        || (turnedLines.count(constraint.Second) && isRound(constraint.First));
+    return turns ? -value : value;
 }
 
 bool Sketch::isHalfTurn(const Constraint& constraint) const
@@ -6286,7 +6297,7 @@ bool Sketch::isHalfTurn(const Constraint& constraint) const
 }
 
 std::optional<Sketch::TurnedLines> Sketch::linesTurnedByLeastMotion(
-    const std::function<bool(int geoId, PointPos pos, int index)>& isFree, bool sided)
+    const std::function<bool(int geoId, PointPos pos, int index)>& isFree, bool sided, bool besideRounds)
 {
     // dense: the cost grows with the cube of this
     constexpr int maxUnknowns = 600;
@@ -6300,16 +6311,9 @@ std::optional<Sketch::TurnedLines> Sketch::linesTurnedByLeastMotion(
             }
         }
     }
-    // the Tangents at a point (ops#1625): of these the solver takes those between a line and a round
-    std::set<int> tangencies;
-    for (std::size_t i = 0; i < Constrs.size(); ++i) {
-        const Constraint* c = Constrs[i].constr;
-        if (c && Constrs[i].driving && c->Type == Tangent && c->isActive
-            && (c->FirstPos != PointPos::none || c->Third != GeoEnum::GeoUndef)) {
-            tangencies.insert(static_cast<int>(i) + 1);
-        }
-    }
-    const auto found = GCSsys.linesTurnedByLeastMotion(maxUnknowns, held, sided, tangencies);
+    // (ops#1625) of the Tangents at a point the solver takes those between a line and a round
+    const auto found = GCSsys.linesTurnedByLeastMotion(
+        maxUnknowns, held, sided, besideRounds ? tangenciesAtPoints : std::set<int>());
     if (!found) {
         return std::nullopt;
     }

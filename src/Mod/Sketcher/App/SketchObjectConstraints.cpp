@@ -4219,15 +4219,21 @@ bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, b
             && (c->FirstPos != PointPos::none || c->Third != GeoEnum::GeoUndef)
             && ((isLine(c->First) && isRound(c->Second)) || (isRound(c->First) && isLine(c->Second)));
     };
-    if (!sided && std::none_of(constraints.begin(), constraints.end(), [&](const Constraint* c) {
-            return isLineAngle(c) || isBesideARound(c);
-        })) {
+    const bool byAngle = sided || std::ranges::any_of(constraints, isLineAngle);
+    const bool byRound = std::ranges::any_of(constraints, isBesideARound);
+    if ((!byAngle && !byRound) || !missesOnlyChangedDimensions()) {
         return false;
     }
-    if (!missesOnlyChangedDimensions()) {
-        return false;
-    }
+    // first without the lines beside a round: what turns by an Angle or by its side doesn't depend on a
+    // Tangent somewhere in the sketch (ops#1625)
+    return (byAngle && solveLinesTurned(from, sided, /*besideRounds*/ false))
+        || (byRound && solveLinesTurned(from, sided, /*besideRounds*/ true));
+}
 
+bool SketchObject::solveLinesTurned(
+    const std::vector<Part::Geometry*>& from, bool sided, bool besideRounds)
+{
+    const std::vector<Constraint*>& constraints = Constraints.getValues();
     // The solve tries the ladder's rungs in order: the first one that can meet the constraints says
     // whether a line turns. Only if none can, the sketch as a whole does.
     std::optional<Sketch::TurnedLines> turned;
@@ -4235,14 +4241,14 @@ bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, b
     std::map<int, double> allowedErrors;
     if (ladderRungs(constraints, rungs, allowedErrors)) {
         for (const auto& isFree : rungs) {
-            turned = solvedSketch.linesTurnedByLeastMotion(isFree, sided);
+            turned = solvedSketch.linesTurnedByLeastMotion(isFree, sided, besideRounds);
             if (turned) {
                 break;
             }
         }
     }
     if (!turned) {
-        turned = solvedSketch.linesTurnedByLeastMotion({}, sided);
+        turned = solvedSketch.linesTurnedByLeastMotion({}, sided, besideRounds);
     }
     if (!turned || turned->geoIds.empty()) {
         return false;
@@ -4293,11 +4299,12 @@ bool SketchObject::solveTurningLines(const std::vector<Part::Geometry*>& from, b
                 solved.emplace_back(geo);
                 curves.push_back(geo);
             }
-            if (!liesTheSame(there, curves)) {
+            if (!liesTheSame(there, curves, 1e-6)) {
                 return false;
             }
             for (int geoId = 0; geoId <= getHighestCurveIndex(); ++geoId) {
-                if (!isLine(geoId) || turned->geoIds.count(geoId)) {
+                if (!dynamic_cast<const Part::GeomLineSegment*>(getGeometry(geoId))
+                    || turned->geoIds.count(geoId)) {
                     continue;
                 }
                 const Base::Vector3d drawn =

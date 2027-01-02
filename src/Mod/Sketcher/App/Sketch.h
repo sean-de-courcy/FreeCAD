@@ -152,12 +152,13 @@ public:
     /// FreeCAD-CH (ops#1523): the lines whose Angle holds as set up and that would run the other way
     /// if the sketch met its constraints by least motion, moving only what @p isFree says (all, if
     /// empty); no value if it cannot, or is not known. Not after solve()
-    /// Also the lines that a driving Tangent at a point ties to a circle or an arc (ops#1625); no value
-    /// where one of these turns and the sweep or the radius of an arc passes zero on the way
+    /// With @p besideRounds also the lines that a driving Tangent at a point ties to a circle or an arc
+    /// (ops#1625); no value where one of these turns and an arc's sweep or radius passes zero on the way
     /// With @p sided also lines without an Angle that a distance is measured from (ops#1455)
     std::optional<TurnedLines> linesTurnedByLeastMotion(
         const std::function<bool(int geoId, PointPos pos, int index)>& isFree = {},
-        bool sided = false);
+        bool sided = false,
+        bool besideRounds = false);
     /// FreeCAD-CH (ops#1523): lines that the next setUpSketch takes as turned round, on top of what
     /// their constraints say (a trial); until set again. See orientationAfterTurn()
     void setTurnedLines(std::set<int> geoIds)
@@ -180,8 +181,8 @@ public:
     /// line's kind is read from the last setUpSketch
     ConstraintOrientation orientationAfterTurn(const Constraint& constraint) const;
     /// FreeCAD-CH (ops#1625): the same for a constraint's value: a Tangent at a point has the sense of its
-    /// two curves stored there, +90 or -90 degrees, which changes when one of the two turns and the other
-    /// doesn't. The 0 of an older file stays: the set up reads the sense from its geometry
+    /// two curves stored there, +90 or -90 degrees, which changes when a line turns that it ties to a circle
+    /// or an arc. Not between two lines: whether those turn isn't read yet (ops#1625). The 0 of an older file stays: the set up reads the sense from its geometry
     double valueAfterTurn(const Constraint& constraint) const;
     /// resets the solver
     int resetSolver();
@@ -833,6 +834,7 @@ private:
     std::vector<int> Conflicting;
     std::set<int> skippedConstraints;
     std::set<int> turnedLines;  // ops#1523, never reset by clear()
+    std::set<int> tangenciesAtPoints;  // ops#1625: the tags of the driving Tangents at a point
     std::set<int> directedLengths;  // ops#1590, never reset by clear()
     std::vector<HeldShare> heldShares;  // ops#1455, never reset by clear()
     void addHeldShares();

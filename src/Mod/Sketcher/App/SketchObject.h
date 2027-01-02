@@ -1579,7 +1579,9 @@ protected:
     /// Whether nothing was changed since settledInputs were noted; empties them once something was
     bool inputsAreSettled();
     /// Whether each curve lies where the other list has it, at the same size, within 1e-7
-    static bool liesTheSame(const std::vector<Part::Geometry*>& a, const std::vector<Part::Geometry*>& b);
+    /// (or \a within)
+    static bool liesTheSame(const std::vector<Part::Geometry*>& a, const std::vector<Part::Geometry*>& b,
+                            double within = 1e-7);
     /// the ladder's rungs in order, each saying what may move; false if it does not apply
     bool ladderRungs(const std::vector<Constraint*>& constraints,
                      std::vector<std::function<bool(int geoId, PointPos pos, int index)>>& rungs,
@@ -1602,6 +1604,8 @@ protected:
     /// (ops#1625, ops#1627): the sense stored in the Tangent doesn't let its ends pass each other, and the
     /// solver either finds nothing or, with freedom left, a figure far from the drawn one
     bool solveTurningLines(const std::vector<Part::Geometry*>& from, bool sided = false);
+    /// its one question: with \a besideRounds the lines tied to a circle or an arc too
+    bool solveLinesTurned(const std::vector<Part::Geometry*>& from, bool sided, bool besideRounds);
     /// FreeCAD-CH (ops#1523): whether changed dimensions, and nothing else, are missed where the solver
     /// stands: after an added constraint or a moved model the drawing says nothing about the way there
     bool missesOnlyChangedDimensions() const;
