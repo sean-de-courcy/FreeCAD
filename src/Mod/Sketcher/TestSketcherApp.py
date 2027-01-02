@@ -113,6 +113,7 @@ from SketcherTests.TestSketchFollowingConstraint import TestSketchFollowingConst
 from SketcherTests.TestSketchEditJumps import TestSketchEditJumps  # FreeCAD-CH, ops#1604
 from SketcherTests.TestSketchPointReadBack import TestSketchPointReadBack  # FreeCAD-CH, ops#1591
 from SketcherTests.TestSketchSplitOutline import TestSketchSplitOutline  # FreeCAD-CH, ops#1586
+from SketcherTests.TestSketchTrimmedPartsStayAway import TestSketchTrimmedPartsStayAway  # FreeCAD-CH, ops#1621
 from SketcherTests.TestSketchSideTurns import TestSketchSideTurns  # FreeCAD-CH, ops#1590
 from SketcherTests.TestSketchFirstEditAfterOpening import (  # FreeCAD-CH, ops#1554
     TestSketchFirstEditAfterOpening,

@@ -59,6 +59,7 @@ set(Sketcher_TestScripts
     SketcherTests/TestSketchEditJumps.py
     SketcherTests/TestSketchPointReadBack.py
     SketcherTests/TestSketchSplitOutline.py
+    SketcherTests/TestSketchTrimmedPartsStayAway.py
     SketcherTests/TestSketchSideTurns.py
     SketcherTests/TestSketchFirstEditAfterOpening.py
     SketcherTests/TestSketchExternalFrames.py
