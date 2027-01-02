@@ -60,6 +60,9 @@ public:
     void beforeDelete() override;
     bool onDelete(const std::vector<std::string>&) override;
     const char* getDefaultDisplayMode() const override;
+    /// With Display = Tools every DisplayMode leads to the tools: the open restores DisplayMode
+    /// after Display (FreeCAD-CH ops#1500). A view's own draw style still comes before it
+    void setDisplayMode(const char* ModeName) override;
     std::vector<App::DocumentObject*> claimChildren3D() const override;
     void onChanged(const App::Property* prop) override;
     void update(const App::Property* prop) override;
