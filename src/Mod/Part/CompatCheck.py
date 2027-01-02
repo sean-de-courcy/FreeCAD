@@ -1192,6 +1192,16 @@ RESULT_CHANGES = [
         "still left out in release 27. Not where geometry the sketch uses moves in the same recompute: that "
         "goes as before (ops#1554)",
     },
+    {
+        "release": 29,
+        "issue": "ops#1553",
+        "types": ("Part::Fillet", "PartDesign::Fillet"),
+        "records": ("LooseEdgeUnderOverhang",),
+        "text": "a fillet along a free-form edge that ends under an overhang no longer leaves loose "
+        "edges inside its round's face, edges that bound nothing. At some sizes it did, beside "
+        "the line where the round meets the wall. The solid is the same, but its edges can be "
+        "numbered differently (ops#1553)",
+    },
 ]
 
 # The cache's size: the entries used least recently go first
