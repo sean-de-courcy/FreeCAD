@@ -164,3 +164,69 @@ class TestSketchDragGui(SketcherGuiTestCase):
         self.doc.recompute()
         for was, geo in zip(first, (2, 3, 4)):
             self.assertAt(geo, END, was.x, was.y, 1e-9)
+
+    # -- a press soon after a click (ops#1623) ------------------------------------------------------
+    def quick_presses(self):
+        """every press of the test falls within the double click's interval of the click before it"""
+        was = QtGui.QApplication.doubleClickInterval()
+        QtGui.QApplication.setDoubleClickInterval(5000)
+        self.addCleanup(QtGui.QApplication.setDoubleClickInterval, was)
+
+    def click(self, x, y):
+        self.press(x, y)
+        self.release(x, y)
+
+    def free_line(self):
+        self.sketch.addGeometry(Part.LineSegment(V(0, 2), V(10, 6)), False)
+        self.doc.recompute()
+
+    def test05_a_drag_right_after_a_click_elsewhere(self):
+        self.free_line()
+        self.quick_presses()
+        self.start_edit()
+        self.click(3, 12)
+        self.drag((10, 6), (10, 9))
+        self.assertAt(0, END, 10, 6)  # the sketch itself changes at the release
+        self.release(10, 9)
+        self.assertAt(0, START, 0, 2)
+        self.assertAt(0, END, 10, 9, 0.2)
+        self.assertEqual(self.doc.UndoCount, self.undo_start + 1)
+
+    def test06_a_drag_right_after_a_click_on_the_same_point(self):
+        self.free_line()
+        self.quick_presses()
+        self.start_edit()
+        self.click(10, 6)
+        self.drag((10, 6), (10, 9))
+        self.release(10, 9)
+        self.assertAt(0, END, 10, 9, 0.2)
+
+    def test07_drags_one_right_after_the_other(self):
+        self.free_line()
+        self.quick_presses()
+        self.start_edit()
+        self.drag((10, 6), (10, 9))
+        self.release(10, 9)
+        self.drag((0, 2), (0, 4))
+        self.release(0, 4)
+        self.drag((10, 9), (12, 9))
+        self.release(12, 9)
+        self.assertAt(0, START, 0, 4, 0.2)
+        self.assertAt(0, END, 12, 9, 0.3)
+
+    def test08_a_double_click_moves_nothing(self):
+        """the second press within a few pixels: two clicks, which take the pick back"""
+        self.free_line()
+        self.quick_presses()
+        self.start_edit()
+        self.click(10, 6)
+        self.assertEqual(len(FreeCADGui.Selection.getSelectionEx()), 1)
+        self.press(10, 6)
+        at = self.at(10, 6) + QtCore.QPoint(1, 1)
+        self.send_mouse(
+            self.viewport, QtCore.QEvent.MouseMove, at, QtCore.Qt.NoButton, QtCore.Qt.LeftButton
+        )
+        self.release(10, 6)
+        self.assertAt(0, END, 10, 6, 1e-12)
+        self.assertEqual(self.doc.UndoCount, self.undo_start)
+        self.assertEqual(FreeCADGui.Selection.getSelectionEx(), [])

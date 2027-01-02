@@ -52,6 +52,7 @@
 #include <limits>
 
 #include <Base/Interpreter.h>
+#include <Base/Tools.h>
 #include <App/Application.h>
 #include <App/DocumentObject.h>
 
@@ -2312,6 +2313,8 @@ SbBool NavigationStyle::processEvent(const SoEvent* const ev)
         }
     }
 
+    startDragOfDeferredPress(ev);
+
     const ViewerMode curmode = this->currentmode;
 
     SbBool processed = false;
@@ -2628,8 +2631,28 @@ void NavigationStyle::replayDeferredMouseDownEvent()
         return;
     }
 
-    NavigationStyle::processSoEvent(&deferredMouseDownEvent);
+    // cleared first: a handler that opens a dialog lets other mouse events in
     clearDeferredMouseDownEvent();
+    NavigationStyle::processSoEvent(&deferredMouseDownEvent);
+}
+
+// FreeCAD-CH (ops#1623): a press within the double click's interval of the last one waits for its
+// release. When the mouse moves on with the button down it is no double click but a drag: it is
+// handed on now, where it was made, before the move that shows it. Before, whatever was dragged
+// soon after a click anywhere stayed where it was.
+void NavigationStyle::startDragOfDeferredPress(const SoEvent* const ev)
+{
+    if (!hasDeferredMouseDownEvent || !ev->isOfType(SoLocation2Event::getClassTypeId())
+        || !button1down || button2down || button3down) {
+        return;
+    }
+    const SbVec2f movedBy(ev->getPosition() - deferredMouseDownEvent.getPosition());
+    if (movedBy.length() <= selectionMoveThreshold()) {
+        return;
+    }
+    doubleClicked().pending = false;
+    const Base::StateLocker lock(startingDrag, true);
+    replayDeferredMouseDownEvent();
 }
 
 SbBool NavigationStyle::processWheelEvent(const SoMouseWheelEvent* const event)

@@ -95,6 +95,7 @@
 // #include <Gui/Inventor/SoFCSwitch.h>
 #include <Gui/Utilities.h>
 #include <Gui/VariableDisplay.h>  // FreeCAD-CH (ops#152)
+#include <Gui/Navigation/NavigationStyle.h>
 #include <Gui/View3DInventor.h>
 #include <Gui/View3DInventorViewer.h>
 #include <Mod/Part/App/Geometry.h>
@@ -1671,7 +1672,9 @@ bool ViewProviderSketch::mouseButtonPressed(int Button, bool pressed, const SbVe
                     float dci = (float)QApplication::doubleClickInterval() / 1000.0F;
 
                     modelPickedInClick = false;  // FreeCAD-CH (ops#634)
-                    if (done
+                    // FreeCAD-CH (ops#1623): a click and then a drag from the same place
+                    const auto* navigation = viewer->navigationStyle();
+                    if (done && !(navigation && navigation->isStartingDrag())
                         && SbVec2f(cursorPos - DoubleClick::prvClickPos).length() < dblClickRadius
                         && (SbTime::getTimeOfDay() - DoubleClick::prvClickTime).getValue() < dci) {
 

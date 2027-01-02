@@ -270,6 +270,12 @@ public:
     void stopSelection();
     void resetButtonState();
     SbBool isSelecting() const;
+    /// FreeCAD-CH (ops#1623): true while a press soon after a click is handed on because the mouse
+    /// moved on with the button down: the start of a drag, never the second press of a double click
+    bool isStartingDrag() const
+    {
+        return startingDrag;
+    }
     const std::vector<SbVec2s>& getPolygon(SelectionRole* role = nullptr) const;
 
     bool isDraggerUnderCursor(const SbVec2s pos) const;
@@ -366,6 +372,7 @@ private:
     void deferMouseDownEvent(const SoMouseButtonEvent* event);
     void clearDeferredMouseDownEvent();
     void replayDeferredMouseDownEvent();
+    void startDragOfDeferredPress(const SoEvent* ev);
     void recordClickCandidate(const SoMouseButtonEvent* event);
     void clearClickCandidateState();
 
@@ -407,6 +414,7 @@ protected:
     ViewerMode currentmode;
     SoMouseButtonEvent deferredMouseDownEvent;
     bool hasDeferredMouseDownEvent {false};
+    bool startingDrag {false};
     SbTime lastClickCandidateTime;
     SbVec2f lastmouseposition;
     SbVec2s globalPos;
