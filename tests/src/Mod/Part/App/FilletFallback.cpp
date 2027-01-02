@@ -6463,4 +6463,199 @@ TEST_F(FilletFallbackTest, contractVerdictRules)
     );
     EXPECT_EQ(FF::contractVerdict("valid\tvalid\tagree\t1\terror: OCCT", 2), V {"unmeasured"});
 }
+
+namespace
+{
+constexpr double fullRoundR = 1.3;
+constexpr double fullRoundLeft = 108.04 - fullRoundR;
+constexpr double fullRoundTop = 6.972999999999998;
+
+/// ops#1595: a plate with a tab under it, 4 r long, its sides at fullRoundLeft and xr (2 r apart to
+/// within an ulp), upright from -2.936 to y1, placed; the tab's edges rounded: all eight, or the
+/// uprights and the three of the rim at the far height. Two rounds meet along one line on each face.
+/// Volumes by hand: a round takes (1 - pi/4) r^2 per length, a square corner's ball (1 - pi/6) r^3
+void checkFullRoundTab(
+    double xr,
+    double y1,
+    bool allEdges,
+    int faces,
+    const gp_Trsf& place = gp_Trsf(),
+    bool located = true
+)
+{
+    constexpr double r = fullRoundR;
+    constexpr double length = 4 * r;
+    constexpr double y0 = -2.936;
+    constexpr double z0 = 37.13;
+    constexpr double xl = fullRoundLeft;
+    BRepBuilderAPI_MakePolygon outline;
+    for (const auto& [x, z] : std::vector<std::pair<double, double>> {
+             {xl - 20, z0},
+             {xl, z0},
+             {xl, z0 - length},
+             {xr, z0 - length},
+             {xr, z0},
+             {xr + 20, z0},
+             {xr + 20, z0 + 15},
+             {xl - 20, z0 + 15}
+         }) {
+        outline.Add(gp_Pnt(x, y0, z));
+    }
+    outline.Close();
+    const TopoDS_Face face = BRepBuilderAPI_MakeFace(outline.Wire()).Face();
+    const TopoDS_Shape plate = BRepPrimAPI_MakePrism(face, gp_Vec(0, y1 - y0, 0)).Shape();
+    TopTools_IndexedMapOfShape plateEdges;
+    TopExp::MapShapes(plate, TopAbs_EDGE, plateEdges);
+    TopoShape base(
+        located ? plate.Moved(TopLoc_Location(place))
+                : BRepBuilderAPI_Transform(plate, place, true).Shape(),
+        1L
+    );
+    std::vector<TopoShape> edges;
+    for (int i = 1; i <= plateEdges.Extent(); ++i) {
+        BRepAdaptor_Curve curve(TopoDS::Edge(plateEdges(i)));
+        const gp_Pnt mid = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+        if (mid.Z() < z0 - 1e-6 && (allEdges || mid.Y() > y0 + 1)) {
+            edges.push_back(base.getSubTopoShape(TopAbs_EDGE, i));
+        }
+    }
+    ASSERT_EQ(edges.size(), allEdges ? 8U : 5U);
+    TopoShape result(2L);
+    try {
+        result.makeElementFillet(base, edges, r, r);
+    }
+    catch (const Base::Exception& e) {
+        FAIL() << e.what();
+    }
+    EXPECT_TRUE(BRepCheck_Analyzer(result.getShape()).IsValid());
+    EXPECT_EQ(result.countSubShapes(TopAbs_SOLID), 1);
+    EXPECT_EQ(result.countSubShapes(TopAbs_FACE), faces);
+    const double pi = std::acos(-1.0);
+    const double round = (1 - pi / 4) * r * r;
+    const double ball = (1 - pi / 6) * r * r * r;
+    const double height = y1 - y0;
+    const double wide = std::max(0.0, xr - xl - 2 * r);  // the end edge between its corners
+    const double removed = allEdges
+        ? round * (4 * (length - r) + 2 * (height - 2 * r) + 2 * wide) + 4 * ball
+        : round * (2 * (length - r) + 2 * (height - r) + wide) + 2 * ball;
+    EXPECT_NEAR(
+        MassProperties::volume(base.getShape()) - MassProperties::volume(result.getShape()),
+        removed,
+        1e-4
+    );
+}
+}  // namespace
+
+// ops#1595: the one cut by all the tools left one tool's material in the result. The tab's width, and
+// its height, an ulp apart give the same solid
+TEST_F(FilletFallbackTest, fullRoundOfATabWithinAnUlp)
+{
+    const double inf = std::numeric_limits<double>::infinity();
+    auto ulps = [&](double value, int n) {
+        for (int i = 0; i < std::abs(n); ++i) {
+            value = std::nextafter(value, n > 0 ? inf : -inf);
+        }
+        return value;
+    };
+    for (int width : {0, 1, -1}) {
+        for (int height : {0, 1, -1, 2, -2}) {
+            if (width != 0 && height != 0) {
+                continue;
+            }
+            SCOPED_TRACE("width " + std::to_string(width) + " height " + std::to_string(height));
+            const double xr = ulps(fullRoundLeft + 2 * fullRoundR, width);
+            const double y1 = ulps(fullRoundTop, height);
+            checkFullRoundTab(xr, y1, false, 13);
+            if (std::abs(height) < 2) {
+                checkFullRoundTab(xr, y1, true, 16);
+            }
+        }
+    }
+}
+
+// ... and the same tab turned and moved, as a location on the shape or in its geometry
+TEST_F(FilletFallbackTest, fullRoundOfATabTurnedAndMoved)
+{
+    gp_Trsf slanted;
+    slanted.SetRotation(gp_Ax1(gp_Pnt(5, -3, 2), gp_Dir(1, 2, 3)), 0.7);
+    gp_Trsf away;
+    away.SetTranslation(gp_Vec(-412, 307, 130));
+    gp_Trsf quarter;
+    quarter.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), std::acos(-1.0) / 2);
+    int frame = 0;
+    for (const gp_Trsf& place : {away * slanted, quarter, away}) {
+        ++frame;
+        for (bool located : {true, false}) {
+            SCOPED_TRACE("frame " + std::to_string(frame) + (located ? " located" : " moved"));
+            checkFullRoundTab(fullRoundLeft + 2 * fullRoundR, fullRoundTop, true, 16, place, located);
+        }
+    }
+}
+
+// The bar's left round starts at a lip corner (ops#1501: four edges, the lip curved), its right round
+// meets it along the crest: a full round, but the corner is not built, and the full round's try
+// must not end the round on the wall beside the lip. (ops#1501 changes this test when it builds
+// the corner: the round then ends on the lip)
+TEST_F(FilletFallbackTest, fullRoundBesideALipCornerKeepsRefusing)
+{
+    constexpr double r = 0.4;
+    for (double t : {0.008, 0.3}) {
+        SCOPED_TRACE("turned by " + std::to_string(t));
+        // A stem (x 0 to 3, y 0 to 5) and a bar 2 r wide from (0, 5) on, turned by t to the left
+        const gp_XY u(-std::sin(t), std::cos(t));
+        const gp_XY n(u.Y(), -u.X());
+        const gp_XY a(0, 5);
+        const gp_XY b = a + u * 4;
+        const gp_XY c = b + n * (2 * r);
+        const gp_XY d = a + n * (2 * r) - u * (n.Y() * 2 * r / u.Y());
+        BRepBuilderAPI_MakePolygon outline;
+        for (const gp_XY& p : {gp_XY(0, 0), gp_XY(3, 0), gp_XY(3, 5), d, c, b, a}) {
+            outline.Add(gp_Pnt(p.X(), p.Y(), -2));
+        }
+        outline.Close();
+        const TopoDS_Face foot = BRepBuilderAPI_MakeFace(outline.Wire()).Face();
+        const TopoDS_Shape bar = BRepPrimAPI_MakePrism(foot, gp_Vec(0, 0, 2)).Shape();
+        BRepBuilderAPI_MakeWire around;
+        around.Add(BRepBuilderAPI_MakeEdge(
+            GC_MakeArcOfCircle(gp_Pnt(3, 5, 0), gp_Pnt(1.5, 5.3, 0), gp_Pnt(0, 5, 0)).Value()
+        ));
+        around.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(0, 5, 0), gp_Pnt(0, 4.6, 0)));
+        around.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(0, 4.6, 0), gp_Pnt(3, 4.6, 0)));
+        around.Add(BRepBuilderAPI_MakeEdge(gp_Pnt(3, 4.6, 0), gp_Pnt(3, 5, 0)));
+        const TopoDS_Face lipFoot = BRepBuilderAPI_MakeFace(around.Wire()).Face();
+        BRepAlgoAPI_Fuse whole(bar, BRepPrimAPI_MakePrism(lipFoot, gp_Vec(0, 0, 1)).Shape());
+        ShapeUpgrade_UnifySameDomain unify(whole.Shape());
+        unify.Build();
+        TopoShape base(unify.Shape(), 1L);
+        ASSERT_TRUE(BRepCheck_Analyzer(base.getShape()).IsValid());
+        std::vector<TopoShape> edges;
+        for (const auto& edge : base.getSubTopoShapes(TopAbs_EDGE)) {
+            BRepAdaptor_Curve curve(TopoDS::Edge(edge.getShape()));
+            const gp_Pnt mid = curve.Value((curve.FirstParameter() + curve.LastParameter()) / 2);
+            const double off = (gp_XY(mid.X(), mid.Y()) - a) * n;
+            if (curve.GetType() == GeomAbs_Line && std::abs(mid.Z()) < 1e-7 && mid.Y() > 5.5
+                && (std::abs(off) < 1e-6 || std::abs(off - 2 * r) < 1e-6)) {
+                edges.push_back(edge);
+            }
+        }
+        ASSERT_EQ(edges.size(), 2U);
+        TopoShape result(2L);
+        EXPECT_THROW(result.makeElementFillet(base, edges, r, r), std::exception);
+        // The construction refuses with the full round's flags too, whoever asks
+        FF::Request request = fillet(r);
+        request.contactFuzzy = true;
+        request.fullRound = true;
+        request.limitOnly = true;
+        request.widerScope = true;
+        request.pastBothFaces = true;
+        std::vector<TopoDS_Shape> shapes;
+        for (const auto& edge : edges) {
+            shapes.push_back(edge.getShape());
+        }
+        FF::Construction construction;
+        std::string reason;
+        EXPECT_FALSE(FF::construct(base.getShape(), shapes, request, construction, &reason));
+        EXPECT_EQ(reason.find(FF::fullRoundNote), std::string::npos) << reason;
+    }
+}
 // NOLINTEND(readability-magic-numbers,cppcoreguidelines-avoid-magic-numbers)
