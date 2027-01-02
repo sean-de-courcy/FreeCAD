@@ -374,6 +374,14 @@ using ElementHoldsPointAlongFunction = bool (*)(const GeoFeature* geo,
                                                 double distance);
 AppExport void setElementHoldsPointAlongFunction(ElementHoldsPointAlongFunction function);
 
+/** Whether a PlacementDigestScope (ElementSolverEdits.h) is open on this thread: a document's
+ * recompute, a feature's own, or an update of references. What Part measures meanwhile may be kept
+ * until the outermost one ends, which calls the function set below on the same thread (ops#1564).
+ */
+AppExport bool referenceScopeOpen();
+using ReferenceScopeEndFunction = void (*)();
+AppExport void setReferenceScopeEndFunction(ReferenceScopeEndFunction function);
+
 /** The direction the element named \a name (a mapped name; null: \a geo itself) was swept along,
  * in the frame \a geo's fingerprints are measured in, either sense (PR 366 round 6): a Pad's or
  * Pocket's. ops#524 (PLAN decision 182, N2): a far piece's name names the extrusion that made it

@@ -4328,8 +4328,8 @@ class TestNamingSolver(unittest.TestCase):
         doc.recompute()
         self.assertEqual(self._digestIn(doc, secondSketch, baseSketch), inside)
 
-    def _recordOfSupport(self, doc, holder):
-        """The record of `holder`'s support, from the saved file."""
+    def _recordOfSupport(self, doc, holder, name="AttachmentSupport"):
+        """The record of `holder`'s support (or its property `name`), from the saved file."""
         folder = tempfile.mkdtemp(prefix="NamingSolver")
         self.addCleanup(shutil.rmtree, folder, True)
         path = os.path.join(folder, "Shortcuts.FCStd")
@@ -4338,7 +4338,7 @@ class TestNamingSolver(unittest.TestCase):
             root = ElementTree.fromstring(archive.read("Document.xml"))
         for node in root.iter("Object"):
             if node.get("name") == holder.Name and node.find("Properties") is not None:
-                support = [p for p in node.iter("Property") if p.get("name") == "AttachmentSupport"]
+                support = [p for p in node.iter("Property") if p.get("name") == name]
                 records = [e.get("fp") for p in support for e in p.iter() if e.get("fp")]
                 self.assertEqual(len(records), 1)  # the setup: one reference with a record
                 return records[0]
@@ -4427,6 +4427,103 @@ class TestNamingSolver(unittest.TestCase):
         self._checkShortcutsKeepTheRecord(
             models.rectangle(0, 0, 90, 90) + models.rectangle(2, 2, 88, 88), (1, 45)
         )
+
+    def _keptFaceModel(self):
+        """Two pads, each from a region of one sketch: their Profile references are taken when the
+        sketch sets InternalShape and again when it sets Shape."""
+        doc = self.newDocument()
+        body = models.body(doc)
+        corners = [(0, 0), (60, 0), (60, 20), (20, 20), (20, 60), (0, 60)]
+        geometry = models.polygon(corners) + [models.circle(10, 10, 4)]
+        regions = models.sketch(doc, "Regions", geometry, body)
+        regions.MakeInternals = True
+        doc.recompute()
+        self.assertEqual(len(regions.InternalShape.Faces), 2)  # the setup: the L and the disc
+        pads = []
+        for i, height in enumerate((4, 9)):
+            pad = body.newObject("PartDesign::Pad", "Region%d" % i)
+            pad.Profile = (regions, ["InternalFace%d" % (i + 1)])
+            pad.Length = height
+            pads.append(pad)
+            doc.recompute()
+            self.assertTrue(pad.isValid(), (pad.Name, pad.getStatusString()))
+        return doc, regions, pads
+
+    def _faceCounts(self, doc, mode, edit):
+        """`edit` and a recompute under FREECAD_CH_FINGERPRINT_SHORTCUTS=`mode`: how many faces were
+        measured, kept, changed in place and found to differ."""
+        os.environ["FREECAD_CH_FINGERPRINT_SHORTCUTS"] = mode
+        edit()
+        Part.stepTimes(True)
+        doc.recompute()
+        times = Part.stepTimes(True)
+        return {
+            name: times.get("fingerprint.face." + name, (0, 0))[1]
+            for name in ("measured", "kept", "changed", "differs")
+        }
+
+    def _restoreShortcutsMode(self):
+        name = "FREECAD_CH_FINGERPRINT_SHORTCUTS"
+        previous = os.environ.get(name)
+
+        def restore():
+            if previous is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = previous
+
+        self.addCleanup(restore)
+
+    def testKeptFaceMeasurementsGiveTheSameRecords(self):
+        """ops#1564: a face's measurements are kept while a recompute runs. Each saved record is the
+        one a fresh measurement gives, and the face is measured less often."""
+        doc, regions, pads = self._keptFaceModel()
+        self._restoreShortcutsMode()
+        counts = {}
+        records = {}
+        for mode in ("off", "on", "verify"):
+            counts[mode] = self._faceCounts(doc, mode, regions.touch)
+            records[mode] = [self._recordOfSupport(doc, pad, "Profile") for pad in pads]
+        self.assertEqual(records["on"], records["off"])
+        self.assertEqual(records["verify"], records["off"])
+        self.assertEqual(counts["off"]["kept"], 0)
+        self.assertGreater(counts["on"]["kept"], 0)
+        self.assertLess(counts["on"]["measured"], counts["off"]["measured"])
+        self.assertEqual(counts["verify"]["differs"], 0)
+
+    def testKeptFaceMeasurementsSeeAChangeInPlace(self):
+        """ops#1564: the sketch's regions are changed in place while the recompute runs (their
+        tolerances raised, as a Boolean raises its operands'), between two measurements of them. The
+        kept ones aren't used again: the faces are measured anew, which `changed` counts. (No field
+        of a record reads a tolerance, so the records agree either way.)"""
+        doc, regions, pads = self._keptFaceModel()
+        self._restoreShortcutsMode()
+
+        class Observer:
+            tolerance = 0.0
+
+            def slotChangedObject(self, obj, prop):
+                if obj.Name == regions.Name and prop == "InternalShape":
+                    regions.InternalShape.fixTolerance(self.tolerance)
+
+        observer = Observer()
+        App.addDocumentObserver(observer)
+        try:
+            counts = {}
+            records = {}
+            for mode, tolerance in (("off", 1e-4), ("on", 2e-4), ("verify", 3e-4)):
+                observer.tolerance = tolerance
+                counts[mode] = self._faceCounts(doc, mode, regions.touch)
+                # the setup: the change reached the document's own shape
+                self.assertAlmostEqual(regions.InternalShape.getTolerance(1), tolerance, delta=1e-9)
+                records[mode] = [self._recordOfSupport(doc, pad, "Profile") for pad in pads]
+        finally:
+            App.removeDocumentObserver(observer)
+        self.assertGreater(counts["on"]["changed"], 0)
+        self.assertGreater(counts["verify"]["changed"], 0)
+        self.assertEqual(counts["verify"]["differs"], 0)
+        self.assertEqual(records["on"], records["off"])
+        self.assertEqual(records["verify"], records["off"])
 
     def testDigestCacheSeesValueChangeInsideRecompute(self):
         """An upstream sketch's property set while the recompute runs. (Not purgeTouched(): it

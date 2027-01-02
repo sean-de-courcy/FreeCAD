@@ -60,6 +60,9 @@ namespace
 ElementHintsFunction elementHintsFunction = nullptr;
 ElementHoldsPointFunction elementHoldsPointFunction = nullptr;
 ElementHoldsPointAlongFunction elementHoldsPointAlongFunction = nullptr;
+ReferenceScopeEndFunction referenceScopeEndFunction = nullptr;
+// The PlacementDigestScopes that are active on this thread (referenceScopeOpen())
+thread_local int referenceScopes = 0;
 ElementSweepDirectionFunction elementSweepDirectionFunction = nullptr;
 ElementUpToFacesFunction elementUpToFacesFunction = nullptr;
 ElementUpToPathFunction elementUpToPathFunction = nullptr;
@@ -328,6 +331,7 @@ PlacementDigestScope::PlacementDigestScope()
     }
     ++cache.depth;
     ++digestDepth;
+    ++referenceScopes;
     active = true;
 }
 
@@ -335,6 +339,9 @@ PlacementDigestScope::~PlacementDigestScope()
 {
     if (!active) {
         return;
+    }
+    if (--referenceScopes == 0 && referenceScopeEndFunction) {
+        referenceScopeEndFunction();
     }
     auto& cache = digestCache();
     // Logged after the mutex is released: a console observer may change a property (a forget)
@@ -667,6 +674,16 @@ void setElementHoldsPointFunction(ElementHoldsPointFunction function)
 void setElementHoldsPointAlongFunction(ElementHoldsPointAlongFunction function)
 {
     elementHoldsPointAlongFunction = function;
+}
+
+bool referenceScopeOpen()
+{
+    return referenceScopes > 0;
+}
+
+void setReferenceScopeEndFunction(ReferenceScopeEndFunction function)
+{
+    referenceScopeEndFunction = function;
 }
 
 namespace

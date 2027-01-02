@@ -29,11 +29,13 @@
 #include <set>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <limits>
 #include <map>
 #include <tuple>
 #include <mutex>
 #include <sstream>
+#include <type_traits>
 #include <unordered_map>
 #include <QDir>
 #include <QFileInfo>
@@ -41,6 +43,11 @@
 #include <BRep_Builder.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRep_GCurve.hxx>
+#include <BRep_CurveRepresentation.hxx>
+#include <BRep_TEdge.hxx>
+#include <BRep_TFace.hxx>
+#include <BRep_TVertex.hxx>
 #include <BRep_Tool.hxx>
 #include <TopoDS_Compound.hxx>
 #include <Mod/Part/App/FCBRepAlgoAPI_Fuse.h>
@@ -105,6 +112,7 @@
 #include <App/ElementNamingUtils.h>
 #include <App/ElementSolver.h>
 #include "FilletFallback.h"
+#include "StepTimes.h"
 #include <App/NameTable.h>
 #include <App/Placement.h>
 #include <App/Datums.h>
@@ -1005,6 +1013,249 @@ void faceFingerprint(const TopoDS_Face& face, Data::ElementFingerprint& fp)
     insideFingerprint(face, fp);
 }
 
+// A face's measurements kept while a recompute runs (ops#1564): a sketch sets InternalShape and
+// then Shape, and the end of the recompute takes every held reference again, so one face was
+// measured several times over, each time for milliseconds.
+//
+// The key is the face itself: its TShape (kept alive by the record, so its address can't be used
+// again), location and orientation. What it was measured from can still be changed in place: a
+// Boolean raises tolerances and adds pcurves, a shape's repair swaps a curve, and a few places
+// change a curve's own geometry (an external edge's Segment()). So each record holds the face's
+// state too, compared at every use, which costs microseconds.
+struct FaceState
+{
+    std::vector<TopoDS_Shape> parts;             // its wires, edges and vertices, in order
+    std::vector<Handle(Standard_Transient)> geometry;  // its surface, its edges' curves and pcurves
+    std::vector<TopLoc_Location> locations;      // its surface's, and its curves'
+    std::vector<double> numbers;  // tolerances, flags, ranges, and points of the geometry
+
+    bool operator==(const FaceState& other) const
+    {
+        return numbers == other.numbers && geometry == other.geometry
+            && locations == other.locations
+            && std::equal(
+                   parts.begin(),
+                   parts.end(),
+                   other.parts.begin(),
+                   other.parts.end(),
+                   [](const TopoDS_Shape& a, const TopoDS_Shape& b) { return a.IsEqual(b); }
+            );
+    }
+};
+
+// A curve's handle, and its ends and middle in the range first to last, which show its geometry
+// changed in place (moved, or cut to a segment)
+template<typename CurveHandle>
+void addCurveState(const CurveHandle& curve, double first, double last, FaceState& state)
+{
+    state.geometry.push_back(curve);
+    if (curve.IsNull()) {
+        return;
+    }
+    state.numbers.insert(state.numbers.end(), {curve->FirstParameter(), curve->LastParameter()});
+    for (const double parameter : {first, (first + last) / 2.0, last}) {
+        const auto point = curve->Value(parameter);
+        for (int i = 1; i <= (std::is_same_v<decltype(point), const gp_Pnt2d> ? 2 : 3); ++i) {
+            state.numbers.push_back(point.Coord(i));
+        }
+    }
+}
+
+void addSurfaceState(const Handle(Geom_Surface)& surface, FaceState& state)
+{
+    state.geometry.push_back(surface);
+    if (surface.IsNull()) {
+        return;
+    }
+    double u0 {}, u1 {}, v0 {}, v1 {};
+    surface->Bounds(u0, u1, v0, v1);
+    state.numbers.insert(state.numbers.end(), {u0, u1, v0, v1});
+    auto finite = [](double value, double otherwise) {
+        return Precision::IsInfinite(value) ? otherwise : value;
+    };
+    u0 = finite(u0, -1.0);
+    u1 = finite(u1, 1.0);
+    v0 = finite(v0, -1.0);
+    v1 = finite(v1, 1.0);
+    // Off the middle of a closed direction, where two of them would be opposite
+    for (const double part : {0.0, 0.3, 1.0}) {
+        const gp_Pnt point = surface->Value(u0 + (u1 - u0) * part, v0 + (v1 - v0) * part * part);
+        state.numbers.insert(state.numbers.end(), {point.X(), point.Y(), point.Z()});
+    }
+}
+
+void addEdgeState(const TopoDS_Edge& edge, const Handle(Geom_Surface)& surface, FaceState& state)
+{
+    const auto shape = Handle(BRep_TEdge)::DownCast(edge.TShape());
+    state.numbers.insert(
+        state.numbers.end(),
+        {shape->Tolerance(),
+         shape->Degenerated() ? 1.0 : 0.0,
+         shape->SameParameter() ? 1.0 : 0.0,
+         shape->SameRange() ? 1.0 : 0.0}
+    );
+    const bool has3d = std::any_of(
+        shape->Curves().begin(),
+        shape->Curves().end(),
+        [](const auto& curve) { return curve->IsCurve3D() && !curve->Curve3D().IsNull(); }
+    );
+    for (const auto& representation : shape->Curves()) {
+        // The 3D curve and the pcurves on this face's surface: no other counts for this face, but
+        // for an edge without a 3D curve, which is measured by the first pcurve it has
+        const auto curve = Handle(BRep_GCurve)::DownCast(representation);
+        if (curve.IsNull()
+            || !(curve->IsCurve3D() || (curve->IsCurveOnSurface() && (!has3d || curve->Surface() == surface)))) {
+            continue;
+        }
+        const double first = curve->First();
+        const double last = curve->Last();
+        state.numbers.insert(state.numbers.end(), {first, last});
+        state.locations.push_back(curve->Location());
+        if (curve->IsCurve3D()) {
+            addCurveState(curve->Curve3D(), first, last, state);
+            continue;
+        }
+        if (curve->Surface() != surface) {
+            addSurfaceState(curve->Surface(), state);
+        }
+        addCurveState(curve->PCurve(), first, last, state);
+        if (curve->IsCurveOnClosedSurface()) {
+            addCurveState(curve->PCurve2(), first, last, state);
+        }
+    }
+}
+
+// False when the state can't be read: the face is then measured each time
+bool faceState(const TopoDS_Face& face, FaceState& state)
+{
+    const auto shape = Handle(BRep_TFace)::DownCast(face.TShape());
+    if (shape.IsNull()) {
+        return false;
+    }
+    try {
+        state.numbers = {shape->Tolerance(), shape->NaturalRestriction() ? 1.0 : 0.0};
+        state.locations.push_back(shape->Location());
+        addSurfaceState(shape->Surface(), state);
+        const std::function<void(const TopoDS_Shape&)> add = [&](const TopoDS_Shape& parent) {
+            for (TopoDS_Iterator it(parent, Standard_False, Standard_False); it.More(); it.Next()) {
+                const TopoDS_Shape& part = it.Value();
+                state.parts.push_back(part);
+                if (part.ShapeType() == TopAbs_EDGE) {
+                    addEdgeState(TopoDS::Edge(part), shape->Surface(), state);
+                }
+                else if (part.ShapeType() == TopAbs_VERTEX) {
+                    const auto vertex = Handle(BRep_TVertex)::DownCast(part.TShape());
+                    const gp_Pnt& point = vertex->Pnt();
+                    state.numbers.insert(
+                        state.numbers.end(),
+                        {point.X(), point.Y(), point.Z(), vertex->Tolerance()}
+                    );
+                }
+                add(part);
+            }
+        };
+        add(face);
+    }
+    catch (const Standard_Failure&) {
+        return false;
+    }
+    return true;
+}
+
+struct KeptFaces
+{
+    struct Hash
+    {
+        std::size_t operator()(const TopoDS_Shape& face) const
+        {
+            return std::hash<const void*> {}(face.TShape().get());
+        }
+    };
+    struct Equal
+    {
+        bool operator()(const TopoDS_Shape& a, const TopoDS_Shape& b) const
+        {
+            return a.IsEqual(b);
+        }
+    };
+    struct Record
+    {
+        FaceState state;
+        Data::ElementFingerprint measured;
+    };
+    // At most this many wires, edges and vertices in all the records (an edge's share is about half
+    // a KB, so some 10 MB), then the store starts again: a face no shape holds any more stays alive
+    // meanwhile
+    static constexpr std::size_t MostParts = 65536;
+    std::size_t parts = 0;
+    std::unordered_map<TopoDS_Shape, Record, Hash, Equal> records;
+
+    void clear()
+    {
+        records.clear();
+        parts = 0;
+    }
+};
+
+KeptFaces& keptFaces()
+{
+    thread_local KeptFaces kept;
+    return kept;
+}
+
+const bool keptFacesEndRegistered
+    = (App::setReferenceScopeEndFunction([] { keptFaces().clear(); }), true);
+
+// faceFingerprint(), kept per face while a recompute or an update of references runs on this
+// thread. FREECAD_CH_FINGERPRINT_SHORTCUTS: "off" measures each time, "verify" measures a kept face
+// again and reports one that differs. \a fp is as faceFingerprint() gets it: its type alone set.
+void keptFaceFingerprint(const TopoDS_Face& face, Data::ElementFingerprint& fp)
+{
+    const std::string mode = fingerprintShortcutsMode();
+    FaceState state;
+    if (mode == "off" || !App::referenceScopeOpen() || !faceState(face, state)) {
+        KernelBudget::stepCount("fingerprint.face.measured", 1);
+        faceFingerprint(face, fp);
+        return;
+    }
+    auto& kept = keptFaces();
+    std::string before;  // verify: the kept measurement's text
+    bool changed = false;
+    if (const auto found = kept.records.find(face); found != kept.records.end()) {
+        if (found->second.state == state) {
+            if (mode != "verify") {
+                KernelBudget::stepCount("fingerprint.face.kept", 1);
+                fp = found->second.measured;
+                return;
+            }
+            before = found->second.measured.toString();
+        }
+        else {
+            changed = true;
+        }
+    }
+    KernelBudget::stepCount("fingerprint.face.measured", 1);
+    // No iterator is held across it: what it logs may reach an observer that measures too
+    faceFingerprint(face, fp);
+    if (changed) {
+        KernelBudget::stepCount("fingerprint.face.changed", 1);
+    }
+    if (!before.empty() && before != fp.toString()) {
+        KernelBudget::stepCount("fingerprint.face.differs", 1);
+        FC_ERR("fingerprint shortcuts: a face's kept measurement differs from a fresh one");
+    }
+    const std::size_t parts = state.parts.size() + 1;
+    if (kept.parts + parts > KeptFaces::MostParts) {
+        kept.clear();
+    }
+    if (const auto old = kept.records.find(face); old != kept.records.end()) {
+        kept.parts -= old->second.state.parts.size() + 1;
+        kept.records.erase(old);
+    }
+    kept.parts += parts;
+    kept.records.emplace(face, KeptFaces::Record {std::move(state), fp});
+}
+
 // An edge's kind, direction, radii and a circle's centre, the cheap part of its fingerprint;
 // \a anchor, if given, gets a point of a line's line (ops#105).
 void edgeIntrinsic(const TopoDS_Edge& edge,
@@ -1813,7 +2064,7 @@ bool Feature::getElementFingerprint(
         switch (sub.ShapeType()) {
             case TopAbs_FACE:
                 fp.type = 'F';
-                faceFingerprint(TopoDS::Face(sub), fp);
+                keptFaceFingerprint(TopoDS::Face(sub), fp);
                 break;
             case TopAbs_EDGE:
                 fp.type = 'E';
