@@ -842,6 +842,7 @@ class SketchObject(Part2DObject):
         the sketch.
         The argument 'relative', if present, states if the new location is given
         relatively to the current one. For group dragging this is enforced.
+        Where the constraints do not let it get there, it goes as far as they allow.
         Geos is a vector of pairs of geoId and posId.
         """
         ...

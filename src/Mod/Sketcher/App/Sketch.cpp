@@ -7129,7 +7129,7 @@ int Sketch::initBSplinePieceMove(int geoId, PointPos pos, const Base::Vector3d& 
 
     // If spline has too few poles, just move all
     if (bsp.poles.size() <= std::size_t(bsp.degree + 1)) {
-        return initMove(geoId, pos, fine);
+        return initMove({GeoElementId(geoId, pos)}, fine, MoveKind::Dragged);
     }
 
     // Find the closest knot
@@ -7168,6 +7168,11 @@ int Sketch::initBSplinePieceMove(int geoId, PointPos pos, const Base::Vector3d& 
 
     GCSsys.initSolution();
     isInitMove = true;
+    // FreeCAD-CH (ops#1623): this is always a drag, and it stays at its limit as the others do
+    moveKind = MoveKind::Dragged;
+    dragJoinedArcs.clear();
+    rememberShownStep();
+    shownStep.moved = false;
     return 0;
 }
 

@@ -1230,6 +1230,9 @@ EditModeCoinManager::PreselectionResult ViewProviderSketch::resolveClickPreselec
     if (!viewer || !viewProviderParameters.hasLastPreselectionResult) {
         return clickResult;
     }
+    if (const auto* navigation = viewer->navigationStyle(); navigation && navigation->isStartingDrag()) {
+        return clickResult;  // FreeCAD-CH (ops#1623): the mouse has moved on since this press
+    }
 
     short dx = 0;
     short dy = 0;
@@ -1420,7 +1423,7 @@ bool ViewProviderSketch::keyPressed(bool pressed, int key)
             }
             if (isInEditMode() && !drag.Dragged.empty()) {
                 if (!pressed) {
-                    commitDragMove(drag.xInit, drag.yInit);
+                    cancelDragMove();
                     setSketchMode(STATUS_NONE);
                 }
                 return true;
@@ -2663,6 +2666,18 @@ bool isUnmoved(
 }
 
 }  // namespace
+
+void ViewProviderSketch::cancelDragMove()
+{
+    if (dragAutoConstraintHandler) {
+        dragAutoConstraintHandler->clear();
+    }
+    drag.reset();
+    resetPositionText();
+    // the steps moved only the solver's copy: it is set up again from the sketch
+    getSketchObject()->solve(false);
+    draw(false, true);
+}
 
 void ViewProviderSketch::commitDragMove(double x, double y)
 {

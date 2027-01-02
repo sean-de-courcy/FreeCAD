@@ -268,3 +268,19 @@ class TestSketchDragGui(SketcherGuiTestCase):
             )
         self.release(5, 5)
         self.assertAt(1, END, 5, 5, 0.2)
+
+    def test11_escape_in_a_point_drag_puts_it_back(self):
+        """past the limit and within it"""
+        self.two_bars()
+        self.start_edit()
+        for to in ((9, 16), (5, 5)):
+            with self.subTest(to=to):
+                self.drag((6, 4), to, 12)
+                self.key_click(self.viewport, QtCore.Qt.Key_Escape)
+                self.release(*to)
+                self.assertAt(1, START, 6, 0)
+                self.assertAt(1, END, 6, 4)
+                self.assertEqual(self.doc.UndoCount, self.undo_start)
+        self.drag((6, 4), (5, 5))  # and the next drag starts from there
+        self.release(5, 5)
+        self.assertAt(1, END, 5, 5, 0.2)

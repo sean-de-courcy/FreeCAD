@@ -354,14 +354,12 @@ class TestSketchDrag(unittest.TestCase):
         """the end of a bar about the origin goes to the place on its circle nearest to the mouse"""
         for far in (1.5, 5, 50):
             with self.subTest(far=far):
-                self.setUp()
+                self.sk.deleteAllGeometry()
                 (a,) = self.bars(20)
                 self.drag(a, END, 12 * far, 16 * far)
                 self.assertAt(a, START, 0, 0)
                 self.assertAt(a, END, 12, 16, 3)
                 self.assertEqual(self.sk.solve(), 0)
-                App.closeDocument(self.doc.Name)
-        self.setUp()
 
     def testTwoBarsStretchOut(self):
         """bent, then pulled far along y: both bars upright, to a hundredth of their length"""

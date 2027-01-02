@@ -1017,6 +1017,8 @@ private:
     void initDragging(int geoId, Sketcher::PointPos pos, Gui::View3DInventorViewer* viewer);
     bool doDragStep(double x, double y);
     void commitDragMove(double x, double y);
+    /// FreeCAD-CH (ops#1623): the sketch as it was at the press, without an undo step
+    void cancelDragMove();
 
     //@}
 
