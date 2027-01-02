@@ -102,6 +102,7 @@ from PartDesignTests.TestLoftOnshape import (  # FreeCAD-CH, ops#655
     TestLoftOnshapeThreeSections,
     TestLoftEndConditions,  # ops#640
     TestLoftTangentRule,  # ops#855
+    TestLoftOnshapeCircleSeams,  # ops#1091, ops#1542
 )
 from PartDesignTests.TestLoftConnections import (  # FreeCAD-CH, ops#640
     TestLoftConnectionsTwist,
@@ -169,6 +170,7 @@ from PartDesignTests.TestFilletVertexEnds import TestFilletVertexEnds  # FreeCAD
 from PartDesignTests.TestFilletVertexEnds import TestFilletVertexFolds  # FreeCAD-CH, ops#1040 K2
 from PartDesignTests.TestFilletVertexEnds import TestFilletEndsPastTheEndFace  # FreeCAD-CH, ops#898 L, P
 from PartDesignTests.TestFilletTouch import TestFilletTouch  # FreeCAD-CH, ops#1471
+from PartDesignTests.TestFilletTouch import TestFilletTouchTurned, TestFilletTouchPlaced  # ops#1542
 from PartDesignTests.TestFilletTouch import TestFilletTouchOnSpline  # FreeCAD-CH, ops#1471
 from PartDesignTests.TestFilletTouch import TestTouchCutRefusal, TestTouchDeclinedRunWarns  # FreeCAD-CH, ops#1485
 from PartDesignTests.TestFileInputRetry import TestFileInputRetry  # FreeCAD-CH, ops#1491
